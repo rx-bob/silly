@@ -2,10 +2,11 @@
 namespace client_response_test;
 
 import client from "../../client";
-import response from "../../client";
 import silly from "../../";
 
 import std;
+
+import client.response;
 
 fn normalized() {
     let raw = str("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Repeat: one\r\n",

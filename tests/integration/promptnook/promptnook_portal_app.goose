@@ -1,14 +1,15 @@
 // Combined public static/proxy server with disposable configuration.
 namespace portal_integration;
 
+import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
-import portal_proxy from "../../../examples/promptnook_contract";
-import proxy from "../../../client";
 import silly from "../../../";
 
 import std;
 
 import.static_portal_server;
+import adapters.portal_proxy;
+import client.proxy;
 
 struct AppState {
     executor: silly::FileExecutor,

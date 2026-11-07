@@ -3,11 +3,11 @@ namespace promptnook_adapters_test;
 
 import adapters from "../../../examples/promptnook_contract";
 import silly from "../../../";
-import snapshot from "../../../examples/promptnook_contract";
 
 import std;
 
 import.promptnook_snapshot_cases;
+import adapters.snapshot;
 
 fn legacy_status(input: u8[:]) -> i32, u8[>..] {
     if input.len == 0 {

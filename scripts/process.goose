@@ -9,19 +9,19 @@ struct Result {
     code: i64 = -1,
     error: i64 = 0,
 }
-extern "silly_check_spawn" fn native_spawn(argv: const u8[:], cwd: const u8[:], log: const u8[:], result: Result&);
+extern fn native_spawn(argv: const u8[:], cwd: const u8[:], log: const u8[:], result: Result&) = "silly_check_spawn";
 
-extern "silly_check_poll" fn poll(result: Result&);
+extern fn poll(result: Result&) = "silly_check_poll";
 
-extern "silly_check_wait" fn wait(result: Result&, timeout_ms: i64);
+extern fn wait(result: Result&, timeout_ms: i64) = "silly_check_wait";
 
-extern "silly_check_stop" fn stop(result: Result&);
+extern fn stop(result: Result&) = "silly_check_stop";
 
-extern "silly_check_cleanup" fn cleanup();
+extern fn cleanup() = "silly_check_cleanup";
 
-extern "silly_check_pid" fn pid() -> i64;
+extern fn pid() -> i64 = "silly_check_pid";
 
-extern "silly_check_cancelled" fn cancelled() -> i64;
+extern fn cancelled() -> i64 = "silly_check_cancelled";
 
 fn spawn(argv: (const u8[:])[:], cwd: u8[:], log: u8[:]) -> Result {
     var result = Result {
@@ -54,7 +54,7 @@ fn ok(result: Result) -> bool {
 }
 
 // Writable output exists only during this synchronous read; no C pointer is retained.
-extern "silly_check_read_log" fn native_read_log(path: const u8[:], output: u8[:], tail: i64) -> i64;
+extern fn native_read_log(path: const u8[:], output: u8[:], tail: i64) -> i64 = "silly_check_read_log";
 
 fn read_log(path: u8[:], output: u8[>..]&, tail: bool = false) -> bool {
     let cap = if tail {

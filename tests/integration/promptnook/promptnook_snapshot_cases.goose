@@ -1,10 +1,12 @@
 // Framing compatibility copies preserve decoded bytes, not stale chunk framing.
 namespace promptnook_snapshot_cases;
 
+import adapters from "../../../examples/promptnook_contract";
 import silly from "../../../";
-import snapshot from "../../../examples/promptnook_contract";
 
 import std;
+
+import adapters.snapshot;
 
 fn fidelity(request: silly::Request) {
     let owned = promptnook_adapters::snapshot(request);

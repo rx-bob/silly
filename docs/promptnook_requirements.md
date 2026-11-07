@@ -558,8 +558,9 @@ local temporary files, inert native state and test-owned upstreams.
 ## E10.S3 package and documentation evidence
 
 The [README](../README.md) documents core and optional client dependencies, an
-external core consumer, and an external Portal/client consumer with the current
-compiler's explicit native sidecar requirement. The README core snippet was built
+external core consumer, and an external Portal/client consumer. Goose v2026.4 includes
+native package sidecars automatically, so consumers do not repeat client native sources.
+The README core snippet was built
 outside this checkout in debug and optimized modes. Public lifecycle, routing,
 typed state, response commitment and limits are documented in
 [handlers](handlers.md); ownership, input/output streams, SSE, files and proxy
@@ -581,11 +582,13 @@ checkout; compiler checks include negative lifetime/static dispatch fixtures and
 targeted stack/BCE evidence. No new shell automation, benchmark, metrics, rollout,
 publication or production migration is part of this work.
 
-The tested distribution is Goose v2026.3, runtime `4d3da949e563` on both platforms.
-macOS uses Apple Clang 17, libcurl 8.7.1 and zlib 1.2.12. The Linux verification
-container is Ubuntu 24.04 x86_64 (emulated by Docker Desktop on the arm64 host), GCC
-13.3.0, libcurl 8.5.0 and zlib 1.3. These are observed toolchains, not asserted minimum
-versions. Linux functional suites ran as unprivileged UID 1000 so deliberately
+Historical cross-platform verification used Goose v2026.3, runtime `4d3da949e563`.
+Goose v2026.4 compatibility was subsequently verified on Linux x86_64 with runtime
+`dce889723a23` and GCC 15.3.0; the full debug and optimized suite passed 703 checks.
+The older macOS environment used Apple Clang 17, libcurl 8.7.1 and zlib 1.2.12. The
+older Linux verification container was Ubuntu 24.04 x86_64 (emulated by Docker Desktop
+on the arm64 host), GCC 13.3.0, libcurl 8.5.0 and zlib 1.3. These are observed toolchains,
+not asserted minimum versions. Linux functional suites ran as unprivileged UID 1000 so deliberately
 unreadable-file fixtures enforce their permission contract; running those fixtures
 as root is not equivalent verification.
 

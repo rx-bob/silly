@@ -2,10 +2,11 @@
 namespace proxy_failures;
 
 import client from "../../client";
-import proxy from "../../client";
 import silly from "../../";
 
 import std;
+
+import client.proxy;
 
 fn map_failure(failure: silly_client::ProxyFailure) -> silly_client::ProxyErrorResponse {
     assert(failure.tag == 17);

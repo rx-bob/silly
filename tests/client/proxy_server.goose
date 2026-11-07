@@ -2,12 +2,12 @@
 namespace proxy_server;
 
 import client from "../../client";
-import proxy from "../../client";
 import silly from "../../";
 
 import std;
 
 import.proxy_fixture;
+import client.proxy;
 
 struct App {
     client: silly_client::Client,

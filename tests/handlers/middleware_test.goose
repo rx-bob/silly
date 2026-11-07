@@ -1,12 +1,15 @@
 // One guard boundary preserves entered-layer order and fixed audit ownership.
 namespace middleware_test;
 
-import audit from "../../src/handlers";
-import lifecycle_types from "../../src/runtime";
-import middleware from "../../src/handlers";
+import handlers from "../../src/handlers";
+import runtime from "../../src/runtime";
 import silly from "../../";
 
 import std;
+
+import handlers.audit;
+import handlers.middleware;
+import runtime.lifecycle_types;
 
 struct App {
     reject_at: i64 = 0,

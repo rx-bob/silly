@@ -2,7 +2,6 @@
 namespace promptnook_portal;
 
 import client from "../../client";
-import proxy from "../../client";
 import silly from "../..";
 
 import std;
@@ -10,6 +9,7 @@ import std;
 import.portal_errors;
 import.portal_query;
 import.portal_types;
+import client.proxy;
 
 fn prepare(request: silly::Request, config: Config) -> Prepared {
     var out = Prepared {

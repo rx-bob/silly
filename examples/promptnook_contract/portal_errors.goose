@@ -2,12 +2,12 @@
 namespace promptnook_portal;
 
 import client from "../../client";
-import proxy from "../../client";
 import silly from "../..";
 
 import std;
 
 import.portal_types;
+import client.proxy;
 
 struct ErrorEnvelope {
     error: const u8[:],

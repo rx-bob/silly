@@ -1,10 +1,12 @@
 // Weak comparison, quoted commas, empty list elements and whole-list validation.
 namespace file_conditions_test;
 
-import file_conditions from "../../src/files";
+import files from "../../src/files";
 import silly from "../../";
 
 import std;
+
+import files.file_conditions;
 
 struct Case {
     value: const u8[:],

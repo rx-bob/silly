@@ -16,13 +16,26 @@ fn json_valid_utf8(bytes: u8[:]) -> bool {
     return valid_utf8(bytes);
 }
 
+fn json_hex_digit(byte: u8) -> i64 {
+    if byte >= '0' && byte <= '9' {
+        return byte - '0';
+    }
+    if byte >= 'a' && byte <= 'f' {
+        return byte - 'a' + 10;
+    }
+    if byte >= 'A' && byte <= 'F' {
+        return byte - 'A' + 10;
+    }
+    return -1;
+}
+
 fn json_hex4(text: u8[:], at: i64) -> i64 {
     if at < 0 || text.len - at < 4 {
         return -1;
     }
     var code: i64 = 0;
     for index in 4 {
-        let digit = json::hex_digit(text[at + index]);
+        let digit = json_hex_digit(text[at + index]);
         if digit < 0 {
             return -1;
         }

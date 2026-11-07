@@ -1,10 +1,12 @@
 // E10.S1 replaces the earlier illustrative inventory with all source-audited declarations.
 namespace route_inventory_test;
 
-import routes from "../../examples/promptnook_contract";
+import adapters from "../../examples/promptnook_contract";
 import silly from "../../";
 
 import std;
+
+import adapters.routes;
 
 fn verify(cases: promptnook_contract::RouteCase[:], listener: u8[:]) {
     var entries: silly::RouteEntry<promptnook_contract::Route>[>..] = [];

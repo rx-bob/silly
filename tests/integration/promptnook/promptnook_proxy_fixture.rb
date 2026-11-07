@@ -118,14 +118,14 @@ module PromptNookProxyFixture
     echo(port, "/portal-api///echo?environment=secure&x=1&y=2&x=3&ENVIRONMENT=bad&empty&z=a+b&bad=%ZZ",
       "/secure/base/echo?x=1&x=3&y=2&empty=&z=a+b&bad=%25ZZ", "Bearer secure-token")
     echo(port, "/portal-api/echo?environment=incoming", "/api/admin/echo", "Bearer incoming",
-      "Authorization" => "Bearer   incoming  ", "Host" => "custom.inert",
-      "User-Agent" => "custom-agent", "Accept" => "text/plain")
+      { "Authorization" => "Bearer   incoming  ", "Host" => "custom.inert",
+        "User-Agent" => "custom-agent", "Accept" => "text/plain" })
     echo(port, "/portal-api/echo?environment=empty", "/api/admin/echo", "Bearer   incoming  ",
-      "Authorization" => "Bearer   incoming  ")
+      { "Authorization" => "Bearer   incoming  " })
     echo(port, "/portal-api/echo?environment=empty", "/api/admin/echo", "Basic inert",
-      "Authorization" => "Basic inert")
+      { "Authorization" => "Basic inert" })
     echo(port, "/portal-api/echo?environment=incoming", "/api/admin/echo", "Basic inert",
-      "Authorization" => "Basic inert")
+      { "Authorization" => "Basic inert" })
     echo(port, "/portal-api/echo?environment=axiom&environment=secure", "/api/admin/echo",
       "Bearer configured-token", {"Authorization" => "Bearer ignored"}, "PATCH", "body\x00\xff".b)
     echo(port, "/portal-api/echo?Environment=secure&x=one;x=two",
@@ -146,9 +146,9 @@ module PromptNookProxyFixture
       raise "selector #{selector.inspect} #{body.inspect}" unless JSON.parse(body) == expected
     end
     echo(port, "/portal-api/echo", "/legacy/echo", "Bearer inert-example-token",
-      "X-Test-Legacy" => "1")
+      { "X-Test-Legacy" => "1" })
     status, _, body = exchange(port, "/portal-api/echo?environment=secure",
-      "GET", nil, "X-Test-Legacy" => "1")
+      "GET", nil, { "X-Test-Legacy" => "1" })
     raise "legacy disable #{status} #{body.inspect}" unless status == 400 && JSON.parse(body)["error"] == "Invalid environment"
 
     status, headers, body = exchange(port, "/portal-api/gzip")
@@ -156,7 +156,7 @@ module PromptNookProxyFixture
     raise "gzip identity kept encoding" if fields(headers).key?("content-encoding")
 
     ["gzip", ""].each do |encoding|
-      status, headers, body = exchange(port, "/portal-api/gzip", "GET", nil, "Accept-Encoding" => encoding)
+      status, headers, body = exchange(port, "/portal-api/gzip", "GET", nil, { "Accept-Encoding" => encoding })
       raise "gzip #{encoding.inspect} #{status} #{body.bytesize}" unless status == 200 && body == COMPRESSED
       raise "gzip #{encoding.inspect} encoding #{fields(headers).inspect}" unless fields(headers)["content-encoding"] == "gzip"
     end

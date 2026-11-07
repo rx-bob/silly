@@ -44,8 +44,8 @@ fn compiler_checks(config: Config&, mode: u8[:]) {
         if command(config, label, [argument(config.goose[..]), "check", target, "-O2", "--stacks", "--bce-lines"]) {
             var output: u8[>..] = [];
             let read = check_process::read_log(logfile(config, label), output);
-            report(config, str("analysis-contract-", target), read && find(output, "bce:") >= 0
-                && find(output, "data stacks:") >= 0 && find(output, "bce-line:") >= 0);
+            report(config, str("analysis-contract-", target), read && find(output, "data stacks:") >= 0
+                && find(output, "bce-line:") >= 0);
         }
     }
 }

@@ -1,13 +1,14 @@
 // The example completes a persistent form round-trip with text and attribute escaping.
 namespace web_server_test;
 
+import examples from "../../examples";
 import silly from "../../";
-import web_routes from "../../examples";
 
 import std;
 
 import.body_socket_fixture;
 import.connection_socket_fixture;
+import examples.web_routes;
 
 struct Stopped {
     ok: bool,

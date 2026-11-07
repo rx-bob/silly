@@ -83,8 +83,8 @@ tests; H17 path/query/auth/headers maps to Portal socket fixtures plus E9.S3 str
 backpressure/cancellation tests; H18 URL/TLS/compression/error mapping maps to both example
 families. Broader business-route coverage remains E10.S1.
 
-The compiler currently merges nested package build ownership when core and client are
-imported together. Composed executables explicitly list `client/native/client.c` and
-`curl`, `z` in their own `.build` manifest, as the test and reference do. Core-only
-applications still do not link those dependencies. Fresh per-mode native caches are used
-by the test runner because the compiler otherwise reuses C objects across build modes.
+Goose v2026.4 builds each imported package's native sidecar once. The client package
+owns `client/native/client.c` and links `curl` and `z`; composed executables do not
+repeat those entries in their own `.build` manifest. Core-only applications still do
+not link those dependencies. Fresh per-mode native caches are used by the test runner
+because the compiler otherwise reuses C objects across build modes.

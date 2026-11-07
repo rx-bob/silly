@@ -1,11 +1,13 @@
 // Machine-readable manifest and executable declarations must remain in exact agreement.
 namespace promptnook_route_test;
 
-import routes from "../../../examples/promptnook_contract";
+import adapters from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import os;
 import std;
+
+import adapters.routes;
 
 fn manifest_string(value: silly::JsonValue, name: u8[:]) -> const u8[:] {
     let member = silly::json_member(value, name);

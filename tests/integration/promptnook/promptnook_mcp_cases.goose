@@ -1,14 +1,15 @@
 // MCP adapter cases retain normalization, authorization, status and error conventions.
 namespace promptnook_mcp_cases;
 
+import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
-import mcp_client from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import std;
 
 import.client_fixture;
 import.client_test_helpers;
+import adapters.mcp_client;
 
 fn check_complete(client: silly_client::Client, check: promptnook_mcp::Check&) {
     let deadline = client_fixture::silly_client_fixture_now() + 10000;

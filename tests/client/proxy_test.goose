@@ -2,7 +2,6 @@
 namespace proxy_test;
 
 import client from "../../client";
-import proxy from "../../client";
 import silly from "../../";
 
 import std;
@@ -10,6 +9,7 @@ import std;
 import.proxy_failure_cases;
 import.proxy_fixture;
 import.proxy_server;
+import client.proxy;
 
 fn pause() {
     const fds: i32[1] = [-1];

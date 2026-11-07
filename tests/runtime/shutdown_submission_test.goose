@@ -1,13 +1,14 @@
 // A pre-close publication permit keeps a stopping lane alive until its owned task is enqueued.
 namespace shutdown_submission_test;
 
-import native_bindings from "../../examples/promptnook_contract";
+import adapters from "../../examples/promptnook_contract";
 import silly from "../../";
 
 import std;
 
 import.native_control;
 import.shutdown_socket_fixture;
+import adapters.native_bindings;
 
 struct LaneFixture {
     epoch: i64,

@@ -1,11 +1,8 @@
 // Local HTTP/HTTPS consumer contracts exercise Portal and MCP adapters.
 namespace pn_proxy_test;
 
+import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
-import mcp_client from "../../../examples/promptnook_contract";
-import portal_audit from "../../../examples/promptnook_contract";
-import portal_proxy from "../../../examples/promptnook_contract";
-import proxy from "../../../client";
 import silly from "../../../";
 
 import std;
@@ -14,6 +11,10 @@ import.promptnook_mcp_cases;
 import.promptnook_portal_cases;
 import.promptnook_proxy_fixture;
 import.promptnook_proxy_server;
+import adapters.mcp_client;
+import adapters.portal_audit;
+import adapters.portal_proxy;
+import client.proxy;
 
 fn pause() {
     const fds: i32[1] = [-1];

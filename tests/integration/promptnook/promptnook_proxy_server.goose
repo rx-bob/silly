@@ -1,15 +1,16 @@
 // Consumer proxy server applies source-derived environment, header and audit policy.
 namespace pn_server;
 
+import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
-import portal_audit from "../../../examples/promptnook_contract";
-import portal_proxy from "../../../examples/promptnook_contract";
-import proxy from "../../../client";
 import silly from "../../../";
 
 import std;
 
 import.promptnook_proxy_fixture;
+import adapters.portal_audit;
+import adapters.portal_proxy;
+import client.proxy;
 
 struct App {
     client: silly_client::Client,

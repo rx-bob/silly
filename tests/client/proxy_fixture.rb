@@ -152,13 +152,13 @@ module ProxyFixture
       ["/override/echo", "Bearer supplied", "custom.upstream"]
     ].each do |path, auth, host|
       status, headers, body = exchange(port, path, "PATCH", binary,
-        "Host" => "downstream.example",
+        { "Host" => "downstream.example",
         "Authorization" => "Bearer incoming",
         "X-Override" => "incoming",
         "X-Request-Hop" => "drop-me",
         "Connection" => "X-Request-Hop, close",
         "X-End-To-End" => "kept",
-        "Content-Type" => "application/octet-stream")
+        "Content-Type" => "application/octet-stream" })
       raise "#{path} status #{status}: #{body.inspect}" unless status == 200
 
       value = JSON.parse(body)
@@ -199,13 +199,13 @@ module ProxyFixture
   end
 
   def self.response_cases(port)
-    status, headers, body = exchange(port, "/gzip", "GET", nil, "Accept-Encoding" => "gzip")
+    status, headers, body = exchange(port, "/gzip", "GET", nil, { "Accept-Encoding" => "gzip" })
     unless status == 200 && body == COMPRESSED && fields(headers)["content-encoding"] == "gzip"
       raise "gzip passthrough #{status} #{fields(headers).inspect}"
     end
     raise "gzip passthrough kept an upstream length" if fields(headers).key?("content-length")
 
-    status, headers, body = exchange(port, "/auto/gzip", "GET", nil, "Accept-Encoding" => "gzip")
+    status, headers, body = exchange(port, "/auto/gzip", "GET", nil, { "Accept-Encoding" => "gzip" })
     raise "auto gzip body #{body.bytesize}" unless status == 200 && body == PAYLOAD
     if fields(headers).key?("content-encoding") || fields(headers).key?("content-length")
       raise "auto gzip framing #{fields(headers).inspect}"

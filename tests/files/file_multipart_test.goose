@@ -1,12 +1,15 @@
 // Bounded multipart file framing retains exact range boundaries and representation bytes.
 namespace file_multipart_test;
 
-import file_multipart from "../../src/files";
-import file_ranges from "../../src/files";
+import files from "../../src/files";
 import silly from "../../";
-import stream_contract from "../../src/streaming";
+import streaming from "../../src/streaming";
 
 import std;
+
+import files.file_multipart;
+import files.file_ranges;
+import streaming.stream_contract;
 
 fn parts() -> silly::FileMultipart {
     var result = silly::FileMultipart {

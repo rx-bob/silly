@@ -2,13 +2,13 @@
 namespace pn_integration;
 
 import adapters from "../../../examples/promptnook_contract";
-import native_bindings from "../../../examples/promptnook_contract";
-import native_state from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import std;
 
 import.promptnook_integration_types;
+import adapters.native_bindings;
+import adapters.native_state;
 
 fn initialize(seed: i64, owner: silly::Owner) -> App {
     return App {

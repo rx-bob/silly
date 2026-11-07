@@ -1,10 +1,12 @@
 // Nested output and scalar boundaries write directly to one bounded byte owner.
 namespace json_writer_test;
 
-import json_writer from "../../src/json";
+import json_package from "../../src/json";
 import silly from "../../";
 
 import std;
+
+import json_package.json_writer;
 
 struct Node {
     node_id: i64,

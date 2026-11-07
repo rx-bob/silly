@@ -7,7 +7,7 @@
 
 ## What is Silly?
 
-`silly` is an HTTP/1.0 and HTTP/1.1 library for [Goose](https://aardappel.github.io/goose/) (`v2026.3`) on Linux and macOS. Applications own `main`, configuration, and lifecycle policy while `silly` handles wire framing, routing, and bounded resource budgets:
+`silly` is an HTTP/1.0 and HTTP/1.1 library for [Goose](https://aardappel.github.io/goose/) (`v2026.4`) on Linux and macOS. Applications own `main`, configuration, and lifecycle policy while `silly` handles wire framing, routing, and bounded resource budgets:
 
 - **Prepared typed routing**: Declare routes once at startup into a validated static dispatch plan—no request-time route registration or heap closures.
 - **Explicit memory & work budgets**: Finite connection slots, request/response limits, and per-turn work caps verified before the listener accepts traffic.
@@ -15,7 +15,7 @@
 
 ## Installation
 
-Requires [Goose v2026.3](https://aardappel.github.io/goose/) and a C compiler with platform socket/threading libraries (`libcurl` and `zlib` are only needed when importing `silly/client`).
+Requires [Goose v2026.4](https://aardappel.github.io/goose/) and a C compiler with platform socket/threading libraries (`libcurl` and `zlib` are only needed when importing `silly/client`).
 
 Clone `silly` alongside your application checkout (or try the bundled reference server directly):
 
@@ -46,12 +46,9 @@ let options = silly::ServerOptions {
 };
 ```
 
-Core server imports compile their native transport and file helpers automatically via `silly.build`. If your application also imports `silly/client`, add a `<app>.build` sidecar next to your entry point:
+Core server imports compile their native transport and file helpers automatically via `silly.build`. Importing `silly/client` also compiles its native transport and links `libcurl` and `zlib` through the package sidecar:
 
-```text
-c_sources = ["../silly/client/native/client.c"];
-c_libs = ["curl", "z"];
-```
+No application sidecar is needed for the client package.
 
 ## Usage
 

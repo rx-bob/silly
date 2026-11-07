@@ -2,11 +2,12 @@
 namespace proxy_headers_test;
 
 import client from "../../client";
-import header_forwarding from "../../client";
-import proxy_target from "../../client";
 import silly from "../../";
 
 import std;
+
+import client.header_forwarding;
+import client.proxy_target;
 
 fn requests() {
     let fields = [silly::HeaderView {

@@ -1,11 +1,13 @@
 // Literal argv, working directory, environment, exit classification and descendant cleanup.
 namespace check_process_test;
 
-import process from "../../scripts";
+import runner from "../../scripts";
 import silly from "../../";
 
 import os;
 import std;
+
+import runner.process;
 
 extern fn silly_check_test_reaped(pid: i64) -> i32;
 

@@ -1,7 +1,7 @@
 // Real blocking native work and explicit foreign descriptors expose bounded shutdown ownership.
 namespace shutdown_socket;
 
-import native_bindings from "../../examples/promptnook_contract";
+import adapters from "../../examples/promptnook_contract";
 import silly from "../../";
 
 import std;
@@ -9,6 +9,7 @@ import std;
 import.body_socket_fixture;
 import.connection_socket_fixture;
 import.native_control;
+import adapters.native_bindings;
 
 enum Route {
     Inline,

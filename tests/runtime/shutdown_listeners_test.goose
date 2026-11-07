@@ -1,7 +1,7 @@
 // API and portal listeners share owners and shutdown, while requests retain their listener identity.
 namespace shutdown_listeners_test;
 
-import native_bindings from "../../examples/promptnook_contract";
+import adapters from "../../examples/promptnook_contract";
 import silly from "../../";
 
 import std;
@@ -10,6 +10,7 @@ import.body_socket_fixture;
 import.connection_socket_fixture;
 import.native_control;
 import.shutdown_socket_fixture;
+import adapters.native_bindings;
 
 thread_fn supervisor(api: i32, portal: i32, wake: i32) {
     var listeners: silly_transport::Descriptor[2] = [silly_transport::Descriptor {

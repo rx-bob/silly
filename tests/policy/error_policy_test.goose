@@ -1,12 +1,13 @@
 // Scoped snapshots distinguish existing routes, unknown families and global paths.
 namespace error_policy_test;
 
-import response_policy from "../../src/policy";
+import policy from "../../src/policy";
 import silly from "../../";
 
 import std;
 
 import.route_test_fixture;
+import policy.response_policy;
 
 type Action = route_test::Action;
 

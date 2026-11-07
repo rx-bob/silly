@@ -1,12 +1,13 @@
 // Scope boundaries, exact arity, query identity and terminal guards remain observable.
 namespace promptnook_route_test;
 
-import routes from "../../../examples/promptnook_contract";
+import adapters from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import std;
 
 import.promptnook_route_fixture;
+import adapters.routes;
 
 type Route = promptnook_contract::Route;
 fn api_negatives(plan: silly::RoutePlan<Route>&) {

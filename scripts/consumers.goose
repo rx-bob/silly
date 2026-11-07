@@ -61,13 +61,10 @@ fn external_portal(config: Config&, directory: u8[:], mode: u8[:]) {
     }
     let core = replace_import(original, "\"..\"", config.root);
     let client = replace_import(core, "\"../client\"", str(config.root, "/client"));
-    let proxy = replace_import(client, "\"../client\"", str(config.root, "/client"));
-    let source = replace_import(proxy, "\"../examples/promptnook_contract\"",
+    let source = replace_import(client, "\"../examples/promptnook_contract\"",
         str(config.root, "/examples/promptnook_contract"));
     let path = str(directory, "/portal.goose");
-    let native = quoted_path(str(config.root, "/client/native/client.c"));
-    let manifest = str("c_sources = [", native, "];\nc_libs = [\"curl\", \"z\"];\n");
-    if !write_file(path, source) || !write_file(str(directory, "/portal.build"), manifest) {
+    if !write_file(path, source) {
         report(config, "external-portal-write", false);
         return;
     }

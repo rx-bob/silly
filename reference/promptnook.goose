@@ -3,10 +3,12 @@
 // Real native ownership remains demonstrated by examples/promptnook_contract/native_state.goose.
 namespace promptnook_reference;
 
-import routes from "../examples/promptnook_contract";
+import adapters from "../examples/promptnook_contract";
 import silly from "..";
 
 import std;
+
+import adapters.routes;
 
 type Route = promptnook_contract::Route;
 type AppState = promptnook_contract::App;

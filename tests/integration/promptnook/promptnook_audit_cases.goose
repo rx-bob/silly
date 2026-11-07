@@ -1,12 +1,14 @@
 // Bounded Portal audit extraction retains selected facts without storing credentials.
 namespace promptnook_audit_cases;
 
+import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
-import portal_audit from "../../../examples/promptnook_contract";
-import proxy from "../../../client";
 import silly from "../../../";
 
 import std;
+
+import adapters.portal_audit;
+import client.proxy;
 
 fn run() {
     const fields = [silly::HeaderView {

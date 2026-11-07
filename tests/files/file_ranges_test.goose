@@ -1,10 +1,12 @@
 // Byte-range parsing handles forms, normalization, unsatisfied spans and finite caps.
 namespace file_ranges_test;
 
-import file_ranges from "../../src/files";
+import files from "../../src/files";
 import silly from "../../";
 
 import std;
+
+import files.file_ranges;
 
 fn selected(value: u8[:], size: i64, offset: i64, length: i64) {
     let plan = silly::parse_file_ranges(value, size);

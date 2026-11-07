@@ -2,8 +2,9 @@
 namespace promptnook_portal;
 
 import client from "../../client";
-import proxy from "../../client";
 import silly from "../..";
+
+import client.proxy;
 
 struct Environment {
     name: const u8[:],

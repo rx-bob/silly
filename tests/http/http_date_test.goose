@@ -1,10 +1,12 @@
 // HTTP date parsing and rendering cover valid syntax and calendar edge cases.
 namespace http_date_test;
 
-import http_date from "../../src/http";
+import http from "../../src/http";
 import silly from "../../";
 
 import std;
+
+import http.http_date;
 
 fn::main() {
     let now = 1793064000;

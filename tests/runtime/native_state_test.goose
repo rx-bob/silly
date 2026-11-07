@@ -1,8 +1,7 @@
 // Real named-lane execution protects whole native DB and ZIP sequences, including shutdown.
 namespace native_state_test;
 
-import native_bindings from "../../examples/promptnook_contract";
-import native_state from "../../examples/promptnook_contract";
+import adapters from "../../examples/promptnook_contract";
 import silly from "../../";
 
 import std;
@@ -11,6 +10,8 @@ import.body_socket_fixture;
 import.connection_socket_fixture;
 import.native_control;
 import.native_socket_fixture;
+import adapters.native_bindings;
+import adapters.native_state;
 
 struct WrongThreadDone {
     rejected: bool

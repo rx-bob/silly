@@ -1,12 +1,14 @@
 // Fixtures derive from portal.goose and http_posix.c; none reads production environment configuration.
 namespace promptnook_portal_cases;
 
+import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
-import portal_proxy from "../../../examples/promptnook_contract";
-import proxy from "../../../client";
 import silly from "../../../";
 
 import std;
+
+import adapters.portal_proxy;
+import client.proxy;
 
 fn prepared(target: u8[:]) -> promptnook_portal::Prepared {
     let environments = [promptnook_portal::Environment {

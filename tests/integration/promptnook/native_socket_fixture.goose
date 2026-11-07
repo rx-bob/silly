@@ -1,13 +1,14 @@
 // Native ownership test handshakes; no production DB or ZIP implementation is linked.
 namespace native_socket;
 
-import native_state from "../../../examples/promptnook_contract";
+import adapters from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import std;
 
 import.body_socket_fixture;
 import.connection_socket_fixture;
+import adapters.native_state;
 
 struct Started {
     owner: silly::Owner,

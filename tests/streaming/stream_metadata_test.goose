@@ -1,22 +1,28 @@
 // Deferred stream metadata remains owned and mutable only before wire commitment.
 namespace stream_metadata_test;
 
-import chunk_writer from "../../src/http";
-import connection from "../../src/server";
 import headers from "../../src/request";
-import lifecycle_types from "../../src/runtime";
-import limits from "../../src";
+import http from "../../src/http";
 import response from "../../src/response";
-import response_wire_types from "../../src/http";
-import server_body from "../../src/server";
+import runtime from "../../src/runtime";
+import server from "../../src/server";
 import silly from "../../";
-import stream from "../../src/streaming";
-import stream_contract from "../../src/streaming";
-import stream_driver from "../../src/streaming";
-import stream_metadata from "../../src/streaming";
-import stream_transport from "../../src/streaming";
+import src from "../../src";
+import streaming from "../../src/streaming";
 
 import std;
+
+import http.chunk_writer;
+import http.response_wire_types;
+import runtime.lifecycle_types;
+import server.connection;
+import server.server_body;
+import src.limits;
+import streaming.stream;
+import streaming.stream_contract;
+import streaming.stream_driver;
+import streaming.stream_metadata;
+import streaming.stream_transport;
 
 struct State {
     mode: i64 = 0,

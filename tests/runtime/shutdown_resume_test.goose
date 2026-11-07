@@ -1,7 +1,7 @@
 // Deadline returns a retained owner handle; only release plus resumed drain may close native state.
 namespace shutdown_resume_test;
 
-import native_bindings from "../../examples/promptnook_contract";
+import adapters from "../../examples/promptnook_contract";
 import silly from "../../";
 
 import std;
@@ -10,6 +10,7 @@ import.body_socket_fixture;
 import.connection_socket_fixture;
 import.native_control;
 import.shutdown_socket_fixture;
+import adapters.native_bindings;
 
 struct PendingClients {
     queued: silly_transport::Descriptor,

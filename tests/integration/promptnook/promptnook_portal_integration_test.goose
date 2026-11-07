@@ -3,10 +3,6 @@ namespace portal_join_test;
 
 import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
-import native_bindings from "../../../examples/promptnook_contract";
-import native_state from "../../../examples/promptnook_contract";
-import portal_proxy from "../../../examples/promptnook_contract";
-import proxy from "../../../client";
 import silly from "../../../";
 
 import std;
@@ -22,6 +18,10 @@ import.promptnook_portal_join_cases;
 import.promptnook_portal_upstream;
 import.static_portal_checks;
 import.static_portal_fixture;
+import adapters.native_bindings;
+import adapters.native_state;
+import adapters.portal_proxy;
+import client.proxy;
 
 struct Running {
     thread: i64,

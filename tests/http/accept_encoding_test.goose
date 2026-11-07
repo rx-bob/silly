@@ -1,10 +1,12 @@
 // Encoding quality and missing/empty header cases select acceptable representations.
 namespace accept_encoding_test;
 
-import accept_encoding from "../../src/http";
+import http from "../../src/http";
 import silly from "../../";
 
 import std;
+
+import http.accept_encoding;
 
 fn check(value: u8[:], gzip: i32, identity: i32, valid: bool = true) {
     let result = silly::parse_accept_encoding(value);

@@ -1,7 +1,7 @@
 // Every audited declaration reaches a real statically dispatched deterministic handler.
 namespace promptnook_routes_test;
 
-import routes from "../../../examples/promptnook_contract";
+import adapters from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import std;
@@ -9,6 +9,7 @@ import std;
 import.promptnook_route_fixture;
 import.promptnook_route_manifest;
 import.promptnook_route_negative;
+import adapters.routes;
 
 fn run_listener(cases: promptnook_contract::RouteCase[:], listener: u8[:]) {
     var entries: silly::RouteEntry<promptnook_contract::Route>[>..] = [];

@@ -1,12 +1,13 @@
 // Real form submission runs the example endpoint, enforces limits, and redirects.
 namespace form_server_test;
 
-import form_routes from "../../examples";
+import examples from "../../examples";
 import silly from "../../";
 
 import std;
 
 import.body_socket_fixture;
+import examples.form_routes;
 
 struct Stopped {
     ok: bool,

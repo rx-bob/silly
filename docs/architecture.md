@@ -33,8 +33,12 @@ Validated on macOS arm64 with Goose runtime `4d3da949e563` (installed v2026.3)
 and Apple clang 17.0.0. Both consumer builds run and print `silly package import passed`.
 The dispatch proof checks static callbacks, typed route selection, and named endpoint
 guard return. It is not an HTTP server, lifetime suite, or suspension proof.
-Linux is an initial target, but was not exercised in this E1.S1 workspace.
-E1.S2 verification and compiler lifetime fixtures are documented in the core contracts.
+That was the original E1.S1 workspace validation; Linux was not exercised there.
+Current Goose v2026.4 compatibility was verified on Linux x86_64 with GCC 15.3.0
+(runtime `dce889723a23`): `scripts/check.goose --mode both --group all` passed 703
+checks with no failures, including debug and optimized builds, package consumers,
+native integration, TLS and proxy fixtures. E1.S2 verification and compiler lifetime
+fixtures are documented in the core contracts.
 
 ## Sources of authority
 
@@ -264,8 +268,8 @@ finish reports completion.
 ## E9.S1 optional client owner
 
 `client/client.goose` is an independently imported package. Its sidecar compiles
-`client/native/client.c` (one compiled source for reliable native cache invalidation) and links libcurl plus zlib; core server
-imports do not traverse or link that package. An optimized core consumer was run and
+`client/native/client.c` and links libcurl plus zlib through its own package sidecar;
+core server imports do not traverse or link that package. An optimized core consumer was run and
 its macOS dynamic dependencies contained only libSystem, with no libcurl dependency.
 
 One native worker owns a libcurl multi handle and a fixed pool of at most 64 native

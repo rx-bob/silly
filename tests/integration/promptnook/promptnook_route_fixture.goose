@@ -1,10 +1,12 @@
 // Real public dispatch/response ownership, driven by inert application state.
 namespace promptnook_route_test;
 
-import routes from "../../../examples/promptnook_contract";
+import adapters from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import std;
+
+import adapters.routes;
 
 fn exercise(plan: silly::RoutePlan<promptnook_contract::Route>&, method: u8[:], target: u8[:],
     expected: promptnook_contract::Route, status: i32, app: promptnook_contract::App&) {

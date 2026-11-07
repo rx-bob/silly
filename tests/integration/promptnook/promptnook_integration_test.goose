@@ -2,8 +2,6 @@
 namespace promptnook_integration_test;
 
 import adapters from "../../../examples/promptnook_contract";
-import native_bindings from "../../../examples/promptnook_contract";
-import native_state from "../../../examples/promptnook_contract";
 import silly from "../../../";
 
 import std;
@@ -13,6 +11,8 @@ import.native_socket_fixture;
 import.promptnook_integration_cases;
 import.promptnook_integration_runtime;
 import.promptnook_integration_types;
+import adapters.native_bindings;
+import adapters.native_state;
 
 fn completions() {
     var handler_count: i64 = 0;

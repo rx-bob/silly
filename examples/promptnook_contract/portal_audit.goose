@@ -2,10 +2,11 @@
 namespace promptnook_portal;
 
 import client from "../../client";
-import proxy from "../../client";
 import silly from "../..";
 
 import std;
+
+import client.proxy;
 
 struct AuditText {
     bytes: u8[..1024] = [],

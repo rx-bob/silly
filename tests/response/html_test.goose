@@ -1,11 +1,13 @@
 // Escaping and writer failures share the same checked endpoint boundary as handlers.
 namespace html_test;
 
-import html from "../../src/response";
-import html_ufcs from "../../src/response";
+import response from "../../src/response";
 import silly from "../../";
 
 import std;
+
+import response.html;
+import response.html_ufcs;
 
 struct App {
     after_write: bool = false,
