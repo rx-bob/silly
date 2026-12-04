@@ -25,3 +25,5 @@ reference_bind_push = true
 split_compound_assert = true
 bounded_control_flow = true
 strict_safety = false
+# Silly documents contracts alongside their implementation.
+file_summary_only = false

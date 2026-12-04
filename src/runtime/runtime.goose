@@ -41,13 +41,10 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     };
     if valid_runtime_options(options) && (executor || options.executor.lanes == 0)
         && valid_runtime_listeners(listeners, wake) {
-        qlimit<RuntimeLease>(1);
-        if qput(RuntimeLease {
-            }) {
+        if acquire_runtime_lease() {
             result = runtime_owned(options, listeners, control, seed, W, S);
             if result.drain == DrainStatus.None {
-                let lease, held = qpoll<RuntimeLease>();
-                assert(held);
+                release_runtime_lease();
             }
         } else {
             result.error = if runtime_control_poisoned() {

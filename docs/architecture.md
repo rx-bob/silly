@@ -34,11 +34,16 @@ and Apple clang 17.0.0. Both consumer builds run and print `silly package import
 The dispatch proof checks static callbacks, typed route selection, and named endpoint
 guard return. It is not an HTTP server, lifetime suite, or suspension proof.
 That was the original E1.S1 workspace validation; Linux was not exercised there.
-Current Goose v2026.4 compatibility was verified on Linux x86_64 with GCC 15.3.0
+Goose v2026.4 compatibility was verified on Linux x86_64 with GCC 15.3.0
 (runtime `dce889723a23`): `scripts/check.goose --mode both --group all` passed 703
 checks with no failures, including debug and optimized builds, package consumers,
 native integration, TLS and proxy fixtures. E1.S2 verification and compiler lifetime
 fixtures are documented in the core contracts.
+
+Goose v2026.5 (runtime `e5a0f153665a`) passed all verification groups on macOS
+arm64 with Apple Clang 17 and Linux x86_64 with GCC 13.3. Each platform passed
+350 checks with `--mode debug` and 360 with `--mode optimized`. The Linux
+suite ran as an unprivileged user to exercise file permission failures.
 
 ## Sources of authority
 
@@ -112,8 +117,8 @@ environment selection, migrations, seeding and reset behavior remain in PromptNo
 
 The normative guide is
 [/Users/bob/repos/goosefmt/docs/styleguide.md](/Users/bob/repos/goosefmt/docs/styleguide.md).
-`.goosefmt.toml` copies that repository's configuration. Use its repository formatter;
-the older PATH formatter does not support all configured rules. Historical PoC files
+Use the Goose v2026.5 build of `goosefmt` with Silly's checked-in configuration.
+Both profiles allow inline comments for ownership and FFI contracts. Historical PoC files
 are excluded from formatting edits. Newly shipped code and reference files are checked.
 
 - Focused namespaced files under 500 lines; functions at most 70 lines; lines at most

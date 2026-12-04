@@ -54,6 +54,17 @@ struct RuntimeLease {
     held: bool = true,
 }
 
+fn acquire_runtime_lease() -> bool {
+    qlimit<RuntimeLease>(1);
+    return qput(RuntimeLease {
+        });
+}
+
+fn release_runtime_lease() {
+    let lease, held = qpoll<RuntimeLease>();
+    assert(held);
+}
+
 fn publish_accept<Tag>(wake: silly_transport::Descriptor, socket: silly_transport::Descriptor&,
     listener_id: i64 = 0) -> PublishResult {
     if !qput(AcceptMessage<Tag> {

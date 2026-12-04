@@ -15,7 +15,7 @@ fn handler(ctx: Context&) {
     var state = DynamicState {
     };
     state.bytes.append("handler local");
-    assert(silly::start_stream(ctx, 200, state) == silly::ResponseError.None);
+    assert(silly::start_stream(ctx, 200, copy(state)) == silly::ResponseError.None);
 }
 
 fn::main() {

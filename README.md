@@ -7,7 +7,7 @@
 
 ## What is Silly?
 
-`silly` is an HTTP/1.0 and HTTP/1.1 library for [Goose](https://aardappel.github.io/goose/) (`v2026.4`) on Linux and macOS. Applications own `main`, configuration, and lifecycle policy while `silly` handles wire framing, routing, and bounded resource budgets:
+`silly` is an HTTP/1.0 and HTTP/1.1 library for [Goose](https://aardappel.github.io/goose/) (`v2026.5`) on Linux and macOS. Applications own `main`, configuration, and lifecycle policy while `silly` handles wire framing, routing, and bounded resource budgets:
 
 - **Prepared typed routing**: Declare routes once at startup into a validated static dispatch plan—no request-time route registration or heap closures.
 - **Explicit memory & work budgets**: Finite connection slots, request/response limits, and per-turn work caps verified before the listener accepts traffic.
@@ -15,7 +15,7 @@
 
 ## Installation
 
-Requires [Goose v2026.4](https://aardappel.github.io/goose/) and a C compiler with platform socket/threading libraries (`libcurl` and `zlib` are only needed when importing `silly/client`).
+Requires [Goose v2026.5](https://github.com/aardappel/goose/releases/tag/v2026.5) and a C compiler with platform socket/threading libraries (`libcurl` and `zlib` are only needed when importing `silly/client`).
 
 Clone `silly` alongside your application checkout (or try the bundled reference server directly):
 
@@ -85,7 +85,7 @@ fn handle(ctx: Context&, route: Route) {
         CreateWorkspace => {
             var scratch: u8[>..] = [];
             let input = silly::require_json<Workspace>(ctx, scratch);
-            ctx.json(201, Workspace { name: input.name });
+            ctx.json(201, input);
         },
     }
 }

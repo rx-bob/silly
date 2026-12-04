@@ -175,8 +175,7 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         || runtime_control_submissions(handle.epoch) != 0;
     runtime_control_finish(handle.epoch, poisoned);
     if !poisoned {
-        let lease, held = qpoll<RuntimeLease>();
-        assert(held);
+        release_runtime_lease();
     }
     handle.active = false;
     return ServerResult {

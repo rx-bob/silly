@@ -558,7 +558,7 @@ local temporary files, inert native state and test-owned upstreams.
 ## E10.S3 package and documentation evidence
 
 The [README](../README.md) documents core and optional client dependencies, an
-external core consumer, and an external Portal/client consumer. Goose v2026.4 includes
+external core consumer, and an external Portal/client consumer. Goose v2026.5 includes
 native package sidecars automatically, so consumers do not repeat client native sources.
 The README core snippet was built
 outside this checkout in debug and optimized modes. Public lifecycle, routing,

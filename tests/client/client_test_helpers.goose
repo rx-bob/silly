@@ -88,7 +88,13 @@ fn collect(client: silly_client::Client, request: silly_client::ClientRequest,
             } else {
                 bytes[..]
             });
-        assert(got.ok);
+        if !got.ok {
+            let failed = silly_client::snapshot(request);
+            assert(failed.ok);
+            assert(failed.status == silly_client::ClientStatus.Failed);
+            assert(failed.error == got.error);
+            return failed;
+        }
         assert(got.count >= 0);
         output.append(bytes[..got.count]);
         assert(output.len <= 256 * 1024);
