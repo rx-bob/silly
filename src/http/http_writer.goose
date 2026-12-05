@@ -186,6 +186,9 @@ fn response_reason(status: i32) -> const u8[:] {
     if status == 417 {
         return "Expectation Failed";
     }
+    if status == 421 {
+        return "Misdirected Request";
+    }
     if status == 414 {
         return "URI Too Long";
     }

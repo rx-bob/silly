@@ -40,6 +40,7 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
         request_bytes: work.body.len,
         close_after_reply: work.close_after_reply,
         completion: work.completion,
+        host_selection: work.host_selection,
         response_policy: work.response_policy,
         ..
     };
@@ -90,6 +91,9 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
     connection.http_minor = parsed.http_minor;
     let request = Request {
         listener_id: connection.listener_id,
+        host: driver_selected_host(driver, connection.host_selection),
+        host_selection: connection.host_selection,
+        route_id: connection.completion.route_id,
         method: parsed.method,
         target: parsed.target,
         headers: fields,
@@ -122,17 +126,18 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
 }
 
 fn lane_work_matches<R>(start: LaneStart, work: ExecWork, plan: RoutePlan<R>) -> bool {
-    var fields: HeaderView[>..] = [];
-    var index: HeaderIndexEntry[>..] = [];
-    let parsed = parse_head(work.head, fields, index, start.server.limits);
-    if parsed.result != HeadResult.Complete {
+    if plan.issue.error != RouteError.None
+        || work.completion.selection != CompletionSelection.Matched
+        || work.completion.route_id < 0 || work.completion.route_id >= plan.entries.len
+        || work.host_selection.status == HostSelectStatus.Unmatched
+        || work.host_selection.scope < 0 || work.host_selection.scope >= plan.host_scopes.len {
         return false;
     }
-    let selected = match_route(plan, parsed.method, parsed.target);
-    if selected.result != RouteMatchResult.Matched || selected.route_id != work.completion.route_id {
+    let entry = plan.entries[work.completion.route_id];
+    if entry.scope != work.host_selection.scope {
         return false;
     }
-    return match plan.entries[selected.route_id].options.execution {
+    return match entry.options.execution {
         Inherit => false,
         Inline => false,
         Lane lane => lane.index == start.lane && work.lane == start.lane,

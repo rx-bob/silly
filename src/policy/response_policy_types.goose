@@ -6,6 +6,7 @@ import.cors_types;
 struct ResponsePolicyEntry {
     prefix_start: i64,
     prefix_bytes: i64,
+    scope: i64 = 0,
     error_policy: i64 = 0,
     cors: CorsConfig = CorsConfig {
     },

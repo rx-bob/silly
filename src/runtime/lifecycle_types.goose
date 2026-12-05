@@ -44,6 +44,8 @@ struct AuditRecord {
 struct CompletionData {
     timeout: TimeoutKind = TimeoutKind.None,
     execution: ExecutionOutcome = ExecutionOutcome.None,
+    listener_id: i64 = 0,
+    scope: i64 = -1,
     route_id: i64 = -1,
     selection: CompletionSelection = CompletionSelection.Unavailable,
     method: u8[..32] = [],

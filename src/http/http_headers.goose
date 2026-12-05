@@ -6,6 +6,7 @@ import.http_host;
 
 struct FramingFields {
     host_count: i64 = 0,
+    host: const u8[:] = "",
     length_seen: bool = false,
     length: i64 = 0,
     coding_count: i64 = 0,
@@ -46,6 +47,7 @@ fn validate_head_fields(fields: HeaderView[:], http_minor: i32) -> HeadFraming {
     if state.coding_count > 0 {
         return HeadFraming {
             kind: BodyFraming.Chunked,
+            host: state.host,
             ..
         };
     }
@@ -53,19 +55,24 @@ fn validate_head_fields(fields: HeaderView[:], http_minor: i32) -> HeadFraming {
         return HeadFraming {
             kind: BodyFraming.Fixed,
             content_length: state.length,
+            host: state.host,
             ..
         };
     }
     return HeadFraming {
+        host: state.host,
+        ..
     };
 }
 
 fn framing_field(state: FramingFields&, field: HeaderView) -> HeadResult {
     if header_name_equal(field.name, "Host") {
         state.host_count += 1;
-        if state.host_count != 1 || !valid_host(trim_http_space(field.value)) {
+        let trimmed = trim_http_space(field.value);
+        if state.host_count != 1 || !valid_host(trimmed) {
             return HeadResult.BadRequest;
         }
+        state.host = trimmed;
     } else if header_name_equal(field.name, "Content-Length") {
         return parse_content_lengths(state, field.value);
     } else if header_name_equal(field.name, "Transfer-Encoding") {

@@ -73,8 +73,10 @@ fn validate_target(parsed: ParsedHead&) -> HeadResult {
     var start = 0;
     if parsed.target.len >= 7 && header_name_equal(parsed.target[..7], "http://") {
         start = 7;
+        parsed.target_scheme = TargetScheme.Http;
     } else if parsed.target.len >= 8 && header_name_equal(parsed.target[..8], "https://") {
         start = 8;
+        parsed.target_scheme = TargetScheme.Https;
     } else {
         return HeadResult.BadRequest;
     }

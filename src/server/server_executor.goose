@@ -44,6 +44,7 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connectio
     connection.execution_deadline = clock.count + executor.options.task_timeout_ms;
     let work = ExecWork {
         listener_id: connection.listener_id,
+        host_selection: connection.host_selection,
         key: TransferKey {
             owner: executor.owner,
             slot: connection.slot,

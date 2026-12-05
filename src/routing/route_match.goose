@@ -5,6 +5,125 @@ import.route_compile;
 import.route_plan;
 import.route_types;
 
+// Effective authority: the absolute-form target wins; origin-form requests use their Host field.
+fn request_authority(target: u8[:], fields: HeaderView[:]) -> const u8[:] {
+    var parsed = ParsedHead {
+        method: "GET",
+        target: target,
+        ..
+    };
+    if validate_target(parsed) == HeadResult.Complete && parsed.target_form == TargetForm.Absolute {
+        return parsed.authority;
+    }
+    for field in fields {
+        if header_name_equal(field.name, "Host") {
+            return trim_http_space(field.value);
+        }
+    }
+    return "";
+}
+
+// Effective authority and default port from a validated request head and accepting listener transport.
+fn effective_host_context(parsed: ParsedHead, listener_id: i64, is_tls: bool) -> HostContext {
+    if parsed.target_form == TargetForm.Absolute {
+        return HostContext {
+            listener_id: listener_id,
+            authority: parsed.authority,
+            port: if parsed.target_scheme == TargetScheme.Https {
+                443
+            } else {
+                80
+            },
+        };
+    }
+    let default_port: i64 = if is_tls {
+        443
+    } else {
+        80
+    };
+    if parsed.target_form == TargetForm.Authority {
+        return HostContext {
+            listener_id: listener_id,
+            authority: parsed.authority,
+            port: default_port,
+        };
+    }
+    return HostContext {
+        listener_id: listener_id,
+        authority: parsed.host,
+        port: default_port,
+    };
+}
+
+fn host_binding_matches(key: const u8[:], kind: HostPatternKind, norm_name: u8[:], ip_literal: bool) -> bool {
+    if kind == HostPatternKind.Exact {
+        return key == norm_name;
+    }
+    return !ip_literal && norm_name.len > key.len + 1
+        && norm_name[norm_name.len - key.len - 1] == '.'
+        && norm_name[norm_name.len - key.len..] == key;
+}
+
+// Pure per-listener host selector: filters by listener & port, then picks highest-precedence binding or default.
+fn host_select<R>(plan: RoutePlan<R>, host: HostContext) -> HostSelection {
+    if plan.issue.error != RouteError.None || host.listener_id < 0 || host.listener_id >= HOST_LISTENERS_MAX {
+        return HostSelection {
+        };
+    }
+    let listener = plan.host_listeners[host.listener_id];
+    var norm_buf: u8[255] = [0; 255];
+    let parsed = parse_request_authority(host.authority, norm_buf);
+    let eff_port = if parsed.port >= 0 {
+        parsed.port
+    } else {
+        host.port
+    };
+    if parsed.valid && parsed.key_len <= plan.limits.host_bytes_max {
+        let norm_name = norm_buf[..parsed.key_len];
+        let end = listener.binding_start + listener.binding_count;
+        for index in listener.binding_start..end {
+            let binding = plan.host_bindings[index];
+            if binding.port >= 0 && binding.port != eff_port {
+                continue;
+            }
+            let key = plan.bytes[binding.key_start..binding.key_start + binding.key_bytes];
+            if host_binding_matches(key, binding.kind, norm_name, parsed.ip_literal) {
+                return HostSelection {
+                    status: HostSelectStatus.MatchedBinding,
+                    scope: binding.scope,
+                    binding_id: index,
+                };
+            }
+        }
+    }
+    if listener.has_default {
+        return HostSelection {
+            status: HostSelectStatus.DefaultScope,
+            scope: listener.default_scope,
+            binding_id: -1,
+        };
+    }
+    if plan.host_scopes.len <= 1 && plan.host_bindings.len == 0 {
+        return HostSelection {
+            status: HostSelectStatus.LegacyScope,
+            scope: 0,
+            binding_id: -1,
+        };
+    }
+    return HostSelection {
+    };
+}
+
+// Compatibility helper for E1.S1 callers: maps unmatched authorities to scope 0 until E2.S1 emits 421.
+fn host_scope<R>(plan: RoutePlan<R>, host: HostContext) -> i64 {
+    let selected = host_select(plan, host);
+    return if selected.scope >= 0 {
+        selected.scope
+    } else {
+        0
+    };
+}
+
 fn route_request_path(target: u8[:]) -> const u8[:] {
     var parsed = ParsedHead {
         method: "GET",
@@ -55,7 +174,17 @@ fn route_request_check(path: u8[:], limits: RouteLimits) -> RouteMatchResult {
     };
 }
 
+// Method/path-only matching keeps legacy behavior: it searches the unscoped group.
 fn match_route<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:]) -> RouteMatch {
+    return match_scoped_route(plan, 0, method, target);
+}
+
+// Named hosts require their listener context; the binding selects the scope before matching.
+fn match_host_route<R>(plan: RoutePlan<R>, host: HostContext, method: u8[:], target: u8[:]) -> RouteMatch {
+    return match_scoped_route(plan, host_scope(plan, host), method, target);
+}
+
+fn match_scoped_route<R>(plan: RoutePlan<R>, scope: i64, method: u8[:], target: u8[:]) -> RouteMatch {
     if plan.issue.error != RouteError.None {
         return RouteMatch {
             result: RouteMatchResult.InvalidPlan,
@@ -70,10 +199,10 @@ fn match_route<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:]) -> RouteMatc
     if check != RouteMatchResult.Matched {
         return RouteMatch {
             result: check,
-            ..
+            scope: scope,
         };
     }
-    var result = route_select(plan, method, path);
+    var result = route_select(plan, scope, method, path);
     if result.route_id >= 0 && plan.entries[result.route_id].captures > plan.limits.captures_max {
         result.result = RouteMatchResult.CaptureLimit;
     }
@@ -81,10 +210,10 @@ fn match_route<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:]) -> RouteMatc
 }
 
 // Existing explicit registrations, including application fallbacks, always run first.
-fn route_select<R>(plan: RoutePlan<R>, method: u8[:], path: u8[:]) -> RouteMatch {
-    var selected = route_find(plan, path, method, true);
+fn route_select<R>(plan: RoutePlan<R>, scope: i64, method: u8[:], path: u8[:]) -> RouteMatch {
+    var selected = route_find(plan, scope, path, method, true);
     if selected < 0 && method == "HEAD" {
-        let get = route_find(plan, path, "GET", false);
+        let get = route_find(plan, scope, path, "GET", false);
         if get >= 0 && plan.entries[get].policy.head_from_get {
             selected = get;
         }
@@ -93,10 +222,12 @@ fn route_select<R>(plan: RoutePlan<R>, method: u8[:], path: u8[:]) -> RouteMatch
         return RouteMatch {
             result: RouteMatchResult.Matched,
             route_id: selected,
+            scope: scope,
         };
     }
-    selected = route_find(plan, path, "", false);
+    selected = route_find(plan, scope, path, "", false);
     var result = RouteMatch {
+        scope: scope,
     };
     if selected >= 0 {
         let policy = plan.entries[selected].policy;
@@ -111,10 +242,20 @@ fn route_select<R>(plan: RoutePlan<R>, method: u8[:], path: u8[:]) -> RouteMatch
     return result;
 }
 
+// First route ID of a scope chain; unprepared plans without scope tables own no routes.
+fn route_scope_first<R>(plan: RoutePlan<R>, scope: i64) -> i64 {
+    if scope < 0 || scope >= plan.host_scopes.len {
+        return -1;
+    }
+    return plan.host_scopes[scope].first_route;
+}
+
 // Empty method selects the best path across methods; no request-time pattern parsing.
-fn route_find<R>(plan: RoutePlan<R>, path: u8[:], method: u8[:], accept_any: bool) -> i64 {
+// Only the selected scope's registration-order chain is visited.
+fn route_find<R>(plan: RoutePlan<R>, scope: i64, path: u8[:], method: u8[:], accept_any: bool) -> i64 {
     var selected: i64 = -1;
-    for index in plan.entries.len {
+    var index = route_scope_first(plan, scope);
+    while index >= 0 {
         let registered = route_method(plan, index);
         if (method.len == 0 || registered == method || (accept_any && registered.len == 0))
             && route_entry_matches(plan, plan.entries[index], path) {
@@ -122,6 +263,7 @@ fn route_find<R>(plan: RoutePlan<R>, path: u8[:], method: u8[:], accept_any: boo
                 selected = index;
             }
         }
+        index = plan.entries[index].scope_next;
     }
     return selected;
 }

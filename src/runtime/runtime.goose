@@ -124,8 +124,7 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
     let epoch = handle.epoch;
     let report_wake = handle.reports_writer.fd;
     S(options, handle.workers[..options.workers], handle.lanes[..options.executor.lanes], report_wake, seed, epoch);
-    spawn_runtime_workers(options, handle.workers[..options.workers], handle.lanes[..options.executor.lanes],
-        report_wake, seed, epoch, W);
+    spawn_runtime_workers(options, handle, seed, listeners.len, W);
     let result = runtime_supervise(options, listeners, wake, handle);
     remember_shutdown_result(handle, result);
     runtime_control_close(epoch);
@@ -159,24 +158,27 @@ fn open_shutdown_owners(handle: ShutdownHandle&) -> ServerResult {
     return opened;
 }
 
-fn spawn_runtime_workers<C, W>(options: RuntimeOptions, workers: RuntimeWorker[:],
-    lanes: RuntimeWorker[:], report_wake: i32, seed: C, epoch: i64) {
+fn spawn_runtime_workers<C, W>(options: RuntimeOptions, handle: ShutdownHandle&,
+    seed: C, listener_count: i64) {
+    let workers = handle.workers[..options.workers];
+    let lanes = handle.lanes[..options.executor.lanes];
     let writers = runtime_owner_writers(lanes);
     var worker_settings = options.worker;
     worker_settings.listener_tls_provider = options.listener_tls_provider;
     worker_settings.listener_tls_context = options.listener_tls_context;
     for owner in workers.len {
         workers[owner].thread = thread_spawn_contained(W, WorkerStart {
-                control_epoch: epoch,
+                control_epoch: handle.epoch,
                 options: worker_settings,
                 owner: owner,
                 wake: workers[owner].reader.fd,
-                report_wake: report_wake,
+                report_wake: handle.reports_writer.fd,
                 executor: options.executor,
                 lane_writers: writers,
+                listener_count: listener_count,
             }, seed);
         workers[owner].reader.fd = -1;
-        start_runtime_monitor(workers[owner], false, owner, report_wake);
+        start_runtime_monitor(workers[owner], false, owner, handle.reports_writer.fd);
     }
 }
 

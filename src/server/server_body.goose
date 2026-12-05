@@ -21,7 +21,11 @@ struct BodyAdmission {
     status: i32 = 0,
     cap: i64,
     route_id: i64 = -1,
+    policy_route_id: i64 = -1,
+    route_result: RouteMatchResult = RouteMatchResult.NotFound,
     selection: CompletionSelection = CompletionSelection.Unavailable,
+    host: HostSelection = HostSelection {
+    },
 }
 
 fn body_admission(driver: NoState&, parsed: ParsedHead, cap: i64) -> BodyAdmission {
@@ -36,7 +40,52 @@ fn body_admission(driver: NoState&, parsed: ParsedHead, cap: i64) -> BodyAdmissi
 }
 
 fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64) -> BodyAdmission {
-    let selected = match_route(driver, parsed.method, parsed.target);
+    return body_admission(driver, parsed, cap, HostContext {
+        });
+}
+
+fn body_admission<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap);
+}
+
+fn body_admission<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap);
+}
+
+// Named hosts select their scope on the accepting listener before any body policy applies.
+fn body_admission(driver: NoState&, parsed: ParsedHead, cap: i64, host: HostContext) -> BodyAdmission {
+    return body_admission(driver, parsed, cap);
+}
+
+fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64, host: HostContext) -> BodyAdmission {
+    if driver.issue.error != RouteError.None {
+        return BodyAdmission {
+            status: 400,
+            cap: cap,
+            selection: CompletionSelection.Unavailable,
+            ..
+        };
+    }
+    let host_sel = host_select(driver, host);
+    if host_sel.status == HostSelectStatus.Unmatched {
+        return BodyAdmission {
+            status: if host.authority.len == 0 {
+                400
+            } else {
+                421
+            },
+            cap: cap,
+            selection: CompletionSelection.Unavailable,
+            host: host_sel,
+            ..
+        };
+    }
+    return admit_scoped_route(driver, parsed, cap, host_sel);
+}
+
+fn admit_scoped_route<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64,
+    host_sel: HostSelection) -> BodyAdmission {
+    let selected = match_scoped_route(driver, host_sel.scope, parsed.method, parsed.target);
     if selected.result != RouteMatchResult.Matched
         && selected.result != RouteMatchResult.GeneratedOptions
         && selected.result != RouteMatchResult.MethodNotAllowed {
@@ -49,11 +98,14 @@ fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64) -> Bod
                 400
             },
             cap: cap,
+            route_result: selected.result,
             selection: if selected.result == RouteMatchResult.NotFound {
                 CompletionSelection.NotFound
             } else {
                 CompletionSelection.Unavailable
             },
+            host: host_sel,
+            ..
         };
     }
     if selected.result == RouteMatchResult.GeneratedOptions
@@ -61,7 +113,10 @@ fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64) -> Bod
         return BodyAdmission {
             complete_response: true,
             cap: cap,
+            policy_route_id: selected.route_id,
+            route_result: selected.result,
             selection: CompletionSelection.Generated,
+            host: host_sel,
             ..
         };
     }
@@ -81,17 +136,47 @@ fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64) -> Bod
             cap
         },
         route_id: selected.route_id,
+        policy_route_id: selected.route_id,
+        route_result: RouteMatchResult.Matched,
         selection: CompletionSelection.Matched,
+        host: host_sel,
         ..
     };
 }
 
-fn body_admission<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
-    return body_admission(driver.plan, parsed, cap);
+fn body_admission<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead, cap: i64,
+    host: HostContext) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap, host);
 }
 
-fn body_admission<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
-    return body_admission(driver.plan, parsed, cap);
+fn body_admission<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead, cap: i64,
+    host: HostContext) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap, host);
+}
+
+fn body_admission<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead, cap: i64,
+    host: HostContext) -> BodyAdmission {
+    return body_admission(driver.lifecycle.plan, parsed, cap, host);
+}
+
+fn driver_selected_host(driver: NoState&, sel: HostSelection) -> const u8[:] {
+    return "";
+}
+
+fn driver_selected_host<R>(driver: RoutePlan<R>&, sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver, sel);
+}
+
+fn driver_selected_host<R, A>(driver: RouteDriver<R, A> & , sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver.plan, sel);
+}
+
+fn driver_selected_host<R, A>(driver: LifecycleDriver<R, A> & , sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver.plan, sel);
+}
+
+fn driver_selected_host<R, A, S>(driver: StreamDriver<R, A, S> & , sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver.lifecycle.plan, sel);
 }
 
 // Unknown expectation tokens fail; repeated 100-continue tokens are semantically identical.

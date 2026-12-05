@@ -30,6 +30,10 @@ enum RequestBody {
 
 struct Request {
     listener_id: i64 = 0,
+    host: const u8[:] = "",
+    host_selection: HostSelection = HostSelection {
+    },
+    route_id: i64 = -1,
     method: const u8[:],
     target: const u8[:],
     headers: const HeaderView[:] = EMPTY_REQUEST_HEADERS,

@@ -96,8 +96,56 @@ fn dispatch_route<R, A, S, H>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
     dispatch_route_with_cleanup(plan, ctx, H, endpoint_cleanup);
 }
 
+fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) -> RouteMatch {
+    if ctx.request.route_id >= 0 && ctx.request.route_id < plan.entries.len
+        && plan.issue.error == RouteError.None {
+        return RouteMatch {
+            result: RouteMatchResult.Matched,
+            route_id: ctx.request.route_id,
+            scope: plan.entries[ctx.request.route_id].scope,
+        };
+    }
+    let audit = ctx.audit;
+    if ctx.request.host_selection.status != HostSelectStatus.Unmatched
+        && ctx.request.host_selection.scope >= 0 {
+        if audit && audit.selection == CompletionSelection.Generated {
+            return RouteMatch {
+                result: if ctx.request.method == "OPTIONS" {
+                    RouteMatchResult.GeneratedOptions
+                } else {
+                    RouteMatchResult.MethodNotAllowed
+                },
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        if audit && audit.selection == CompletionSelection.NotFound {
+            return RouteMatch {
+                result: RouteMatchResult.NotFound,
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        if audit {
+            return RouteMatch {
+                result: RouteMatchResult.InvalidMethod,
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        return match_scoped_route(plan, ctx.request.host_selection.scope,
+            ctx.request.method, ctx.request.target);
+    }
+    // Unscoped direct caller path (no prior admission).
+    let host = HostContext {
+        listener_id: ctx.request.listener_id,
+        authority: request_authority(ctx.request.target, ctx.request.headers),
+    };
+    return match_host_route(plan, host, ctx.request.method, ctx.request.target);
+}
+
 fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
-    let selected = match_route(plan, ctx.request.method, ctx.request.target);
+    let selected = resolve_dispatched_match(plan, ctx);
     let audit = ctx.audit;
     if audit {
         audit.route_id = selected.route_id;
@@ -126,7 +174,7 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
         coordinate_endpoint(routed, plan.entries[selected.route_id].action, H, C);
     } else if selected.result == RouteMatchResult.GeneratedOptions
         || selected.result == RouteMatchResult.MethodNotAllowed {
-        route_method_reply(plan, ctx, selected.result);
+        route_method_reply(plan, ctx, selected);
     } else if selected.result == RouteMatchResult.NotFound {
         route_empty_reply(ctx, 404);
     } else if selected.result == RouteMatchResult.PathLimit {
@@ -137,14 +185,15 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
 }
 
 // Generated method responses use the ordinary bounded response builder and error renderer.
-fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , result: RouteMatchResult) {
+fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , selected: RouteMatch) {
     var allow: u8[>..] = [];
-    let error = route_allow(allow, plan, ctx.request.target, ctx.response.limits.header_bytes_max);
+    let error = route_allow_scoped(allow, plan, selected.scope, ctx.request.target,
+        ctx.response.limits.header_bytes_max);
     if error != ResponseError.None {
         fail_response(ctx.response, error);
         return;
     }
-    let status: i32 = if result == RouteMatchResult.GeneratedOptions {
+    let status: i32 = if selected.result == RouteMatchResult.GeneratedOptions {
         204
     } else {
         405

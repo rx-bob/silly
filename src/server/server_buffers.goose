@@ -48,6 +48,9 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     }
     let request = Request {
         listener_id: connection.listener_id,
+        host: driver_selected_host(driver, connection.host_selection),
+        host_selection: connection.host_selection,
+        route_id: connection.completion.route_id,
         method: parsed.method,
         target: parsed.target,
         headers: fields,

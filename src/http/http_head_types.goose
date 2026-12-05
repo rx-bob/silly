@@ -22,12 +22,18 @@ struct HeadFraming {
     result: HeadResult = HeadResult.Complete,
     kind: BodyFraming = BodyFraming.None,
     content_length: i64 = 0,
+    host: const u8[:] = "",
 }
 enum TargetForm {
     Origin,
     Absolute,
     Authority,
     Asterisk,
+}
+enum TargetScheme {
+    None,
+    Http,
+    Https,
 }
 struct HeadScan {
     checked_bytes: i64 = 0,
@@ -44,7 +50,9 @@ struct ParsedHead {
     method: const u8[:] = "",
     target: const u8[:] = "",
     target_form: TargetForm = TargetForm.Origin,
+    target_scheme: TargetScheme = TargetScheme.None,
     authority: const u8[:] = "",
+    host: const u8[:] = "",
     http_minor: i32 = 1,
     head_bytes: i64 = 0,
     framing: BodyFraming = BodyFraming.None,

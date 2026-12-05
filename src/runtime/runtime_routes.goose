@@ -53,6 +53,9 @@ fn runtime_local_routes<Tag, R, A, D, H, L, E>(options: ServerOptions,
     if plan.issue.error == RouteError.None {
         plan.issue = runtime_execution_issue(plan, start.executor);
     }
+    if plan.issue.error == RouteError.None {
+        plan.issue = runtime_host_issue(plan, start.listener_count);
+    }
     if plan.issue.error != RouteError.None {
         var control = silly_transport::Descriptor {
             fd: start.wake
@@ -131,4 +134,33 @@ fn runtime_execution_issue<R>(plan: RoutePlan<R>, lanes: i64) -> RouteIssue {
             lanes: lanes,
             ..
         });
+}
+
+// Each worker validates that compiled host bindings and defaults target active listeners.
+fn runtime_host_issue<R>(plan: RoutePlan<R>, listener_count: i64) -> RouteIssue {
+    if listener_count <= 0 || listener_count > HOST_LISTENERS_MAX {
+        return RouteIssue {
+            error: RouteError.InvalidListener,
+            ..
+        };
+    }
+    for binding in plan.host_bindings {
+        if binding.listener_id < 0 || binding.listener_id >= listener_count {
+            return RouteIssue {
+                error: RouteError.InvalidListener,
+                ..
+            };
+        }
+    }
+    for listener_id in listener_count..HOST_LISTENERS_MAX {
+        let idx = plan.host_listeners[listener_id];
+        if idx.has_default || idx.binding_count > 0 {
+            return RouteIssue {
+                error: RouteError.InvalidListener,
+                ..
+            };
+        }
+    }
+    return RouteIssue {
+    };
 }
