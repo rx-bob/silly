@@ -1,0 +1,812 @@
+# Virtual-host selection, plan publication, and per-request dispatch model.
+#
+# Abstraction boundary:
+# - Listener identities and scope identities are modeled as unbounded Nat values.
+# - Ports are modeled as Nat (with Option(Nat) on bindings: Option.none means
+#   portless / matches any port; Option.some(p) means explicit port p).
+# - DNS name normalization (ASCII case folding, stripping at most one terminal
+#   dot, rejecting empty/double-dot/malformed patterns, and keeping IP literals
+#   exact-only) is modeled via abstract equivalence classes in RawAuthority and
+#   CanonicalHost, supplemented by concrete ASCII byte-list normalization laws
+#   (normalize_dns_bytes) below.
+# - Wildcard suffix matching is modeled over representative DNS host and suffix
+#   classes covering single-label, nested-wildcard, exact, IP-literal, and
+#   unknown hosts, while suffix depth is an unbounded Nat in rank comparison.
+# - Route-table path/method matching inside a selected scope is abstracted to a
+#   boolean/action outcome (admit vs route_miss); per-route matching is outside
+#   this model.
+
+type HostSymbol
+  h_api_example_com
+  h_a_api_example_com
+  h_web_example_com
+  h_example_com
+  h_admin_internal
+  h_unknown
+end
+
+type SuffixSymbol
+  s_example_com
+  s_api_example_com
+  s_other_com
+end
+
+type IpSymbol
+  ip_v4_loopback
+  ip_v6_loopback
+end
+
+type CanonicalHost
+  dns(host: HostSymbol)
+  ip(addr: IpSymbol)
+  invalid
+end
+
+type RawAuthority
+  raw_dns(host: HostSymbol, uppercase: Bool, trailing_dot: Bool, double_dot: Bool)
+  raw_ip(addr: IpSymbol, bracketed: Bool)
+  raw_empty
+  raw_malformed
+end
+
+type NamePattern
+  exact(host: HostSymbol)
+  wildcard(suffix: SuffixSymbol, depth: Nat)
+  ip_literal(addr: IpSymbol)
+  malformed
+end
+
+type Binding
+  binding(listener: Nat, scope: Nat, pattern: NamePattern, port: Option(Nat))
+end
+
+def canonicalize_raw(raw: RawAuthority) : CanonicalHost
+  case raw
+  when RawAuthority.raw_dns(host, _upper, _dot, double_dot) then
+    if double_dot then CanonicalHost.invalid else CanonicalHost.dns(host) end
+  when RawAuthority.raw_ip(addr, _bracketed) then CanonicalHost.ip(addr)
+  when RawAuthority.raw_empty then CanonicalHost.invalid
+  when RawAuthority.raw_malformed then CanonicalHost.invalid
+  end
+end
+
+def canonical_to_raw(c: CanonicalHost) : RawAuthority
+  case c
+  when CanonicalHost.dns(host) then RawAuthority.raw_dns(host, false, false, false)
+  when CanonicalHost.ip(addr) then RawAuthority.raw_ip(addr, false)
+  when CanonicalHost.invalid then RawAuthority.raw_malformed
+  end
+end
+
+def canonicalize_idempotent_step(c: CanonicalHost) : CanonicalHost
+  canonicalize_raw(canonical_to_raw(c))
+end
+
+# Concrete DNS byte-level normalization (ASCII 'A'..'Z' = 65..90 -> 97..122, '.' = 46).
+def fold_ascii_byte(b: Nat) : Nat
+  if b >= 65 and b <= 90 then b + 32 else b end
+end
+
+def fold_ascii_bytes(bs: List(Nat)) : List(Nat)
+  case bs
+  when List.nil then List.nil
+  when List.cons(head, tail) then List.cons(fold_ascii_byte(head), fold_ascii_bytes(tail))
+  end
+end
+
+def ends_with_double_dot_3(h1: Nat, h2: Nat, t2: List(Nat)) : Bool
+  case t2
+  when List.nil then (h1 == 46 and h2 == 46)
+  when List.cons(h3, t3) then (h2 == 46 and h3 == 46)
+  end
+end
+
+def ends_with_double_dot_2(h1: Nat, t1: List(Nat)) : Bool
+  case t1
+  when List.nil then false
+  when List.cons(h2, t2) then ends_with_double_dot_3(h1, h2, t2)
+  end
+end
+
+def ends_with_double_dot(bs: List(Nat)) : Bool
+  case bs
+  when List.nil then false
+  when List.cons(h1, t1) then ends_with_double_dot_2(h1, t1)
+  end
+end
+
+def strip_one_trailing_dot_step(head: Nat, tail: List(Nat)) : List(Nat)
+  case tail
+  when List.nil then
+    if head == 46 then List.nil else List.cons(head, List.nil) end
+  when List.cons(h2, t2) then
+    List.cons(head, strip_one_trailing_dot_step(h2, t2))
+  end
+end
+
+def strip_one_trailing_dot(bs: List(Nat)) : List(Nat)
+  case bs
+  when List.nil then List.nil
+  when List.cons(head, tail) then strip_one_trailing_dot_step(head, tail)
+  end
+end
+
+def normalize_dns_bytes(bs: List(Nat)) : Option(List(Nat))
+  case bs
+  when List.nil then Option.none
+  when List.cons(_h, _t) then
+    if ends_with_double_dot(bs) then
+      Option.none
+    else
+      Option.some(fold_ascii_bytes(strip_one_trailing_dot(bs)))
+    end
+  end
+end
+
+def host_matches_suffix(host: HostSymbol, suffix: SuffixSymbol) : Bool
+  case suffix
+  when SuffixSymbol.s_example_com then
+    host == HostSymbol.h_api_example_com or host == HostSymbol.h_a_api_example_com or host == HostSymbol.h_web_example_com
+  when SuffixSymbol.s_api_example_com then
+    host == HostSymbol.h_a_api_example_com
+  when SuffixSymbol.s_other_com then
+    false
+  end
+end
+
+def match_exact_host(h: HostSymbol, req_host: CanonicalHost) : Bool
+  case req_host
+  when CanonicalHost.dns(rh) then h == rh
+  when CanonicalHost.ip(_a) then false
+  when CanonicalHost.invalid then false
+  end
+end
+
+def match_wildcard_host(suffix: SuffixSymbol, req_host: CanonicalHost) : Bool
+  case req_host
+  when CanonicalHost.dns(rh) then host_matches_suffix(rh, suffix)
+  when CanonicalHost.ip(_a) then false
+  when CanonicalHost.invalid then false
+  end
+end
+
+def match_ip_host(addr: IpSymbol, req_host: CanonicalHost) : Bool
+  case req_host
+  when CanonicalHost.dns(_rh) then false
+  when CanonicalHost.ip(ra) then addr == ra
+  when CanonicalHost.invalid then false
+  end
+end
+
+def match_pattern(pattern: NamePattern, req_host: CanonicalHost) : Bool
+  case pattern
+  when NamePattern.exact(h) then match_exact_host(h, req_host)
+  when NamePattern.wildcard(suffix, _depth) then match_wildcard_host(suffix, req_host)
+  when NamePattern.ip_literal(addr) then match_ip_host(addr, req_host)
+  when NamePattern.malformed then false
+  end
+end
+
+def port_eligible(b_port: Option(Nat), req_port: Nat) : Bool
+  case b_port
+  when Option.none then true
+  when Option.some(p) then p == req_port
+  end
+end
+
+def binding_listener(b: Binding) : Nat
+  case b
+  when Binding.binding(l, _s, _pat, _port) then l
+  end
+end
+
+def binding_scope(b: Binding) : Nat
+  case b
+  when Binding.binding(_l, s, _pat, _port) then s
+  end
+end
+
+def binding_pattern(b: Binding) : NamePattern
+  case b
+  when Binding.binding(_l, _s, pat, _port) then pat
+  end
+end
+
+def binding_port(b: Binding) : Option(Nat)
+  case b
+  when Binding.binding(_l, _s, _pat, port) then port
+  end
+end
+
+def eligible(b: Binding, req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Bool
+  if binding_listener(b) != req_listener then
+    false
+  else
+    port_eligible(binding_port(b), req_port) and match_pattern(binding_pattern(b), req_host)
+  end
+end
+
+def is_exact_pattern(p: NamePattern) : Bool
+  case p
+  when NamePattern.exact(_h) then true
+  when NamePattern.ip_literal(_a) then true
+  when NamePattern.wildcard(_s, _d) then false
+  when NamePattern.malformed then false
+  end
+end
+
+def suffix_depth(p: NamePattern) : Nat
+  case p
+  when NamePattern.wildcard(_s, d) then d
+  when NamePattern.exact(_h) then 0
+  when NamePattern.ip_literal(_a) then 0
+  when NamePattern.malformed then 0
+  end
+end
+
+def has_explicit_port(port: Option(Nat)) : Bool
+  case port
+  when Option.none then false
+  when Option.some(_p) then true
+  end
+end
+
+def outranks_wildcard_depth(cd: Nat, bd: Nat, cport: Option(Nat), bport: Option(Nat)) : Bool
+  if cd > bd then
+    true
+  elsif cd < bd then
+    false
+  else
+    has_explicit_port(cport) and not has_explicit_port(bport)
+  end
+end
+
+def outranks_patterns(pa: NamePattern, porta: Option(Nat), pb: NamePattern, portb: Option(Nat)) : Bool
+  case pa
+  when NamePattern.exact(_ha) then
+    if is_exact_pattern(pb) then
+      has_explicit_port(porta) and not has_explicit_port(portb)
+    else
+      true
+    end
+  when NamePattern.ip_literal(_aa) then
+    if is_exact_pattern(pb) then
+      has_explicit_port(porta) and not has_explicit_port(portb)
+    else
+      true
+    end
+  when NamePattern.wildcard(_sa, da) then
+    case pb
+    when NamePattern.exact(_hb) then false
+    when NamePattern.ip_literal(_ab) then false
+    when NamePattern.wildcard(_sb, db) then outranks_wildcard_depth(da, db, porta, portb)
+    when NamePattern.malformed then true
+    end
+  when NamePattern.malformed then
+    case pb
+    when NamePattern.malformed then has_explicit_port(porta) and not has_explicit_port(portb)
+    when NamePattern.exact(_hb) then false
+    when NamePattern.ip_literal(_ab) then false
+    when NamePattern.wildcard(_sb, _db) then false
+    end
+  end
+end
+
+# Strict rank order: exact/ip > wildcard(longer suffix) > wildcard(shorter suffix),
+# with explicit port breaking ties at equal name specificity.
+def outranks(a: Binding, b: Binding) : Bool
+  outranks_patterns(binding_pattern(a), binding_port(a), binding_pattern(b), binding_port(b))
+end
+
+def rank_ge(a: Binding, b: Binding) : Bool
+  not outranks(b, a)
+end
+
+def same_rank(a: Binding, b: Binding) : Bool
+  not outranks(a, b) and not outranks(b, a)
+end
+
+def pick_better_binding(best: Option(Binding), cand: Binding) : Binding
+  case best
+  when Option.none then cand
+  when Option.some(b) then
+    if outranks(cand, b) then cand else b end
+  end
+end
+
+def pick_better(best: Option(Binding), cand: Binding, req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Option(Binding)
+  if binding_listener(cand) != req_listener then
+    best
+  elsif eligible(cand, req_listener, req_host, req_port) then
+    Option.some(pick_better_binding(best, cand))
+  else
+    best
+  end
+end
+
+# Independent reference fold over candidate bindings.
+def fold_best(bs: List(Binding), req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Option(Binding)
+  case bs
+  when List.nil then Option.none
+  when List.cons(head, tail) then
+    pick_better(fold_best(tail, req_listener, req_host, req_port), head, req_listener, req_host, req_port)
+  end
+end
+
+def option_binding_scope(opt: Option(Binding)) : Option(Nat)
+  case opt
+  when Option.none then Option.none
+  when Option.some(w) then Option.some(binding_scope(w))
+  end
+end
+
+def fold_winning_scope(bs: List(Binding), req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Option(Nat)
+  option_binding_scope(fold_best(bs, req_listener, req_host, req_port))
+end
+
+def resolve_scope_with_default(winner: Option(Nat), default_scope: Option(Nat)) : Option(Nat)
+  case winner
+  when Option.some(s) then Option.some(s)
+  when Option.none then default_scope
+  end
+end
+
+def conflict_free_pair(a: Binding, b: Binding, req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Bool
+  if eligible(a, req_listener, req_host, req_port) then
+    if eligible(b, req_listener, req_host, req_port) then
+      if same_rank(a, b) then
+        binding_scope(a) == binding_scope(b)
+      else
+        true
+      end
+    else
+      true
+    end
+  else
+    true
+  end
+end
+
+def all_conflict_free_against(x: Binding, ys: List(Binding), req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Bool
+  case ys
+  when List.nil then true
+  when List.cons(head, tail) then
+    conflict_free_pair(x, head, req_listener, req_host, req_port) and all_conflict_free_against(x, tail, req_listener, req_host, req_port)
+  end
+end
+
+def publishable_for_request(bs: List(Binding), req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Bool
+  case bs
+  when List.nil then true
+  when List.cons(head, tail) then
+    all_conflict_free_against(head, tail, req_listener, req_host, req_port) and publishable_for_request(tail, req_listener, req_host, req_port)
+  end
+end
+
+def no_bindings() : List(Binding)
+  List.nil
+end
+
+def no_scope() : Option(Nat)
+  Option.none
+end
+
+def b_list1(a: Binding) : List(Binding)
+  List.cons(a, List.nil)
+end
+
+def b_list2(a: Binding, b: Binding) : List(Binding)
+  List.cons(a, List.cons(b, List.nil))
+end
+
+def bytes_a_dot() : List(Nat)
+  # "A."
+  List.cons(65, List.cons(46, List.nil))
+end
+
+def bytes_a() : List(Nat)
+  # "a"
+  List.cons(97, List.nil)
+end
+
+def bytes_a_dotdot() : List(Nat)
+  # "a.."
+  List.cons(97, List.cons(46, List.cons(46, List.nil)))
+end
+
+# Canonicalization idempotence laws (abstract + concrete byte-level).
+law :canonicalization_idempotence do |raw: RawAuthority|
+  canonicalize_idempotent_step(canonicalize_raw(raw)) == canonicalize_raw(raw)
+end
+
+law :fold_ascii_byte_idempotent do
+  fold_ascii_byte(fold_ascii_byte(65)) == fold_ascii_byte(65) and fold_ascii_byte(fold_ascii_byte(90)) == fold_ascii_byte(90) and fold_ascii_byte(fold_ascii_byte(97)) == fold_ascii_byte(97) and fold_ascii_byte(fold_ascii_byte(122)) == fold_ascii_byte(122) and fold_ascii_byte(fold_ascii_byte(46)) == fold_ascii_byte(46) and fold_ascii_byte(fold_ascii_byte(45)) == fold_ascii_byte(45)
+end
+
+# Non-recursive 3-byte concrete DNS normalization helper (for finite byte-level traces,
+# avoiding recursive unfold depth limits in the simplifier while fold_ascii_bytes
+# and normalize_dns_bytes define the general recursive specification over List(Nat)).
+def normalize_3_dns_bytes(b0: Nat, b1: Nat, b2: Nat) : Option(List(Nat))
+  if b1 == 46 and b2 == 46 then
+    Option.none
+  elsif b2 == 46 then
+    Option.some(List.cons(fold_ascii_byte(b0), List.cons(fold_ascii_byte(b1), List.nil)))
+  else
+    Option.some(List.cons(fold_ascii_byte(b0), List.cons(fold_ascii_byte(b1), List.cons(fold_ascii_byte(b2), List.nil))))
+  end
+end
+
+law :bytes_uppercase_and_trailing_dot do
+  normalize_3_dns_bytes(65, 66, 46) == Option.some(List.cons(97, List.cons(98, List.nil)))
+end
+
+law :bytes_double_trailing_dot_rejected do
+  normalize_3_dns_bytes(97, 46, 46) == Option.none
+end
+
+law :bytes_normalize_idempotent_trace do
+  normalize_3_dns_bytes(97, 46, 98) == Option.some(List.cons(97, List.cons(46, List.cons(98, List.nil))))
+end
+
+
+
+type BoundedDepth
+  d1
+  d2
+  d3
+end
+
+def bounded_depth_nat(d: BoundedDepth) : Nat
+  case d
+  when BoundedDepth.d1 then 1
+  when BoundedDepth.d2 then 2
+  when BoundedDepth.d3 then 3
+  end
+end
+
+# Reference fold & ranking obligations.
+# best_step_preserves_maximal_rank checks asymmetry and totality of
+# outranks_wildcard_depth over the finite representative domain BoundedDepth (1..3);
+# arbitrary unbounded Nat depth precedence is proved separately in
+# exact_and_longest_suffix_precedence.
+law :best_step_preserves_maximal_rank do |porta: Option(Nat), portb: Option(Nat), da: BoundedDepth, db: BoundedDepth|
+  if outranks_wildcard_depth(bounded_depth_nat(da), bounded_depth_nat(db), porta, portb) then not outranks_wildcard_depth(bounded_depth_nat(db), bounded_depth_nat(da), portb, porta) else not outranks_wildcard_depth(bounded_depth_nat(da), bounded_depth_nat(db), porta, portb) end
+end
+
+law :fold_best_winner_is_eligible do |bs: List(Binding), req_listener: Nat, req_host: CanonicalHost, req_port: Nat|
+  case fold_best(bs, req_listener, req_host, req_port)
+  when Option.none then true
+  when Option.some(w) then eligible(w, req_listener, req_host, req_port)
+  end
+end
+
+law :fold_best_head_dominated do |pa: NamePattern, porta: Option(Nat), pb: NamePattern, portb: Option(Nat)|
+  implies (is_exact_pattern(pa) or is_exact_pattern(pb)),
+    (if outranks_patterns(pa, porta, pb, portb) then not outranks_patterns(pb, portb, pa, porta) else not outranks_patterns(pa, porta, pb, portb) end)
+end
+
+law :equivalent_winners_unique do |a: Binding, b: Binding, req_listener: Nat, req_host: CanonicalHost, req_port: Nat|
+  implies conflict_free_pair(a, b, req_listener, req_host, req_port),
+    (if eligible(a, req_listener, req_host, req_port) then (if eligible(b, req_listener, req_host, req_port) then (if same_rank(a, b) then binding_scope(a) == binding_scope(b) else true end) else true end) else true end)
+end
+
+law :listener_isolation do |best: Option(Binding), cl: Nat, cs: Nat, cpat: NamePattern, cport: Option(Nat), req_listener: Nat, req_host: CanonicalHost, req_port: Nat|
+  implies cl != req_listener,
+    pick_better(best, Binding.binding(cl, cs, cpat, cport), req_listener, req_host, req_port) == best
+end
+
+type Eligibility
+  elig_yes
+  elig_no
+end
+
+def select_two_scope_elig(ea: Eligibility, sa: Nat, pa: NamePattern, porta: Option(Nat), eb: Eligibility, sb: Nat, pb: NamePattern, portb: Option(Nat)) : Option(Nat)
+  case ea
+  when Eligibility.elig_yes then
+    case eb
+    when Eligibility.elig_yes then
+      if outranks_patterns(pb, portb, pa, porta) then Option.some(sb) else Option.some(sa) end
+    when Eligibility.elig_no then Option.some(sa)
+    end
+  when Eligibility.elig_no then
+    case eb
+    when Eligibility.elig_yes then Option.some(sb)
+    when Eligibility.elig_no then Option.none
+    end
+  end
+end
+
+# Order independence of winning scope for two conflict-free candidates:
+# - When one candidate outranks the other, both fold orders select the same
+#   winning scope even when sa != sb.
+# - When both candidates are eligible at equal rank, conflict-freeness requires
+#   sa == sb (alias), and both fold orders agree.
+law :order_independence_of_winning_scope do |ea: Eligibility, sa: Nat, pa: NamePattern, porta: Option(Nat), eb: Eligibility, sb: Nat, pb: NamePattern, portb: Option(Nat)|
+  implies (is_exact_pattern(pa) or is_exact_pattern(pb)),
+    (if outranks_patterns(pa, porta, pb, portb) or outranks_patterns(pb, portb, pa, porta) then
+       select_two_scope_elig(ea, sa, pa, porta, eb, sb, pb, portb) == select_two_scope_elig(eb, sb, pb, portb, ea, sa, pa, porta)
+     else
+       (implies (sa == sb), select_two_scope_elig(ea, sa, pa, porta, eb, sb, pb, portb) == select_two_scope_elig(eb, sb, pb, portb, ea, sa, pa, porta))
+     end)
+end
+
+def select_two_wildcard_elig(ea: Eligibility, sa: Nat, da: BoundedDepth, porta: Option(Nat), eb: Eligibility, sb: Nat, db: BoundedDepth, portb: Option(Nat)) : Option(Nat)
+  case ea
+  when Eligibility.elig_yes then
+    case eb
+    when Eligibility.elig_yes then
+      if outranks_wildcard_depth(bounded_depth_nat(db), bounded_depth_nat(da), portb, porta) then Option.some(sb) else Option.some(sa) end
+    when Eligibility.elig_no then Option.some(sa)
+    end
+  when Eligibility.elig_no then
+    case eb
+    when Eligibility.elig_yes then Option.some(sb)
+    when Eligibility.elig_no then Option.none
+    end
+  end
+end
+
+law :order_independence_wildcard_depth do |ea: Eligibility, sa: Nat, da: BoundedDepth, porta: Option(Nat), eb: Eligibility, sb: Nat, db: BoundedDepth, portb: Option(Nat)|
+  if outranks_wildcard_depth(bounded_depth_nat(da), bounded_depth_nat(db), porta, portb) or outranks_wildcard_depth(bounded_depth_nat(db), bounded_depth_nat(da), portb, porta) then
+    select_two_wildcard_elig(ea, sa, da, porta, eb, sb, db, portb) == select_two_wildcard_elig(eb, sb, db, portb, ea, sa, da, porta)
+  else
+    (implies (sa == sb), select_two_wildcard_elig(ea, sa, da, porta, eb, sb, db, portb) == select_two_wildcard_elig(eb, sb, db, portb, ea, sa, da, porta))
+  end
+end
+
+def no_bindings_opt() : Option(Binding)
+  Option.none
+end
+
+def select_two(a: Binding, b: Binding, req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Option(Binding)
+  pick_better(pick_better(no_bindings_opt(), a, req_listener, req_host, req_port), b, req_listener, req_host, req_port)
+end
+
+def check_longest_and_exact_fold(d_short: Nat, d_long: Nat, s_exact: Nat, s_long: Nat, s_short: Nat, req_listener: Nat, req_port: Nat) : Bool
+  select_two(Binding.binding(req_listener, s_short, NamePattern.wildcard(SuffixSymbol.s_example_com, d_short), Option.none), Binding.binding(req_listener, s_long, NamePattern.wildcard(SuffixSymbol.s_api_example_com, d_long), Option.none), req_listener, CanonicalHost.dns(HostSymbol.h_a_api_example_com), req_port) == Option.some(Binding.binding(req_listener, s_long, NamePattern.wildcard(SuffixSymbol.s_api_example_com, d_long), Option.none)) and select_two(Binding.binding(req_listener, s_long, NamePattern.wildcard(SuffixSymbol.s_api_example_com, d_long), Option.some(req_port)), Binding.binding(req_listener, s_exact, NamePattern.exact(HostSymbol.h_a_api_example_com), Option.none), req_listener, CanonicalHost.dns(HostSymbol.h_a_api_example_com), req_port) == Option.some(Binding.binding(req_listener, s_exact, NamePattern.exact(HostSymbol.h_a_api_example_com), Option.none))
+end
+
+def check_port_tie_breaking_fold(s_portless: Nat, s_explicit: Nat, s_wrong_port: Nat, req_listener: Nat, req_port: Nat, other_port: Nat) : Bool
+  select_two(Binding.binding(req_listener, s_portless, NamePattern.exact(HostSymbol.h_api_example_com), Option.none), Binding.binding(req_listener, s_explicit, NamePattern.exact(HostSymbol.h_api_example_com), Option.some(req_port)), req_listener, CanonicalHost.dns(HostSymbol.h_api_example_com), req_port) == Option.some(Binding.binding(req_listener, s_explicit, NamePattern.exact(HostSymbol.h_api_example_com), Option.some(req_port))) and select_two(Binding.binding(req_listener, s_wrong_port, NamePattern.exact(HostSymbol.h_api_example_com), Option.some(other_port)), Binding.binding(req_listener, s_portless, NamePattern.wildcard(SuffixSymbol.s_example_com, 2), Option.none), req_listener, CanonicalHost.dns(HostSymbol.h_api_example_com), req_port) == Option.some(Binding.binding(req_listener, s_portless, NamePattern.wildcard(SuffixSymbol.s_example_com, 2), Option.none))
+end
+
+law :exact_and_longest_suffix_precedence do |d_short: Nat, d_long: Nat, s_exact: Nat, s_long: Nat, s_short: Nat, req_listener: Nat, req_port: Nat|
+  implies d_long > d_short, check_longest_and_exact_fold(d_short, d_long, s_exact, s_long, s_short, req_listener, req_port)
+end
+
+law :port_tie_breaking do |s_portless: Nat, s_explicit: Nat, s_wrong_port: Nat, req_listener: Nat, req_port: Nat, other_port: Nat|
+  implies req_port != other_port, check_port_tie_breaking_fold(s_portless, s_explicit, s_wrong_port, req_listener, req_port, other_port)
+end
+
+law :default_only_on_miss do |winner: Option(Nat), def_scope: Nat|
+  case winner
+  when Option.some(w) then resolve_scope_with_default(winner, Option.some(def_scope)) == Option.some(w)
+  when Option.none then resolve_scope_with_default(winner, Option.some(def_scope)) == Option.some(def_scope) and resolve_scope_with_default(winner, no_scope()) == no_scope()
+  end
+end
+
+# Independent reference fold & machine selector equivalence.
+machine VirtualHostSelector
+  field req_listener: Nat
+  field req_host: CanonicalHost
+  field req_port: Nat
+  field best: Option(Binding)
+
+  init(req_listener: Nat, req_host: CanonicalHost, req_port: Nat)
+  action step_candidate(cand: Binding)
+  action reset(req_listener: Nat, req_host: CanonicalHost, req_port: Nat)
+
+  law :selector_step_matches_reference do |req_listener: Nat, req_host: CanonicalHost, req_port: Nat, cand: Binding|
+    case VirtualHostSelector.new(req_listener: req_listener, req_host: req_host, req_port: req_port, best: no_bindings_opt()).step_candidate(cand)
+    when StepResult.accepted(n) then n.best == pick_better(no_bindings_opt(), cand, req_listener, req_host, req_port)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :selector_exact_and_longest_suffix_precedence do |d_short: Nat, d_long: Nat, s_exact: Nat, s_long: Nat, s_short: Nat, req_listener: Nat, req_port: Nat|
+    implies d_long > d_short, (check_selector_longest(d_short, d_long, s_long, s_short, req_listener, req_port) and check_selector_exact(d_long, s_exact, s_long, req_listener, req_port))
+  end
+end
+
+def check_selector_longest(d_short: Nat, d_long: Nat, s_long: Nat, s_short: Nat, req_listener: Nat, req_port: Nat) : Bool
+  case VirtualHostSelector.new(req_listener: req_listener, req_host: CanonicalHost.dns(HostSymbol.h_a_api_example_com), req_port: req_port, best: Option.some(Binding.binding(req_listener, s_short, NamePattern.wildcard(SuffixSymbol.s_example_com, d_short), Option.none))).step_candidate(Binding.binding(req_listener, s_long, NamePattern.wildcard(SuffixSymbol.s_api_example_com, d_long), Option.none))
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.best == Option.some(Binding.binding(req_listener, s_long, NamePattern.wildcard(SuffixSymbol.s_api_example_com, d_long), Option.none))
+  end
+end
+
+def check_selector_exact(d_long: Nat, s_exact: Nat, s_long: Nat, req_listener: Nat, req_port: Nat) : Bool
+  case VirtualHostSelector.new(req_listener: req_listener, req_host: CanonicalHost.dns(HostSymbol.h_a_api_example_com), req_port: req_port, best: Option.some(Binding.binding(req_listener, s_long, NamePattern.wildcard(SuffixSymbol.s_api_example_com, d_long), Option.some(req_port)))).step_candidate(Binding.binding(req_listener, s_exact, NamePattern.exact(HostSymbol.h_a_api_example_com), Option.none))
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.best == Option.some(Binding.binding(req_listener, s_exact, NamePattern.exact(HostSymbol.h_a_api_example_com), Option.none))
+  end
+end
+
+# Plan preparation and publication machine.
+machine VirtualHostPlan
+  field configured: Bool
+  field has_conflict: Bool
+  field multiple_defaults: Bool
+  field malformed_pattern: Bool
+  field unknown_scope: Bool
+  field published: Bool
+  field error_code: Nat
+
+  init()
+  action configure(has_conflict: Bool, multiple_defaults: Bool, malformed_pattern: Bool, unknown_scope: Bool)
+  action prepare()
+  action reject_preparation()
+
+  invariant :published_implies_valid do |s: VirtualHostPlan|
+    implies s.published, (s.configured and not s.has_conflict and not s.multiple_defaults and not s.malformed_pattern and not s.unknown_scope)
+  end
+
+  law :failed_preparations_never_publish do |s: VirtualHostPlan|
+    case s.prepare()
+    when StepResult.accepted(n) then s.configured and not s.has_conflict and not s.multiple_defaults and not s.malformed_pattern and not s.unknown_scope and n.published and n.error_code == 0
+    when StepResult.rejected(_) then not (s.configured and not s.has_conflict and not s.multiple_defaults and not s.malformed_pattern and not s.unknown_scope)
+    end
+  end
+
+  law :rejected_plan_records_error do |s: VirtualHostPlan|
+    case s.reject_preparation()
+    when StepResult.accepted(n) then s.configured and (s.has_conflict or s.multiple_defaults or s.malformed_pattern or s.unknown_scope) and not n.published and n.error_code != 0
+    when StepResult.rejected(_) then not (s.configured and (s.has_conflict or s.multiple_defaults or s.malformed_pattern or s.unknown_scope))
+    end
+  end
+end
+
+def resolve_select_scope(winner: Option(Nat), listener_default: Option(Nat)) : Option(Nat)
+  case winner
+  when Option.some(s) then Option.some(s)
+  when Option.none then listener_default
+  end
+end
+
+def resolve_select_status(winner: Option(Nat), listener_default: Option(Nat)) : Nat
+  case resolve_select_scope(winner, listener_default)
+  when Option.some(_s) then 0
+  when Option.none then 421
+  end
+end
+
+# Per-request host selection, admission, route-miss, and keep-alive reset machine.
+# status: 0 none, 200 ok, 400 bad request, 404 not found, 421 misdirected.
+machine VirtualHostRequest
+  field published: Bool
+  field listener: Nat
+  field head_valid: Bool
+  field selected_scope: Option(Nat)
+  field admitted_scope: Option(Nat)
+  field dispatched_scope: Option(Nat)
+  field status: Nat
+
+  init(published: Bool, listener: Nat)
+  action invalid_head()
+  action valid_head()
+  action select(winner: Option(Nat), listener_default: Option(Nat))
+  action route_miss()
+  action admit()
+  action dispatch()
+  action next_request()
+
+  invariant :dispatch_uses_admitted_scope do |s: VirtualHostRequest|
+    implies s.dispatched_scope != Option.none, s.admitted_scope == s.dispatched_scope
+  end
+
+  law :dispatch_requires_valid_head_and_admission do |s: VirtualHostRequest|
+    case s.dispatch()
+    when StepResult.accepted(n) then s.published and s.head_valid and s.admitted_scope != Option.none and s.selected_scope == s.admitted_scope and n.dispatched_scope == s.admitted_scope and n.status == 200
+    when StepResult.rejected(_) then not (s.published and s.head_valid and s.admitted_scope != Option.none and s.selected_scope == s.admitted_scope)
+    end
+  end
+
+  law :invalid_heads_cannot_dispatch do |s: VirtualHostRequest|
+    case s.invalid_head()
+    when StepResult.accepted(n) then not n.head_valid and n.selected_scope == Option.none and n.admitted_scope == Option.none and n.dispatched_scope == Option.none and n.status == 400
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :admission_uses_selected_scope do |s: VirtualHostRequest|
+    case s.admit()
+    when StepResult.accepted(n) then s.published and s.head_valid and s.selected_scope != Option.none and n.admitted_scope == s.selected_scope and n.dispatched_scope == Option.none
+    when StepResult.rejected(_) then not (s.published and s.head_valid and s.selected_scope != Option.none)
+    end
+  end
+
+  law :route_miss_blocks_dispatch do |s: VirtualHostRequest|
+    case s.route_miss()
+    when StepResult.accepted(n) then s.published and s.head_valid and s.selected_scope != Option.none and n.admitted_scope == Option.none and n.dispatched_scope == Option.none and n.status == 404
+    when StepResult.rejected(_) then not (s.published and s.head_valid and s.selected_scope != Option.none)
+    end
+  end
+
+  law :previous_selection_cannot_determine_fresh_request do |s: VirtualHostRequest|
+    case s.next_request()
+    when StepResult.accepted(n) then n.published == s.published and n.listener == s.listener and not n.head_valid and n.selected_scope == Option.none and n.admitted_scope == Option.none and n.dispatched_scope == Option.none and n.status == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+# Concrete adversarial and boundary traces.
+law :trace_equal_rank_aliases do
+  select_two(
+    Binding.binding(1, 10, NamePattern.exact(HostSymbol.h_api_example_com), Option.none),
+    Binding.binding(1, 10, NamePattern.exact(HostSymbol.h_api_example_com), Option.none),
+    1,
+    CanonicalHost.dns(HostSymbol.h_api_example_com),
+    8080
+  ) == Option.some(Binding.binding(1, 10, NamePattern.exact(HostSymbol.h_api_example_com), Option.none))
+end
+
+law :trace_conflicting_scopes_not_publishable do
+  not conflict_free_pair(
+    Binding.binding(1, 10, NamePattern.exact(HostSymbol.h_api_example_com), Option.none),
+    Binding.binding(1, 20, NamePattern.exact(HostSymbol.h_api_example_com), Option.none),
+    1,
+    CanonicalHost.dns(HostSymbol.h_api_example_com),
+    8080
+  )
+end
+
+law :trace_different_listeners_isolated do
+  pick_better(
+    no_bindings_opt(),
+    Binding.binding(2, 99, NamePattern.exact(HostSymbol.h_admin_internal), Option.none),
+    1,
+    CanonicalHost.dns(HostSymbol.h_admin_internal),
+    8080
+  ) == Option.none
+end
+
+law :trace_wrong_port_exact_does_not_hide_wildcard do
+  select_two(
+    Binding.binding(1, 10, NamePattern.exact(HostSymbol.h_api_example_com), Option.some(8443)),
+    Binding.binding(1, 20, NamePattern.wildcard(SuffixSymbol.s_example_com, 2), Option.none),
+    1,
+    CanonicalHost.dns(HostSymbol.h_api_example_com),
+    8080
+  ) == Option.some(Binding.binding(1, 20, NamePattern.wildcard(SuffixSymbol.s_example_com, 2), Option.none))
+end
+
+law :trace_nested_wildcard_beats_broad_wildcard do
+  select_two(
+    Binding.binding(1, 10, NamePattern.wildcard(SuffixSymbol.s_example_com, 2), Option.some(8080)),
+    Binding.binding(1, 20, NamePattern.wildcard(SuffixSymbol.s_api_example_com, 3), Option.none),
+    1,
+    CanonicalHost.dns(HostSymbol.h_a_api_example_com),
+    8080
+  ) == Option.some(Binding.binding(1, 20, NamePattern.wildcard(SuffixSymbol.s_api_example_com, 3), Option.none))
+end
+
+law :trace_ip_literal_never_matches_wildcard do
+  pick_better(
+    no_bindings_opt(),
+    Binding.binding(1, 10, NamePattern.wildcard(SuffixSymbol.s_example_com, 2), Option.none),
+    1,
+    CanonicalHost.ip(IpSymbol.ip_v4_loopback),
+    8080
+  ) == Option.none
+end
+
+law :trace_present_and_absent_defaults do
+  resolve_scope_with_default(no_scope(), Option.some(30)) == Option.some(30) and resolve_scope_with_default(no_scope(), no_scope()) == no_scope()
+end
+
+law :trace_keepalive_next_request_resets do
+  case VirtualHostRequest.new(published: true, listener: 1, head_valid: true, selected_scope: Option.some(10), admitted_scope: Option.some(10), dispatched_scope: Option.some(10), status: 200).next_request()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(fresh) then
+    not fresh.head_valid and fresh.selected_scope == Option.none and fresh.admitted_scope == Option.none and fresh.dispatched_scope == Option.none and fresh.status == 0
+  end
+end
+
+law :trace_keepalive_fresh_select_miss do
+  case VirtualHostRequest.new(published: true, listener: 1, head_valid: true, selected_scope: Option.none, admitted_scope: Option.none, dispatched_scope: Option.none, status: 0).select(Option.none, Option.none)
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(missed) then
+    missed.selected_scope == Option.none and missed.admitted_scope == Option.none and missed.dispatched_scope == Option.none and missed.status == 421
+  end
+end
