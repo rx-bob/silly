@@ -2,16 +2,16 @@
   "platform": "macOS-26.6.2-arm64-arm-64bit",
   "python": "3.9.6 (default, Apr 30 2025, 02:07:17) \n[Clang 17.0.0 (clang-1700.0.13.5)]",
   "cpu": "arm",
-  "revision": "cce34b1c0976d3d077803f1af34b3954a088460d",
+  "revision": "500646d2398ea82991feea4447bd7288df420a41",
   "working_tree_dirty": false,
-  "quill_revision": "4e9b6283ccc600cfda791d9c4e9a92e539ccf91c",
-  "binary_sha256": "1571347503a3371b30e3df0ee2ca994e41d40ba7972ffd65537c76cafef25094",
+  "quill_revision": "9d667d446736d3b94b914bee101589ebfdd5e3b0",
+  "binary_sha256": "263eaa68b170c67f2dbb7eee4a865b4753a932d57a82dc146d425e7128a34eb1",
   "compiler": "goose v2026.5 (runtime e5a0f153665a)",
-  "build_command": "goose build tests/performance/quill_access_server.goose --offline -O2 -o /tmp/quill-access-macos-final",
-  "binary": "/tmp/quill-access-macos-final",
+  "build_command": "goose build tests/performance/quill_access_server.goose --offline -O2 -o /tmp/quill-shipping-macos",
+  "binary": "/tmp/quill-shipping-macos",
   "parameters": {
-    "binary": "/tmp/quill-access-macos-final",
-    "build_command": "goose build tests/performance/quill_access_server.goose --offline -O2 -o /tmp/quill-access-macos-final",
+    "binary": "/tmp/quill-shipping-macos",
+    "build_command": "goose build tests/performance/quill_access_server.goose --offline -O2 -o /tmp/quill-shipping-macos",
     "compiler_command": "goose --version",
     "requests": 10000,
     "warmup": 1000,
@@ -27,15 +27,15 @@
       "runs": [
         {
           "completed": 10000,
-          "seconds": 0.72797475,
-          "rps": 13736.740182265938,
-          "p99_ms": 1.952874999999965,
+          "seconds": 0.7995498750000001,
+          "rps": 12507.037162628534,
+          "p99_ms": 2.089375000000171,
           "mode": "off",
           "workers": 1,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "59955",
+            "50162",
             "--workers",
             "1",
             "--logging",
@@ -53,15 +53,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.7176204590000002,
-          "rps": 13934.942732729416,
-          "p99_ms": 1.8357499999999138,
+          "seconds": 0.812568916,
+          "rps": 12306.648461556459,
+          "p99_ms": 2.037708000000027,
           "mode": "info",
           "workers": 1,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "59991",
+            "50202",
             "--workers",
             "1",
             "--logging",
@@ -79,15 +79,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.7246122500000003,
-          "rps": 13800.484327997485,
-          "p99_ms": 1.954749999999894,
+          "seconds": 0.795374958,
+          "rps": 12572.68650391681,
+          "p99_ms": 1.9904579999998617,
           "mode": "info",
           "workers": 1,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60015",
+            "50224",
             "--workers",
             "1",
             "--logging",
@@ -105,15 +105,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 1.2111894579999998,
-          "rps": 8256.34663012399,
-          "p99_ms": 5.264791000000102,
+          "seconds": 0.7912026250000004,
+          "rps": 12638.987389608314,
+          "p99_ms": 2.1382079999998638,
           "mode": "off",
           "workers": 1,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60035",
+            "50249",
             "--workers",
             "1",
             "--logging",
@@ -131,15 +131,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.7187784580000001,
-          "rps": 13912.492630656996,
-          "p99_ms": 1.983000000000068,
+          "seconds": 1.257629584,
+          "rps": 7951.466892337355,
+          "p99_ms": 6.301124999999352,
           "mode": "off",
           "workers": 1,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60063",
+            "50267",
             "--workers",
             "1",
             "--logging",
@@ -157,15 +157,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.7384253750000003,
-          "rps": 13542.32985289813,
-          "p99_ms": 1.8862080000001669,
+          "seconds": 0.7885061250000005,
+          "rps": 12682.209665777795,
+          "p99_ms": 1.9611670000001524,
           "mode": "info",
           "workers": 1,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60087",
+            "50294",
             "--workers",
             "1",
             "--logging",
@@ -183,28 +183,28 @@
         }
       ],
       "off_rps": {
-        "min": 8256.34663012399,
-        "median": 13736.740182265938,
-        "max": 13912.492630656996
+        "min": 7951.466892337355,
+        "median": 12507.037162628534,
+        "max": 12638.987389608314
       },
       "info_rps": {
-        "min": 13542.32985289813,
-        "median": 13800.484327997485,
-        "max": 13934.942732729416
+        "min": 12306.648461556459,
+        "median": 12572.68650391681,
+        "max": 12682.209665777795
       },
       "off_p99_ms": {
-        "min": 1.952874999999965,
-        "median": 1.983000000000068,
-        "max": 5.264791000000102
+        "min": 2.089375000000171,
+        "median": 2.1382079999998638,
+        "max": 6.301124999999352
       },
       "info_p99_ms": {
-        "min": 1.8357499999999138,
-        "median": 1.8862080000001669,
-        "max": 1.954749999999894
+        "min": 1.9611670000001524,
+        "median": 1.9904579999998617,
+        "max": 2.037708000000027
       },
       "ratios": {
-        "throughput": 1.0046404128552886,
-        "p99": 0.9511891074130621
+        "throughput": 1.0052489922620873,
+        "p99": 0.9309000808153316
       },
       "result": "pass"
     },
@@ -213,15 +213,15 @@
       "runs": [
         {
           "completed": 10000,
-          "seconds": 0.7334401249999996,
-          "rps": 13634.378130048457,
-          "p99_ms": 2.4170830000009857,
+          "seconds": 0.8069477079999992,
+          "rps": 12392.376731306127,
+          "p99_ms": 2.172542000000277,
           "mode": "off",
           "workers": 4,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60173",
+            "50381",
             "--workers",
             "4",
             "--logging",
@@ -239,15 +239,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.7293319169999997,
-          "rps": 13711.178363252688,
-          "p99_ms": 2.106042000001196,
+          "seconds": 0.818086375,
+          "rps": 12223.648144732882,
+          "p99_ms": 2.0421250000026703,
           "mode": "info",
           "workers": 4,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60196",
+            "50404",
             "--workers",
             "4",
             "--logging",
@@ -265,15 +265,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.7239524169999996,
-          "rps": 13813.062523417208,
-          "p99_ms": 1.9646669999993094,
+          "seconds": 0.7969070000000009,
+          "rps": 12548.51569882055,
+          "p99_ms": 1.9502920000000756,
           "mode": "info",
           "workers": 4,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60220",
+            "50426",
             "--workers",
             "4",
             "--logging",
@@ -291,15 +291,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.9109224160000018,
-          "rps": 10977.88332392951,
-          "p99_ms": 3.4139580000029923,
+          "seconds": 0.8088348749999987,
+          "rps": 12363.462937969898,
+          "p99_ms": 2.2386660000002223,
           "mode": "off",
           "workers": 4,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60244",
+            "50449",
             "--workers",
             "4",
             "--logging",
@@ -317,15 +317,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.9674872909999976,
-          "rps": 10336.053086200203,
-          "p99_ms": 5.715166999998189,
+          "seconds": 1.5359314160000004,
+          "rps": 6510.707376533014,
+          "p99_ms": 8.750124999998832,
           "mode": "off",
           "workers": 4,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60267",
+            "50471",
             "--workers",
             "4",
             "--logging",
@@ -343,15 +343,15 @@
         },
         {
           "completed": 10000,
-          "seconds": 0.7353938749999998,
-          "rps": 13598.155138292392,
-          "p99_ms": 2.0862500000013995,
+          "seconds": 0.8089482500000003,
+          "rps": 12361.730184841857,
+          "p99_ms": 2.175167000000755,
           "mode": "info",
           "workers": 4,
           "command": [
-            "/tmp/quill-access-macos-final",
+            "/tmp/quill-shipping-macos",
             "--port",
-            "60289",
+            "50500",
             "--workers",
             "4",
             "--logging",
@@ -369,28 +369,28 @@
         }
       ],
       "off_rps": {
-        "min": 10336.053086200203,
-        "median": 10977.88332392951,
-        "max": 13634.378130048457
+        "min": 6510.707376533014,
+        "median": 12363.462937969898,
+        "max": 12392.376731306127
       },
       "info_rps": {
-        "min": 13598.155138292392,
-        "median": 13711.178363252688,
-        "max": 13813.062523417208
+        "min": 12223.648144732882,
+        "median": 12361.730184841857,
+        "max": 12548.51569882055
       },
       "off_p99_ms": {
-        "min": 2.4170830000009857,
-        "median": 3.4139580000029923,
-        "max": 5.715166999998189
+        "min": 2.172542000000277,
+        "median": 2.2386660000002223,
+        "max": 8.750124999998832
       },
       "info_p99_ms": {
-        "min": 1.9646669999993094,
-        "median": 2.0862500000013995,
-        "max": 2.106042000001196
+        "min": 1.9502920000000756,
+        "median": 2.0421250000026703,
+        "max": 2.175167000000755
       },
       "ratios": {
-        "throughput": 1.2489819720861088,
-        "p99": 0.6110942196710009
+        "throughput": 0.9998598488840276,
+        "p99": 0.9122061977992553
       },
       "result": "pass"
     }
@@ -398,13 +398,13 @@
   "stalled": [
     {
       "completed": 100000,
-      "seconds": 8.376370458,
-      "rps": 11938.34495518202,
-      "p99_ms": 3.171082999999797,
+      "seconds": 9.400108167,
+      "rps": 10638.175457497371,
+      "p99_ms": 3.7594169999994875,
       "command": [
-        "/tmp/quill-access-macos-final",
+        "/tmp/quill-shipping-macos",
         "--port",
-        "60110",
+        "50318",
         "--workers",
         "1",
         "--logging",
@@ -420,13 +420,13 @@
     },
     {
       "completed": 100000,
-      "seconds": 8.451108708,
-      "rps": 11832.766972378176,
-      "p99_ms": 3.4291670000001773,
+      "seconds": 9.406008625000002,
+      "rps": 10631.502052232063,
+      "p99_ms": 3.9971660000013287,
       "command": [
-        "/tmp/quill-access-macos-final",
+        "/tmp/quill-shipping-macos",
         "--port",
-        "60313",
+        "50518",
         "--workers",
         "4",
         "--logging",
