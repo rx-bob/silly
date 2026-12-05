@@ -4,6 +4,7 @@ namespace silly;
 enum ConnectionPhase {
     Free,
     Handshake,
+    Closing,
     Reading,
     ReadingBody,
     Continue,

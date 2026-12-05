@@ -217,3 +217,5 @@ extern fn silly_native_tls_pending(provider: i64, session: i64) -> i64;
 extern fn silly_native_tls_protocol(provider: i64, session: i64) -> i64;
 
 extern fn silly_native_tls_inventory_fits(provider: i64, slots: i64) -> i32;
+
+extern fn silly_native_tls_close(provider: i64, session: i64) -> i64;

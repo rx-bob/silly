@@ -219,3 +219,5 @@ int64_t silly_native_tls_protocol(int64_t p, int64_t s) { return tls_provider(p)
 int32_t silly_native_tls_inventory_fits(int64_t p, int64_t slots) {
     return !p || !tls_provider(p)->inventory_fits || tls_provider(p)->inventory_fits(slots);
 }
+
+int64_t silly_native_tls_close(int64_t p, int64_t s) { return tls_provider(p)->close(s); }

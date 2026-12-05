@@ -113,6 +113,9 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
                     silly_transport::READ
                 }
             },
+            Closing => {
+                if connection.tls_want != 0 { connection.tls_want } else { silly_transport::WRITE }
+            },
             Reading => {
                 silly_transport::READ
             },
@@ -239,6 +242,10 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     let connection .= storage.connections[index];
     connection.slot = index;
     if connection_expired(connection, options, now) {
+        if connection.phase == ConnectionPhase.Closing {
+            release_connection(connection);
+            return;
+        }
         connection.completion.timeout = connection_timeout(connection, options, now);
         request_timeout(connection, connection_buffers(storage, options, index), options, E);
         if connection.phase == ConnectionPhase.Free {
@@ -249,6 +256,10 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     let buffers = connection_buffers(storage, options, index);
+    if connection.phase == ConnectionPhase.Closing {
+        drive_tls_close(connection);
+        return;
+    }
     if connection.phase == ConnectionPhase.Handshake {
         let raw = silly_transport::silly_native_tls_handshake(connection.tls_provider, connection.tls_session);
         let result = tls_result(connection, raw);

@@ -228,7 +228,7 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         } else {
             finish_transfer(connection, driver, hooks, TransferOutcome.Delivered, O);
             if connection.close_after_reply || connection.draining {
-                release_connection(connection);
+                close_after_transfer(connection);
             } else {
                 reset_connection(connection);
             }
@@ -342,4 +342,21 @@ fn write_tls_wire(connection: Connection&, cursor: WireCursor&, parts: WireParts
         0
     };
     return apply_wire_write(cursor, parts, result, size);
+}
+
+fn close_after_transfer(connection: Connection&) {
+    if connection.tls_session == 0 {
+        release_connection(connection);
+        return;
+    }
+    connection.phase = ConnectionPhase.Closing;
+    drive_tls_close(connection);
+}
+fn drive_tls_close(connection: Connection&) {
+    let raw = silly_transport::silly_native_tls_close(connection.tls_provider, connection.tls_session);
+    if raw == -1 || raw == -2 {
+        connection.tls_want = if raw == -1 { silly_transport::READ } else { silly_transport::WRITE };
+    } else {
+        release_connection(connection);
+    }
 }

@@ -40,7 +40,7 @@ fn connection_timeout(connection: Connection&, options: ServerOptions, now: i64)
     if connection.phase == ConnectionPhase.Executing && now >= connection.execution_deadline {
         return TimeoutKind.Execution;
     }
-    if connection.phase == ConnectionPhase.Writing {
+    if connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Closing {
         return if timeout_elapsed(now, connection.active_ms, options.write_timeout_ms) {
             TimeoutKind.Write
         } else {
@@ -83,7 +83,7 @@ fn connection_wait_ms(connection: Connection&, options: ServerOptions, now: i64)
     if connection.phase == ConnectionPhase.Free {
         return options.poll_timeout_ms;
     }
-    if connection.phase == ConnectionPhase.Writing {
+    if connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Closing {
         return min(poll, timeout_remaining(now, connection.active_ms, options.write_timeout_ms));
     }
     var wait = min(poll, timeout_remaining(now, connection.active_ms, options.idle_timeout_ms));
