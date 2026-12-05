@@ -46,7 +46,9 @@ enum Preference {
 // Startup policy fields. This release consumes `Credential` (code 1), `Version`
 // (2), `Ciphers` (3), `Groups` (4) and `Preference` (5). `Internal` (code 6)
 // reports a provider initialization failure that no caller input can repair, such
-// as an allocation failing before any policy check.
+// as an allocation failing before any policy check. The certificate map adds
+// `Name` (7) for an unusable SNI key, `Duplicate` (8) for a normalized name
+// already bound, and `Limit` (9) for a collection count or index outside bounds.
 enum PolicyField {
     None,
     Credential,
@@ -54,7 +56,10 @@ enum PolicyField {
     Ciphers,
     Groups,
     Preference,
-    Internal
+    Internal,
+    Name,
+    Duplicate,
+    Limit
 }
 
 // Startup diagnostic for a rejected policy. `field` names the policy dimension
@@ -190,6 +195,12 @@ fn policy_field(code: i64) -> PolicyField {
         PolicyField.Preference
     } else if code == 6 {
         PolicyField.Internal
+    } else if code == 7 {
+        PolicyField.Name
+    } else if code == 8 {
+        PolicyField.Duplicate
+    } else if code == 9 {
+        PolicyField.Limit
     } else {
         PolicyField.None
     };
@@ -332,6 +343,31 @@ fn group_error(list: const u8[:], supplied: bool) -> PolicyError {
     };
 }
 
+// Validate a policy's supplied lists, then feed one builder every policy
+// dimension in the order the native stage checks them. A rejected list returns
+// before the builder is fed, so no native work runs for a refused policy.
+fn configure_policy(builder: i64, policy: Policy) -> PolicyError {
+    let cipher12 = cipher_error(policy.ciphers12, policy.ciphers12_supplied);
+    if cipher12.field != PolicyField.None {
+        return cipher12;
+    }
+    let cipher13 = cipher_error(policy.ciphers13, policy.ciphers13_supplied);
+    if cipher13.field != PolicyField.None {
+        return cipher13;
+    }
+    let groups = group_error(policy.groups, policy.groups_supplied);
+    if groups.field != PolicyField.None {
+        return groups;
+    }
+    silly_tls_policy_versions(builder, bound_code(policy.min_version), bound_code(policy.max_version));
+    silly_tls_policy_ciphers(builder, policy.ciphers12, bool_code(policy.ciphers12_supplied),
+        policy.ciphers13, bool_code(policy.ciphers13_supplied));
+    silly_tls_policy_groups(builder, policy.groups, bool_code(policy.groups_supplied));
+    silly_tls_policy_preference(builder, preference_code(policy.preference));
+    return PolicyError {
+    };
+}
+
 // Prepare a context from a PEM certificate chain and its matching PEM private
 // key under a startup policy. Publication returns a nonzero handle together with
 // a neutral error (field None, index -1). A rejected policy returns a zero handle
@@ -353,29 +389,12 @@ fn prepare_with_policy(chain: const u8[:], key: const u8[:], policy: Policy) -> 
             index: -1
         };
     }
-    let cipher12 = cipher_error(policy.ciphers12, policy.ciphers12_supplied);
-    if cipher12.field != PolicyField.None {
+    let configured = configure_policy(builder, policy);
+    if configured.field != PolicyField.None {
         silly_tls_policy_free(builder);
         return Context {
-        }, cipher12;
+        }, configured;
     }
-    let cipher13 = cipher_error(policy.ciphers13, policy.ciphers13_supplied);
-    if cipher13.field != PolicyField.None {
-        silly_tls_policy_free(builder);
-        return Context {
-        }, cipher13;
-    }
-    let groups = group_error(policy.groups, policy.groups_supplied);
-    if groups.field != PolicyField.None {
-        silly_tls_policy_free(builder);
-        return Context {
-        }, groups;
-    }
-    silly_tls_policy_versions(builder, bound_code(policy.min_version), bound_code(policy.max_version));
-    silly_tls_policy_ciphers(builder, policy.ciphers12, bool_code(policy.ciphers12_supplied),
-        policy.ciphers13, bool_code(policy.ciphers13_supplied));
-    silly_tls_policy_groups(builder, policy.groups, bool_code(policy.groups_supplied));
-    silly_tls_policy_preference(builder, preference_code(policy.preference));
     var native = NativePolicyError {
     };
     let handle = silly_tls_context_create_policy(builder, chain, key, native);

@@ -52,4 +52,51 @@ void silly_tls_policy_groups(int64_t policy, tls_bytes groups, int64_t supplied)
  * 1 selects the client's order and 2 the server's order. Any other code reports
  * the preference field at create time with no list index. */
 void silly_tls_policy_preference(int64_t policy, int64_t preference);
+
+/* Listener certificate map. One map owns every prepared context of a listener's
+ * certificate collection and the immutable name table a handshake callback reads.
+ * Field codes reuse the policy codes for a credential that failed preparation and
+ * add 7 (unusable name), 8 (duplicate normalized name, `detail` is the earlier
+ * binding) and 9 (a count or index outside the map's bounds). `index` is the
+ * zero-based certificate or alias the diagnostic identifies, or -1. */
+#define SILLY_TLS_FIELD_NAME 7
+#define SILLY_TLS_FIELD_DUPLICATE 8
+#define SILLY_TLS_FIELD_LIMIT 9
+#define SILLY_TLS_CERTIFICATES_MAX 8
+#define SILLY_TLS_BINDINGS_MAX 16
+
+typedef struct tls_map_error {
+    int64_t field;
+    int64_t index;
+    int64_t detail;
+} tls_map_error;
+
+/* Normalize one exact DNS name into caller storage: ASCII case is folded and one
+ * terminal dot is stripped. Returns the length, or -1 for a name that cannot be
+ * an SNI key (empty, longer than 253 bytes, a NUL or non-ASCII byte, an empty or
+ * oversized label, a label edge hyphen or an all-numeric final label). */
+int64_t silly_tls_normalize_name(tls_bytes input, tls_bytes output);
+/* A new map holds one reference for the caller. bind and add are refused once
+ * sealed or when a binding names a certificate that was not added yet; bind may
+ * be called before add, add must be called once per certificate in index order. */
+int64_t silly_tls_map_new(void);
+int64_t silly_tls_map_bind(int64_t map, int64_t certificate, tls_bytes name, tls_map_error *error);
+int64_t silly_tls_map_add(int64_t map, int64_t policy, tls_bytes chain, tls_bytes key,
+    tls_map_error *error);
+/* Publishes: every certificate must have a context and at least one binding.
+ * The default index is -1 or a certificate index; it becomes the published
+ * context when supplied, otherwise the first certificate does. The published
+ * context takes one reference to the map, which the callback data must outlive. */
+int64_t silly_tls_map_seal(int64_t map, int64_t default_certificate, tls_map_error *error);
+/* Releases one reference. The map frees every context it owns when the last
+ * reference drops; a sealed map's remaining reference belongs to the published
+ * context and is released by silly_tls_context_free. */
+void silly_tls_map_free(int64_t map);
+/* Read-only inspection for fixtures and the next story's callback. */
+int64_t silly_tls_map_certificate_count(int64_t context);
+int64_t silly_tls_map_binding_count(int64_t context);
+int64_t silly_tls_map_default(int64_t context);
+/* The certificate index an SNI name selects, the default index for an unknown
+ * name, or -1 when the map has no default. -2 when the handle carries no map. */
+int64_t silly_tls_map_lookup(int64_t context, tls_bytes name);
 #endif

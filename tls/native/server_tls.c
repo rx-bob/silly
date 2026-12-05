@@ -479,7 +479,300 @@ int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
     tls_policy_error ignored;
     return silly_tls_context_create_policy(0, chain, key, &ignored);
 }
+
 void silly_tls_context_free(int64_t handle) { SSL_CTX_free((SSL_CTX *)(intptr_t)handle); }
+
+/* Listener certificate map. One map owns every context of a listener's
+ * certificate collection. Each credential is prepared by the same function a
+ * single-certificate listener uses, so it inherits the caller's policy
+ * (versions, suites, groups, preference) exactly. The name table is fixed
+ * storage inside the map and is never written after seal, which makes it the
+ * immutable native-owned callback data a per-handshake selection reads; a
+ * binding stores a certificate index, never a pointer, so the table stays
+ * valid across contexts. Ownership: the caller holds one reference from
+ * silly_tls_map_new. Seal publishes one of the map's contexts as the
+ * listener handle and attaches the map to it through an ex_data slot, taking
+ * a second reference. The caller's reference must be dropped with
+ * silly_tls_map_free after seal whether or not seal succeeded. The published
+ * context can be retained (SSL_CTX_up_ref) and released by any owner, and the
+ * ex_data destructor drops the map's reference when the last context reference
+ * frees the SSL_CTX, so a map outlives every session and every retained copy
+ * and is freed exactly once. */
+typedef struct {
+    int64_t certificate;
+    int64_t length;
+    char name[254];
+} tls_name_binding;
+
+typedef struct {
+    int64_t refs;
+    int64_t sealed;
+    int64_t count;
+    int64_t bindings;
+    int64_t fallback;
+    SSL_CTX *contexts[SILLY_TLS_CERTIFICATES_MAX];
+    tls_name_binding table[SILLY_TLS_BINDINGS_MAX];
+} tls_cert_map;
+
+/* Release the published context's map reference. This runs from inside the
+ * SSL_CTX_free that destroys the published context, so that context is
+ * already being freed and must not be freed again; every other context the map
+ * prepared is still whole and is released here. */
+static void tls_map_detach(void *parent, void *item, CRYPTO_EX_DATA *ad, int index, long argl, void *argp) {
+    (void)ad; (void)index; (void)argl; (void)argp;
+    tls_cert_map *map = (tls_cert_map *)item;
+    if (!map || --map->refs > 0) return;
+    for (int64_t i = 0; i < map->count; ++i)
+        if ((void *)map->contexts[i] != parent) SSL_CTX_free(map->contexts[i]);
+    free(map);
+}
+
+/* The ex_data slot is created once per process. It is created at seal time,
+ * after the credentials are prepared: tls_budget_init installs the provider
+ * allocators during the first context preparation, and a libcrypto call made
+ * before that install would make it fail. */
+static int tls_map_slot(int create) {
+    static int index = -1;
+    if (index < 0 && create) index = SSL_CTX_get_ex_new_index(0, NULL, NULL, NULL, tls_map_detach);
+    return index;
+}
+
+/* Reading the slot never creates it, so inspecting a legacy single-certificate
+ * context makes no libcrypto call and answers no map. */
+static tls_cert_map *tls_map_of(int64_t context) {
+    SSL_CTX *ctx = (SSL_CTX *)(intptr_t)context;
+    int index = ctx ? tls_map_slot(0) : -1;
+    return index >= 0 ? (tls_cert_map *)SSL_CTX_get_ex_data(ctx, index) : NULL;
+}
+
+/* Drop the caller's reference. A map that was never sealed, or whose seal
+ * failed, still owns every context it prepared, so this frees them; a sealed
+ * map keeps one reference for its published context, which is released when
+ * that context is destroyed, after the caller has freed it. */
+static void tls_map_release(tls_cert_map *map) {
+    if (!map || --map->refs > 0) return;
+    for (int64_t i = 0; i < map->count; ++i) SSL_CTX_free(map->contexts[i]);
+    free(map);
+}
+
+void silly_tls_map_free(int64_t handle) { tls_map_release((tls_cert_map *)(intptr_t)handle); }
+
+int64_t silly_tls_map_new(void) {
+    /* No libcrypto call here: see tls_map_slot. */
+    tls_cert_map *map = calloc(1, sizeof(*map));
+    if (!map) return 0;
+    map->refs = 1;
+    map->fallback = -1;
+    return (int64_t)(intptr_t)map;
+}
+
+/* Fold ASCII case and strip one terminal dot, so one canonical spelling of a
+ * name lives in the table however the client wrote it. */
+int64_t silly_tls_normalize_name(tls_bytes input, tls_bytes output) {
+    if (!input.data || !output.data || input.len <= 0 || input.len > 254) return -1;
+    int64_t length = input.len;
+    if (input.data[length - 1] == '.') length--;
+    if (length <= 0 || length > 253 || output.len < length) return -1;
+    int64_t label = 0;
+    int64_t label_non_digit = 0;
+    for (int64_t i = 0; i < length; ++i) {
+        unsigned char byte = input.data[i];
+        if (byte >= 'A' && byte <= 'Z') byte = (unsigned char)(byte - 'A' + 'a');
+        if (byte == '.') {
+            /* A separator ends a label: it must be nonempty and not end in a hyphen. */
+            if (label == 0 || label > 63 || output.data[i - 1] == '-') return -1;
+            label = 0;
+            label_non_digit = 0;
+        } else {
+            if (byte != '-' && (byte < 'a' || byte > 'z') && (byte < '0' || byte > '9')) return -1;
+            if (label == 0 && byte == '-') return -1;
+            if (byte < '0' || byte > '9') label_non_digit = 1;
+            label++;
+        }
+        output.data[i] = byte;
+    }
+    if (label == 0 || label > 63 || !label_non_digit || output.data[length - 1] == '-') return -1;
+    return length;
+}
+
+static int64_t tls_map_find(const tls_cert_map *map, const char *name, int64_t length) {
+    for (int64_t i = 0; i < map->bindings; ++i) {
+        const tls_name_binding *binding = &map->table[i];
+        if (binding->length == length && memcmp(binding->name, name, (size_t)length) == 0) return i;
+    }
+    return -1;
+}
+
+/* Resolve the peer-offered SNI against this listener's immutable map before
+ * OpenSSL selects a certificate. Missing or unrecognized SNI uses the explicit
+ * default when one is configured, or aborts the handshake with unrecognized_name
+ * so no fallback certificate is leaked. */
+static int select_sni(SSL *ssl, int *al, void *arg) {
+    const tls_cert_map *map = (const tls_cert_map *)arg;
+    if (!map) {
+        if (al) *al = SSL_AD_INTERNAL_ERROR;
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    const char *name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+    int64_t chosen = map->fallback;
+    if (name && name[0] != 0) {
+        char normalized[254];
+        size_t raw_len = strlen(name);
+        if (raw_len <= 254) {
+            int64_t length = silly_tls_normalize_name((tls_bytes){(uint8_t *)name, (int64_t)raw_len},
+                (tls_bytes){(uint8_t *)normalized, sizeof(normalized)});
+            if (length >= 0) {
+                int64_t found = tls_map_find(map, normalized, length);
+                if (found >= 0) chosen = map->table[found].certificate;
+            }
+        }
+    }
+    if (chosen < 0 || chosen >= map->count) {
+        if (al) *al = SSL_AD_UNRECOGNIZED_NAME;
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    SSL_CTX *target = map->contexts[chosen];
+    if (target != SSL_get_SSL_CTX(ssl) && !SSL_set_SSL_CTX(ssl, target)) {
+        if (al) *al = SSL_AD_INTERNAL_ERROR;
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    return SSL_TLSEXT_ERR_OK;
+}
+
+/* Bind one exact name (or alias) to a certificate index. A duplicate of an
+ * already-bound normalized name is refused and names the earlier binding. */
+int64_t silly_tls_map_bind(int64_t handle, int64_t certificate, tls_bytes name, tls_map_error *error) {
+    tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
+    if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
+    if (!map) return 0;
+    if (map->sealed || map->bindings == SILLY_TLS_BINDINGS_MAX) {
+        if (error) error->field = SILLY_TLS_FIELD_LIMIT;
+        return 0;
+    }
+    if (certificate < 0 || certificate >= SILLY_TLS_CERTIFICATES_MAX) {
+        if (error) error->field = SILLY_TLS_FIELD_LIMIT;
+        return 0;
+    }
+    tls_name_binding *binding = &map->table[map->bindings];
+    tls_bytes normalized = {(uint8_t *)binding->name, sizeof(binding->name)};
+    int64_t length = silly_tls_normalize_name(name, normalized);
+    if (length < 0) {
+        if (error) error->field = SILLY_TLS_FIELD_NAME;
+        return 0;
+    }
+    int64_t existing = tls_map_find(map, binding->name, length);
+    if (existing >= 0) {
+        if (error) { error->field = SILLY_TLS_FIELD_DUPLICATE; error->detail = existing; }
+        return 0;
+    }
+    binding->certificate = certificate;
+    binding->length = length;
+    map->bindings++;
+    return 1;
+}
+
+/* Prepare the next credential under the listener's policy. The index it
+ * reports is the certificate being prepared, and a prepared-but-unpublished
+ * context stays owned by the map until the map is freed. */
+int64_t silly_tls_map_add(int64_t handle, int64_t policy, tls_bytes chain, tls_bytes key,
+tls_map_error *error) {
+    tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
+    if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
+    if (!map || map->sealed || map->count >= SILLY_TLS_CERTIFICATES_MAX) {
+        if (error) error->field = SILLY_TLS_FIELD_LIMIT;
+        return 0;
+    }
+    tls_policy_error prepared = {POLICY_FIELD_NONE, -1};
+    int64_t context = silly_tls_context_create_policy(policy, chain, key, &prepared);
+    if (!context) {
+        if (error) { error->field = prepared.field; error->index = map->count; }
+        return 0;
+    }
+    map->contexts[map->count++] = (SSL_CTX *)(intptr_t)context;
+    return map->count;
+}
+
+/* Publish. Every certificate must be prepared and bound, and an explicit
+ * default must name a prepared certificate. With no default, the first
+ * certificate is published as the carrier context and select_sni aborts
+ * handshakes that offer no SNI or an unrecognized name. */
+int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_error *error) {
+    tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
+    if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
+    if (!map) return 0;
+    if (map->sealed || map->count <= 0 || map->bindings <= 0) {
+        if (error) error->field = SILLY_TLS_FIELD_LIMIT;
+        return 0;
+    }
+    for (int64_t b = 0; b < map->bindings; ++b) {
+        if (map->table[b].certificate < 0 || map->table[b].certificate >= map->count) {
+            if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = map->table[b].certificate; }
+            return 0;
+        }
+    }
+    for (int64_t i = 0; i < map->count; ++i) {
+        int bound = 0;
+        for (int64_t b = 0; b < map->bindings && !bound; ++b) bound = map->table[b].certificate == i;
+        if (!bound) {
+            if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = i; }
+            return 0;
+        }
+    }
+    if (default_certificate < -1 || default_certificate >= map->count) {
+        if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = default_certificate; }
+        return 0;
+    }
+    map->fallback = default_certificate < 0 ? -1 : default_certificate;
+    SSL_CTX *published = map->contexts[map->fallback < 0 ? 0 : map->fallback];
+    int slot = tls_map_slot(1);
+    if (slot < 0 || SSL_CTX_set_ex_data(published, slot, map) != 1) {
+        map->fallback = -1;
+        if (error) error->field = POLICY_FIELD_INTERNAL;
+        return 0;
+    }
+    if (SSL_CTX_set_tlsext_servername_callback(published, select_sni) != 1 ||
+        SSL_CTX_set_tlsext_servername_arg(published, map) != 1) {
+        SSL_CTX_set_ex_data(published, slot, NULL);
+        map->fallback = -1;
+        if (error) error->field = POLICY_FIELD_INTERNAL;
+        return 0;
+    }
+    /* The map owns the contexts it prepared, so the published context is not
+     * freed by the caller; the map reference is dropped after seal. */
+    map->sealed = 1;
+    map->refs++;
+    return (int64_t)(intptr_t)published;
+}
+
+int64_t silly_tls_map_certificate_count(int64_t context) {
+    tls_cert_map *map = tls_map_of(context);
+    return map ? map->count : -1;
+}
+
+int64_t silly_tls_map_binding_count(int64_t context) {
+    tls_cert_map *map = tls_map_of(context);
+    return map ? map->bindings : -1;
+}
+
+int64_t silly_tls_map_default(int64_t context) {
+    tls_cert_map *map = tls_map_of(context);
+    return map ? map->fallback : -2;
+}
+
+/* The certificate an SNI name selects, the default index for an unrecognized
+ * name, or -1 when the map has no default. -2 names a handle without a map and
+ * -3 a name that cannot be a key. */
+int64_t silly_tls_map_lookup(int64_t context, tls_bytes name) {
+    tls_cert_map *map = tls_map_of(context);
+    if (!map) return -2;
+    if (!name.data || name.len == 0) return map->fallback;
+    char normalized[254];
+    int64_t length = silly_tls_normalize_name(name, (tls_bytes){(uint8_t *)normalized, sizeof(normalized)});
+    if (length < 0) return -3;
+    int64_t found = tls_map_find(map, normalized, length);
+    return found >= 0 ? map->table[found].certificate : map->fallback;
+}
+
 static int bio_create(BIO *b) { BIO_set_init(b, 1); BIO_set_data(b, NULL); return 1; }
 static int bio_destroy(BIO *b) { if (b) BIO_set_init(b, 0); return 1; }
 static int bio_read_socket(BIO *b, char *out, int len) {
