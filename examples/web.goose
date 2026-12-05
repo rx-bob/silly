@@ -1,7 +1,7 @@
 // Run, then open http://127.0.0.1:8083/ for the HTML form and escaped result.
 
-import quill from "../vendors/quill";
 import silly from "..";
+import quill from "../vendors/quill";
 
 import std;
 
@@ -20,7 +20,6 @@ fn::main() {
             ..
         }, app, web_example::routes, web_example::handle);
     if !result.ok {
-        print(result.message);
         exit(1);
     }
 }

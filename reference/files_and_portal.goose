@@ -66,6 +66,7 @@ fn static_response(ctx: Context&) -> silly::ResponseError {
         app: ctx.app,
         stream_start: pending,
         audit: ctx.audit,
+        logger: ctx.logger,
         route_captures: ctx.route_captures,
     };
     let result = silly::static_mount_response(leaf, silly::FileMount {
@@ -98,6 +99,7 @@ fn proxy_response(ctx: Context&) -> silly::ResponseError {
         app: ctx.app,
         stream_start: pending,
         audit: ctx.audit,
+        logger: ctx.logger,
         route_captures: ctx.route_captures,
     };
     const environments = [promptnook_portal::Environment {
@@ -145,8 +147,11 @@ fn lifecycle(app: AppState&, event: silly::Lifecycle<Route>) -> silly::HookResul
     return silly::HookResult.Ok;
 }
 
-fn run(app: AppState&) -> silly::ServerResult {
+fn run(app: AppState&, logger: const quill::Logger&) -> silly::ServerResult {
     return silly::serve<Route, AppState, Transfer>(silly::ServerOptions {
+            log_selection: silly::ServerLog.Borrowed {
+                logger: logger
+            },
             address: "127.0.0.1",
             port: 8082,
             ..
@@ -189,38 +194,52 @@ fn finish_client(client: silly_client::Client&) -> bool {
     return false;
 }
 
-fn::main() {
+fn start(logger: const quill::Logger&) -> bool {
     var root = silly::open_file_root("./public");
     if !root.ok {
-        print("Cannot open ./public: ", root.error);
-        exit(1);
+        logger.error("cannot open file root") {
+            event => event.int("system_error", root.error);
+        };
+        return false;
     }
     var executor = silly::start_file_executor();
     if !executor.ok {
+        logger.error("file executor startup failed");
         silly::close_file_root(root.root);
-        exit(1);
+        return false;
     }
     var client = silly_client::start_client();
     if !client.ok {
+        logger.error("outbound client startup failed");
         portal_reference::finish(executor.executor);
         silly::close_file_root(root.root);
-        exit(1);
+        return false;
     }
     var app = portal_reference::AppState {
         root: root.root,
         executor: executor.executor,
         client: client.client
     };
-    let result = portal_reference::run(app);
+    let result = portal_reference::run(app, logger);
     let finished = portal_reference::finish(executor.executor);
     let client_finished = portal_reference::finish_client(client.client);
     silly::close_file_root(root.root);
     if !finished || !client_finished {
-        print("Native shutdown still pending");
-        exit(1);
+        logger.error("native shutdown still pending");
+        return false;
     }
-    if !result.ok {
-        print(result.message);
+    return result.ok;
+}
+
+fn::main() {
+    var logger = quill::new(quill::Config {
+            output: quill::Output.Stderr,
+            async: true,
+            ..
+        });
+    let ok = portal_reference::start(logger);
+    quill::close(logger);
+    if !ok {
         exit(1);
     }
 }

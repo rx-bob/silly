@@ -19,9 +19,10 @@ fn serve<R, D, H>(options: ServerOptions) -> ServerResult {
 
 fn serve_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = serve_resolved_with_errors<R>(resolved, D, H, E);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 
@@ -68,11 +69,12 @@ fn serve_prepared<R, H>(options: ServerOptions, plan: RoutePlan<R>) -> ServerRes
 
 fn serve_prepared_with_errors<R, H, E>(options: ServerOptions, plan: RoutePlan<R>) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     var app = NoState {
     };
     let result = serve_prepared_with_cleanup_and_errors(resolved, plan, app, H, endpoint_cleanup, E);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 

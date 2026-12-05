@@ -13,9 +13,10 @@ import.stream_transport;
 
 fn serve<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = serve_resolved<R, A, S>(resolved, app, D, H, F, L);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 
@@ -72,9 +73,10 @@ fn run_prepared_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = run_prepared_resolved_stream_server<R, A, S>(resolved, listener, wake, plan, app, H, F, L);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 

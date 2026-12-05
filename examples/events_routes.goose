@@ -6,6 +6,7 @@ import silly from "..";
 import std;
 
 struct State {
+    logger: quill::Logger = silly::DISABLED_LOGGER,
     last_event_id: u8[..128] = [],
     next: i64 = 0,
     remaining: i64 = 5,
@@ -26,6 +27,10 @@ fn handle(ctx: Context&, route: Route) {
     let previous = ctx.header("Last-Event-ID");
     var state = State {
     };
+    let logger = ctx.logger;
+    if logger {
+        state.logger = logger;
+    }
     if previous.present {
         if previous.value.len > state.last_event_id.cap {
             ctx.text(400, "Last-Event-ID exceeds example limit");
@@ -40,7 +45,7 @@ fn handle(ctx: Context&, route: Route) {
             ..
         });
     if result != silly::ResponseError.None {
-        print("SSE selection failed");
+        state.logger.error("SSE selection failed");
     }
 }
 
@@ -49,7 +54,7 @@ fn cleanup(state: State&, cancelled: bool) {
     state.closed = true;
     state.last_event_id.clear();
     state.remaining = 0;
-    print(if cancelled {
+    state.logger.info(if cancelled {
             "event source cancelled"
         } else {
             "event source finished"

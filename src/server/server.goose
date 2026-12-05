@@ -46,9 +46,10 @@ fn run_server_state_with_errors<D, E, H>(options: ServerOptions, listener: silly
 fn run_server_state_with_observer<D, E, H, O>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = run_server_resolved_state_with_observer(resolved, listener, wake, driver, E, H, O);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 
@@ -153,9 +154,10 @@ fn serve_buffered<H>(options: ServerOptions) -> ServerResult {
 
 fn serve_buffered_with_errors<H, E>(options: ServerOptions) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = serve_buffered_resolved_with_errors(resolved, H, E);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 

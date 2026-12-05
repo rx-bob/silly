@@ -2,8 +2,8 @@
 // Registration, method policy, endpoint guards and JSON are implemented through E4.S3.
 namespace basic_app;
 
-import quill from "../vendors/quill";
 import silly from "..";
+import quill from "../vendors/quill";
 
 import std;
 
@@ -69,7 +69,6 @@ fn::main() {
     };
     let result = silly::serve<basic_app::Route>(options, basic_app::routes, basic_app::handle);
     if !result.ok {
-        print(result.message);
         exit(1);
     }
 }

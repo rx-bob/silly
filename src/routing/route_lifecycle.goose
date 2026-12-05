@@ -79,9 +79,10 @@ fn run_prepared_server_with_lifecycle_and_errors<R, A, H, L, E>(options: ServerO
     listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = run_prepared_resolved_server_with_lifecycle_and_errors(resolved, listener, wake, plan, app, H, L, E);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 
@@ -119,9 +120,10 @@ fn serve<R, A, D, H, L>(options: ServerOptions, app: A&) -> ServerResult {
 
 fn serve_with_lifecycle_and_errors<R, A, D, H, L, E>(options: ServerOptions, app: A&) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = serve_resolved_with_lifecycle_and_errors<R>(resolved, app, D, H, L, E);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 
@@ -156,9 +158,10 @@ fn serve_prepared_with_lifecycle<R, A, H, L>(options: ServerOptions, plan: Route
 fn serve_prepared_with_lifecycle_and_errors<R, A, H, L, E>(options: ServerOptions,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var resolved = options;
+    let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
     let result = serve_prepared_resolved_with_lifecycle_and_errors(resolved, plan, app, H, L, E);
-    if owned { quill::close(resolved.resolved_logger); }
+    finish_server_log(resolved, result, outer, owned);
     return result;
 }
 

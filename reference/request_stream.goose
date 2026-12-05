@@ -3,8 +3,8 @@
 // The owner invokes step only when requested input/output capacity exists.
 namespace request_stream_reference;
 
-import quill from "../vendors/quill";
 import silly from "..";
+import quill from "../vendors/quill";
 
 import std;
 
@@ -99,7 +99,6 @@ fn::main() {
         request_stream_reference::step, request_stream_reference::lifecycle
     );
     if !result.ok {
-        print(result.message);
         exit(1);
     }
 }
