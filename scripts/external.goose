@@ -160,6 +160,11 @@ fn native_files(config: Config&, mode: u8[:]) {
 fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     let executable = str(config.output, "/tls-provider-", mode);
     let flag = if mode == "debug" { "-O0" } else { "-O2" };
+    let budget = str(config.output, "/tls-budget-", mode);
+    if command(config, str("build-tls-budget-", mode), ["cc", "-std=c11", flag,
+        "tests/transport/tls_budget_fixture.c", "-lcrypto", "-o", budget]) {
+        command(config, str("run-tls-budget-", mode), [argument(budget[..])]);
+    }
     if compile(config, "tests/transport/tls_smoke.goose", mode)
         && command(config, str("build-tls-provider-", mode),
             ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
@@ -176,6 +181,8 @@ fn buffered_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         command(config, str("run-tls-buffered-", mode), [argument(config.ruby[..]),
             "tests/server/tls_buffered_fixture.rb", binary(config, source, mode),
             str(directory, "/server.pem"), str(directory, "/server.key"), str(directory, "/ca.pem")]);
+        command(config, str("run-tls-admission-", mode), ["python3", "tests/server/tls_admission.py",
+            binary(config, source, mode), directory]);
     }
 }
 

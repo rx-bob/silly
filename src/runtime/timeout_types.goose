@@ -8,4 +8,5 @@ enum TimeoutKind {
     Idle,
     Write,
     Execution,
+    Handshake,
 }

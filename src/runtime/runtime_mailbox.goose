@@ -20,17 +20,17 @@ fn initialize_runtime_mailboxes(capacity: i64) {
 }
 
 fn route_accept(owner: i64, wake: silly_transport::Descriptor,
-    socket: silly_transport::Descriptor&, listener_id: i64 = 0) -> PublishResult {
+    socket: silly_transport::Descriptor&, listener_id: i64 = 0, accepted_ms: i64 = -1) -> PublishResult {
     if owner == 0 {
-        return publish_accept<IoOwner0>(wake, socket, listener_id);
+        return publish_accept<IoOwner0>(wake, socket, listener_id, accepted_ms);
     }
     if owner == 1 {
-        return publish_accept<IoOwner1>(wake, socket, listener_id);
+        return publish_accept<IoOwner1>(wake, socket, listener_id, accepted_ms);
     }
     if owner == 2 {
-        return publish_accept<IoOwner2>(wake, socket, listener_id);
+        return publish_accept<IoOwner2>(wake, socket, listener_id, accepted_ms);
     }
-    return publish_accept<IoOwner3>(wake, socket, listener_id);
+    return publish_accept<IoOwner3>(wake, socket, listener_id, accepted_ms);
 }
 
 fn stop_worker<Tag>(wake: silly_transport::Descriptor) {

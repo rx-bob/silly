@@ -65,3 +65,28 @@ See `tests/http/http_connection_test.goose` for persistence and reset contracts 
 HTTP head/body/response socket fixtures for malformed input and explicit-close behavior.
 `tests/http/http_connection_errors_test.goose` checks half-close truncation, partial-input
 timeouts, quiet idle close and renderer fallback.
+
+### TLS handshake admission
+
+Each owner checks its handshake count before creating a session. The default
+limit is one handshake with a ten-second absolute deadline. An owner closes
+excess accepted sockets within its accept budget. Slot reuse, provider errors
+and expiry return capacity. Completing the handshake starts HTTP timing.
+
+A TLS-enabled owner reserves 1 MiB per connection in addition to the Goose
+slabs, including established connections. The OpenSSL adapter installs memory
+callbacks during its first context preparation. Prepare the first server
+context before another component initializes OpenSSL. Preparation fails if the
+provider already owns incompatible callbacks. The callbacks charge allocations
+during session creation, handshake, reads, writes and closure to that session.
+The charge includes allocation headers and both live blocks during reallocation.
+A block retains its account until freed, including when another thread frees it.
+A process-wide pool reuses idle accounts on subsequent connections. Retained
+blocks consume the next session’s allowance until OpenSSL frees them. For the
+fixed production limit the pool grows only at the peak number of concurrent
+sessions across listeners. Before admission, a new owner trims empty idle
+accounts and checks that the remaining historical accounts fit its reservation. Session structure and account storage come out of the same allowance. Exhausting
+the allowance returns an allocation failure to OpenSSL. The context disables
+server session caching and renegotiation. Shared context/certificate storage,
+allocator bookkeeping outside the requested blocks, thread stacks and kernel
+socket buffers are outside this per-session allocation limit.

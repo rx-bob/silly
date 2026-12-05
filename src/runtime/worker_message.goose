@@ -30,6 +30,7 @@ struct IoOwner3 {
 }
 
 struct AcceptMessage<Tag> {
+    accepted_ms: i64 = -1,
     listener_id: i64 = 0,
     fd: i32,
 }
@@ -66,9 +67,10 @@ fn release_runtime_lease() {
 }
 
 fn publish_accept<Tag>(wake: silly_transport::Descriptor, socket: silly_transport::Descriptor&,
-    listener_id: i64 = 0) -> PublishResult {
+    listener_id: i64 = 0, accepted_ms: i64 = -1) -> PublishResult {
     if !qput(AcceptMessage<Tag> {
             listener_id: listener_id,
+            accepted_ms: accepted_ms,
             fd: socket.fd
         }) {
         return PublishResult.Full;

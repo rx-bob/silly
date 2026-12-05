@@ -30,6 +30,13 @@ fn connection_timeout(connection: Connection&, options: ServerOptions, now: i64)
     if connection.phase == ConnectionPhase.Free {
         return TimeoutKind.None;
     }
+    if connection.phase == ConnectionPhase.Handshake {
+        return if timeout_elapsed(now, connection.accepted_ms, options.handshake_timeout_ms) {
+            TimeoutKind.Handshake
+        } else {
+            TimeoutKind.None
+        };
+    }
     if connection.phase == ConnectionPhase.Executing && now >= connection.execution_deadline {
         return TimeoutKind.Execution;
     }
@@ -70,6 +77,9 @@ fn timeout_remaining(now: i64, started: i64, budget: i64) -> i64 {
 
 fn connection_wait_ms(connection: Connection&, options: ServerOptions, now: i64) -> i64 {
     let poll: i64 = options.poll_timeout_ms;
+    if connection.phase == ConnectionPhase.Handshake {
+        return min(poll, timeout_remaining(now, connection.accepted_ms, options.handshake_timeout_ms));
+    }
     if connection.phase == ConnectionPhase.Free {
         return options.poll_timeout_ms;
     }

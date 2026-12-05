@@ -45,7 +45,9 @@ fn run_server_state_with_observer<D, E, H, O>(options: ServerOptions, listener: 
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
     var owned_listener = listener;
     var owned_wake = wake;
-    if !valid_server_options(options) || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd {
+    if !valid_server_options(options)
+        || silly_transport::silly_native_tls_inventory_fits(options.tls_provider, options.connections_max) == 0
+        || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd {
         silly_transport::close(owned_listener);
         if owned_wake.fd != listener.fd {
             silly_transport::close(owned_wake);

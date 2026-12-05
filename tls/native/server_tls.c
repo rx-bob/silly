@@ -1,4 +1,5 @@
 #include <openssl/ssl.h>
+#include "session_budget.h"
 #include <openssl/err.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@ static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outle
 }
 /* Negative codes are deliberately generic and contain no paths or key material. */
 int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
+    if (!tls_budget_init()) return 0;
     char *c = path_copy(chain), *k = path_copy(key);
     SSL_CTX *ctx = NULL;
     if (!c || !k) goto fail;
@@ -44,6 +46,8 @@ int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
         SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_check_private_key(ctx) != 1) goto fail;
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    SSL_CTX_set_options(ctx, SSL_OP_NO_RENEGOTIATION);
     SSL_CTX_set_alpn_select_cb(ctx, select_alpn, NULL);
     free(c); free(k); return (int64_t)(intptr_t)ctx;
 fail:
@@ -72,7 +76,7 @@ static long bio_control(BIO *b, int command, long number, void *ptr) {
     (void)b; (void)number; (void)ptr;
     return command == BIO_CTRL_FLUSH ? 1 : 0;
 }
-int64_t silly_tls_session_create(int64_t context, int32_t fd) {
+static int64_t create_ssl(int64_t context, int32_t fd) {
     if (!context || fd < 0) return 0;
     SSL *s = SSL_new((SSL_CTX *)(intptr_t)context);
     if (!s) return 0;
@@ -93,13 +97,61 @@ int64_t silly_tls_session_create(int64_t context, int32_t fd) {
     SSL_set_accept_state(s);
     return (int64_t)(intptr_t)s;
 }
-void silly_tls_session_free(int64_t session) {
+static void free_ssl(int64_t session) {
     SSL *s = (SSL *)(intptr_t)session;
     if (!s) return;
     BIO_METHOD *method = SSL_get_app_data(s);
     SSL_free(s);
     BIO_meth_free(method);
 }
+typedef struct {
+    int64_t ssl;
+    struct tls_budget *budget;
+} tls_session;
+
+#define TLS_SESSION_LIMIT (1024 * 1024)
+
+int64_t silly_tls_session_create_limited(int64_t context, int32_t fd, size_t limit) {
+    if (!context || fd < 0 || limit <= sizeof(tls_session) + sizeof(struct tls_budget)) return 0;
+    tls_session *session = calloc(1, sizeof(*session));
+    struct tls_budget *budget = tls_take_account(limit - sizeof(*session) - sizeof(struct tls_budget));
+    if (!session || !budget) {
+        free(session);
+        if (budget) tls_return_account(budget);
+        return 0;
+    }
+    session->budget = budget;
+    tls_current_budget = budget;
+    session->ssl = create_ssl(context, fd);
+    if (!session->ssl) {
+        tls_current_budget = NULL;
+        tls_return_account(budget);
+        free(session);
+        return 0;
+    }
+    tls_current_budget = NULL;
+    return (int64_t)(intptr_t)session;
+}
+
+int64_t silly_tls_session_create(int64_t context, int32_t fd) {
+    return silly_tls_session_create_limited(context, fd, TLS_SESSION_LIMIT);
+}
+
+void silly_tls_session_free(int64_t h) {
+    tls_session *session = (tls_session *)(intptr_t)h;
+    if (!session) return;
+    tls_current_budget = session->budget;
+    free_ssl(session->ssl);
+    tls_current_budget = NULL;
+    tls_return_account(session->budget);
+    free(session);
+}
+
+static int64_t session_ssl(int64_t h) {
+    tls_session *session = (tls_session *)(intptr_t)h;
+    return session ? session->ssl : 0;
+}
+
 /* Positive = bytes or operation complete, -1/-2 = want read/write, -3 = close_notify, -4 = fatal. */
 static int64_t outcome(SSL *s, int result) {
     if (result > 0) return result;
@@ -110,27 +162,55 @@ static int64_t outcome(SSL *s, int result) {
         default: return -4;
     }
 }
-int64_t silly_tls_handshake(int64_t h) { SSL *s = (SSL *)(intptr_t)h; if (!s) return -4; ERR_clear_error(); int r = SSL_accept(s); return outcome(s, r); }
-int64_t silly_tls_read(int64_t h, tls_bytes b) {
+static int64_t perform_handshake(int64_t h) { SSL *s = (SSL *)(intptr_t)h; if (!s) return -4; ERR_clear_error(); int r = SSL_accept(s); return outcome(s, r); }
+static int64_t perform_read(int64_t h, tls_bytes b) {
     SSL *s = (SSL *)(intptr_t)h; if (!s || !b.data || b.len <= 0 || b.len > INT_MAX) return -4;
     ERR_clear_error(); int r = SSL_read(s, b.data, (int)b.len); return outcome(s, r);
 }
-int64_t silly_tls_write(int64_t h, tls_bytes b) {
+static int64_t perform_write(int64_t h, tls_bytes b) {
     SSL *s = (SSL *)(intptr_t)h; if (!s || !b.data || b.len <= 0 || b.len > INT_MAX) return -4;
     ERR_clear_error(); int r = SSL_write(s, b.data, (int)b.len); return outcome(s, r);
 }
-int64_t silly_tls_close(int64_t h) {
+static int64_t perform_close(int64_t h) {
     SSL *s = (SSL *)(intptr_t)h; if (!s) return -4;
     ERR_clear_error(); int r = SSL_shutdown(s);
     /* Zero means our close_notify was sent; waiting for the peer is not required. */
     if (r == 0) return 1;
     return outcome(s, r);
 }
-int64_t silly_tls_pending(int64_t h) { return h ? SSL_pending((SSL *)(intptr_t)h) : 0; }
+int64_t silly_tls_handshake(int64_t h) {
+    if (!h) return -4;
+    tls_current_budget = ((tls_session *)(intptr_t)h)->budget;
+    int64_t result = perform_handshake(session_ssl(h));
+    tls_current_budget = NULL;
+    return result;
+}
+int64_t silly_tls_read(int64_t h, tls_bytes b) {
+    if (!h) return -4;
+    tls_current_budget = ((tls_session *)(intptr_t)h)->budget;
+    int64_t result = perform_read(session_ssl(h), b);
+    tls_current_budget = NULL;
+    return result;
+}
+int64_t silly_tls_write(int64_t h, tls_bytes b) {
+    if (!h) return -4;
+    tls_current_budget = ((tls_session *)(intptr_t)h)->budget;
+    int64_t result = perform_write(session_ssl(h), b);
+    tls_current_budget = NULL;
+    return result;
+}
+int64_t silly_tls_close(int64_t h) {
+    if (!h) return -4;
+    tls_current_budget = ((tls_session *)(intptr_t)h)->budget;
+    int64_t result = perform_close(session_ssl(h));
+    tls_current_budget = NULL;
+    return result;
+}
+int64_t silly_tls_pending(int64_t h) { return h ? SSL_pending((SSL *)(intptr_t)session_ssl(h)) : 0; }
 int64_t silly_tls_alpn(int64_t h) {
     if (!h) return -1;
     const unsigned char *p = NULL; unsigned int n = 0;
-    SSL_get0_alpn_selected((SSL *)(intptr_t)h, &p, &n);
+    SSL_get0_alpn_selected((SSL *)(intptr_t)session_ssl(h), &p, &n);
     return n == 8 && memcmp(p, "http/1.1", 8) == 0 ? 1 : 0;
 }
 
@@ -149,6 +229,6 @@ static int64_t context_retain(int64_t context) {
 int64_t silly_tls_dispatch(void) {
     static const struct silly_tls_dispatch table = { silly_tls_session_create, silly_tls_session_free,
         silly_tls_handshake, table_read, table_write, silly_tls_pending, table_protocol,
-        silly_tls_close, context_retain, silly_tls_context_free };
+        silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits };
     return (int64_t)(intptr_t)&table;
 }

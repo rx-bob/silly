@@ -36,6 +36,32 @@ fn option_bounds() {
     assert(!silly::valid_server_options(options));
 }
 
+fn handshake_bounds() {
+    var options = silly::ServerOptions {
+        handshake_timeout_ms: 20,
+        ..
+    };
+    var slots: silly::Connection[2] = [silly::Connection {
+        }; 2];
+    assert(silly::handshake_slot_available(slots, 1));
+    slots[0].phase = silly::ConnectionPhase.Handshake;
+    slots[0].accepted_ms = 100;
+    slots[0].active_ms = 119;
+    assert(!silly::handshake_slot_available(slots, 1));
+    assert(silly::handshake_slot_available(slots, 2));
+    assert(silly::connection_wait_ms(slots[0], options, 119) == 1);
+    assert(silly::connection_timeout(slots[0], options, 119) == silly::TimeoutKind.None);
+    assert(silly::connection_timeout(slots[0], options, 120) == silly::TimeoutKind.Handshake);
+    assert(silly::connection_wait_ms(slots[0], options, 121) == 0);
+    slots[0].phase = silly::ConnectionPhase.Reading;
+    assert(silly::handshake_slot_available(slots, 1));
+    options.handshakes_max = options.connections_max + 1;
+    assert(!silly::valid_server_options(options));
+    options.handshakes_max = 1;
+    options.handshake_timeout_ms = 0;
+    assert(!silly::valid_server_options(options));
+}
+
 fn arithmetic_bounds() {
     var options = silly::ServerOptions {
         limits: silly::Limits {
@@ -235,6 +261,7 @@ fn interim_writes() {
 fn::main() {
     server_state_test::interim_writes();
     server_state_test::option_bounds();
+    server_state_test::handshake_bounds();
     server_state_test::arithmetic_bounds();
     server_state_test::generation_availability();
     server_state_test::accept_generation();

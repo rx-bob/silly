@@ -215,3 +215,7 @@ int64_t silly_native_tls_read(int64_t p, int64_t s, silly_bytes b) { return tls_
 int64_t silly_native_tls_write(int64_t p, int64_t s, silly_bytes b) { return tls_provider(p)->write(s, b.data, b.len); }
 int64_t silly_native_tls_pending(int64_t p, int64_t s) { return tls_provider(p)->pending(s); }
 int64_t silly_native_tls_protocol(int64_t p, int64_t s) { return tls_provider(p)->protocol(s); }
+
+int32_t silly_native_tls_inventory_fits(int64_t p, int64_t slots) {
+    return !p || !tls_provider(p)->inventory_fits || tls_provider(p)->inventory_fits(slots);
+}

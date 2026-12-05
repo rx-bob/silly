@@ -63,7 +63,9 @@ fn run_prepared_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var owned_listener = listener;
     var owned_wake = wake;
-    if !valid_server_options(options) || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd
+    if !valid_server_options(options)
+        || silly_transport::silly_native_tls_inventory_fits(options.tls_provider, options.connections_max) == 0
+        || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd
         || plan.issue.error != RouteError.None {
         silly_transport::close(owned_listener);
         if listener.fd != wake.fd {

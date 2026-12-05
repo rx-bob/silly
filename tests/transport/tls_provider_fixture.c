@@ -11,6 +11,7 @@ typedef struct { uint8_t *data; int64_t len; } tls_bytes;
 int64_t silly_tls_context_create(tls_bytes, tls_bytes);
 void silly_tls_context_free(int64_t);
 int64_t silly_tls_session_create(int64_t, int32_t);
+int64_t silly_tls_session_create_limited(int64_t, int32_t, size_t);
 void silly_tls_session_free(int64_t);
 int64_t silly_tls_handshake(int64_t);
 int64_t silly_tls_alpn(int64_t);
@@ -27,6 +28,8 @@ int main(int argc, char **argv) {
     printf("%d\n", ntohs(addr.sin_port)); fflush(stdout);
     int fd = accept(listener, NULL, NULL); close(listener);
     if (fd < 0 || fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) < 0) return 6;
+    /* Exhaust a tiny account, then retry with a fresh account on the same owner. */
+    if (silly_tls_session_create_limited(ctx, fd, 128) != 0) return 7;
     int64_t session = silly_tls_session_create(ctx, fd), r = -4;
     if (session) for (;;) {
         /* A prior operation on this thread may have left an OpenSSL error. */

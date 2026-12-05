@@ -35,6 +35,8 @@ fn::main() {
         tls_provider: silly_tls::dispatch(),
         tls_context: context.handle,
         port: port,
+        handshakes_max: 2,
+        handshake_timeout_ms: 1500,
         ..
     };
     var listener = silly_transport::listen("127.0.0.1", port, 128);

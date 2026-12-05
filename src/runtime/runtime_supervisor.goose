@@ -97,10 +97,15 @@ fn runtime_accept(options: RuntimeOptions, listener: silly_transport::Descriptor
                 ..
             };
         }
+        let clock = silly_transport::monotonic_ms();
+        if clock.status != silly_transport::IoStatus.Ready {
+            silly_transport::close(accepted.descriptor);
+            return worker_io_failure(ServerError.Clock, clock);
+        }
         for candidate in workers.len {
             let owner = next_owner;
             next_owner = (next_owner + 1) % workers.len;
-            let transferred = route_accept(owner, workers[owner].writer, accepted.descriptor, listener_id);
+            let transferred = route_accept(owner, workers[owner].writer, accepted.descriptor, listener_id, clock.count);
             if transferred == PublishResult.Full {
                 continue;
             }

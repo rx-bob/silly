@@ -15,5 +15,6 @@ struct silly_tls_dispatch {
     int64_t (*close)(int64_t session);
     int64_t (*context_retain)(int64_t context);
     void (*context_release)(int64_t context);
+    int (*inventory_fits)(int64_t slots);
 };
 #endif
