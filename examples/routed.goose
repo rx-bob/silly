@@ -1,8 +1,8 @@
 // E3.S1 real server with startup registration and statically selected application routes.
 namespace routed;
 
-import silly from "..";
 import quill from "../vendors/quill";
+import silly from "..";
 
 import std;
 

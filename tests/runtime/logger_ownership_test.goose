@@ -34,9 +34,10 @@ fn::main() {
     assert(!silly::resolve_server_log(off));
     assert(off.resolved_logger.cfg.level == quill::OFF);
     assert(off.resolved_logger.sink == 0);
+    let path = str("/tmp/silly-log-owner-", clock_ns(), ".log");
     var borrowed = quill::new(quill::Config {
             output: quill::Output.File {
-                path: "/tmp/silly-ownership-test.log"
+                path: path
             },
             time: quill::Time.Off,
             ..
@@ -71,6 +72,15 @@ fn::main() {
     assert(runtime_result.error == silly::ServerError.InvalidOptions);
     quill::info(borrowed, "borrowed logger remains open");
     quill::close(borrowed);
+    var records: u8[>..] = [];
+    assert(read_file(path, records));
+    assert(find(records, "cause=invalid_options") >= 0);
+    assert(find(records, "borrowed logger remains open") >= 0);
+    delete_file(path);
+    logger_ownership_test::check_async();
+}
+
+fn check_async() {
     var failed = silly::ServerOptions {
         ..
     };

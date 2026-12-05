@@ -3,8 +3,8 @@
 // See examples/web.goose for a runnable form, redirect and escaped HTML result.
 namespace response_reference;
 
-import silly from "..";
 import quill from "../vendors/quill";
+import silly from "..";
 
 import std;
 

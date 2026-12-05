@@ -169,3 +169,5 @@ follow-on requests, waiting and cancellation, and a slow TLS reader against a
 multi-chunk response. The retry replay covers offsets 0–2, positive short writes,
 both readiness orders, cancellation and provider failure; it is finite test
 evidence alongside the separate model proof and real socket fixtures.
+
+A terminal inbound handshake failure emits a single DEBUG record with cause `closed`, `transport` or `timeout` and a provider return code when available. Pre-HTTP failures have no access record. Retryable readiness has no logging side effect.

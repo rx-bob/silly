@@ -1,7 +1,7 @@
 // Run and use an SSE client against http://127.0.0.1:8085/events.
 
-import silly from "..";
 import quill from "../vendors/quill";
+import silly from "..";
 
 import std;
 

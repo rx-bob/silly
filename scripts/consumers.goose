@@ -89,6 +89,8 @@ fn external_import(config: Config&, directory: u8[:], mode: u8[:]) {
     if compile(config, path, mode) {
         let label = str("run-external-import-", mode);
         let destination = binary(config, path, mode);
+        command(config, str("external-logging-", mode),
+            ["python3", "tests/support/check_consumer_logging.py", argument(destination[..])]);
         if command(config, label, [argument(destination[..])]) {
             var output: u8[>..] = [];
             let read = check_process::read_log(logfile(config, label), output);

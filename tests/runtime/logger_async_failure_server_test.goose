@@ -58,7 +58,8 @@ fn::main() {
     silly_transport::close(client);
     assert(silly_transport::notify(wake.writer).status == silly_transport::IoStatus.Ready);
     let stopped, present = qget<logger_async_failure_server_test::Stopped>(10000);
-    assert(present && stopped.ok);
+    assert(present);
+    assert(stopped.ok);
     assert(thread_wait(thread));
     silly_transport::close(wake.writer);
 }

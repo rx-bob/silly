@@ -50,6 +50,7 @@ fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> Serve
             ok: false,
             error: ServerError.Listen,
             message: "listen failed",
+            system_error: listener.error,
             ..
         };
     }
@@ -60,6 +61,7 @@ fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> Serve
             ok: false,
             error: ServerError.Wake,
             message: "wake failed",
+            system_error: wake.error,
             ..
         };
     }

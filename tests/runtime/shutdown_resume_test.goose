@@ -20,9 +20,10 @@ struct PendingClients {
 }
 
 fn run(borrowed: bool = false) {
+    let path = str("/tmp/silly-resume-", clock_ns(), ".log");
     var logger = quill::new(quill::Config {
             output: quill::Output.File {
-                path: "/tmp/silly-runtime-borrowed-test.log"
+                path: path
             },
             async: true,
             ..
@@ -76,6 +77,7 @@ fn run(borrowed: bool = false) {
     assert(!done.pending.active);
     quill::info(logger, "borrowed logger usable after runtime");
     quill::close(logger);
+    verify_borrowed_log(borrowed, path);
     shutdown_socket::stopped();
     shutdown_socket::close_peer(running.foreign);
     assert(native_control::native_test_metric(3) == 1);
@@ -85,6 +87,17 @@ fn run(borrowed: bool = false) {
     silly_transport::close(pending_clients.partial);
     silly_transport::close(pending_clients.idle);
     silly_transport::close(running.wake);
+}
+
+fn verify_borrowed_log(borrowed: bool, path: u8[:]) {
+    if borrowed {
+        var records: u8[>..] = [];
+        assert(read_file(path, records));
+        assert(find(records, "pending logger still live") >= 0);
+        assert(find(records, "logger survives stale handle") >= 0);
+        assert(find(records, "borrowed logger usable after runtime") >= 0);
+    }
+    delete_file(path);
 }
 
 fn queue_and_partial(port: i32) -> PendingClients {

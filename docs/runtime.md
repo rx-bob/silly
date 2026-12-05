@@ -123,3 +123,20 @@ until all workers have joined, including across a pending shutdown. Each worker
 checks its own handshake cap and the acceptance timestamp before allocating a
 session. Budget 1 MiB per connection slot on every TLS-capable worker, plus the
 existing slab and executor reservations.
+
+## Logging and shutdown
+
+Each invocation opens one sink or borrows the logger in `RuntimeOptions.worker.log_selection`. The I/O owners and executor lanes share it. A default async sink reserves a 32 MiB byte arena and 8,192 record slots. Producers may drop records once either limit is full. Quill reports outstanding losses when capacity returns or on close. A stalled destination can delay the final close.
+
+When a native async sink cannot start, Silly issues one stderr notice and disables its configured logger for that invocation. Borrowed loggers keep their effective settings. Use a built binary with Goose v2026.5. Its JIT rejects importing Silly before entering main because the package inventory includes a runtime monitor thread that uses a Goose queue, even when the program does not start workers. This also occurs in the pre-Quill Silly revision.
+
+An incomplete drain returns ownership in the pending shutdown handle. Resume the current handle until it finishes. If you supplied the logger, close your original after that point.
+
+```goose
+while result.pending.active {
+    result = silly::resume_shutdown(result.pending, 1000);
+}
+quill::close(log);
+```
+
+Route IDs address the inventory of an individual server invocation. Runtime records include an `inventory_id`. Owners with the same ordered methods and templates share one startup inventory. Join a terminal record using its inventory ID and route ID. Even when execution takes place on a separate lane, the I/O owner emits the terminal record.

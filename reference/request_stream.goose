@@ -3,8 +3,8 @@
 // The owner invokes step only when requested input/output capacity exists.
 namespace request_stream_reference;
 
-import silly from "..";
 import quill from "../vendors/quill";
+import silly from "..";
 
 import std;
 

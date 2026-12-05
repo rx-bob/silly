@@ -2,8 +2,8 @@
 // The shared example uses the production step and six-argument serve contracts.
 
 import examples from "../examples";
-import silly from "..";
 import quill from "../vendors/quill";
+import silly from "..";
 
 import std;
 

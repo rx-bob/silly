@@ -467,3 +467,9 @@ See [client composition](client.md#proxy-composition) and the executable
 and bounded audit facts. `suppress_default_accept` on client/proxy options expresses
 missing Accept independently of an explicitly empty field. No consumer configuration,
 credential lookup, audit logger or business route is installed by the framework.
+
+## Structured server records
+
+Successful startup emits `http route` at INFO with the registered method, `route_id` and `route_path` template. At completion, `http access` contains the bounded HTTP method, committed status, actual `wire_bytes` and a `delivered` or `cancelled` outcome. Status is zero when no final response bytes reached the transport. Partial writes and informational responses count toward wire bytes. A match carries `route_id`. Other requests carry a `selection` of `generated`, `not_found` or `unavailable`. Only explicitly assigned audit IDs appear as `request_id`. Request targets, path captures, headers and body snapshots are excluded.
+
+Core startup and terminal server failures use ERROR with a bounded cause and any applicable `system_error`. An HTTP 500 is an INFO access record. A handler can log the underlying application error through `ctx.logger`.

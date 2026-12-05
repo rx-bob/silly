@@ -99,7 +99,7 @@ Audit is opt-in:
 Payload caps must be 0–256. Larger payloads are truncated with explicit flags; invalid
 caps reject. Overlong IDs/data reject through the guard. Copies replace earlier selections.
 No header or entire body is automatically captured. Applications choose selected headers,
-request IDs and audit meaning; the framework adds no logging system. A payload snapshot
+request IDs and audit meaning. The access record includes the explicitly supplied request ID. Payload snapshots and other audit data stay within the application lifecycle hooks. A payload snapshot
 reflects the moment it was requested, so a later error renderer can produce different
 wire bytes. Streamed request capture rejects unavailable input; response capture never
 pulls stream data or grows a stream buffer.
@@ -115,3 +115,20 @@ middleware unit fixture proves bounded audit with the existing stream-state cont
 and stream bounds. `lifecycle_server_test` covers plain/JSON envelopes, request IDs,
 actual delivery, peer reset, timeout, shutdown cancellation, immutable snapshots and each
 hook failure phase. `lifecycle_api_test` compiles the five-argument production serve shape.
+
+## Handler logging
+
+Handlers and middleware receive a borrowed `ctx.logger`. A manually constructed context may leave it empty. Each emitted application event uses the current server destination, including when a handler runs on an executor lane.
+
+```goose
+let log = ctx.logger;
+if log {
+    let id = ctx.header("X-Request-ID");
+    if id.present && id.value.len <= 128 {
+        silly::audit_request_id(ctx, id.value);
+        log.error("document lookup failed") { event => event.text("request_id", id.value); };
+    }
+}
+```
+
+A request creates a child logger only when the application calls Quill’s `with`. A standard logger has 128 bytes of encoded context capacity, including field names and escaping. An ID that fits the audit record can exceed that child capacity. Add it directly to the event as shown above, or use Quill’s `widen` before creating a child. Keep request views inside the handler and let the server or caller close the original logger. Use an application-owned durable sink for audit records with retention or delivery requirements.

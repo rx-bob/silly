@@ -2,8 +2,8 @@
 // Registration, method policy, endpoint guards and JSON are implemented through E4.S3.
 namespace basic_app;
 
-import silly from "..";
 import quill from "../vendors/quill";
+import silly from "..";
 
 import std;
 

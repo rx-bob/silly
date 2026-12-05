@@ -331,3 +331,9 @@ libcurl's default `Accept: */*`. An explicit empty Accept still sends an empty f
 an explicit nonempty Accept is preserved. The internal suppression directive consumes
 one header slot and counts against request header bytes. Portal uses this public option
 for its source behavior. See [Portal/MCP examples](promptnook_outbound.md).
+
+### Outbound attempt logging
+
+Set `ClientOptions.logger` to a borrowed Quill logger to receive one DEBUG summary per outbound attempt. A server-backed proxy uses the active request logger when available. `outbound attempt` includes the client status, error and phase codes, HTTP status code when known, and zero-based redirect hop. The optional `RequestOptions.correlation` field accepts up to 128 bytes. Only supply a value suitable for the log destination. URLs, headers, upstream response text and bodies are excluded.
+
+The standalone client observes completion on a terminal snapshot, release, abandon or final client shutdown. Proxy cleanup owns its attempt summary. For DEBUG proxy requests, the client can retain up to 4,096 terminal summaries across early client shutdown until their proxies clean up. When this storage is full or allocation fails, the request proceeds. Its diagnostic can still be emitted while its native slot is live and can be lost if the client finishes first. Keep the standalone logger live until the client has finished and all callers using its handles have returned. INFO keeps ordinary inbound access logging enabled and suppresses outbound summaries.
