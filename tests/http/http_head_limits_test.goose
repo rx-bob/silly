@@ -1,6 +1,7 @@
 // Exact line, header section, field and aggregate bounds use classified operating errors.
 namespace http_head_limits_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

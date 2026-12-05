@@ -1,6 +1,7 @@
 // Failed metadata retains caller ownership; invalid extents and truncated files terminate once.
 namespace file_transfer_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

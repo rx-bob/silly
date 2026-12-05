@@ -1,6 +1,7 @@
 // A stopped TCP reader exhausts finite transport capacity and pauses the real producer.
 namespace stream_backpressure_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

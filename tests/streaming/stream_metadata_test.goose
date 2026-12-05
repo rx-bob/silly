@@ -3,6 +3,7 @@ namespace stream_metadata_test;
 
 import headers from "../../src/request";
 import http from "../../src/http";
+import quill from "../../vendors/quill";
 import response from "../../src/response";
 import runtime from "../../src/runtime";
 import server from "../../src/server";

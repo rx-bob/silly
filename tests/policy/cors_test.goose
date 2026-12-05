@@ -2,6 +2,7 @@
 namespace cors_test;
 
 import policy from "../../src/policy";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

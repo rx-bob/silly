@@ -1,6 +1,7 @@
 // Method policies are opt-in, scope-local, and produce deterministic bounded Allow values.
 namespace route_policy_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -2,6 +2,7 @@
 namespace client_response_test;
 
 import client from "../../client";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

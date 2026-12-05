@@ -1,5 +1,6 @@
 namespace tls_close_state_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

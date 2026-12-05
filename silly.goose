@@ -1,6 +1,8 @@
 // Explicit package inventory keeps public imports stable across subsystem directories.
 namespace silly;
 
+import quill from "./vendors/quill";
+
 import.src.files.directory_html;
 import.src.files.file_conditions;
 import.src.files.file_metadata;
@@ -165,3 +167,5 @@ import.src.transport.memory_transport;
 import.src.transport.transfer_key;
 import.src.transport.transport;
 import.src.utf8;
+
+type Logger = quill::Logger;

@@ -1,6 +1,7 @@
 // URL decoding validates before mutation and keeps path and query policies independent.
 namespace url_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

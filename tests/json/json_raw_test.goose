@@ -1,6 +1,7 @@
 // Framework escape hatches preserve application parse order, duplicate policy and diagnostics.
 namespace json_raw_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import json;

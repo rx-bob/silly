@@ -1,6 +1,7 @@
 // Signal delivery is confined to fresh exec children by the native test harness.
 namespace signal_adapter_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

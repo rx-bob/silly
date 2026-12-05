@@ -1,6 +1,7 @@
 // Expected rejection: terminal guards require the named endpoint on every call path.
 namespace endpoint_guard_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

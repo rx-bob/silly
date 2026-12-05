@@ -1,6 +1,7 @@
 // Real workers own independent app counters, route storage, persistent requests and output slabs.
 namespace runtime_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

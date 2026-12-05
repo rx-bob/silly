@@ -1,6 +1,7 @@
 // Literal argv, working directory, environment, exit classification and descendant cleanup.
 namespace check_process_test;
 
+import quill from "../../vendors/quill";
 import runner from "../../scripts";
 import silly from "../../";
 

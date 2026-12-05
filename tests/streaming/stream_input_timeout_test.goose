@@ -1,6 +1,7 @@
 // The absolute input body deadline remains active while a producer waits for bytes.
 namespace stream_input_timeout_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

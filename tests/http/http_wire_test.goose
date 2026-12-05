@@ -1,6 +1,7 @@
 // Real vectored wire writes exercise framing boundaries, backpressure and terminal failure.
 namespace http_wire_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

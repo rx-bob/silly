@@ -1,6 +1,7 @@
 // Real producer dispatch, bounded short writes and terminal ownership through the public server.
 namespace stream_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

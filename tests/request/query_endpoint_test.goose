@@ -1,6 +1,7 @@
 // Query convenience operations reject only inside the checked endpoint boundary.
 namespace query_endpoint_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

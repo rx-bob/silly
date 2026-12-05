@@ -1,6 +1,7 @@
 // Executable compiler contract for target serve overloads; no production server is mocked.
 namespace api_contract_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

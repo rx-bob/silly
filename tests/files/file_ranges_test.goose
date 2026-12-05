@@ -2,6 +2,7 @@
 namespace file_ranges_test;
 
 import files from "../../src/files";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

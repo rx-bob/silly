@@ -1,6 +1,7 @@
 // Expected rejection: a handler's request facade is read-only.
 namespace immutable_request_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 fn mutate(request: const silly::Request&) {

@@ -1,6 +1,7 @@
 // Strict form decoding preserves repeated/empty values and never mutates scratch on failure.
 namespace form_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -3,6 +3,7 @@
 // portal/portal.goose:216. Generic parsing deliberately preserves ordered empty pairs.
 namespace query_compat_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

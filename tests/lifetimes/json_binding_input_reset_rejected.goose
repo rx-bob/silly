@@ -1,6 +1,7 @@
 // Expected rejection: typed JSON strings retain their input and decode scratch owners.
 namespace json_binding_input_reset_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

@@ -1,6 +1,7 @@
 // Every split, binary payloads, exact terminal boundaries and bounded collection.
 namespace http_body_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

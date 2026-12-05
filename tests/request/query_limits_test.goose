@@ -1,6 +1,7 @@
 // Limits account for every decoded byte and empty pair, including borrowed fast paths.
 namespace query_limits_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

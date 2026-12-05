@@ -1,3 +1,4 @@
+import quill from "../../vendors/quill";
 import saul from "../../../saul.goose";
 import silly from "../../";
 

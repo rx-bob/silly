@@ -1,6 +1,7 @@
 // Controlled monotonic clocks prove independent phase and activity budgets without sleeps.
 namespace phase_timeout_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

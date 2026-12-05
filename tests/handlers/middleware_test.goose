@@ -2,6 +2,7 @@
 namespace middleware_test;
 
 import handlers from "../../src/handlers";
+import quill from "../../vendors/quill";
 import runtime from "../../src/runtime";
 import silly from "../../";
 

@@ -1,5 +1,6 @@
 namespace tls_admission_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Scoped method policy shares admission, dispatch, capture views and wire semantics.
 namespace router_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

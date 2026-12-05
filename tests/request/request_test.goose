@@ -1,6 +1,7 @@
 // Exact request caps and invalid metadata are operating errors, never parser assertions.
 namespace request_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

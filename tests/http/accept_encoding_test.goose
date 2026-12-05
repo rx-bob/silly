@@ -2,6 +2,7 @@
 namespace accept_encoding_test;
 
 import http from "../../src/http";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

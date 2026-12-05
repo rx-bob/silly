@@ -1,6 +1,7 @@
 // Duplex callbacks retain downstream ownership while upload and timers advance.
 namespace stream_duplex_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

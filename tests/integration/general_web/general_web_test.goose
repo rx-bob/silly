@@ -1,6 +1,7 @@
 // One disposable real listener exercises the combined general web public surface.
 namespace general_web_test;
 
+import quill from "../../../vendors/quill";
 import silly from "../../../";
 
 import std;

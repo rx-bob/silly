@@ -1,6 +1,7 @@
 // A clean owner exit reported before Start is a recoverable stop, never an unreported abort.
 namespace shutdown_report_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

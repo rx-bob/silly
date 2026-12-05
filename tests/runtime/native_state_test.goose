@@ -2,6 +2,7 @@
 namespace native_state_test;
 
 import adapters from "../../examples/promptnook_contract";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Real rooted file responses retain bounded chunks across executor reads and short socket writes.
 namespace files_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

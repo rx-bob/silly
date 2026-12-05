@@ -1,6 +1,7 @@
 // SSE uses ordinary header access and stream transport; disconnect stops waiting producers once.
 namespace sse_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

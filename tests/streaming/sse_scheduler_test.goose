@@ -1,6 +1,7 @@
 // Heartbeats use the ordinary bounded producer clock; pending output suppresses event accumulation.
 namespace sse_scheduler_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Atomic bounded SSE fields preserve multiline payloads without allowing line injection.
 namespace sse_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

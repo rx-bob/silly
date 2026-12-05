@@ -1,6 +1,7 @@
 // Terminal failure/cancellation closes an application-owned descriptor exactly once.
 namespace continuation_resource_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

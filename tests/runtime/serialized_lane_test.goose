@@ -1,6 +1,7 @@
 // Named execution policy copies identifiers, resolves inheritance and validates exact owner bindings.
 namespace serialized_lane_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

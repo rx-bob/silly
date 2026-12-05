@@ -1,6 +1,7 @@
 // The independent client supplies a nonblocking loopback listener and a wake socket.
 namespace tls_reference;
 
+import quill from "../../../vendors/quill";
 import silly from "../../../";
 import tls from "../../../tls";
 

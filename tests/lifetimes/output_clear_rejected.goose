@@ -1,6 +1,7 @@
 // Expected rejection: transport's live output view prevents clearing its owner.
 namespace output_clear_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Exercise actual poll interest and service dispatch with opposite-direction retries.
 namespace tls_dispatch_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

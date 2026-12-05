@@ -1,6 +1,7 @@
 // Expected rejection: cross-thread work cannot contain borrowed slice addresses.
 namespace borrowed_queue_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

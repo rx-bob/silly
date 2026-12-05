@@ -1,6 +1,7 @@
 // MIME policy and conditional metadata share the exact opened representation with transfer bytes.
 namespace static_metadata_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

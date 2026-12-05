@@ -1,6 +1,7 @@
 // Production five-argument serve shape specializes static callbacks without opening a listener.
 namespace lifecycle_api_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

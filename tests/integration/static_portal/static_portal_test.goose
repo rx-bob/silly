@@ -1,6 +1,7 @@
 // Disposable Portal static integration covers files, listings, compression and fallback.
 namespace static_portal_test;
 
+import quill from "../../../vendors/quill";
 import silly from "../../../";
 
 import std;

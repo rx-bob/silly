@@ -1,6 +1,7 @@
 // Accepted descriptors have exactly one owner across bounded mailbox handoff and reclamation.
 namespace runtime_queue_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Bounded generated upload/echo, framing synchronization, and terminal input failures.
 namespace stream_http_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

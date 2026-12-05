@@ -1,6 +1,7 @@
 // Production producer ownership, bounded backpressure and wake/commit policy.
 namespace stream_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,5 +1,6 @@
 // Unsupported enum output must be selected explicitly by a custom writer.
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 enum Unsupported {

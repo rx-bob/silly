@@ -20,10 +20,17 @@ Requires [Goose v2026.5](https://github.com/aardappel/goose/releases/tag/v2026.5
 Clone `silly` alongside your application checkout (or try the bundled reference server directly):
 
 ```sh
-git clone https://github.com/rx-bob/silly.git
+git clone --recurse-submodules https://github.com/rx-bob/silly.git
 cd silly
 goose build reference/app.goose --offline -O2 -o /tmp/silly-app
 /tmp/silly-app
+```
+
+For an existing checkout, run `git submodule update --init --recursive` before building. To use the same Quill package as Silly, import it from the vendored path:
+
+```goose
+import silly from "../silly";
+import quill from "../silly/vendors/quill";
 ```
 
 ## Configuration

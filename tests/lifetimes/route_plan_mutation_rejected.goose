@@ -1,6 +1,7 @@
 // Expected rejection: prepared route entries expose immutable typed action data.
 namespace route_plan_mutation_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

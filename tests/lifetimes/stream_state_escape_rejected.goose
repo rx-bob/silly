@@ -1,6 +1,7 @@
 // Expected rejection: fixed-size state still cannot retain handler-local byte references.
 namespace stream_state_escape_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

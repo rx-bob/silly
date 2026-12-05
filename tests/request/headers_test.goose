@@ -1,6 +1,7 @@
 // Functional header ownership, lookup, capacity and invalid-input contracts.
 namespace headers_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

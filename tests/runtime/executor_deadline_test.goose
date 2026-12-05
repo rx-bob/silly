@@ -1,6 +1,7 @@
 // A lane dequeues an already-expired task and publishes Deadline without entering its callback.
 namespace executor_deadline_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

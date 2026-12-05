@@ -1,6 +1,7 @@
 // Lifecycle events retain owned audit data through delivery, reset and cancellation.
 namespace lifecycle_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

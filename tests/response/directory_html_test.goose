@@ -2,6 +2,7 @@
 namespace directory_html_test;
 
 import files from "../../src/files";
+import quill from "../../vendors/quill";
 import response from "../../src/response";
 import silly from "../../";
 

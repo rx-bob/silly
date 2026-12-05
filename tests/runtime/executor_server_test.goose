@@ -1,6 +1,7 @@
 // Blocking lane callbacks cannot stop their I/O owner, and reverse completions stay addressed.
 namespace executor_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

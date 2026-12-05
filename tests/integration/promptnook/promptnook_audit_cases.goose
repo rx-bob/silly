@@ -3,6 +3,7 @@ namespace promptnook_audit_cases;
 
 import adapters from "../../../examples/promptnook_contract";
 import client from "../../../client";
+import quill from "../../../vendors/quill";
 import silly from "../../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Inclusive preparation limits and request-side errors never silently match a prefix.
 namespace route_plan_limits_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

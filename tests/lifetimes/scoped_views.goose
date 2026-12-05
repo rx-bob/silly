@@ -1,6 +1,7 @@
 // Positive lifetime proof: caller-owned roots outlive metadata, context and output views.
 namespace scoped_views;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

@@ -1,6 +1,7 @@
 // Deterministic work-budget rotation and deadline selection without sleep races.
 namespace runtime_scheduler_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

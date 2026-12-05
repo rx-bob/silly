@@ -1,6 +1,7 @@
 // An unknown named lane fails startup before any app Start or endpoint callback.
 namespace serialized_startup_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

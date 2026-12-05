@@ -2,6 +2,7 @@
 namespace json_writer_test;
 
 import json_package from "../../src/json";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

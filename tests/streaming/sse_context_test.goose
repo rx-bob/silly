@@ -1,6 +1,7 @@
 // Metadata failures leave resource-bearing state with the caller, never a selected producer.
 namespace sse_context_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

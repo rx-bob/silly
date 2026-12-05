@@ -1,6 +1,7 @@
 // Reservation accounting includes queued admissions and the supervisor's temporary descriptor.
 namespace runtime_options_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

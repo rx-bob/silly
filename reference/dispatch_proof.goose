@@ -2,6 +2,7 @@
 // Uses E3.S1 production preparation/matching plus the E1.S4 static endpoint guard proof.
 namespace dispatch_proof;
 
+import quill from "../vendors/quill";
 import silly from "..";
 
 import std;

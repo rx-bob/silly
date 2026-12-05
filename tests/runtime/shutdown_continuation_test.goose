@@ -1,6 +1,7 @@
 // Owner Stop cancels retained producer state exactly once, even while waiting for activity.
 namespace shutdown_continuation_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

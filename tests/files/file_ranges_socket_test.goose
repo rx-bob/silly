@@ -1,6 +1,7 @@
 // Disposable file server drives range and conditional wire contracts.
 namespace file_ranges_socket_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

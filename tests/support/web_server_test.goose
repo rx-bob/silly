@@ -2,6 +2,7 @@
 namespace web_server_test;
 
 import examples from "../../examples";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

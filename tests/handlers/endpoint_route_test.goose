@@ -1,6 +1,7 @@
 // A routed child context cannot overwrite the parent's mount/capture view on guard exit.
 namespace endpoint_route_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

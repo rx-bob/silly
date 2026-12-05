@@ -1,6 +1,7 @@
 // Executor payload reservations and route-lane availability are checked before admission.
 namespace executor_runtime_options_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

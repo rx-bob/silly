@@ -1,6 +1,7 @@
 // Owned state survives handler return; transport acknowledgements gate independent resumption.
 namespace continuation_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

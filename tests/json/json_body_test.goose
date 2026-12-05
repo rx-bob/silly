@@ -1,6 +1,7 @@
 // Explicit field policies preserve required/default/null semantics and borrowed strings.
 namespace json_body_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

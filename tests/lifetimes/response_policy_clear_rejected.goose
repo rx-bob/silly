@@ -1,5 +1,6 @@
 // A prepared plan pins the router-owned immutable policy snapshot array.
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

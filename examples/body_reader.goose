@@ -1,6 +1,7 @@
 // Bounded pull decoding: output chunks are consumed before the next read.
 namespace body_reader_example;
 
+import quill from "../vendors/quill";
 import silly from "..";
 
 import std;

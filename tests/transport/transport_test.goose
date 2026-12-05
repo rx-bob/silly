@@ -1,6 +1,7 @@
 // Actual nonblocking sockets: byte-exact partial writes, pressure, disconnect and wakeups.
 namespace transport_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

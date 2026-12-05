@@ -1,6 +1,7 @@
 // Route declarations fail with stable route identities before serving requests.
 namespace route_plan_invalid_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -2,6 +2,7 @@
 // These fixtures interpret values in application code; Silly does not authenticate them.
 namespace header_auth_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

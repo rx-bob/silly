@@ -1,6 +1,7 @@
 // Real sockets prove rejected heads and trailing poison bytes never reach a handler.
 namespace http_head_integration_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

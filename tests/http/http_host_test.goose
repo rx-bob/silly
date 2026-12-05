@@ -1,6 +1,7 @@
 // Authority syntax checks remain pure Goose and independent of DNS/network availability.
 namespace http_host_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

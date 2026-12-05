@@ -1,6 +1,7 @@
 // Ordered byte-oriented query decoding preserves exact raw syntax and borrowed storage.
 namespace query_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

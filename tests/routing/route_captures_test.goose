@@ -1,6 +1,7 @@
 // Raw capture views and explicit bounded path decoding preserve byte ownership.
 namespace route_captures_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

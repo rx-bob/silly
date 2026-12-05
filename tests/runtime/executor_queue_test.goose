@@ -1,6 +1,7 @@
 // Flat snapshots and distinct lane queues enforce admission and owner credit independently.
 namespace executor_queue_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

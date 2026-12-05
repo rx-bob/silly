@@ -1,6 +1,7 @@
 // Epochs and revision tickets reject stale or concurrently copied cleanup handles.
 namespace runtime_control_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

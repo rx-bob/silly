@@ -1,6 +1,7 @@
 // Real loopback integration: one unread large response cannot block a second client.
 namespace server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

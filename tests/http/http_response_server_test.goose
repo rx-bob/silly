@@ -1,6 +1,7 @@
 // Real response envelopes and precommit error rendering over deliberately short writes.
 namespace http_response_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

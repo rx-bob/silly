@@ -1,6 +1,7 @@
 // Informational heads are separate bounded blocks, never final response payloads.
 namespace http_informational_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

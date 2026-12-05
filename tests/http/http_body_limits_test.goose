@@ -1,6 +1,7 @@
 // Decoded, framing, trailer and per-turn work limits are independent and inclusive.
 namespace http_body_limits_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

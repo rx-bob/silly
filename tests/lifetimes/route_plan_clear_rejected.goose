@@ -1,6 +1,7 @@
 // Expected rejection: prepared route inventory still borrows the declaration byte owner.
 namespace route_plan_clear_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

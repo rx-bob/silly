@@ -1,6 +1,7 @@
 // Invalid worker-local routes still release initializer-created native resources through Stop.
 namespace runtime_startup_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

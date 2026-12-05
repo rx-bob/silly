@@ -1,6 +1,7 @@
 // Expected rejection: returned request metadata cannot borrow function-local storage.
 namespace local_escape_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

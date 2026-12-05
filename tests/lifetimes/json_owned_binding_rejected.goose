@@ -1,6 +1,7 @@
 // Expected rejection: typed binding outputs must be fixed size.
 namespace json_owned_binding_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 struct Owned {

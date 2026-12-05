@@ -1,6 +1,7 @@
 // Resizable byte runs use offsets between invocations; descriptors retain no stale slice views.
 namespace continuation_pool_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

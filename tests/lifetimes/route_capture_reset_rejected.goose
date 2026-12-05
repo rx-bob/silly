@@ -1,6 +1,7 @@
 // Expected rejection: a raw capture retains the request target's backing owner.
 namespace route_capture_reset_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

@@ -1,5 +1,6 @@
 // Run on port 8082; submit the HTML form at http://127.0.0.1:8082/.
 
+import quill from "../vendors/quill";
 import silly from "..";
 
 import std;

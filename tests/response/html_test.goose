@@ -1,6 +1,7 @@
 // Escaping and writer failures share the same checked endpoint boundary as handlers.
 namespace html_test;
 
+import quill from "../../vendors/quill";
 import response from "../../src/response";
 import silly from "../../";
 

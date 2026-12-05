@@ -1,6 +1,7 @@
 // Repeated terminal decoding failures must not corrupt retained route owners.
 namespace query_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Expected rejection: fixed-size query views retain decoded scratch through lookup.
 namespace query_view_reset_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

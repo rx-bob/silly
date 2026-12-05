@@ -44,7 +44,8 @@ fn external_core(config: Config&, directory: u8[:], mode: u8[:]) {
         report(config, "external-core-source", false);
         return;
     }
-    let source = replace_import(original, "\"..\"", config.root);
+    let core = replace_import(original, "\"..\"", config.root);
+    let source = replace_import(core, "\"../vendors/quill\"", str(config.root, "/vendors/quill"));
     let path = str(directory, "/core.goose");
     if !write_file(path, source) {
         report(config, "external-core-write", false);
@@ -61,14 +62,41 @@ fn external_portal(config: Config&, directory: u8[:], mode: u8[:]) {
     }
     let core = replace_import(original, "\"..\"", config.root);
     let client = replace_import(core, "\"../client\"", str(config.root, "/client"));
-    let source = replace_import(client, "\"../examples/promptnook_contract\"",
+    let adapter = replace_import(client, "\"../examples/promptnook_contract\"",
         str(config.root, "/examples/promptnook_contract"));
+    let source = replace_import(adapter, "\"../vendors/quill\"", str(config.root, "/vendors/quill"));
     let path = str(directory, "/portal.goose");
     if !write_file(path, source) {
         report(config, "external-portal-write", false);
         return;
     }
     compile(config, path, mode);
+}
+
+fn external_import(config: Config&, directory: u8[:], mode: u8[:]) {
+    var original: u8[>..] = [];
+    if !read_file(str(config.root, "/tests/support/consumer_import.goose"), original) {
+        report(config, "external-import-source", false);
+        return;
+    }
+    let core = replace_import(original, "\"../../\"", config.root);
+    let source = replace_import(core, "\"../../vendors/quill\"", str(config.root, "/vendors/quill"));
+    let path = str(directory, "/import.goose");
+    if !write_file(path, source) {
+        report(config, "external-import-write", false);
+        return;
+    }
+    if compile(config, path, mode) {
+        let label = str("run-external-import-", mode);
+        let destination = binary(config, path, mode);
+        if command(config, label, [argument(destination[..])]) {
+            var output: u8[>..] = [];
+            let read = check_process::read_log(logfile(config, label), output);
+            report(config, str("external-import-record-", mode), read
+                && find(output, "\"level\":\"info\"") >= 0
+                && find(output, "\"msg\":\"external consumer record\"") >= 0);
+        }
+    }
 }
 
 fn external_consumers(config: Config&, mode: u8[:]) {
@@ -82,5 +110,6 @@ fn external_consumers(config: Config&, mode: u8[:]) {
         return;
     }
     external_core(config, directory, mode);
+    external_import(config, directory, mode);
     external_portal(config, directory, mode);
 }

@@ -1,6 +1,7 @@
 // Exact raw routing, movable domain mounts and bounded method policy.
 namespace router_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

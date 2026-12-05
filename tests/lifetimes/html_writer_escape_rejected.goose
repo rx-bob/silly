@@ -1,6 +1,7 @@
 // Expected rejection: response ownership alone cannot extend the callback-local writer scope.
 namespace html_writer_escape_rejected;
 
+import quill from "../../vendors/quill";
 import response from "../../src/response";
 import silly from "../..";
 

@@ -1,6 +1,7 @@
 // Expected rejection: unchanged query values borrow the original input owner.
 namespace query_input_reset_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

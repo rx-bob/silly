@@ -1,6 +1,7 @@
 // Expected rejection: request-local header access retains its backing owner.
 namespace header_iterator_reset_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

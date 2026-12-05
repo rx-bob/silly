@@ -1,6 +1,7 @@
 // Every owner, slot and generation component gates adoption into reusable connection storage.
 namespace executor_identity_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

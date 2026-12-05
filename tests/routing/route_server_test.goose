@@ -1,6 +1,7 @@
 // Static route preparation occurs once; real socket dispatch uses immutable prepared entries.
 namespace route_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

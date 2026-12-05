@@ -1,6 +1,7 @@
 // Expected rejection: producer state cannot retain a per-invocation input borrow.
 namespace producer_input_escape_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

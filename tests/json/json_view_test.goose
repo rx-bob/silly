@@ -1,6 +1,7 @@
 // Borrowed JSON value views preserve types, lookup policy and missing/null distinctions.
 namespace json_view_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 fn::main() {

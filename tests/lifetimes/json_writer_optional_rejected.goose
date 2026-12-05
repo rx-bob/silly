@@ -1,5 +1,6 @@
 // Optional references require an explicit null/value policy in a custom writer.
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 struct Unsupported {

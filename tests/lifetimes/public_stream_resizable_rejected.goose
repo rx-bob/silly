@@ -1,6 +1,7 @@
 // Expected rejection: explicit sink initialization cannot bypass fixed-size stream-state enforcement.
 namespace public_stream_resizable_rejected;
 
+import quill from "../../vendors/quill";
 import silly from "../..";
 
 import std;

@@ -1,6 +1,7 @@
 // Invalid response metadata fails atomically before any header bytes are committed.
 namespace http_response_invalid_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

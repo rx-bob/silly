@@ -1,6 +1,7 @@
 // Real sockets prove parsed indexes reach handlers without losing raw or repeated values.
 namespace header_access_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

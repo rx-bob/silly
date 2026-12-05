@@ -1,6 +1,7 @@
 // Indexed lookup preserves raw bytes, presence, spelling and repeated wire order.
 namespace indexed_headers;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

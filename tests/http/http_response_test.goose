@@ -1,6 +1,7 @@
 // Exact framing for method/version/status/body-mode combinations; body bytes stay separate.
 namespace http_response_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

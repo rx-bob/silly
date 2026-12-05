@@ -1,6 +1,7 @@
 // Complete grammar validation precedes decoded-string mutation, including skipped subtrees.
 namespace json_validation_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Distinct owner queues, enqueue-before-wake, bounded refusal and shutdown races with real threads.
 namespace queue_routing_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

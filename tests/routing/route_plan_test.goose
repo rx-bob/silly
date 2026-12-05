@@ -1,6 +1,7 @@
 // Prepared static, capture and catch-all dispatch without request-time registration.
 namespace route_plan_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // JSON helpers prepare one response and leave guard failures to the outer renderer.
 namespace json_response_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -4,6 +4,7 @@
 namespace promptnook_reference;
 
 import adapters from "../examples/promptnook_contract";
+import quill from "../vendors/quill";
 import silly from "..";
 
 import std;

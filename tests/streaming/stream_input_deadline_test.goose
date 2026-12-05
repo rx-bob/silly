@@ -1,6 +1,7 @@
 // Input callbacks cannot erase expired deadlines or inherit a stale output deadline.
 namespace stream_input_deadline_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

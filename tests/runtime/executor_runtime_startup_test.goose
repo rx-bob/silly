@@ -1,6 +1,7 @@
 // Missing concrete executors and unavailable route lanes fail before admission.
 namespace executor_runtime_startup_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

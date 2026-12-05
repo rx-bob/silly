@@ -1,6 +1,7 @@
 // Rejected heads stay rejected across fragmentation and poison trailing bytes.
 namespace http_head_invalid_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

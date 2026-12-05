@@ -1,6 +1,7 @@
 // Real sockets exercise ordered persistence, response ownership and request-local reset.
 namespace http_connection_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

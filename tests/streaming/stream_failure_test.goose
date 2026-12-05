@@ -1,6 +1,7 @@
 // Owned mapped failures pass through shared validation only before wire commitment.
 namespace stream_failure_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

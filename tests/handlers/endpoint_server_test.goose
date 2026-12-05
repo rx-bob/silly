@@ -1,6 +1,7 @@
 // Typed application state and endpoint guards run through real bounded HTTP dispatch.
 namespace endpoint_server_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // FIN and inactivity expose classified failures only while a response can safely be sent.
 namespace http_connection_errors_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

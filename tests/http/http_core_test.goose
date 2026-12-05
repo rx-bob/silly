@@ -1,6 +1,7 @@
 // Bounded GET parsing and separate buffered response-head framing.
 namespace http_core_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

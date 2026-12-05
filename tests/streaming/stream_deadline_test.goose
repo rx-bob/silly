@@ -1,6 +1,7 @@
 // Controlled clocks keep timer waits independent from newly offered output deadlines.
 namespace stream_deadline_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

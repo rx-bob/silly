@@ -1,6 +1,7 @@
 // Framing errors and EOF are explicit terminal states, never repaired by trailing bytes.
 namespace http_body_invalid_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

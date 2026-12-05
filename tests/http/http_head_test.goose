@@ -1,6 +1,7 @@
 // Every split preserves validated request metadata, raw fields and unconsumed body bytes.
 namespace http_head_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;

@@ -1,6 +1,7 @@
 // Bodyless responses never invoke production; persistent stream boundaries retain exact wire framing.
 namespace stream_framing_test;
 
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;
