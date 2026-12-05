@@ -1,0 +1,84 @@
+// Replay VirtualHost and SniSelection Saul models against Silly and its TLS provider.
+//
+// Kernel-proved properties (VirtualHost.laws.saul, SniSelection.laws.saul):
+// - Algebraic & state-machine laws over declared domains: exact > longest-suffix
+//   wildcard precedence, explicit-port tie-breaking, listener isolation, order
+//   independence of winning scope, plan admissibility (no conflicting/duplicate/
+//   malformed/unknown bindings), explicit-default vs. no-default SNI fallback,
+//   keep-alive reset, and decoupling of HTTP host selection from TLS SNI.
+//
+// Production-replay sampled properties (this binary & verify-virtual-hosts.sh):
+// - Concrete byte/URI/Host/IPv6 authority parsing and DNS normalization,
+//   native OpenSSL SNI callback & SSL_set_SSL_CTX peer leaf selection,
+//   body_admission & request-local per-host body limits (200 vs 413),
+//   keep-alive connection reset, and 400/404/421 HTTP status behavior.
+namespace virtual_host_test;
+
+import quill from "../../vendors/quill";
+import saul from "../../../saul.goose";
+import silly from "../../";
+import tls from "../../tls";
+
+import.virtual_host_plans;
+import.virtual_host_replay;
+import.virtual_host_requests;
+import.virtual_host_sni;
+
+fn::main() {
+    let argv = args();
+    if argv.len < 2 {
+        print("usage: virtual_host_test <certs-dir>");
+        assert(false);
+    }
+    let certs_dir = argv[1];
+
+    var vhost_laws: u8[>..] = [];
+    var vhost_proof: u8[>..] = [];
+    assert(read_file("tests/saul/VirtualHost.laws.saul", vhost_laws));
+    assert(read_file("tests/saul/VirtualHost.proof.saul", vhost_proof));
+
+    var reply: u8[>..] = [];
+    var vhost_cfg = saul::Configuration {
+        machine: "VirtualHostRequest",
+        laws_name: "VirtualHost.laws.saul",
+        laws: vhost_laws,
+        has_proof: true,
+        proof_name: "VirtualHost.proof.saul",
+        proof: vhost_proof,
+    };
+    let vhost_bundle, vhost_code = saul::open(vhost_cfg, reply);
+    if vhost_code != 0 {
+        print("failed to open VirtualHost bundle: ", reply);
+        assert(false);
+    }
+    defer saul::bundle_free(vhost_bundle);
+
+    virtual_host_plans::verify_vhost_plans(vhost_bundle);
+    virtual_host_replay::verify_vhost_selectors(vhost_bundle);
+    virtual_host_requests::verify_vhost_requests(vhost_bundle);
+
+    var sni_laws: u8[>..] = [];
+    var sni_proof: u8[>..] = [];
+    assert(read_file("tests/saul/SniSelection.laws.saul", sni_laws));
+    assert(read_file("tests/saul/SniSelection.proof.saul", sni_proof));
+
+    reply.clear();
+    var sni_cfg = saul::Configuration {
+        machine: "SniSelection",
+        laws_name: "SniSelection.laws.saul",
+        laws: sni_laws,
+        has_proof: true,
+        proof_name: "SniSelection.proof.saul",
+        proof: sni_proof,
+    };
+    let sni_bundle, sni_code = saul::open(sni_cfg, reply);
+    if sni_code != 0 {
+        print("failed to open SniSelection bundle: ", reply);
+        assert(false);
+    }
+    defer saul::bundle_free(sni_bundle);
+
+    virtual_host_sni::verify_sni_plans(sni_bundle, certs_dir);
+    virtual_host_sni::verify_sni_selections(sni_bundle, certs_dir);
+    print("virtual host and sni replay passed");
+}

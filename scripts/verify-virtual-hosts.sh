@@ -54,3 +54,190 @@ if ! grep -q 'sni_unknown_without_default_fails' "$work/sni_result"; then
   exit 1
 fi
 echo 'sni negative control rejected by sni_unknown_without_default_fails'
+
+# Resolve one OpenSSL prefix so the replay links and runs against the same provider.
+resolve_openssl_prefix() {
+  if [ -n "${OPENSSL_PREFIX:-}" ]; then
+    printf '%s\n' "$OPENSSL_PREFIX"
+    return
+  fi
+  for candidate in /opt/homebrew/opt/openssl@3.6 /opt/homebrew/opt/openssl@3; do
+    if [ -d "$candidate" ]; then printf '%s\n' "$candidate"; return; fi
+  done
+  if command -v brew > /dev/null 2>&1; then
+    prefix=$(brew --prefix openssl 2>/dev/null || true)
+    if [ -n "$prefix" ] && [ -d "$prefix" ]; then printf '%s\n' "$prefix"; return; fi
+  fi
+  for candidate in /usr/local/opt/openssl@3.6 /usr/local/opt/openssl@3 \
+      /opt/homebrew/opt/openssl /usr/local/opt/openssl; do
+    if [ -d "$candidate" ]; then printf '%s\n' "$candidate"; return; fi
+  done
+  printf '\n'
+}
+openssl_prefix=$(resolve_openssl_prefix)
+if [ -n "$openssl_prefix" ]; then
+  export CPATH="$openssl_prefix/include${CPATH:+:$CPATH}"
+  export LIBRARY_PATH="$openssl_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+  export PKG_CONFIG_PATH="$openssl_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+if [ -n "${OPENSSL:-}" ]; then
+  openssl_bin=$OPENSSL
+elif [ -n "$openssl_prefix" ] && [ -x "$openssl_prefix/bin/openssl" ]; then
+  openssl_bin=$openssl_prefix/bin/openssl
+else
+  openssl_bin=openssl
+fi
+
+export GOOSE_HOME="$work/goose"
+lib=$(cd "$saul_dir/zig-out/lib" && pwd)
+export LIBRARY_PATH="$lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export DYLD_LIBRARY_PATH="$lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+saul_goose=$(cd "${SAUL_GOOSE_DIR:-../saul.goose}" && pwd)
+
+mkdir -p "$work/certs" "$work/subject/tests/saul"
+openssl_error=$work/openssl-error
+run_openssl() {
+  if ! "$@" > /dev/null 2> "$openssl_error"; then
+    echo "openssl command failed: $*" >&2
+    sed 's/^/  /' "$openssl_error" >&2
+    exit 1
+  fi
+}
+
+run_openssl "$openssl_bin" req -x509 -newkey rsa:2048 -nodes -keyout "$work/certs/ca.key" \
+  -out "$work/certs/ca.pem" -days 1 -subj /CN=silly-disposable-vhost-ca
+
+make_cert() {
+  name=$1
+  cn=$2
+  printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$cn" > "$work/certs/$name.ext"
+  run_openssl "$openssl_bin" req -newkey rsa:2048 -nodes -keyout "$work/certs/$name.key" \
+    -out "$work/certs/$name.csr" -subj "/CN=$cn"
+  run_openssl "$openssl_bin" x509 -req -in "$work/certs/$name.csr" -CA "$work/certs/ca.pem" \
+    -CAkey "$work/certs/ca.key" -CAcreateserial -out "$work/certs/$name.pem" -days 1 \
+    -extfile "$work/certs/$name.ext"
+}
+make_cert api api.example.com
+make_cert web web.example.com
+make_cert admin admin.internal
+
+ln -s "$saul_goose" "$work/saul.goose"
+ln -s "$(cd "$saul_dir" && pwd)" "$work/libsaul"
+cp -R src native tls silly.goose silly.build vendors "$work/subject/"
+cp tests/saul/virtual_host* tests/saul/VirtualHost*.saul tests/saul/SniSelection*.saul \
+  "$work/subject/tests/saul/"
+
+(cd "$work/subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/virtual-host-test")
+if ! (cd "$work/subject" && "$work/virtual-host-test" "$work/certs") > "$work/replay-result" 2>&1; then
+  cat "$work/replay-result" >&2
+  exit 1
+fi
+cat "$work/replay-result"
+
+for marker in \
+  "plan case passed: valid_plan" \
+  "selector case passed: exact_alias_8080_fwd scope=10" \
+  "selector case passed: nested_wildcard_8443_fwd scope=11" \
+  "selector case passed: listener1_admin scope=30" \
+  "selector case passed: ipv6_loopback_8443 scope=40" \
+  "virtual host request replay passed" \
+  "sni plan case passed: sni_valid_plan" \
+  "sni selection case passed: sni_def_known_api cred=10" \
+  "sni selection case passed: sni_nodef_absent_fails cred=0" \
+  "virtual host and sni replay passed"; do
+  if ! grep -q "$marker" "$work/replay-result"; then
+    cat "$work/replay-result" >&2
+    echo "replay did not report expected marker: $marker" >&2
+    exit 1
+  fi
+done
+echo 'all virtual-host and sni replay cases passed'
+
+# Production negative control 1: broken listener filter in route_match.goose
+# must fail listener1_admin with a scope/binding mismatch.
+cp -R "$work/subject" "$work/listener-subject"
+sed 's/let listener = plan.host_listeners\[host.listener_id\];/let listener = plan.host_listeners[0];/' \
+  "$work/listener-subject/src/routing/route_match.goose" > "$work/route_match.goose"
+if cmp -s "$work/route_match.goose" "$work/listener-subject/src/routing/route_match.goose"; then
+  echo 'listener-filter mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/route_match.goose" "$work/listener-subject/src/routing/route_match.goose"
+(cd "$work/listener-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-listener-broken")
+if (cd "$work/listener-subject" && "$work/vhost-listener-broken" "$work/certs") > "$work/listener-result" 2>&1; then
+  echo 'listener-filter negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -Eq '(model mismatch|production mismatch) listener1_admin' "$work/listener-result"; then
+  cat "$work/listener-result" >&2
+  echo 'listener-filter negative control did not fail listener1_admin' >&2
+  exit 1
+fi
+echo 'listener-filter negative control rejected on listener1_admin'
+
+# Production negative control 2: forcing the first SNI credential on absent/unknown
+# SNI in server_tls.c must fail sni_nodef_absent_fails with a peer-identity mismatch.
+cp -R "$work/subject" "$work/sni-subject"
+sed 's/if (chosen < 0 || chosen >= map->count) {/if (chosen < 0 \&\& map->count > 0) chosen = 0; if (chosen < 0 || chosen >= map->count) {/' \
+  "$work/sni-subject/tls/native/server_tls.c" > "$work/server_tls.c"
+if cmp -s "$work/server_tls.c" "$work/sni-subject/tls/native/server_tls.c"; then
+  echo 'sni-fallback mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/server_tls.c" "$work/sni-subject/tls/native/server_tls.c"
+(cd "$work/sni-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-sni-broken")
+if (cd "$work/sni-subject" && "$work/vhost-sni-broken" "$work/certs") > "$work/sni-ctrl-result" 2>&1; then
+  echo 'sni-fallback negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'production mismatch sni_nodef_absent_fails expected cred 0 actual 10' "$work/sni-ctrl-result"; then
+  cat "$work/sni-ctrl-result" >&2
+  echo 'sni-fallback negative control did not report cred 10 leak on sni_nodef_absent_fails' >&2
+  exit 1
+fi
+echo 'sni-fallback negative control rejected by peer-identity mismatch'
+
+# Production negative control 3: skipping terminal-dot normalization in http_host.goose
+# must fail exact_alias_8080_fwd.
+cp -R "$work/subject" "$work/norm-subject"
+sed "s/let has_dot = body\[body.len - 1\] == '.';/let has_dot = false;/" \
+  "$work/norm-subject/src/http/http_host.goose" > "$work/http_host.goose"
+if cmp -s "$work/http_host.goose" "$work/norm-subject/src/http/http_host.goose"; then
+  echo 'normalization mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/http_host.goose" "$work/norm-subject/src/http/http_host.goose"
+(cd "$work/norm-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-norm-broken")
+if (cd "$work/norm-subject" && "$work/vhost-norm-broken" "$work/certs") > "$work/norm-result" 2>&1; then
+  echo 'normalization negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -Eq '(model mismatch|production mismatch) (conflict_plan|exact_alias_8080_fwd)' "$work/norm-result"; then
+  cat "$work/norm-result" >&2
+  echo 'normalization negative control did not fail conflict_plan or exact_alias_8080_fwd' >&2
+  exit 1
+fi
+echo 'normalization negative control rejected on conflict_plan/exact_alias_8080_fwd'
+
+# Production negative control 4: ignoring port filter in route_match.goose
+# must fail ineligible_port_falls_to_broad_wildcard.
+cp -R "$work/subject" "$work/port-subject"
+sed 's/if binding.port >= 0 && binding.port != eff_port {/if false \&\& binding.port >= 0 \&\& binding.port != eff_port {/' \
+  "$work/port-subject/src/routing/route_match.goose" > "$work/route_match_port.goose"
+if cmp -s "$work/route_match_port.goose" "$work/port-subject/src/routing/route_match.goose"; then
+  echo 'port-precedence mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/route_match_port.goose" "$work/port-subject/src/routing/route_match.goose"
+(cd "$work/port-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-port-broken")
+if (cd "$work/port-subject" && "$work/vhost-port-broken" "$work/certs") > "$work/port-result" 2>&1; then
+  echo 'port-precedence negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -Eq '(model mismatch|production mismatch) (exact_portless_beats_wildcard|ineligible_port_falls_to_broad_wildcard)' "$work/port-result"; then
+  cat "$work/port-result" >&2
+  echo 'port-precedence negative control did not fail exact_portless_beats_wildcard or ineligible_port_falls_to_broad_wildcard' >&2
+  exit 1
+fi
+echo 'port-precedence negative control rejected on exact_portless_beats_wildcard/ineligible_port_falls_to_broad_wildcard'

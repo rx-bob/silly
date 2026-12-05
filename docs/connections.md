@@ -510,7 +510,22 @@ The Saul specifications live in `tests/saul/VirtualHost.laws.saul`
 `order_independence_wildcard_depth`) and `tests/saul/SniSelection.laws.saul`
 (`sni_known_selects_matching_credential`, `sni_explicit_default_on_absent_or_unknown`,
 `sni_unknown_without_default_fails`, `sni_listener_isolation`,
-`http_selection_cannot_mutate_sni_credential`). The live Python integration harness in
+`http_selection_cannot_mutate_sni_credential`).
+
+- **Kernel-proved properties**: algebraic and state-machine laws over the models'
+  declared domains—exact-over-longest-suffix precedence, explicit-port tie-breaking,
+  listener isolation, declaration-order independence of the winning scope, plan
+  admissibility (rejecting conflicts, multiple defaults, malformed patterns, and
+  unknown scopes), explicit-default vs. no-default SNI selection, keep-alive reset,
+  and separation between TLS SNI credentials and HTTP host scopes.
+- **Replay-sampled properties** (`tests/saul/virtual_host_test.goose`): concrete
+  HTTP head/Host/IPv6 byte parsing and DNS normalization, `silly::prepare`,
+  `silly::host_select`, `silly::body_admission` and request-local per-host body
+  limits (`200` within cap vs. `413` above cap), `silly::dispatch_route`,
+  `silly::reset_connection`, `400`/`404`/`421` status outcomes, and native OpenSSL
+  `select_sni` / `SSL_set_SSL_CTX` peer leaf certificate selection.
+
+The live Python integration harness in
 `tests/integration/general_web/virtual_hosts_test.py` generates a disposable CA and two
 leaf certificates, verifies both leaf fingerprints without disabling certificate checks,
 and exercises HTTP, HTTPS, loopback admin, streaming, and legacy unscoped listeners.
