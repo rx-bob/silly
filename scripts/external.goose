@@ -197,6 +197,14 @@ fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     }
 }
 
+fn sni_tls_fixture(config: Config&, mode: u8[:]) {
+    let source = "tests/server/tls_sni_fixture.goose";
+    if compile(config, source, mode) {
+        command(config, str("run-tls-sni-", mode), ["python3", "tests/server/tls_sni_test.py",
+            binary(config, source, mode)]);
+    }
+}
+
 fn buffered_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     let source = "tests/server/tls_buffered_fixture.goose";
     if compile(config, source, mode) {
@@ -232,6 +240,7 @@ fn external_checks(config: Config&, mode: u8[:]) {
     if tls {
         tls_provider_fixture(config, mode, directory);
         buffered_tls_fixture(config, mode, directory);
+        sni_tls_fixture(config, mode);
         runtime_tls_fixture(config, mode, directory);
         pending_tls_fixture(config, mode, directory);
         let reference = "tests/integration/general_web/tls_reference.goose";

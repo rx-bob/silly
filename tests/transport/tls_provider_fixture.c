@@ -183,7 +183,7 @@ static int serve_map(int argc, char **argv) {
     silly_tls_policy_groups(builder, groups, supplied_groups);
     if (strcmp(argv[9], "omit") != 0) silly_tls_policy_preference(builder, preference);
     tls_map_error error = {0, -1, -1};
-    int64_t bound = 0, status = 1;
+    int64_t bound = 0, status = 1, connections = -1;
     for (int i = 11; status && i < argc;) {
         if (i + 2 < argc && strcmp(argv[i], "add") == 0) {
             status = silly_tls_map_add(map, builder, bytes(argv[i + 1]), bytes(argv[i + 2]), &error);
@@ -193,6 +193,9 @@ static int serve_map(int argc, char **argv) {
             status = silly_tls_map_bind(map, certificate, bytes(argv[i + 2]), &error);
             if (status) bound++;
             i += 3;
+        } else if (i + 1 < argc && strcmp(argv[i], "count") == 0) {
+            connections = (int64_t)atoi(argv[i + 1]);
+            i += 2;
         } else {
             puts("fixture-argument");
             silly_tls_policy_free(builder); silly_tls_map_free(map);
@@ -210,7 +213,7 @@ static int serve_map(int argc, char **argv) {
     /* Seal succeeded: the published context carries its own map reference, so the
      * caller's reference is dropped here; the map is freed when the context is. */
     silly_tls_map_free(map);
-    return serve_published_map(published, bound + 1);
+    return serve_published_map(published, connections > 0 ? connections : bound + 1);
 }
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--provider-max") == 0) {

@@ -603,6 +603,42 @@ static int64_t tls_map_find(const tls_cert_map *map, const char *name, int64_t l
     return -1;
 }
 
+/* Resolve the peer-offered SNI against this listener's immutable map before
+ * OpenSSL selects a certificate. Missing or unrecognized SNI uses the explicit
+ * default when one is configured, or aborts the handshake with unrecognized_name
+ * so no fallback certificate is leaked. */
+static int select_sni(SSL *ssl, int *al, void *arg) {
+    const tls_cert_map *map = (const tls_cert_map *)arg;
+    if (!map) {
+        if (al) *al = SSL_AD_INTERNAL_ERROR;
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    const char *name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+    int64_t chosen = map->fallback;
+    if (name && name[0] != 0) {
+        char normalized[254];
+        size_t raw_len = strlen(name);
+        if (raw_len <= 254) {
+            int64_t length = silly_tls_normalize_name((tls_bytes){(uint8_t *)name, (int64_t)raw_len},
+                (tls_bytes){(uint8_t *)normalized, sizeof(normalized)});
+            if (length >= 0) {
+                int64_t found = tls_map_find(map, normalized, length);
+                if (found >= 0) chosen = map->table[found].certificate;
+            }
+        }
+    }
+    if (chosen < 0 || chosen >= map->count) {
+        if (al) *al = SSL_AD_UNRECOGNIZED_NAME;
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    SSL_CTX *target = map->contexts[chosen];
+    if (target != SSL_get_SSL_CTX(ssl) && !SSL_set_SSL_CTX(ssl, target)) {
+        if (al) *al = SSL_AD_INTERNAL_ERROR;
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    return SSL_TLSEXT_ERR_OK;
+}
+
 /* Bind one exact name (or alias) to a certificate index. A duplicate of an
  * already-bound normalized name is refused and names the earlier binding. */
 int64_t silly_tls_map_bind(int64_t handle, int64_t certificate, tls_bytes name, tls_map_error *error) {
@@ -658,8 +694,8 @@ tls_map_error *error) {
 
 /* Publish. Every certificate must be prepared and bound, and an explicit
  * default must name a prepared certificate. With no default, the first
- * certificate is published and an unrecognized SNI has no certificate, which
- * the handshake callback of the next story turns into a failed handshake. */
+ * certificate is published as the carrier context and select_sni aborts
+ * handshakes that offer no SNI or an unrecognized name. */
 int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_error *error) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
@@ -690,6 +726,13 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
     SSL_CTX *published = map->contexts[map->fallback < 0 ? 0 : map->fallback];
     int slot = tls_map_slot(1);
     if (slot < 0 || SSL_CTX_set_ex_data(published, slot, map) != 1) {
+        map->fallback = -1;
+        if (error) error->field = POLICY_FIELD_INTERNAL;
+        return 0;
+    }
+    if (SSL_CTX_set_tlsext_servername_callback(published, select_sni) != 1 ||
+        SSL_CTX_set_tlsext_servername_arg(published, map) != 1) {
+        SSL_CTX_set_ex_data(published, slot, NULL);
         map->fallback = -1;
         if (error) error->field = POLICY_FIELD_INTERNAL;
         return 0;

@@ -89,7 +89,8 @@ fn external_fixture(path: u8[:]) -> bool {
     return ends_with(path, "/tls_pending_fixture.goose") || ends_with(path, "/tls_runtime_fixture.goose")
         || ends_with(path, "/general_web/tls_reference.goose")
         || ends_with(path, "/streaming/tls/pressure.goose") || ends_with(path, "/tls_close_fixture.goose")
-        || ends_with(path, "/tls_buffered_fixture.goose") || ends_with(path, "/client_transport_test.goose")
+        || ends_with(path, "/tls_buffered_fixture.goose") || ends_with(path, "/tls_sni_fixture.goose")
+        || ends_with(path, "/client_transport_test.goose")
         || ends_with(path, "/client_http_test.goose")
         || ends_with(path, "/proxy_test.goose") || ends_with(path, "/promptnook_proxy_test.goose");
 }
