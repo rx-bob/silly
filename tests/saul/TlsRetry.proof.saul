@@ -1,0 +1,122 @@
+require "LAWS"
+implement TlsRetry
+  def init(offset: Nat) : StepResult(TlsRetry)
+    StepResult.accepted(TlsRetry.new(identity: 0, start: offset, length: 0, cursor: offset, phase: 0, direction: 0, ended: false))
+  end
+  on begin_offer(identity: Nat, length: Nat) do
+    guard not self.ended and self.phase == 0 and length > 0, :invalid_offer
+    self.with(identity: identity, start: self.cursor, length: length, phase: 1, direction: 0, ended: false)
+  end
+  on want(direction: Nat) do
+    guard not self.ended and self.phase == 1 and (direction == 1 or direction == 2), :invalid_want
+    self.with(phase: 2, direction: direction, ended: false)
+  end
+  on ready(direction: Nat) do
+    guard direction == 1 or direction == 2, :invalid_direction
+    if self.ended
+      self
+    else
+      if self.phase == 2 and direction == self.direction
+        self.with(phase: 1, direction: 0, ended: false)
+      else
+        self
+      end
+    end
+  end
+  on success(count: Nat) do
+    guard not self.ended and self.phase == 1 and count > 0 and self.cursor + count <= self.start + self.length, :invalid_success
+    self.with(cursor: self.cursor + count, phase: 0, direction: 0, ended: false)
+  end
+  on fail() do
+    guard not (self.phase == 3), :terminal
+    self.with(phase: 3, direction: 0, ended: true)
+  end
+  on cancel() do
+    guard not (self.phase == 3), :terminal
+    self.with(phase: 3, direction: 0, ended: true)
+  end
+end
+proof :cursor_bounds do
+  init do |offset| qed end
+  step do |s, act, ih|
+    case act
+    when TlsRetryAction.begin_offer(identity, length) then qed
+    when TlsRetryAction.want(direction) then qed
+    when TlsRetryAction.ready(direction) then qed
+    when TlsRetryAction.success(count) then qed
+    when TlsRetryAction.fail then qed
+    when TlsRetryAction.cancel then qed
+    end
+  end
+end
+proof :terminal_stability do
+  init do |offset| qed end
+  step do |s, act, ih|
+    case act
+    when TlsRetryAction.begin_offer(identity, length) then qed
+    when TlsRetryAction.want(direction) then qed
+    when TlsRetryAction.ready(direction) then qed
+    when TlsRetryAction.success(count) then qed
+    when TlsRetryAction.fail then qed
+    when TlsRetryAction.cancel then qed
+    end
+  end
+end
+proof :want_preserves_offer do |s, direction| qed end
+proof :readiness_preserves_offer do |s, direction| qed end
+proof :success_commits_once do |s, count| qed end
+proof :offer_requires_idle do |s, identity, length| qed end
+proof :failure_is_terminal do |s| qed end
+proof :cancellation_is_terminal do |s| qed end
+
+proof :trace_begin do
+  qed
+end
+
+proof :trace_want_read do
+  qed
+end
+
+proof :trace_unrelated do
+  qed
+end
+
+proof :trace_read_ready do
+  qed
+end
+
+proof :trace_want_write do
+  qed
+end
+
+proof :trace_write_ready do
+  qed
+end
+
+proof :trace_want_read_again do
+  qed
+end
+
+proof :trace_read_ready_again do
+  qed
+end
+
+proof :trace_short_success do
+  qed
+end
+
+proof :trace_cancel do
+  qed
+end
+
+proof :trace_late_wake do
+  qed
+end
+
+proof :trace_overcount do
+  qed
+end
+
+proof :trace_repeated_readiness do
+  qed
+end

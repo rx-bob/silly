@@ -1,0 +1,158 @@
+# Unbounded naturals model offsets and opaque offer identities within one generation.
+# Provider outcomes, certificate handling, TLS internals, OS readiness delivery,
+# immutable bytes and fairness are external assumptions; no liveness is claimed.
+# Nat is unbounded; finite machine integers and offer storage are outside this model.
+# phase: 0 idle, 1 write runnable, 2 write waiting, 3 terminal.
+# direction: 0 none, 1 read, 2 write. A positive success completes this offer.
+machine TlsRetry
+  field identity: Nat
+  field start: Nat
+  field length: Nat
+  field cursor: Nat
+  field phase: Nat
+  field direction: Nat
+  field ended: Bool
+  init(offset: Nat)
+  action begin_offer(identity: Nat, length: Nat)
+  action want(direction: Nat)
+  action ready(direction: Nat)
+  action success(count: Nat)
+  action fail()
+  action cancel()
+
+  invariant :cursor_bounds do |s: TlsRetry|
+    s.cursor >= s.start and s.cursor <= s.start + s.length
+  end
+  invariant :terminal_stability do |s: TlsRetry|
+    implies s.ended, (s.phase == 3)
+  end
+  law :want_preserves_offer do |s: TlsRetry, direction: Nat|
+    case s.want(direction)
+    when StepResult.accepted(n) then n.identity == s.identity and n.start == s.start and n.length == s.length and n.cursor == s.cursor and n.phase == 2 and n.direction == direction
+    when StepResult.rejected(_) then not (not s.ended and s.phase == 1 and (direction == 1 or direction == 2))
+    end
+  end
+  law :readiness_preserves_offer do |s: TlsRetry, direction: Nat|
+    case s.ready(direction)
+    when StepResult.accepted(n) then n.identity == s.identity and n.start == s.start and n.length == s.length and n.cursor == s.cursor and (implies s.ended, n.ended) and (implies (not s.ended and s.phase == 2 and direction == s.direction), (n.phase == 1 and n.direction == 0)) and (implies not (not s.ended and s.phase == 2 and direction == s.direction), (n.phase == s.phase and n.direction == s.direction))
+    when StepResult.rejected(_) then not (direction == 1 or direction == 2)
+    end
+  end
+  law :success_commits_once do |s: TlsRetry, count: Nat|
+    case s.success(count)
+    when StepResult.accepted(n) then not s.ended and s.phase == 1 and count > 0 and s.cursor + count <= s.start + s.length and n.cursor == s.cursor + count and n.phase == 0 and n.direction == 0
+    when StepResult.rejected(_) then not (not s.ended and s.phase == 1 and count > 0 and s.cursor + count <= s.start + s.length)
+    end
+  end
+  law :offer_requires_idle do |s: TlsRetry, identity: Nat, length: Nat|
+    case s.begin_offer(identity, length)
+    when StepResult.accepted(n) then not s.ended and s.phase == 0 and length > 0 and n.identity == identity and n.start == s.cursor and n.length == length and n.cursor == s.cursor and n.phase == 1
+    when StepResult.rejected(_) then not (not s.ended and s.phase == 0 and length > 0)
+    end
+  end
+  law :failure_is_terminal do |s: TlsRetry|
+    case s.fail()
+    when StepResult.accepted(n) then n.phase == 3 and n.ended and n.cursor == s.cursor
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :cancellation_is_terminal do |s: TlsRetry|
+    case s.cancel()
+    when StepResult.accepted(n) then n.phase == 3 and n.ended and n.cursor == s.cursor
+    when StepResult.rejected(_) then true
+    end
+  end
+end
+
+
+law :trace_begin do
+  case TlsRetry.new(identity: 0, start: 7, length: 0, cursor: 7, phase: 0, direction: 0, ended: false).begin_offer(42, 4)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 1 and n.direction == 0 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_want_read do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 1, direction: 0, ended: false).want(1)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 2 and n.direction == 1 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_unrelated do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 2, direction: 1, ended: false).ready(2)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 2 and n.direction == 1 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_read_ready do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 2, direction: 1, ended: false).ready(1)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 1 and n.direction == 0 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_want_write do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 1, direction: 0, ended: false).want(2)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 2 and n.direction == 2 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_write_ready do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 2, direction: 2, ended: false).ready(2)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 1 and n.direction == 0 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_want_read_again do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 1, direction: 0, ended: false).want(1)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 2 and n.direction == 1 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_read_ready_again do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 2, direction: 1, ended: false).ready(1)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 1 and n.direction == 0 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_short_success do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 1, direction: 0, ended: false).success(2)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 9 and n.phase == 0 and n.direction == 0 and n.ended == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_cancel do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 9, phase: 0, direction: 0, ended: false).cancel()
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 9 and n.phase == 3 and n.direction == 0 and n.ended == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_late_wake do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 9, phase: 3, direction: 0, ended: true).ready(1)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 9 and n.phase == 3 and n.direction == 0 and n.ended == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_overcount do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 1, direction: 0, ended: false).success(5)
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# A repeated matching event after the retry is runnable has no effect.
+law :trace_repeated_readiness do
+  case TlsRetry.new(identity: 42, start: 7, length: 4, cursor: 7, phase: 1, direction: 0, ended: false).ready(1)
+  when StepResult.accepted(n) then n.identity == 42 and n.start == 7 and n.length == 4 and n.cursor == 7 and n.phase == 1 and n.direction == 0 and not n.ended
+  when StepResult.rejected(_) then false
+  end
+end
