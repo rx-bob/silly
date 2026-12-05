@@ -68,7 +68,12 @@ fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: 
         release_connection(connection);
         return;
     }
-    if (events & silly_transport::READ) == 0 {
+    let interest = if connection.tls_operation == 1 && connection.tls_want != 0 {
+        connection.tls_want
+    } else {
+        silly_transport::READ
+    };
+    if (events & interest) == 0 {
         return;
     }
     if connection.staged_read > 0 {
@@ -83,7 +88,7 @@ fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: 
     if cap <= 0 {
         return;
     }
-    let result = silly_transport::read(connection.socket,
+    let result = connection_read(connection,
         staging[connection.staged_bytes..connection.staged_bytes + cap]);
     if result.status == silly_transport::IoStatus.Ready {
         connection.staged_bytes += result.count;

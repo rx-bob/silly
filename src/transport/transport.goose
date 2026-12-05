@@ -200,3 +200,18 @@ fn decoded(raw: i64) -> IoResult {
         error: (code / 256)as i32
     };
 }
+
+// Optional TLS provider operations; the provider owns its vtable and session.
+extern fn silly_native_tls_create(provider: i64, context: i64, fd: i32) -> i64;
+
+extern fn silly_native_tls_release(provider: i64, session: i64);
+
+extern fn silly_native_tls_handshake(provider: i64, session: i64) -> i64;
+
+extern fn silly_native_tls_read(provider: i64, session: i64, output: u8[:]) -> i64;
+
+extern fn silly_native_tls_write(provider: i64, session: i64, input: const u8[:]) -> i64;
+
+extern fn silly_native_tls_pending(provider: i64, session: i64) -> i64;
+
+extern fn silly_native_tls_protocol(provider: i64, session: i64) -> i64;

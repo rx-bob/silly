@@ -106,6 +106,13 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
             Free => {
                 0
             },
+            Handshake => {
+                if connection.tls_want != 0 {
+                    connection.tls_want
+                } else {
+                    silly_transport::READ
+                }
+            },
             Reading => {
                 silly_transport::READ
             },
@@ -126,7 +133,22 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
                 }
             },
         };
+        if connection.tls_session != 0 && connection.tls_want != 0
+            && !(connection.tls_operation == 1 && connection.tls_want == silly_transport::READ
+            && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue)) {
+            storage.interests[index + 2] = connection.tls_want;
+        }
     }
+}
+
+fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
+    var used: i64 = 0;
+    for &connection in connections {
+        if connection.phase == ConnectionPhase.Handshake {
+            used += 1;
+        }
+    }
+    return used < limit;
 }
 
 fn accept_connections(connections: Connection[:], listener: silly_transport::Descriptor,
@@ -147,11 +169,32 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
                 ..
             };
         }
+        if options.tls_provider != 0 && !handshake_slot_available(connections, options.handshakes_max) {
+            var excess = result.descriptor;
+            silly_transport::close(excess);
+            continue;
+        }
         let generation = connections[index].generation + 1;
+        var session: i64 = 0;
+        if options.tls_provider != 0 {
+            session = silly_transport::silly_native_tls_create(options.tls_provider, options.tls_context, result.descriptor.fd);
+            if session == 0 {
+                var failed = result.descriptor;
+                silly_transport::close(failed);
+                continue;
+            }
+        }
         connections[index] = Connection {
+            accepted_ms: now,
+            tls_provider: options.tls_provider,
+            tls_session: session,
             socket: result.descriptor,
             generation: generation,
-            phase: ConnectionPhase.Reading,
+            phase: if session == 0 {
+                ConnectionPhase.Reading
+            } else {
+                ConnectionPhase.Handshake
+            },
             active_ms: now,
             ..
         };
@@ -178,7 +221,7 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
         }
         sync_connection_phase(connection, now);
         let expired = connection_expired(connection, options, now);
-        if !expired && storage.events[index + 2] == 0 && !input_pending(connection) {
+        if !expired && (storage.events[index + 2] & (storage.interests[index + 2] | silly_transport::ERROR | silly_transport::CLOSED)) == 0 && !input_pending(connection) {
             continue;
         }
         if serviced >= options.dispatches_per_turn {
@@ -206,11 +249,29 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     let buffers = connection_buffers(storage, options, index);
+    if connection.phase == ConnectionPhase.Handshake {
+        let raw = silly_transport::silly_native_tls_handshake(connection.tls_provider, connection.tls_session);
+        let result = tls_result(connection, raw);
+        if result.status == silly_transport::IoStatus.Ready {
+            connection.tls_protocol = silly_transport::silly_native_tls_protocol(connection.tls_provider, connection.tls_session);
+            connection.phase = ConnectionPhase.Reading;
+            connection.active_ms = now;
+            sync_connection_phase(connection, now);
+        } else if result.status != silly_transport::IoStatus.WouldBlock {
+            release_connection(connection);
+        }
+        return;
+    }
     if connection.phase == ConnectionPhase.Executing {
         read_executing(connection, buffers.staging, storage.events[index + 2], options.work_bytes_per_turn);
         if connection.phase == ConnectionPhase.Free {
             finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
         }
+        return;
+    }
+    if connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE
+        && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue) {
+        read_executing(connection, buffers.staging, storage.events[index + 2], options.work_bytes_per_turn);
         return;
     }
     let input_before = connection.input_bytes;
@@ -239,7 +300,10 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
 }
 
 fn input_pending(connection: Connection&) -> bool {
-    return connection.stream_dispatch_pending && connection.phase == ConnectionPhase.ReadingBody
+    return (connection.tls_session != 0 && connection.tls_want == 0
+        && (connection.phase == ConnectionPhase.Reading || connection.phase == ConnectionPhase.ReadingBody)
+        && silly_transport::silly_native_tls_pending(connection.tls_provider, connection.tls_session) > 0)
+        || connection.stream_dispatch_pending && connection.phase == ConnectionPhase.ReadingBody
         || ((connection.phase == ConnectionPhase.Reading || connection.phase == ConnectionPhase.ReadingBody)
         && connection.staged_read < connection.staged_bytes);
 }

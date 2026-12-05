@@ -34,7 +34,7 @@ fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     if connection.staged_read < connection.staged_bytes {
         return true;
     }
-    let result = silly_transport::read(connection.socket, buffers.staging);
+    let result = connection_read(connection, buffers.staging);
     if result.status == silly_transport::IoStatus.Ready {
         connection.staged_read = 0;
         connection.staged_bytes = result.count;
@@ -212,7 +212,11 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         payload: body[..connection.body_bytes],
         ..
     };
-    let result = write_wire(connection.socket, cursor, parts, budget);
+    let result = if connection.tls_session == 0 {
+        write_wire(connection.socket, cursor, parts, budget)
+    } else {
+        write_tls_wire(connection, cursor, parts, budget)
+    };
     connection.completion.wire_bytes += result.count;
     connection.head_sent = cursor.prefix_sent;
     connection.body_sent = cursor.payload_sent;
@@ -234,4 +238,108 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         finish_transfer(connection, driver, hooks, TransferOutcome.Cancelled, O);
         release_connection(connection);
     }
+}
+
+// Provider results preserve the exact readiness direction for the current operation.
+fn tls_result(connection: Connection&, raw: i64) -> silly_transport::IoResult {
+    if raw >= 0 {
+        connection.tls_want = 0;
+        return silly_transport::IoResult {
+            status: silly_transport::IoStatus.Ready,
+            count: raw,
+            ..
+        };
+    }
+    if raw == -1 || raw == -2 {
+        connection.tls_want = if raw == -1 {
+            silly_transport::READ
+        } else {
+            silly_transport::WRITE
+        };
+        return silly_transport::IoResult {
+            status: silly_transport::IoStatus.WouldBlock,
+            ..
+        };
+    }
+    connection.tls_want = 0;
+    return silly_transport::IoResult {
+        status: if raw == -3 {
+            silly_transport::IoStatus.Closed
+        } else {
+            silly_transport::IoStatus.SystemError
+        },
+        ..
+    };
+}
+
+fn connection_read(connection: Connection&, output: u8[:]) -> silly_transport::IoResult {
+    if connection.tls_session == 0 {
+        return silly_transport::read(connection.socket, output);
+    }
+    let result = tls_result(connection, silly_transport::silly_native_tls_read(connection.tls_provider, connection.tls_session, output));
+    connection.tls_operation = if result.status == silly_transport::IoStatus.WouldBlock {
+        1
+    } else {
+        0
+    };
+    return result;
+}
+
+fn write_tls_wire(connection: Connection&, cursor: WireCursor&, parts: WireParts, budget: i64) -> WireWrite {
+    if wire_terminal(cursor.status) {
+        return WireWrite {
+            status: cursor.status,
+            system_error: cursor.system_error,
+            ..
+        };
+    }
+    if budget < 0 || !valid_wire_cursor(cursor, parts) {
+        cursor.status = WireStatus.InvalidState;
+        return WireWrite {
+            status: WireStatus.InvalidState,
+            ..
+        };
+    }
+    if wire_complete(cursor, parts) {
+        return WireWrite {
+            status: WireStatus.Complete,
+            ..
+        };
+    }
+    if budget <= 0 {
+        return WireWrite {
+            status: WireStatus.Blocked,
+            ..
+        };
+    }
+    let offer = wire_offer(cursor, parts, if connection.tls_write_len > 0 {
+            connection.tls_write_len
+        } else {
+            budget
+        });
+    let size = if connection.tls_write_len > 0 {
+        connection.tls_write_len
+    } else {
+        offer.first.len
+    };
+    if size <= 0 || size > offer.first.len {
+        cursor.status = WireStatus.InvalidState;
+        return WireWrite {
+            status: cursor.status,
+            ..
+        };
+    }
+    let raw = silly_transport::silly_native_tls_write(connection.tls_provider, connection.tls_session, offer.first[..size]);
+    let result = tls_result(connection, raw);
+    connection.tls_operation = if result.status == silly_transport::IoStatus.WouldBlock {
+        2
+    } else {
+        0
+    };
+    connection.tls_write_len = if result.status == silly_transport::IoStatus.WouldBlock {
+        size
+    } else {
+        0
+    };
+    return apply_wire_write(cursor, parts, result, size);
 }

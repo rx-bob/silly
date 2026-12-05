@@ -170,11 +170,21 @@ fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     }
 }
 
+fn buffered_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let source = "tests/server/tls_buffered_fixture.goose";
+    if compile(config, source, mode) {
+        command(config, str("run-tls-buffered-", mode), [argument(config.ruby[..]),
+            "tests/server/tls_buffered_fixture.rb", binary(config, source, mode),
+            str(directory, "/server.pem"), str(directory, "/server.key"), str(directory, "/ca.pem")]);
+    }
+}
+
 fn external_checks(config: Config&, mode: u8[:]) {
     let directory = str(config.output, "/tls-", mode);
     let tls = tls_files(config, directory, mode);
     if tls {
         tls_provider_fixture(config, mode, directory);
+        buffered_tls_fixture(config, mode, directory);
         client_fixture(config, mode, true, directory);
     }
     client_fixture(config, mode, false, directory);

@@ -4,6 +4,10 @@ namespace silly;
 import.server_errors;
 
 struct ServerOptions {
+    tls_provider: i64 = 0,
+    tls_context: i64 = 0,
+    handshakes_max: i64 = 16,
+    handshake_timeout_ms: i64 = 10000,
     address: const u8[:] = "127.0.0.1",
     port: i32 = 8081,
     limits: Limits = Limits {
@@ -41,6 +45,9 @@ struct ServerResult {
 }
 
 fn valid_server_options(options: ServerOptions) -> bool {
+    if (options.tls_provider == 0) != (options.tls_context == 0) {
+        return false;
+    }
     if !valid(options.limits) || !valid_body_limits(options.body_limits)
         || options.body_read_bytes_max <= 0 || options.port < 0 || options.port > 65535 {
         return false;

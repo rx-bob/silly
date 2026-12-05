@@ -202,3 +202,16 @@ int64_t silly_native_port(int32_t fd) {
     if (storage.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6 *)&storage)->sin6_port);
     return silly_failure(EINVAL);
 }
+
+/* Optional provider ABI. Core never refers to provider or OpenSSL symbols. */
+#include "tls_provider.h"
+static const struct silly_tls_dispatch *tls_provider(int64_t value) {
+    return (const struct silly_tls_dispatch *)(intptr_t)value;
+}
+int64_t silly_native_tls_create(int64_t p, int64_t c, int32_t fd) { return tls_provider(p)->create(c, fd); }
+void silly_native_tls_release(int64_t p, int64_t s) { tls_provider(p)->release(s); }
+int64_t silly_native_tls_handshake(int64_t p, int64_t s) { return tls_provider(p)->handshake(s); }
+int64_t silly_native_tls_read(int64_t p, int64_t s, silly_bytes b) { return tls_provider(p)->read(s, b.data, b.len); }
+int64_t silly_native_tls_write(int64_t p, int64_t s, silly_bytes b) { return tls_provider(p)->write(s, b.data, b.len); }
+int64_t silly_native_tls_pending(int64_t p, int64_t s) { return tls_provider(p)->pending(s); }
+int64_t silly_native_tls_protocol(int64_t p, int64_t s) { return tls_provider(p)->protocol(s); }

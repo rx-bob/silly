@@ -3,6 +3,7 @@ namespace silly;
 
 enum ConnectionPhase {
     Free,
+    Handshake,
     Reading,
     ReadingBody,
     Continue,
@@ -12,6 +13,13 @@ enum ConnectionPhase {
 
 struct Connection {
     listener_id: i64 = 0,
+    accepted_ms: i64 = 0,
+    tls_provider: i64 = 0,
+    tls_session: i64 = 0,
+    tls_protocol: i64 = 0,
+    tls_want: i32 = 0,
+    tls_operation: i32 = 0,
+    tls_write_len: i64 = 0,
     socket: silly_transport::Descriptor = silly_transport::Descriptor {
     },
     generation: u64 = 0,
@@ -52,6 +60,11 @@ fn release_connection(connection: Connection&) {
     if connection.phase == ConnectionPhase.Executing {
         connection.completion.execution = ExecutionOutcome.Abandoned;
     }
+    if connection.tls_session != 0 {
+        let session = connection.tls_session;
+        connection.tls_session = 0;
+        silly_transport::silly_native_tls_release(connection.tls_provider, session);
+    }
     silly_transport::close(connection.socket);
     connection.phase = ConnectionPhase.Free;
     // Generation never wraps: an exhausted slot is permanently unavailable.
@@ -74,6 +87,10 @@ fn reset_connection(connection: Connection&) {
     }
     let next = Connection {
         listener_id: connection.listener_id,
+        accepted_ms: connection.accepted_ms,
+        tls_provider: connection.tls_provider,
+        tls_session: connection.tls_session,
+        tls_protocol: connection.tls_protocol,
         socket: connection.socket,
         generation: connection.generation,
         request_generation: connection.request_generation + 1,
