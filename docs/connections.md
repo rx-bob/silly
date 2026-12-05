@@ -324,3 +324,193 @@ both readiness orders, cancellation and provider failure; it is finite test
 evidence alongside the separate model proof and real socket fixtures.
 
 A terminal inbound handshake failure emits a single DEBUG record with cause `closed`, `transport` or `timeout` and a provider return code when available. Pre-HTTP failures have no access record. Retryable readiness has no logging side effect.
+
+## Virtual hosts and SNI
+
+Applications with multiple sites share one compiled route plan and bind host scopes to
+individual listeners. Every host scope and binding is declared at startup in `routes`
+before `silly::prepare` seals the plan; requests never register hosts dynamically. See
+[examples/virtual_hosts.goose](../examples/virtual_hosts.goose) for the runnable two-site
+plus loopback-admin server and
+[tests/integration/general_web/virtual_hosts_fixture.goose](../tests/integration/general_web/virtual_hosts_fixture.goose)
+for the multi-listener integration fixture.
+
+### Plain HTTP multi-host and loopback admin
+
+Declare named scopes with `router.host("name")` and attach patterns to a listener index
+with `router.bind_host(listener_id, scope_name, pattern)`. Use `0.0.0.0` for a public
+listener reachable from other devices on the LAN, and bind a separate `127.0.0.1`
+listener for private admin routes so LAN clients cannot reach them:
+
+```goose
+router.host("api") {
+    api =>
+    api.get("/health", Route.ApiHealth);
+};
+router.host("web") {
+    web =>
+    web.get("/health", Route.WebHealth);
+    web.get("/only-web", Route.WebOnly);
+};
+router.host("admin") {
+    admin =>
+    admin.get("/admin/status", Route.AdminStatus);
+};
+
+// Listener 0 (0.0.0.0:8080): shared public HTTP; no default -> 421 on unknown Host.
+router.bind_host(0, "api", "api.silly.test");
+router.bind_host(0, "web", "web.silly.test");
+
+// Listener 1 (127.0.0.1:8082): loopback-only admin; default scope allowed here.
+router.bind_host(1, "admin", "admin.silly.test");
+router.bind_default_host(1, "admin");
+```
+
+Build and run the plain HTTP + loopback admin example:
+
+```sh
+CPATH=/opt/homebrew/opt/openssl@3.6/include LIBRARY_PATH=/opt/homebrew/opt/openssl@3.6/lib \
+  goose build examples/virtual_hosts.goose --offline -O2 -o /tmp/silly-vhosts
+/tmp/silly-vhosts
+```
+
+`0.0.0.0` is a wildcard bind across all local network interfaces, and DNS or `/etc/hosts`
+entries are client-local: a shared listener exposes every scope bound to that listener
+ID on every interface it accepts on. To test locally without editing `/etc/hosts`, use
+`curl --resolve`:
+
+```sh
+curl -sS --resolve api.silly.test:8080:127.0.0.1 http://api.silly.test:8080/health
+curl -sS --resolve web.silly.test:8080:127.0.0.1 http://web.silly.test:8080/only-web
+curl -sS http://127.0.0.1:8082/admin/status
+```
+
+From another device on the same LAN, replace `127.0.0.1` with the development machine's
+actual LAN IPv4 address (for example `192.168.1.50` from `ipconfig getifaddr en0` on
+macOS or `ip -4 addr` on Linux):
+
+```sh
+curl -sS --resolve api.silly.test:8080:192.168.1.50 http://api.silly.test:8080/health
+curl -sS --resolve web.silly.test:8080:192.168.1.50 http://web.silly.test:8080/health
+```
+
+The loopback admin listener on `127.0.0.1:8082` is not bound on the LAN interface, so
+LAN requests to port `8082` are refused at TCP connect time.
+
+### Two certificates, SNI bindings, and optional default
+
+For HTTPS with multiple hostnames on one listener, prepare a `silly_tls::Certificates`
+collection with `silly_tls::prepare_certificates` and attach it to the HTTPS listener's
+slot in `RuntimeOptions.listener_tls_provider` and `RuntimeOptions.listener_tls_context`:
+
+```goose
+var credentials: silly_tls::Certificate[2] = [
+    silly_tls::Certificate { chain: api_cert, key: api_key },
+    silly_tls::Certificate { chain: web_cert, key: web_key },
+];
+var bindings: silly_tls::Binding[3] = [
+    silly_tls::Binding { name: "api.silly.test", certificate: 0 },
+    silly_tls::Binding { name: "alt.silly.test", certificate: 0 },
+    silly_tls::Binding { name: "web.silly.test", certificate: 1 },
+];
+let certs = silly_tls::Certificates {
+    credentials: credentials,
+    bindings: bindings,
+    default: -1, // -1 rejects unknown/absent SNI; 0 or 1 selects a fallback cert
+};
+let context, error = silly_tls::prepare_certificates(certs, silly_tls::Policy {});
+```
+
+Create a disposable test CA and two leaf certificates with matching SANs so clients
+verify both leaf selections without disabling TLS verification:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 1 -subj /CN=SillyTestCA
+
+printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:api.silly.test,DNS:alt.silly.test\n' > api.ext
+openssl req -newkey rsa:2048 -nodes -keyout api.key -out api.csr -subj /CN=api.silly.test
+openssl x509 -req -in api.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out api.pem -days 1 -extfile api.ext
+
+printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:web.silly.test\n' > web.ext
+openssl req -newkey rsa:2048 -nodes -keyout web.key -out web.csr -subj /CN=web.silly.test
+openssl x509 -req -in web.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out web.pem -days 1 -extfile web.ext
+```
+
+Run `examples/virtual_hosts` with the two cert/key pairs (and optional default index
+`-1`, `0`, or `1`), then verify both certificates using `--cacert ca.pem`:
+
+```sh
+/tmp/silly-vhosts api.pem api.key web.pem web.key -1
+curl -sS --cacert ca.pem --resolve api.silly.test:8443:127.0.0.1 https://api.silly.test:8443/health
+curl -sS --cacert ca.pem --resolve web.silly.test:8443:127.0.0.1 https://web.silly.test:8443/health
+```
+
+To allow plain `http://localhost:8080/...` or `https://localhost:8443/...` without
+`--resolve`, bind `"localhost"` to the chosen scope (`router.bind_host(0, "web", "localhost")`,
+`router.bind_host(1, "web", "localhost")`), add `silly_tls::Binding { name: "localhost", certificate: 1 }`,
+and include `DNS:localhost` in `web.ext`'s `subjectAltName` so TLS hostname verification
+still passes.
+
+### HTTP wildcard depth vs certificate SAN coverage
+
+HTTP host matching and TLS certificate matching are independent layers:
+
+- **HTTP host routing (`router.bind_host` / `router.alias`)**: A leading `*.` pattern
+  such as `*.silly.test` matches any non-IP-literal DNS name with at least one
+  preceding label (both `api.silly.test` and `v1.api.silly.test`), never matches the
+  apex `silly.test` or an IP literal, and breaks ties by: exact match before
+  wildcard, longest wildcard suffix (most DNS labels), then explicit `:port` before
+  portless.
+- **TLS SNI (`silly_tls::Binding`) and X.509 SANs**: `silly_tls::Binding.name` is an
+  exact SNI match with no wildcard interpretation. If a leaf certificate itself carries a
+  wildcard SAN (`DNS:*.silly.test`), standard X.509 verification covers only one label
+  (`api.silly.test`, not `v1.api.silly.test`). Changing HTTP host-scope wildcards never
+  changes which certificate an SNI handshake selects, and switching `Host` on a
+  keep-alive HTTPS connection never changes the negotiated TLS credential.
+
+### Diagnostic examples (400, 404, 421, failed TLS handshake)
+
+Each failure mode maps to a distinct stage:
+
+- **400 Bad Request** (missing or duplicate `Host` in HTTP/1.1, or HTTP/1.0 without `Host`
+  when host scopes are active and no default host is bound):
+  ```sh
+  curl -sS -i -H "Host:" http://127.0.0.1:8080/health
+  ```
+- **404 Not Found** (`Host` selects a valid scope, but the path is not registered in that
+  scope—for example `/only-web` sent to `api.silly.test`):
+  ```sh
+  curl -sS -i --resolve api.silly.test:8080:127.0.0.1 http://api.silly.test:8080/only-web
+  ```
+- **421 Misdirected Request** (unknown `Host` on a listener without `bind_default_host`,
+  or a valid host sent to the wrong listener such as `admin.silly.test` on port `8080`):
+  ```sh
+  curl -sS -i --resolve unknown.silly.test:8080:127.0.0.1 http://unknown.silly.test:8080/health
+  ```
+- **Failed TLS handshake** (unknown or absent SNI when `Certificates.default == -1`;
+  aborts during TLS handshake before any HTTP bytes are read):
+  ```sh
+  curl -v --cacert ca.pem --resolve unknown.silly.test:8443:127.0.0.1 https://unknown.silly.test:8443/health
+  ```
+
+### Verification, laws, and replay
+
+Maintainers can verify the formal laws, compiled replay, negative controls, and live
+multi-host integration tests with:
+
+```sh
+./scripts/verify-virtual-hosts.sh
+goose build scripts/check.goose --offline -o /tmp/silly-check
+/tmp/silly-check --group external --mode both
+```
+
+The Saul specifications live in `tests/saul/VirtualHost.laws.saul`
+(`exact_and_longest_suffix_precedence`, `port_tie_breaking`, `listener_isolation`,
+`default_only_on_miss`, `order_independence_of_winning_scope`,
+`order_independence_wildcard_depth`) and `tests/saul/SniSelection.laws.saul`
+(`sni_known_selects_matching_credential`, `sni_explicit_default_on_absent_or_unknown`,
+`sni_unknown_without_default_fails`, `sni_listener_isolation`,
+`http_selection_cannot_mutate_sni_credential`). The live Python integration harness in
+`tests/integration/general_web/virtual_hosts_test.py` generates a disposable CA and two
+leaf certificates, verifies both leaf fingerprints without disabling certificate checks,
+and exercises HTTP, HTTPS, loopback admin, streaming, and legacy unscoped listeners.

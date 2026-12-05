@@ -1,0 +1,250 @@
+// Multi-host HTTP, loopback admin, and optional TLS SNI example.
+// Plain HTTP + loopback admin:
+//   goose build examples/virtual_hosts.goose --offline -O2 -o /tmp/silly-vhosts
+//   /tmp/silly-vhosts
+// HTTP + HTTPS (SNI) + loopback admin (macOS Homebrew OpenSSL):
+//   CPATH=/opt/homebrew/opt/openssl@3.6/include LIBRARY_PATH=/opt/homebrew/opt/openssl@3.6/lib \
+//     goose build examples/virtual_hosts.goose --offline -O2 -o /tmp/silly-vhosts
+//   /tmp/silly-vhosts api.pem api.key web.pem web.key
+namespace virtual_hosts;
+
+import quill from "../vendors/quill";
+import silly from "..";
+import tls from "../tls";
+
+import std;
+
+enum Route {
+    ApiHealth,
+    ApiItem,
+    WebHealth,
+    WebOnly,
+    AdminHealth,
+    AdminStatus,
+}
+
+struct Config {
+    has_tls: bool,
+}
+
+struct App {
+    config: Config,
+}
+
+fn init_app(seed: Config, owner: silly::Owner) -> App {
+    return App {
+        config: seed,
+    };
+}
+
+fn define_routes(router: silly::Router<Route>&, app: App&) {
+    router.host("api") {
+        api =>
+        api.policy = silly::RoutePolicy {
+            method_not_allowed: true,
+            automatic_options: true,
+            ..
+        };
+        api.get("/health", Route.ApiHealth);
+        api.get("/items/:id", Route.ApiItem);
+    };
+    router.host("web") {
+        web =>
+        web.get("/health", Route.WebHealth);
+        web.get("/only-web", Route.WebOnly);
+    };
+    router.host("admin") {
+        admin =>
+        admin.get("/health", Route.AdminHealth);
+        admin.get("/admin/status", Route.AdminStatus);
+    };
+
+    // Listener 0: public HTTP on 0.0.0.0:8080 (no default host -> 421 on unknown Host).
+    router.bind_host(0, "api", "api.silly.test");
+    router.bind_host(0, "web", "web.silly.test");
+
+    if app.config.has_tls {
+        // Listener 1: public HTTPS on 0.0.0.0:8443; Listener 2: loopback-only admin on 127.0.0.1:8082.
+        router.bind_host(1, "api", "api.silly.test");
+        router.bind_host(1, "api", "alt.silly.test");
+        router.bind_host(1, "web", "web.silly.test");
+        router.bind_host(2, "admin", "admin.silly.test");
+        router.bind_default_host(2, "admin");
+    } else {
+        // Listener 1: loopback-only admin on 127.0.0.1:8082.
+        router.bind_host(1, "admin", "admin.silly.test");
+        router.bind_default_host(1, "admin");
+    }
+}
+
+fn handle(ctx: silly::Context<App, silly::NoStream> & , route: Route) {
+    let body = match route {
+        ApiHealth => {
+            str("api-health|listener=", ctx.request.listener_id, "|scope=", ctx.request.host_selection.scope, "\n")
+        },
+        ApiItem => {
+            let id = ctx.param("id");
+            str("api-item|id=", id.value, "|listener=", ctx.request.listener_id, "\n")
+        },
+        WebHealth => {
+            str("web-health|listener=", ctx.request.listener_id, "|scope=", ctx.request.host_selection.scope, "\n")
+        },
+        WebOnly => {
+            str("web-only|listener=", ctx.request.listener_id, "\n")
+        },
+        AdminHealth => {
+            str("admin-health|listener=", ctx.request.listener_id, "\n")
+        },
+        AdminStatus => {
+            str("admin-status|listener=", ctx.request.listener_id, "\n")
+        },
+    };
+    if silly::begin_response(ctx.response, 200) != silly::ResponseError.None {
+        return;
+    }
+    if silly::add_header(ctx.response, "Content-Type", "text/plain; charset=utf-8") != silly::ResponseError.None {
+        return;
+    }
+    if silly::append_body(ctx.response, body) != silly::ResponseError.None {
+        return;
+    }
+    silly::prepare_response(ctx.response);
+}
+
+fn observe(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
+    return silly::HookResult.Ok;
+}
+
+thread_fn io_worker(start: silly::WorkerStart, seed: Config) {
+    silly::run_runtime_worker<Route>(start, seed, init_app, define_routes, handle, observe);
+}
+
+fn parse_default_index(text: u8[:]) -> i64 {
+    if text == "-1" {
+        return -1;
+    }
+    if text == "0" {
+        return 0;
+    }
+    if text == "1" {
+        return 1;
+    }
+    exit(2);
+    return -1;
+}
+
+fn build_sni_context(api_cert: u8[:], api_key: u8[:], web_cert: u8[:], web_key: u8[:],
+    default_index: i64) -> silly_tls::Context {
+    var credentials: silly_tls::Certificate[2] = [
+        silly_tls::Certificate {
+            chain: api_cert,
+            key: api_key,
+        },
+        silly_tls::Certificate {
+            chain: web_cert,
+            key: web_key,
+        },
+    ];
+    var bindings: silly_tls::Binding[3] = [
+        silly_tls::Binding {
+            name: "api.silly.test",
+            certificate: 0,
+        },
+        silly_tls::Binding {
+            name: "alt.silly.test",
+            certificate: 0,
+        },
+        silly_tls::Binding {
+            name: "web.silly.test",
+            certificate: 1,
+        },
+    ];
+    let certs = silly_tls::Certificates {
+        credentials: credentials,
+        bindings: bindings,
+        default: default_index,
+    };
+    let context, error = silly_tls::prepare_certificates(certs, silly_tls::Policy {
+        });
+    if error.field != silly_tls::PolicyField.None || context.handle == 0 {
+        exit(1);
+    }
+    return context;
+}
+
+fn serve_plain() {
+    var l_http = silly_transport::listen("0.0.0.0", 8080, 128);
+    var l_admin = silly_transport::listen("127.0.0.1", 8082, 128);
+    var wake = silly_transport::wake_pair();
+    if l_http.status != silly_transport::IoStatus.Ready
+        || l_admin.status != silly_transport::IoStatus.Ready
+        || wake.status != silly_transport::IoStatus.Ready {
+        exit(1);
+    }
+    var listeners: silly_transport::Descriptor[2] = [
+        l_http.descriptor,
+        l_admin.descriptor,
+    ];
+    let result = silly::run_runtime_listeners(silly::RuntimeOptions {
+            workers: 1,
+            ..
+        }, listeners, wake.reader, Config {
+            has_tls: false,
+        }, io_worker);
+    silly_transport::close(wake.writer);
+    if !result.ok {
+        exit(1);
+    }
+}
+
+fn serve_with_tls(argv: u8[:][:]) {
+    let default_index = if argv.len >= 6 {
+        parse_default_index(argv[5])
+    } else {
+        -1
+    };
+    var context = build_sni_context(argv[1], argv[2], argv[3], argv[4], default_index);
+    var l_http = silly_transport::listen("0.0.0.0", 8080, 128);
+    var l_https = silly_transport::listen("0.0.0.0", 8443, 128);
+    var l_admin = silly_transport::listen("127.0.0.1", 8082, 128);
+    var wake = silly_transport::wake_pair();
+    if l_http.status != silly_transport::IoStatus.Ready
+        || l_https.status != silly_transport::IoStatus.Ready
+        || l_admin.status != silly_transport::IoStatus.Ready
+        || wake.status != silly_transport::IoStatus.Ready {
+        silly_tls::free_context(context);
+        exit(1);
+    }
+    var listeners: silly_transport::Descriptor[3] = [
+        l_http.descriptor,
+        l_https.descriptor,
+        l_admin.descriptor,
+    ];
+    let options = silly::RuntimeOptions {
+        listener_tls_provider: [0, silly_tls::dispatch(), 0, 0],
+        listener_tls_context: [0, context.handle, 0, 0],
+        workers: 1,
+        ..
+    };
+    let result = silly::run_runtime_listeners(options, listeners, wake.reader, Config {
+            has_tls: true,
+        }, io_worker);
+    silly_transport::close(wake.writer);
+    silly_tls::free_context(context);
+    if !result.ok {
+        exit(1);
+    }
+}
+
+fn::main() {
+    let argv = args();
+    if argv.len == 1 {
+        virtual_hosts::serve_plain();
+        return;
+    }
+    if argv.len == 5 || argv.len == 6 {
+        virtual_hosts::serve_with_tls(argv);
+        return;
+    }
+    exit(2);
+}

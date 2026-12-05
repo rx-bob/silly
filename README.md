@@ -116,4 +116,4 @@ goose build demo/main.goose --offline -O2 -o /tmp/demo
 /tmp/demo
 ```
 
-For deeper guides, see [handlers & routing](docs/handlers.md), [streaming & files](docs/streaming.md), [client & proxy](docs/client.md), and the runnable programs in [`reference/`](reference/).
+For deeper guides, see [handlers & routing](docs/handlers.md), [connections, virtual hosts & SNI](docs/connections.md#virtual-hosts-and-sni) (with [`examples/virtual_hosts.goose`](examples/virtual_hosts.goose)), [streaming & files](docs/streaming.md), [client & proxy](docs/client.md), and the runnable programs in [`reference/`](reference/).
