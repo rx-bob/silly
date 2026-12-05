@@ -1,6 +1,8 @@
 // Typed application state and endpoint cleanup share the existing buffered server loop.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import std;
 
 import.route_driver;
@@ -22,6 +24,14 @@ fn serve_with_errors<R, A, D, H, E>(options: ServerOptions, app: A&) -> ServerRe
 }
 
 fn serve_with_cleanup_and_errors<R, A, D, H, C, E>(options: ServerOptions, app: A&) -> ServerResult {
+    var resolved = options;
+    let owned = resolve_server_log(resolved);
+    let result = serve_resolved_with_cleanup_and_errors<R>(resolved, app, D, H, C, E);
+    if owned { quill::close(resolved.resolved_logger); }
+    return result;
+}
+
+fn serve_resolved_with_cleanup_and_errors<R, A, D, H, C, E>(options: ServerOptions, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
             ok: false,
@@ -59,6 +69,15 @@ fn serve_prepared_with_errors<R, A, H, E>(options: ServerOptions, plan: RoutePla
 }
 
 fn serve_prepared_with_cleanup_and_errors<R, A, H, C, E>(options: ServerOptions,
+    plan: RoutePlan<R>, app: A&) -> ServerResult {
+    var resolved = options;
+    let owned = resolve_server_log(resolved);
+    let result = serve_prepared_resolved_with_cleanup_and_errors(resolved, plan, app, H, C, E);
+    if owned { quill::close(resolved.resolved_logger); }
+    return result;
+}
+
+fn serve_prepared_resolved_with_cleanup_and_errors<R, A, H, C, E>(options: ServerOptions,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
@@ -120,6 +139,16 @@ fn run_prepared_server_with_errors<R, A, H, E>(options: ServerOptions, listener:
 fn run_prepared_server_with_cleanup_and_errors<R, A, H, C, E>(options: ServerOptions,
     listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
+    var resolved = options;
+    let owned = resolve_server_log(resolved);
+    let result = run_prepared_resolved_server_with_cleanup_and_errors(resolved, listener, wake, plan, app, H, C, E);
+    if owned { quill::close(resolved.resolved_logger); }
+    return result;
+}
+
+fn run_prepared_resolved_server_with_cleanup_and_errors<R, A, H, C, E>(options: ServerOptions,
+    listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
+    plan: RoutePlan<R>, app: A&) -> ServerResult {
     var driver = RouteDriver<R, A> {
         plan: plan,
         app: app
@@ -145,6 +174,7 @@ fn dispatch_state_route<R, A, H, C>(driver: RouteDriver<R, A> & , ctx: BufferedC
         response: ctx.response,
         app: driver.app,
         audit: ctx.audit,
+
         route_captures: ctx.route_captures,
         stream_start: ctx.stream_start,
     };

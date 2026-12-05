@@ -1,6 +1,8 @@
 // Native mutex linearization identifies one runtime and one current handle revision.
 namespace silly;
 
+extern fn silly_control_inventory(epoch: i64, owner: i64, bytes: const u8[:]) -> i64;
+
 extern fn silly_control_begin() -> i64;
 
 extern fn silly_control_stage(epoch: i64) -> i32;

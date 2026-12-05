@@ -6,12 +6,43 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 static pthread_mutex_t control_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t next_epoch, active_epoch, revision, pending_submissions;
 static int stage, claimed;
 static pthread_t claimant;
+
+/* Like the shutdown ticket, inventories belong to the currently leased epoch.
+ * Each worker registers once at startup. No request path takes this lock. */
+struct inventory_bytes { const uint8_t *data; int64_t len; };
+static struct inventory_bytes inventories[4];
+
+int64_t silly_control_inventory(int64_t epoch, int64_t owner, struct inventory_bytes bytes) {
+    if (owner < 0 || owner >= 4 || bytes.len <= 0) return owner;
+    pthread_mutex_lock(&control_lock);
+    int64_t canonical = owner;
+    if (epoch == active_epoch && epoch > 0) {
+        for (int i = 0; i < 4; ++i) {
+            if (inventories[i].len == bytes.len &&
+                memcmp(inventories[i].data, bytes.data, (size_t)bytes.len) == 0) {
+                canonical = i;
+                goto done;
+            }
+        }
+        uint8_t *copy = malloc((size_t)bytes.len);
+        if (copy && !inventories[owner].data) {
+            memcpy(copy, bytes.data, (size_t)bytes.len);
+            inventories[owner] = (struct inventory_bytes){copy, bytes.len};
+        } else {
+            free(copy);
+        }
+    }
+done:
+    pthread_mutex_unlock(&control_lock);
+    return canonical;
+}
 
 static int owns_claim(int64_t epoch) {
     return epoch > 0 && epoch == active_epoch && claimed && pthread_equal(claimant, pthread_self());
@@ -113,6 +144,10 @@ int64_t silly_control_release(int64_t epoch) {
 void silly_control_finish(int64_t epoch, int32_t poison) {
     pthread_mutex_lock(&control_lock);
     if (owns_claim(epoch) && (pending_submissions == 0 || poison || stage == 3)) {
+        for (int i = 0; i < 4; ++i) {
+            free((void *)inventories[i].data);
+            inventories[i] = (struct inventory_bytes){0};
+        }
         claimed = 0;
         if (poison || stage == 3) {
             stage = 3;

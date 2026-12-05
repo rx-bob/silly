@@ -128,8 +128,24 @@ fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: RouteDriver<R, 
 }
 
 fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: LifecycleDriver<R, A> & ) -> i64 {
-    route_inventory(logger, driver.plan, -1);
-    return -1;
+    if driver.control_epoch == 0 {
+        route_inventory(logger, driver.plan, -1);
+        return -1;
+    }
+    guard quill::enabled(logger, quill::INFO)else {
+        return -1;
+    }
+    var key: u8[>..] = [];
+    for id in driver.plan.entries.len {
+        let method = route_method(driver.plan, id);
+        let path = route_path(driver.plan, id);
+        format(key, method.len, ":", method, path.len, ":", path);
+    }
+    let inventory = silly_control_inventory(driver.control_epoch, driver.owner.id, key);
+    if inventory == driver.owner.id {
+        route_inventory(logger, driver.plan, inventory);
+    }
+    return inventory;
 }
 
 fn log_driver_routes<R, A, S>(logger: const quill::Logger&, driver: StreamDriver<R, A, S> & ) -> i64 {

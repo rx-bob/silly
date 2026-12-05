@@ -171,6 +171,12 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
 
 fn options() -> silly::ServerOptions {
     return silly::ServerOptions {
+        log_config: quill::Config {
+            format: quill::Format.Json,
+            output: quill::Output.Stderr,
+            async: true,
+            ..
+        },
         limits: silly::Limits {
             body_bytes_max: 0,
             output_bytes_max: 64,

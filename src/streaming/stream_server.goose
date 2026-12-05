@@ -1,6 +1,8 @@
 // Six-argument static serve binds endpoint, producer and lifecycle callbacks at compilation.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import std;
 
 import.stream_context;
@@ -10,6 +12,14 @@ import.stream_loop;
 import.stream_transport;
 
 fn serve<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
+    var resolved = options;
+    let owned = resolve_server_log(resolved);
+    let result = serve_resolved<R, A, S>(resolved, app, D, H, F, L);
+    if owned { quill::close(resolved.resolved_logger); }
+    return result;
+}
+
+fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
             ok: false,
@@ -59,6 +69,16 @@ fn serve<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
 
 // Consumes listener and wake reader. A wake requests cancellation on this single execution owner.
 fn run_prepared_stream_server<R, A, S, H, F, L>(options: ServerOptions,
+    listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
+    plan: RoutePlan<R>, app: A&) -> ServerResult {
+    var resolved = options;
+    let owned = resolve_server_log(resolved);
+    let result = run_prepared_resolved_stream_server<R, A, S>(resolved, listener, wake, plan, app, H, F, L);
+    if owned { quill::close(resolved.resolved_logger); }
+    return result;
+}
+
+fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var owned_listener = listener;
@@ -130,6 +150,7 @@ fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: Buff
         app: driver.lifecycle.app,
         stream_start: slot.start,
         audit: ctx.audit,
+
         route_captures: ctx.route_captures,
     };
     dispatch_route(driver.lifecycle.plan, typed, H);
