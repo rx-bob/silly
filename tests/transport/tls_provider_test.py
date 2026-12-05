@@ -11,6 +11,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 
 fixture, directory, policy_client = sys.argv[1:]
@@ -715,3 +716,194 @@ print('provider group lists passed')
 print('provider ALPN, verification and startup failures passed')
 print('provider policy bounds, publication and startup diagnostics passed')
 print('provider suite membership and cipher diagnostics passed')
+
+
+def map_error(policy, default, verbs, expected):
+    with Fixture('ignored', 'ignored', ['map', *policy, default, *verbs]) as run:
+        lines = run.rest()
+        code = run.process.returncode
+    assert code == 3 and lines == [expected], (code, lines, expected)
+
+
+def map_probe_ssl(port, sni, alpn=None):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    if alpn:
+        ctx.set_alpn_protocols(alpn)
+    with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+        with ctx.wrap_socket(raw, server_hostname=sni) as tls:
+            return tls.version(), tls.cipher()[0], tls.selected_alpn_protocol()
+
+
+def map_serve(policy, default, verbs, probes):
+    with Fixture('ignored', 'ignored', ['map', *policy, default, *verbs]) as run:
+        header = run.line()
+        port = run.line()
+        assert port.isdigit(), (header, port)
+        client_results = []
+        for kind, sni, extra in probes:
+            if kind == 'c':
+                result = subprocess.run(
+                    [policy_client, port, sni, ca, *extra],
+                    capture_output=True, text=True, timeout=10,
+                )
+                client_results.append(('c', result))
+            else:
+                client_results.append(('py', map_probe_ssl(port, sni, extra)))
+        lines = run.rest()
+        code = run.process.returncode
+    assert code == 0, (code, header, lines)
+    return header, lines, client_results
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    other_key = os.path.join(tmp, 'other.key')
+    alt_key = os.path.join(tmp, 'alt.key')
+    alt_csr = os.path.join(tmp, 'alt.csr')
+    alt_cert = os.path.join(tmp, 'alt.pem')
+    alt_ext = os.path.join(tmp, 'alt.cnf')
+    subprocess.run(
+        ['openssl', 'genrsa', '-out', other_key, '2048'],
+        check=True, capture_output=True, timeout=10,
+    )
+    subprocess.run(
+        ['openssl', 'req', '-newkey', 'rsa:2048', '-nodes',
+         '-keyout', alt_key, '-out', alt_csr, '-subj', '/CN=localhost'],
+        check=True, capture_output=True, timeout=10,
+    )
+    with open(alt_ext, 'w', encoding='utf-8') as f:
+        f.write('subjectAltName=DNS:localhost,DNS:api.example.com,DNS:alt.example.com\n')
+    subprocess.run(
+        ['openssl', 'x509', '-req', '-in', alt_csr, '-CA', ca,
+         '-CAkey', os.path.join(directory, 'ca.key') if os.path.exists(os.path.join(directory, 'ca.key')) else alt_key,
+         '-CAcreateserial', '-out', alt_cert, '-days', '1', '-extfile', alt_ext],
+        capture_output=True, timeout=10,
+    )
+    if not os.path.exists(alt_cert):
+        # Fallback to self-signed if ca.key is not in directory.
+        subprocess.run(
+            ['openssl', 'x509', '-req', '-in', alt_csr, '-signkey', alt_key,
+             '-out', alt_cert, '-days', '1', '-extfile', alt_ext],
+            check=True, capture_output=True, timeout=10,
+        )
+
+    default_policy = ('omit', 'omit', 'omit', 'omit', 'omit', 'omit')
+
+    # Duplicate exact and normalized names report field 8 and the earlier binding.
+    # When binding index 1 targets certificate 0, a duplicate at binding index 2
+    # must report detail=1 (the earlier binding index), not 0 (the certificate).
+    map_error(default_policy, 'omit',
+              ['add', cert, key, 'bind', '0', 'api.example.com', 'bind', '0', 'api.example.com'],
+              'map-error 8 -1 0')
+    map_error(default_policy, 'omit',
+              ['add', cert, key, 'add', cert, key,
+               'bind', '1', 'one.example.com', 'bind', '0', 'API.Example.COM.',
+               'bind', '1', 'api.example.com'],
+              'map-error 8 -1 1')
+
+    # Unusable SNI keys (empty, dot, wildcard, numeric TLD, hyphen edges, non-ASCII).
+    for bad_name in ('', '.', '*.example.com', '127.0.0.1', 'example.123',
+                     '-bad.example.com', 'bad-.example.com', 'ex\u00e4mple.com'):
+        map_error(default_policy, 'omit',
+                  ['add', cert, key, 'bind', '0', bad_name],
+                  'map-error 7 -1 -1')
+
+    # Absent certificate file and mismatched key in the second pair identify index 1.
+    map_error(default_policy, 'omit',
+              ['add', cert, key, 'add', os.path.join(tmp, 'missing.pem'), key,
+               'bind', '0', 'localhost', 'bind', '1', 'api.example.com'],
+              'map-error 1 1 -1')
+    map_error(default_policy, 'omit',
+              ['add', cert, key, 'add', cert, other_key,
+               'bind', '0', 'localhost', 'bind', '1', 'api.example.com'],
+              'map-error 1 1 -1')
+
+    # Unbound certificate, out-of-range binding target, and out-of-range default at seal.
+    map_error(default_policy, 'omit',
+              ['add', cert, key, 'add', alt_cert, alt_key, 'bind', '0', 'localhost'],
+              'map-error 9 1 -1')
+    map_error(default_policy, 'omit',
+              ['add', cert, key, 'bind', '0', 'localhost', 'bind', '5', 'api.example.com'],
+              'map-error 9 5 -1')
+    map_error(default_policy, '1',
+              ['add', cert, key, 'bind', '0', 'localhost'],
+              'map-error 9 1 -1')
+
+    # Retry after partial/failed setup with valid credentials succeeds and retains
+    # configured TLS versions, suites, preference, and ALPN across credential changes.
+    policy_12 = ('1.2', '1.2', SERVER12, 'omit', 'omit', 'server')
+    header, lines, results = map_serve(
+        policy_12, '1',
+        ['add', cert, key, 'add', cert, key,
+         'bind', '0', 'localhost', 'bind', '0', 'alt.example.com',
+         'bind', '1', 'api.example.com'],
+        [('c', 'localhost', ()),
+         ('py', 'ALT.Example.COM.', ['http/1.1']),
+         ('py', 'api.example.com', None),
+         ('py', 'unknown.example.com', None)],
+    )
+    assert header == 'map 2 3 1', header
+    assert lines == [
+        'session 1 0 0',
+        'session 1 1 0',
+        'session 1 0 1',
+        'session 1 0 1',
+    ], lines
+    kind0, res0 = results[0]
+    obs0 = res0.stdout.strip().splitlines()[0].split()
+    assert res0.returncode == 0 and obs0[0] == 'ok', (res0.returncode, res0.stdout, res0.stderr)
+    assert obs0[1] == 'TLSv1.2' and obs0[2] == SUITE12, obs0
+    for kind, obs in results[1:]:
+        assert obs[0] == 'TLSv1.2' and obs[1] == SUITE12, obs
+    assert results[1][1][2] == 'http/1.1', results[1]
+
+    # Without an explicit default, unknown SNI reports -1 (no fallback).
+    header, lines, _ = map_serve(
+        default_policy, 'omit',
+        ['add', cert, key, 'add', cert, key,
+         'bind', '0', 'localhost', 'bind', '1', 'api.example.com'],
+        [('c', 'localhost', ()),
+         ('py', 'api.example.com', None),
+         ('py', 'unknown.example.com', None)],
+    )
+    assert header == 'map 2 2 -1', header
+    assert lines == [
+        'session 1 0 0',
+        'session 1 0 1',
+        'session 1 0 -1',
+    ], lines
+
+    # Partial setup failure followed by a valid retry in the same process.
+    with Fixture(cert, key, ['map-retry', other_key]) as run:
+        first_line = run.line()
+        assert first_line == 'retry-first 0 1 1 -1', first_line
+        header = run.line()
+        port = run.line()
+        assert header == 'map 2 2 1' and port.isdigit(), (header, port)
+        for sni in ('localhost', 'api.example.com', 'unknown.example.com'):
+            map_probe_ssl(port, sni)
+        lines = run.rest()
+        assert run.process.returncode == 0, (run.process.returncode, lines)
+        assert lines == [
+            'session 1 0 0',
+            'session 1 0 1',
+            'session 1 0 1',
+        ], lines
+
+    # Teardown with shared credentials: release original published handle while
+    # a retained reference stays alive, serve connections, then release the last.
+    with Fixture(cert, key, ['map-shared']) as run:
+        header = run.line()
+        port = run.line()
+        assert header == 'map 2 2 0' and port.isdigit(), (header, port)
+        for sni in ('localhost', 'api.example.com'):
+            map_probe_ssl(port, sni)
+        lines = run.rest()
+        assert run.process.returncode == 0, (run.process.returncode, lines)
+        assert lines == [
+            'session 1 0 0',
+            'session 1 0 1',
+        ], lines
+
+print('provider listener certificate map passed')

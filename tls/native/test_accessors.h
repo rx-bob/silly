@@ -19,6 +19,10 @@ int64_t silly_tls_provider_max_version(void);
 const char *silly_tls_session_version_name(int64_t session);
 const char *silly_tls_session_cipher_name(int64_t session);
 const char *silly_tls_session_group_name(int64_t session);
+/* The SNI host name a client offered on this session, or NULL when it sent
+ * none. Read after the handshake; used to prove which certificate a name
+ * selects against a real connection. */
+const char *silly_tls_session_server_name(int64_t session);
 /* Whether the linked library configures this exact cipher name for a
  * generation (1 TLS 1.2, 2 TLS 1.3). Fixtures use it before asserting an
  * optional provider-specific suite. */

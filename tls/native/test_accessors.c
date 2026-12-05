@@ -146,6 +146,12 @@ static SSL *session_ssl(int64_t handle) {
     return session ? (SSL *)(intptr_t)session->ssl : NULL;
 }
 
+const char *silly_tls_session_server_name(int64_t handle) {
+    SSL *ssl = session_ssl(handle);
+    const char *name = ssl ? SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name) : NULL;
+    return name && *name ? name : NULL;
+}
+
 const char *silly_tls_session_version_name(int64_t handle) {
     SSL *ssl = session_ssl(handle);
     return ssl ? SSL_get_version(ssl) : NULL;
