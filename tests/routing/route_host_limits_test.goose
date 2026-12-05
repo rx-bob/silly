@@ -22,10 +22,12 @@ fn define(router: silly::Router<route_test::Action>&) {
     };
 }
 
-// Alias names are exact portless reg-names bound once per scope on the implicit listener.
+// Binding patterns reject malformed wildcards, IP literals with wildcards/dots, bad ports and spaces.
 fn invalid_hosts() {
-    let cases = ["", "*.example.test", "api.example.test:443", "[::1]", "[::1]:443", "api example.test",
-        "api/example.test", "api%2Etest", "api\ttest"];
+    let cases = ["", "*", "*.", "*..example.test", "*example.test", "*.*.example.test", "foo*.example.test",
+        "*.127.0.0.1", "127.0.0.1.", ".", "..example.test", "example..test", "example.test..", "api.example.test:",
+        "api.example.test:65536", "api.example.test:abc", "[::1", "[::1]:", "[::1]:65536", "[*.1]",
+        "api example.test", "api/example.test", "api%2Etest", "api\ttest"];
     for name in cases {
         var entries: silly::RouteEntry<route_test::Action>[>..] = [];
         var segments: silly::RouteSegment[>..] = [];
@@ -69,10 +71,71 @@ fn invalid_hosts() {
         ..
     };
     router.alias("api.example.test");
-    router.alias("api.example.test");
+    router.alias("API.Example.Test.");
     assert(router.issue.error == silly::RouteError.DuplicateHost);
     assert(router.host_bindings.len == 1);
     assert(router.bytes.len == "api.example.test".len);
+}
+
+fn binding_errors() {
+    var e1: silly::RouteEntry<route_test::Action>[>..] = [];
+    var s1: silly::RouteSegment[>..] = [];
+    var b1: u8[>..] = [];
+    var r1 = silly::Router<route_test::Action> {
+        entries: e1,
+        segments: s1,
+        bytes: b1,
+        ..
+    };
+    r1.bind_host(0, "missing", "api.example.test");
+    assert(r1.issue.error == silly::RouteError.UnknownHost);
+
+    var e2: silly::RouteEntry<route_test::Action>[>..] = [];
+    var s2: silly::RouteSegment[>..] = [];
+    var b2: u8[>..] = [];
+    var r2 = silly::Router<route_test::Action> {
+        entries: e2,
+        segments: s2,
+        bytes: b2,
+        ..
+    };
+    r2.host("api") {
+        api =>
+        api.default_host();
+    };
+    r2.default_host("");
+    assert(r2.issue.error == silly::RouteError.MultipleDefaults);
+
+    var e3: silly::RouteEntry<route_test::Action>[>..] = [];
+    var s3: silly::RouteSegment[>..] = [];
+    var b3: u8[>..] = [];
+    var r3 = silly::Router<route_test::Action> {
+        entries: e3,
+        segments: s3,
+        bytes: b3,
+        ..
+    };
+    r3.bind_host(silly::HOST_LISTENERS_MAX, "", "api.example.test");
+    assert(r3.issue.error == silly::RouteError.InvalidListener);
+
+    var e4: silly::RouteEntry<route_test::Action>[>..] = [];
+    var s4: silly::RouteSegment[>..] = [];
+    var b4: u8[>..] = [];
+    var r4 = silly::Router<route_test::Action> {
+        entries: e4,
+        segments: s4,
+        bytes: b4,
+        ..
+    };
+    r4.host("a") {
+        a =>
+        a.alias("*.Example.Test.:443");
+    };
+    r4.host("b") {
+        b =>
+        b.alias("*.example.test:443");
+    };
+    assert(r4.issue.error == silly::RouteError.DuplicateHost);
 }
 
 // Limits bound named scopes; a failed block restores enclosing state.
@@ -235,6 +298,7 @@ fn immutable() {
 
 fn::main() {
     route_host_limits_test::invalid_hosts();
+    route_host_limits_test::binding_errors();
     route_host_limits_test::scope_limits();
     route_host_limits_test::binding_limits();
     route_host_limits_test::immutable();

@@ -187,20 +187,40 @@ fn retain_host_bytes<R>(router: Router<R>&, name: u8[:]) -> i64 {
     return start;
 }
 
-// Host blocks are reusable named scopes: path scopes nest inside them, and the enclosing
-// prefix, policy, execution and scope registration state is restored on exit.
-fn host<R, F>(router: Router<R>&, name: u8[:]) {
+// Shared pre-check for host/listener registration; records the first error on router.
+fn host_ready<R>(router: Router<R>&) -> bool {
     if router.issue.error != RouteError.None {
-        return;
+        return false;
     }
     if router.prepared {
         route_fail(router, RouteError.AlreadyPrepared);
     } else if !valid_route_limits(router.limits) {
         route_fail(router, RouteError.InvalidLimits);
-    } else if !valid_host_name(name) {
-        route_fail(router, RouteError.InvalidHost);
     }
-    if router.issue.error != RouteError.None {
+    return router.issue.error == RouteError.None;
+}
+
+fn find_host_scope<R>(router: Router<R>&, scope_name: u8[:]) -> i64 {
+    if scope_name.len == 0 {
+        return 0;
+    }
+    for index in 1..router.host_scopes.len {
+        let named = router.host_scopes[index];
+        if router.bytes[named.name_start..named.name_start + named.name_bytes] == scope_name {
+            return index;
+        }
+    }
+    return -1;
+}
+
+// Host blocks are reusable named scopes: path scopes nest inside them, and the enclosing
+// prefix, policy, execution and scope registration state is restored on exit.
+fn host<R, F>(router: Router<R>&, name: u8[:]) {
+    if !host_ready(router) {
+        return;
+    }
+    if !valid_host_name(name) {
+        route_fail(router, RouteError.InvalidHost);
         return;
     }
     host_scope_root(router);
@@ -233,42 +253,129 @@ fn host<R, F>(router: Router<R>&, name: u8[:]) {
     router.current_execution = previous_execution;
 }
 
-// An alias binds one exact host name to the current scope on the implicit listener.
-fn alias<R>(router: Router<R>&, name: u8[:]) {
-    if router.issue.error != RouteError.None {
+// Listener blocks bind scopes and defaults to one explicit listener_id, restoring on exit.
+fn listener<R, F>(router: Router<R>&, listener_id: i64) {
+    if !host_ready(router) {
         return;
     }
-    if router.prepared {
-        route_fail(router, RouteError.AlreadyPrepared);
-    } else if !valid_route_limits(router.limits) {
-        route_fail(router, RouteError.InvalidLimits);
-    } else if !valid_host_name(name) {
-        route_fail(router, RouteError.InvalidHost);
-    } else if router.host_bindings.len >= router.limits.host_bindings_max {
-        route_fail(router, RouteError.HostBindingLimit);
-    }
-    if router.issue.error != RouteError.None {
+    if listener_id < 0 || listener_id >= HOST_LISTENERS_MAX {
+        route_fail(router, RouteError.InvalidListener);
         return;
     }
     host_scope_root(router);
-    let scope = router.current_scope;
+    let previous_listener = router.current_listener;
+    router.current_listener = listener_id;
+    F(router);
+    router.current_listener = previous_listener;
+}
+
+fn bind_host_scope<R>(router: Router<R>&, listener_id: i64, scope: i64, pattern: u8[:]) {
+    if !host_ready(router) {
+        return;
+    }
+    if listener_id < 0 || listener_id >= HOST_LISTENERS_MAX {
+        route_fail(router, RouteError.InvalidListener);
+        return;
+    }
+    if router.host_bindings.len >= router.limits.host_bindings_max {
+        route_fail(router, RouteError.HostBindingLimit);
+        return;
+    }
+    var norm_buf: u8[255] = [0; 255];
+    let parsed = parse_host_binding(pattern, norm_buf);
+    if !parsed.valid || parsed.key_len > router.limits.host_bytes_max {
+        route_fail(router, RouteError.InvalidHost);
+        return;
+    }
+    let kind = if parsed.wildcard {
+        HostPatternKind.Wildcard
+    } else {
+        HostPatternKind.Exact
+    };
+    let norm = norm_buf[..parsed.key_len];
+    host_scope_root(router);
     for binding in router.host_bindings {
-        if binding.listener_id == HOST_LISTENER_IMPLICIT && binding.scope == scope
-            && router.bytes[binding.key_start..binding.key_start + binding.key_bytes] == name {
+        if binding.listener_id == listener_id && binding.kind == kind && binding.port == parsed.port
+            && router.bytes[binding.key_start..binding.key_start + binding.key_bytes] == norm {
             route_fail(router, RouteError.DuplicateHost);
             return;
         }
     }
-    let key_start = retain_host_bytes(router, name);
+    let key_start = retain_host_bytes(router, norm);
     if router.issue.error != RouteError.None {
         return;
     }
     router.host_bindings.push(HostBinding {
-            listener_id: HOST_LISTENER_IMPLICIT,
+            listener_id: listener_id,
+            kind: kind,
             key_start: key_start,
-            key_bytes: name.len,
+            key_bytes: parsed.key_len,
+            label_count: parsed.label_count,
+            port: parsed.port,
             scope: scope,
         });
+}
+
+// An alias binds one normalized pattern to the current scope on the current listener.
+fn alias<R>(router: Router<R>&, name: u8[:]) {
+    bind_host_scope(router, router.current_listener, router.current_scope, name);
+}
+
+fn bind_host<R>(router: Router<R>&, listener_id: i64, scope_name: u8[:], pattern: u8[:]) {
+    if !host_ready(router) {
+        return;
+    }
+    host_scope_root(router);
+    let scope = find_host_scope(router, scope_name);
+    if scope < 0 {
+        route_fail(router, RouteError.UnknownHost);
+        return;
+    }
+    bind_host_scope(router, listener_id, scope, pattern);
+}
+
+fn bind_host<R>(router: Router<R>&, scope_name: u8[:], pattern: u8[:]) {
+    bind_host(router, router.current_listener, scope_name, pattern);
+}
+
+fn set_listener_default<R>(router: Router<R>&, listener_id: i64, scope: i64) {
+    if !host_ready(router) {
+        return;
+    }
+    if listener_id < 0 || listener_id >= HOST_LISTENERS_MAX {
+        route_fail(router, RouteError.InvalidListener);
+        return;
+    }
+    if router.listener_defaults[listener_id] >= 0 {
+        route_fail(router, RouteError.MultipleDefaults);
+        return;
+    }
+    router.listener_defaults[listener_id] = scope;
+}
+
+fn default_host<R>(router: Router<R>&) {
+    if !host_ready(router) {
+        return;
+    }
+    host_scope_root(router);
+    set_listener_default(router, router.current_listener, router.current_scope);
+}
+
+fn default_host<R>(router: Router<R>&, scope_name: u8[:]) {
+    bind_default_host(router, router.current_listener, scope_name);
+}
+
+fn bind_default_host<R>(router: Router<R>&, listener_id: i64, scope_name: u8[:]) {
+    if !host_ready(router) {
+        return;
+    }
+    host_scope_root(router);
+    let scope = find_host_scope(router, scope_name);
+    if scope < 0 {
+        route_fail(router, RouteError.UnknownHost);
+        return;
+    }
+    set_listener_default(router, listener_id, scope);
 }
 
 fn get<R>(router: Router<R>&, path: u8[:], action: R, options: RouteOptions) {

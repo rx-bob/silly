@@ -23,19 +23,73 @@ fn request_authority(target: u8[:], fields: HeaderView[:]) -> const u8[:] {
     return "";
 }
 
-// Exact names on the requesting listener select a scope; any other authority is the unscoped group.
-fn host_scope<R>(plan: RoutePlan<R>, host: HostContext) -> i64 {
-    let name = host_name(host.authority);
-    if name.len == 0 || name[0] == '[' {
-        return 0;
+fn host_binding_matches(key: const u8[:], kind: HostPatternKind, norm_name: u8[:], ip_literal: bool) -> bool {
+    if kind == HostPatternKind.Exact {
+        return key == norm_name;
     }
-    for binding in plan.host_bindings {
-        if binding.listener_id == host.listener_id
-            && plan.bytes[binding.key_start..binding.key_start + binding.key_bytes] == name {
-            return binding.scope;
+    return !ip_literal && norm_name.len > key.len + 1
+        && norm_name[norm_name.len - key.len - 1] == '.'
+        && norm_name[norm_name.len - key.len..] == key;
+}
+
+// Pure per-listener host selector: filters by listener & port, then picks highest-precedence binding or default.
+fn host_select<R>(plan: RoutePlan<R>, host: HostContext) -> HostSelection {
+    if plan.issue.error != RouteError.None || host.listener_id < 0 || host.listener_id >= HOST_LISTENERS_MAX {
+        return HostSelection {
+        };
+    }
+    let listener = plan.host_listeners[host.listener_id];
+    var norm_buf: u8[255] = [0; 255];
+    let parsed = parse_request_authority(host.authority, norm_buf);
+    let eff_port = if parsed.port >= 0 {
+        parsed.port
+    } else {
+        host.port
+    };
+    if parsed.valid && parsed.key_len <= plan.limits.host_bytes_max {
+        let norm_name = norm_buf[..parsed.key_len];
+        let end = listener.binding_start + listener.binding_count;
+        for index in listener.binding_start..end {
+            let binding = plan.host_bindings[index];
+            if binding.port >= 0 && binding.port != eff_port {
+                continue;
+            }
+            let key = plan.bytes[binding.key_start..binding.key_start + binding.key_bytes];
+            if host_binding_matches(key, binding.kind, norm_name, parsed.ip_literal) {
+                return HostSelection {
+                    status: HostSelectStatus.MatchedBinding,
+                    scope: binding.scope,
+                    binding_id: index,
+                };
+            }
         }
     }
-    return 0;
+    if listener.has_default {
+        return HostSelection {
+            status: HostSelectStatus.DefaultScope,
+            scope: listener.default_scope,
+            binding_id: -1,
+        };
+    }
+    if plan.host_scopes.len <= 1 && plan.host_bindings.len == 0 {
+        return HostSelection {
+            status: HostSelectStatus.LegacyScope,
+            scope: 0,
+            binding_id: -1,
+        };
+    }
+    return HostSelection {
+    };
+}
+
+// Compatibility helper for E1.S1 callers: maps unmatched authorities to scope 0 until E2.S1 emits 421.
+fn host_scope<R>(plan: RoutePlan<R>, host: HostContext) -> i64 {
+    let selected = host_select(plan, host);
+    return if selected.scope >= 0 {
+        selected.scope
+    } else {
+        0
+    };
 }
 
 fn route_request_path(target: u8[:]) -> const u8[:] {

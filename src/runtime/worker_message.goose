@@ -18,6 +18,7 @@ struct WorkerStart {
     executor: ExecutorOptions = ExecutorOptions {
     },
     lane_writers: i32[4] = [-1; 4],
+    listener_count: i64 = 1,
 }
 
 struct IoOwner0 {
