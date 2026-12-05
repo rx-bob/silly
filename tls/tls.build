@@ -1,0 +1,3 @@
+// OpenSSL is required only by applications importing this package.
+c_sources = ["native/server_tls.c"];
+c_libs = ["ssl", "crypto"];

@@ -157,10 +157,24 @@ fn native_files(config: Config&, mode: u8[:]) {
     }
 }
 
+fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let executable = str(config.output, "/tls-provider-", mode);
+    let flag = if mode == "debug" { "-O0" } else { "-O2" };
+    if compile(config, "tests/transport/tls_smoke.goose", mode)
+        && command(config, str("build-tls-provider-", mode),
+            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
+            "tests/transport/tls_provider_fixture.c", "tls/native/server_tls.c",
+            "-lssl", "-lcrypto", "-o", executable]) {
+        command(config, str("run-tls-provider-", mode),
+            ["python3", "tests/transport/tls_provider_test.py", executable, directory]);
+    }
+}
+
 fn external_checks(config: Config&, mode: u8[:]) {
     let directory = str(config.output, "/tls-", mode);
     let tls = tls_files(config, directory, mode);
     if tls {
+        tls_provider_fixture(config, mode, directory);
         client_fixture(config, mode, true, directory);
     }
     client_fixture(config, mode, false, directory);

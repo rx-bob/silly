@@ -1,0 +1,154 @@
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+#include <errno.h>
+#include <sys/socket.h>
+#include "../../native/tls_provider.h"
+
+typedef struct { uint8_t *data; int64_t len; } tls_bytes;
+/* Handles are owner-confined native pointers, never descriptors. */
+static char *path_copy(tls_bytes s) {
+    if (!s.data || s.len <= 0 || (uint64_t)s.len >= SIZE_MAX || memchr(s.data, 0, (size_t)s.len)) return NULL;
+    char *p = malloc((size_t)s.len + 1);
+    if (p) { memcpy(p, s.data, (size_t)s.len); p[s.len] = 0; }
+    return p;
+}
+static int reject_password(char *buf, int size, int rwflag, void *userdata) {
+    (void)buf; (void)size; (void)rwflag; (void)userdata; return 0;
+}
+static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outlen,
+                       const unsigned char *in, unsigned int len, void *arg) {
+    (void)ssl; (void)arg;
+    for (unsigned int i = 0; i < len;) {
+        unsigned int n = in[i++];
+        if (n > len - i) return SSL_TLSEXT_ERR_ALERT_FATAL;
+        if (n == 8 && memcmp(in + i, "http/1.1", 8) == 0) {
+            *out = in + i; *outlen = 8; return SSL_TLSEXT_ERR_OK;
+        }
+        i += n;
+    }
+    return SSL_TLSEXT_ERR_ALERT_FATAL;
+}
+/* Negative codes are deliberately generic and contain no paths or key material. */
+int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
+    char *c = path_copy(chain), *k = path_copy(key);
+    SSL_CTX *ctx = NULL;
+    if (!c || !k) goto fail;
+    ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) goto fail;
+    SSL_CTX_set_default_passwd_cb(ctx, reject_password);
+    if (!SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) ||
+        SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
+        SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
+        SSL_CTX_check_private_key(ctx) != 1) goto fail;
+    SSL_CTX_set_alpn_select_cb(ctx, select_alpn, NULL);
+    free(c); free(k); return (int64_t)(intptr_t)ctx;
+fail:
+    SSL_CTX_free(ctx); free(c); free(k); return 0;
+}
+void silly_tls_context_free(int64_t handle) { SSL_CTX_free((SSL_CTX *)(intptr_t)handle); }
+static int bio_create(BIO *b) { BIO_set_init(b, 1); BIO_set_data(b, NULL); return 1; }
+static int bio_destroy(BIO *b) { if (b) BIO_set_init(b, 0); return 1; }
+static int bio_read_socket(BIO *b, char *out, int len) {
+    BIO_clear_retry_flags(b);
+    int r = (int)recv((int)(intptr_t)BIO_get_data(b), out, (size_t)len, 0);
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) BIO_set_retry_read(b);
+    return r;
+}
+static int bio_write_socket(BIO *b, const char *in, int len) {
+    BIO_clear_retry_flags(b);
+#ifdef MSG_NOSIGNAL
+    int r = (int)send((int)(intptr_t)BIO_get_data(b), in, (size_t)len, MSG_NOSIGNAL);
+#else
+    int r = (int)send((int)(intptr_t)BIO_get_data(b), in, (size_t)len, 0);
+#endif
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) BIO_set_retry_write(b);
+    return r;
+}
+static long bio_control(BIO *b, int command, long number, void *ptr) {
+    (void)b; (void)number; (void)ptr;
+    return command == BIO_CTRL_FLUSH ? 1 : 0;
+}
+int64_t silly_tls_session_create(int64_t context, int32_t fd) {
+    if (!context || fd < 0) return 0;
+    SSL *s = SSL_new((SSL_CTX *)(intptr_t)context);
+    if (!s) return 0;
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) != 0) { SSL_free(s); return 0; }
+#endif
+    BIO_METHOD *method = BIO_meth_new(BIO_TYPE_SOURCE_SINK, "silly socket");
+    if (!method || !BIO_meth_set_create(method, bio_create) || !BIO_meth_set_destroy(method, bio_destroy) ||
+        !BIO_meth_set_read(method, bio_read_socket) || !BIO_meth_set_write(method, bio_write_socket) ||
+        !BIO_meth_set_ctrl(method, bio_control)) { BIO_meth_free(method); SSL_free(s); return 0; }
+    BIO *bio = BIO_new(method);
+    if (!bio) { BIO_meth_free(method); SSL_free(s); return 0; }
+    BIO_set_data(bio, (void *)(intptr_t)fd);
+    SSL_set_bio(s, bio, bio);
+    /* Method outlives BIO: freed alongside session below. */
+    SSL_set_app_data(s, method);
+    SSL_set_accept_state(s);
+    return (int64_t)(intptr_t)s;
+}
+void silly_tls_session_free(int64_t session) {
+    SSL *s = (SSL *)(intptr_t)session;
+    if (!s) return;
+    BIO_METHOD *method = SSL_get_app_data(s);
+    SSL_free(s);
+    BIO_meth_free(method);
+}
+/* Positive = bytes or operation complete, -1/-2 = want read/write, -3 = close_notify, -4 = fatal. */
+static int64_t outcome(SSL *s, int result) {
+    if (result > 0) return result;
+    switch (SSL_get_error(s, result)) {
+        case SSL_ERROR_WANT_READ: return -1;
+        case SSL_ERROR_WANT_WRITE: return -2;
+        case SSL_ERROR_ZERO_RETURN: return -3;
+        default: return -4;
+    }
+}
+int64_t silly_tls_handshake(int64_t h) { SSL *s = (SSL *)(intptr_t)h; if (!s) return -4; ERR_clear_error(); int r = SSL_accept(s); return outcome(s, r); }
+int64_t silly_tls_read(int64_t h, tls_bytes b) {
+    SSL *s = (SSL *)(intptr_t)h; if (!s || !b.data || b.len <= 0 || b.len > INT_MAX) return -4;
+    ERR_clear_error(); int r = SSL_read(s, b.data, (int)b.len); return outcome(s, r);
+}
+int64_t silly_tls_write(int64_t h, tls_bytes b) {
+    SSL *s = (SSL *)(intptr_t)h; if (!s || !b.data || b.len <= 0 || b.len > INT_MAX) return -4;
+    ERR_clear_error(); int r = SSL_write(s, b.data, (int)b.len); return outcome(s, r);
+}
+int64_t silly_tls_close(int64_t h) {
+    SSL *s = (SSL *)(intptr_t)h; if (!s) return -4;
+    ERR_clear_error(); int r = SSL_shutdown(s);
+    /* Zero means our close_notify was sent; waiting for the peer is not required. */
+    if (r == 0) return 1;
+    return outcome(s, r);
+}
+int64_t silly_tls_pending(int64_t h) { return h ? SSL_pending((SSL *)(intptr_t)h) : 0; }
+int64_t silly_tls_alpn(int64_t h) {
+    if (!h) return -1;
+    const unsigned char *p = NULL; unsigned int n = 0;
+    SSL_get0_alpn_selected((SSL *)(intptr_t)h, &p, &n);
+    return n == 8 && memcmp(p, "http/1.1", 8) == 0 ? 1 : 0;
+}
+
+/* Core dispatches through this table without linking OpenSSL itself. */
+static int64_t table_read(int64_t h, uint8_t *p, int64_t n) {
+    return silly_tls_read(h, (tls_bytes){p, n});
+}
+static int64_t table_write(int64_t h, const uint8_t *p, int64_t n) {
+    return silly_tls_write(h, (tls_bytes){(uint8_t *)p, n});
+}
+static int64_t table_protocol(int64_t h) { return silly_tls_alpn(h) == 1 ? 2 : 1; }
+static int64_t context_retain(int64_t context) {
+    SSL_CTX *ctx = (SSL_CTX *)(intptr_t)context;
+    return ctx && SSL_CTX_up_ref(ctx) == 1 ? context : 0;
+}
+int64_t silly_tls_dispatch(void) {
+    static const struct silly_tls_dispatch table = { silly_tls_session_create, silly_tls_session_free,
+        silly_tls_handshake, table_read, table_write, silly_tls_pending, table_protocol,
+        silly_tls_close, context_retain, silly_tls_context_free };
+    return (int64_t)(intptr_t)&table;
+}
