@@ -37,13 +37,23 @@ static void print_bounds(int64_t ctx) {
     fflush(stdout);
 }
 /* `fixture <cert> <key>` keeps the legacy default policy. Additional arguments
- * select explicit bounds so startup failures are observable before listening. */
+ * select explicit bounds and cipher lists so startup failures are observable
+ * before listening: `<min> <max> <ciphers12> <ciphers13>`. `omit` inherits,
+ * any other token (including an empty argument) is supplied. */
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--provider-max") == 0) {
         printf("%lld\n", (long long)silly_tls_provider_max_version());
         return 0;
     }
-    if (argc < 3 || argc > 5) { puts("fixture-argument"); return 3; }
+    /* Test-only capability probe: optional suites are asserted only when the
+     * linked library really configures them. */
+    if (argc == 4 && strcmp(argv[1], "--suite-supported") == 0) {
+        int64_t generation = version_code(argv[3]);
+        if (generation != 1 && generation != 2) { puts("fixture-argument"); return 3; }
+        puts(silly_tls_suite_supported(argv[2], generation) ? "supported" : "unsupported");
+        return 0;
+    }
+    if (argc < 3 || argc > 7) { puts("fixture-argument"); return 3; }
     int policy = argc > 3;
     int64_t minimum = 0, maximum = 0;
     if (argc > 3) {
@@ -62,6 +72,13 @@ int main(int argc, char **argv) {
         int64_t builder = silly_tls_policy_new();
         if (!builder) { puts("policy-error 6 -1"); return 3; }
         silly_tls_policy_versions(builder, minimum, maximum);
+        /* Every token other than `omit` is a supplied list, so an empty
+         * argument reaches the provider as an explicitly empty list. */
+        int supplied12 = argc > 5 && strcmp(argv[5], "omit") != 0;
+        int supplied13 = argc > 6 && strcmp(argv[6], "omit") != 0;
+        tls_bytes list12 = supplied12 ? bytes(argv[5]) : (tls_bytes){NULL, 0};
+        tls_bytes list13 = supplied13 ? bytes(argv[6]) : (tls_bytes){NULL, 0};
+        silly_tls_policy_ciphers(builder, list12, supplied12, list13, supplied13);
         tls_policy_error error = {0, -1};
         ctx = silly_tls_context_create_policy(builder, bytes(argv[1]), bytes(argv[2]), &error);
         silly_tls_policy_free(builder);

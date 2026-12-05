@@ -1,9 +1,11 @@
 // Replay the version-constrained startup policy against the real TLS provider.
 // Each case runs production `prepare_with_policy` first, then replays the same
 // decision against the Saul model and compares the snapshots. The model receives
-// the provider maximum derived from the linked library, and each capability
-// table states its expectations independently of the model.
+// the provider maximum derived from the linked library. The capability tables
+// live in ./policy_cases and state their expectations independently of the
+// model, including the configured suite lists for both generations.
 
+import cases from "./policy_cases";
 import saul from "../../../saul.goose";
 import tls from "../../tls";
 
@@ -18,23 +20,13 @@ extern fn silly_tls_context_max_version(context: i64) -> i64;
 
 extern fn silly_tls_provider_max_version() -> i64;
 
-struct Case {
-    id: i64,
-    min_code: i64,
-    max_code: i64,
-    credentials_ok: bool,
-    published: bool,
-    field: i64,
-    error_index: i64 = -1,
-    resolved_min: i64 = 0,
-    resolved_max: i64 = 0
-}
-
 struct Snapshot {
     provider_max: i64,
     credentials_ok: bool,
     min_code: i64 = 0,
     max_code: i64 = 0,
+    cipher12: i64 = 0,
+    cipher13: i64 = 0,
     configured: bool = false,
     published: bool = false,
     field: i64 = 0,
@@ -97,6 +89,8 @@ fn state_json(snapshot: Snapshot&) -> u8[>..] {
         ",\"credentials_ok\":", boolean_text(snapshot.credentials_ok),
         ",\"min_code\":", code_json(snapshot.min_code),
         ",\"max_code\":", code_json(snapshot.max_code),
+        ",\"cipher12\":", cases::list_json(snapshot.cipher12),
+        ",\"cipher13\":", cases::list_json(snapshot.cipher13),
         ",\"configured\":", boolean_text(snapshot.configured),
         ",\"published\":", boolean_text(snapshot.published),
         ",\"error_field\":", snapshot.field,
@@ -110,9 +104,9 @@ fn accepted_state(snapshot: Snapshot&) -> u8[>..] {
     return str("{\"status\":\"accepted\",\"state\":", state_json(snapshot), "}");
 }
 
-fn configure_json(min_code: i64, max_code: i64) -> u8[>..] {
+fn configure_json(min_code: i64, max_code: i64, shape12: i64, shape13: i64) -> u8[>..] {
     return str("{\"name\":\"configure\",\"args\":[", code_json(min_code), ",",
-        code_json(max_code), "]}");
+        code_json(max_code), ",", cases::list_json(shape12), ",", cases::list_json(shape13), "]}");
 }
 
 fn empty_action_json(name: const u8[:]) -> u8[>..] {
@@ -175,11 +169,15 @@ fn bound_value(code: i64) -> silly_tls::VersionBound {
     return silly_tls::VersionBound.Inherit;
 }
 
-fn request_policy(min_code: i64, max_code: i64) -> silly_tls::Policy {
+fn request_policy(case: cases::Case) -> silly_tls::Policy {
     var policy = silly_tls::Policy {
     };
-    policy.min_version = bound_value(min_code);
-    policy.max_version = bound_value(max_code);
+    policy.min_version = bound_value(case.min_code);
+    policy.max_version = bound_value(case.max_code);
+    policy.ciphers12 = case.cipher12;
+    policy.ciphers12_supplied = case.cipher12_supplied;
+    policy.ciphers13 = case.cipher13;
+    policy.ciphers13_supplied = case.cipher13_supplied;
     return policy;
 }
 
@@ -205,28 +203,15 @@ fn provider_maximum(directory: const u8[:]) -> i64 {
     return probe;
 }
 
-fn check_production(directory: const u8[:], case: Case) {
+fn check_production(directory: const u8[:], case: cases::Case) -> i64, i64 {
     let key = if case.credentials_ok {
         str(directory, "/server.key")
     } else {
         str(directory, "/ca.key")
     };
     let context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"), key,
-        request_policy(case.min_code, case.max_code));
+        request_policy(case));
     let published = context.handle != 0;
-    let minimum = if published {
-        silly_tls_context_min_version(context.handle)
-    } else {
-        0
-    };
-    let maximum = if published {
-        silly_tls_context_max_version(context.handle)
-    } else {
-        0
-    };
-    if published {
-        silly_tls::free_context(context);
-    }
     if published != case.published {
         print("production mismatch case ", case.id, " publication expected ",
             boolean_text(case.published), " actual ", boolean_text(published));
@@ -243,8 +228,13 @@ fn check_production(directory: const u8[:], case: Case) {
         assert(false);
     }
     if !published {
-        return;
+        return case.cipher12_shape, case.cipher13_shape;
     }
+    let minimum = silly_tls_context_min_version(context.handle);
+    let maximum = silly_tls_context_max_version(context.handle);
+    let shape12 = cases::applied_shape(context.handle, 1, case.cipher12_supplied, case.cipher12);
+    let shape13 = cases::applied_shape(context.handle, 2, case.cipher13_supplied, case.cipher13);
+    silly_tls::free_context(context);
     if minimum != case.resolved_min {
         print("production mismatch case ", case.id, " resolved min expected ", case.resolved_min,
             " actual ", minimum);
@@ -255,9 +245,75 @@ fn check_production(directory: const u8[:], case: Case) {
             " actual ", maximum);
         assert(false);
     }
+    // The table states the shape independently of the read-back, so a published
+    // context must reproduce it before the observed shape reaches the model.
+    if case.cipher12_supplied && shape12 != case.cipher12_shape {
+        print("production mismatch case ", case.id, " cipher12 shape expected ",
+            case.cipher12_shape, " actual ", shape12);
+        assert(false);
+    }
+    if case.cipher13_supplied && shape13 != case.cipher13_shape {
+        print("production mismatch case ", case.id, " cipher13 shape expected ",
+            case.cipher13_shape, " actual ", shape13);
+        assert(false);
+    }
+    return shape12, shape13;
 }
 
-fn replay_case(bundle: i64, case: Case, provider_max: i64) {
+// Snapshot after `configure` with the shape of each supplied list.
+fn configured_state(provider_max: i64, case: cases::Case, shape12: i64,
+    shape13: i64) -> Snapshot {
+    return Snapshot {
+        provider_max: provider_max,
+        credentials_ok: case.credentials_ok,
+        min_code: case.min_code,
+        max_code: case.max_code,
+        cipher12: shape12,
+        cipher13: shape13,
+        configured: true
+    };
+}
+
+// Snapshot after `prepare` or any rejection: the case states the outcome.
+fn outcome_state(provider_max: i64, case: cases::Case, shape12: i64,
+    shape13: i64) -> Snapshot {
+    return Snapshot {
+        provider_max: provider_max,
+        credentials_ok: case.credentials_ok,
+        min_code: case.min_code,
+        max_code: case.max_code,
+        cipher12: shape12,
+        cipher13: shape13,
+        configured: true,
+        published: case.published,
+        field: case.field,
+        error_index: case.error_index,
+        resolved_min: case.resolved_min,
+        resolved_max: case.resolved_max
+    };
+}
+
+// Replay the single action the case expects after `configure`.
+fn replay_outcome(id: i64, replay: i64, provider_max: i64, case: cases::Case, shape12: i64,
+    shape13: i64) {
+    var outcome = outcome_state(provider_max, case, shape12, shape13);
+    let state = accepted_state(outcome);
+    if case.published {
+        replay_action(id, replay, "prepare", empty_action_json("prepare"), state);
+        return;
+    }
+    if case.field == 2 {
+        replay_action(id, replay, "reject_version", empty_action_json("reject_version"), state);
+        return;
+    }
+    if case.field == 3 {
+        replay_action(id, replay, "reject_ciphers", empty_action_json("reject_ciphers"), state);
+        return;
+    }
+    replay_action(id, replay, "reject_credentials", empty_action_json("reject_credentials"), state);
+}
+
+fn replay_case(bundle: i64, case: cases::Case, provider_max: i64, shape12: i64, shape13: i64) {
     let replay = saul::replay_start(bundle, "TlsPolicy");
     assert(replay != 0);
     defer saul::replay_free(replay);
@@ -275,111 +331,83 @@ fn replay_case(bundle: i64, case: Case, provider_max: i64) {
     };
     assert(saul::replay_finish_init(replay, accepted_state(initial), reply));
     assert_matched(case.id, "init", reply);
-    var configured = Snapshot {
-        provider_max: provider_max,
-        credentials_ok: case.credentials_ok,
-        min_code: case.min_code,
-        max_code: case.max_code,
-        configured: true
-    };
-    replay_action(case.id, replay, "configure", configure_json(case.min_code, case.max_code),
-        accepted_state(configured));
-    if case.published {
-        var prepared = Snapshot {
-            provider_max: provider_max,
-            credentials_ok: case.credentials_ok,
-            min_code: case.min_code,
-            max_code: case.max_code,
-            configured: true,
-            published: true,
-            resolved_min: case.resolved_min,
-            resolved_max: case.resolved_max
-        };
-        replay_action(case.id, replay, "prepare", empty_action_json("prepare"),
-            accepted_state(prepared));
-        return;
-    }
-    var rejected = Snapshot {
-        provider_max: provider_max,
-        credentials_ok: case.credentials_ok,
-        min_code: case.min_code,
-        max_code: case.max_code,
-        configured: true,
-        field: case.field,
-        error_index: case.error_index
-    };
-    if case.field == 2 {
-        replay_action(case.id, replay, "reject_version", empty_action_json("reject_version"),
-            accepted_state(rejected));
-        return;
-    }
-    replay_action(case.id, replay, "reject_credentials", empty_action_json("reject_credentials"),
-        accepted_state(rejected));
+    let arguments = configure_json(case.min_code, case.max_code, shape12, shape13);
+    var configured = configured_state(provider_max, case, shape12, shape13);
+    replay_action(case.id, replay, "configure", arguments, accepted_state(configured));
+    replay_outcome(case.id, replay, provider_max, case, shape12, shape13);
 }
 
-fn run_case(bundle: i64, directory: const u8[:], provider_max: i64, case: Case) {
+fn run_case(bundle: i64, directory: const u8[:], provider_max: i64, case: cases::Case) {
     print("case ", case.id, " min=", code_name(case.min_code), " max=", code_name(case.max_code),
         " credentials=", boolean_text(case.credentials_ok), " published=",
         boolean_text(case.published), " field=", case.field, " provider=", version_name(provider_max));
-    check_production(directory, case);
-    replay_case(bundle, case, provider_max);
+    let shape12, shape13 = check_production(directory, case);
+    replay_case(bundle, case, provider_max, shape12, shape13);
 }
 
-// A published case: both bounds resolve to the supplied codes.
-fn prepared(id: i64, minimum: i64, maximum: i64, low: i64, high: i64) -> Case {
-    return Case {
-        id: id,
-        min_code: minimum,
-        max_code: maximum,
-        credentials_ok: true,
-        published: true,
-        field: 0,
-        resolved_min: low,
-        resolved_max: high
+// A rejected list in this process must not poison the next preparation: the
+// same process prepares a fresh context successfully afterwards, and that
+// context carries the requested bounds and suite rather than merely a handle.
+fn assert_recovery(provider_max: i64, directory: const u8[:]) {
+    var bad = silly_tls::Policy {
     };
-}
-
-// A refused case: no context is published, so no bounds resolve.
-fn refused(id: i64, minimum: i64, maximum: i64, credentials_ok: bool, field: i64) -> Case {
-    return Case {
-        id: id,
-        min_code: minimum,
-        max_code: maximum,
-        credentials_ok: credentials_ok,
-        published: false,
-        field: field
+    bad.ciphers12 = "ECDHE-RSA-AES128-GCM-SHA256:NOT-A-CIPHER";
+    bad.ciphers12_supplied = true;
+    let refused_context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
+        str(directory, "/server.key"), bad);
+    if refused_context.handle != 0 || error.field != silly_tls::PolicyField.Ciphers
+        || error.index != 1 {
+        print("production mismatch recovery refusal field ", field_code(error.field), " index ",
+            error.index);
+        assert(false);
+    }
+    var good = silly_tls::Policy {
     };
+    good.ciphers12 = cases::TLS12_SUITE;
+    good.ciphers12_supplied = true;
+    let context, second = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
+        str(directory, "/server.key"), good);
+    if context.handle == 0 {
+        print("production mismatch recovery did not publish after a rejected list");
+        assert(false);
+    }
+    let minimum = silly_tls_context_min_version(context.handle);
+    let maximum = silly_tls_context_max_version(context.handle);
+    let count = cases::applied_count(context.handle, 1);
+    let shape = cases::applied_shape(context.handle, 1, true, cases::TLS12_SUITE);
+    silly_tls::free_context(context);
+    if minimum != 1 || maximum != provider_max {
+        print("production mismatch recovery bounds ", minimum, " ", maximum);
+        assert(false);
+    }
+    if count != 1 || shape != 2 {
+        print("production mismatch recovery applied suites count ", count);
+        assert(false);
+    }
+    print("recovered after a rejected suite list with bounds ", minimum, "-", maximum);
 }
 
-// Hand-written expectations for a provider whose maximum is TLS 1.3.
-fn cases_tls13() -> Case[9] {
-    return [
-        prepared(0, 0, 0, 1, 2),
-        prepared(1, 0, 1, 1, 1),
-        prepared(2, 1, 0, 1, 2),
-        prepared(3, 1, 1, 1, 1),
-        prepared(4, 2, 2, 2, 2),
-        prepared(5, 0, 2, 1, 2),
-        refused(6, 2, 1, true, 2),
-        refused(7, 0, 0, false, 1),
-        refused(8, 2, 1, false, 2)
-    ];
-}
-
-// Hand-written expectations for a provider whose maximum is TLS 1.2: every
-// TLS 1.3 request is an unsatisfiable range and reports the version field.
-fn cases_tls12() -> Case[9] {
-    return [
-        prepared(0, 0, 0, 1, 1),
-        prepared(1, 0, 1, 1, 1),
-        prepared(2, 1, 0, 1, 1),
-        prepared(3, 1, 1, 1, 1),
-        refused(4, 2, 2, true, 2),
-        refused(5, 0, 2, true, 2),
-        refused(6, 2, 1, true, 2),
-        refused(7, 0, 0, false, 1),
-        refused(8, 2, 1, false, 2)
-    ];
+// An embedded NUL cannot travel through a fixture argv string, so the public API
+// is the only place the syntax stage can observe it: build the slice at runtime
+// and require the first entry index.
+fn assert_nul_rejected(directory: const u8[:]) {
+    var list: u8[>..] = str("AES128");
+    list.push(0);
+    list.push('G');
+    list.push('C');
+    list.push('M');
+    var policy = silly_tls::Policy {
+    };
+    policy.ciphers12 = list;
+    policy.ciphers12_supplied = true;
+    let context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
+        str(directory, "/server.key"), policy);
+    if context.handle != 0 || error.field != silly_tls::PolicyField.Ciphers || error.index != 0 {
+        print("production mismatch nul entry field ", field_code(error.field), " index ",
+            error.index);
+        assert(false);
+    }
+    print("embedded nul reported Ciphers at index 0");
 }
 
 fn::main() {
@@ -406,13 +434,16 @@ fn::main() {
     defer saul::bundle_free(bundle);
     let provider_max = provider_maximum(argv[1]);
     print("provider max=", version_name(provider_max));
+    cases::assert_pair_suites(provider_max);
     let cases = if provider_max == 2 {
-        cases_tls13()
+        cases::cases_tls13()
     } else {
-        cases_tls12()
+        cases::cases_tls12()
     };
     for case in cases {
         run_case(bundle, argv[1], provider_max, case);
     }
+    assert_recovery(provider_max, argv[1]);
+    assert_nul_rejected(argv[1]);
     print("tls policy replay passed on provider ", version_name(provider_max), ": ", cases.len, " cases");
 }

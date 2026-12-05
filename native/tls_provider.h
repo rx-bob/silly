@@ -39,4 +39,9 @@ int64_t silly_tls_context_create_policy(int64_t policy, tls_bytes chain, tls_byt
 int64_t silly_tls_policy_new(void);
 void silly_tls_policy_free(int64_t policy);
 void silly_tls_policy_versions(int64_t policy, int64_t minimum, int64_t maximum);
+/* Owned copies of ordered, colon-separated exact names. A zero flag inherits the
+ * provider defaults for that generation; a supplied list is copied, and a list
+ * the builder cannot copy reports the ciphers field at create time. */
+void silly_tls_policy_ciphers(int64_t policy, tls_bytes ciphers12, int64_t supplied12,
+    tls_bytes ciphers13, int64_t supplied13);
 #endif

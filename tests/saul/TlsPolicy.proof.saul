@@ -2,30 +2,35 @@ require "LAWS"
 
 implement TlsPolicy
   def init(provider_max: TlsVersion, credentials_ok: Bool) : StepResult(TlsPolicy)
-    StepResult.accepted(TlsPolicy.new(provider_max: provider_max, credentials_ok: credentials_ok, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: false, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none))
+    StepResult.accepted(TlsPolicy.new(provider_max: provider_max, credentials_ok: credentials_ok, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: false, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none))
   end
 
-  on configure(minimum: BoundCode, maximum: BoundCode) do
-    self.with(min_code: minimum, max_code: maximum, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
+  on configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList) do
+    self.with(min_code: minimum, max_code: maximum, cipher12: list12, cipher13: list13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 
   on prepare() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and self.credentials_ok, :invalid_setup
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and self.credentials_ok, :invalid_setup
     self.with(published: true, error_field: 0, error_index: -1, resolved_min: Option.some(resolve_min(self.min_code, self.provider_max)), resolved_max: Option.some(resolve_max(self.max_code, self.provider_max)))
   end
 
   on reject_version() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) != 0, :not_version_error
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) != 0 and not cipher_syntax(self.cipher12, self.cipher13), :not_version_error
     self.with(published: false, error_field: 2, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 
   on reject_credentials() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and not self.credentials_ok, :not_credential_error
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and not self.credentials_ok, :not_credential_error
     self.with(published: false, error_field: 1, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
+  end
+
+  on reject_ciphers() do
+    guard self.configured and (cipher_syntax(self.cipher12, self.cipher13) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) != 0)), :not_cipher_error
+    self.with(published: false, error_field: 3, error_index: cipher_index(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max), resolved_min: Option.none, resolved_max: Option.none)
   end
 end
 
-proof :configure_records_bounds do |s, minimum, maximum|
+proof :configure_records_bounds do |s, minimum, maximum, list12, list13|
   qed
 end
 
@@ -38,6 +43,14 @@ proof :invalid_bounds_report_version do |s|
 end
 
 proof :untrusted_credentials_report_credential do |s|
+  qed
+end
+
+# The two machine laws are the universal statement: this one admits ciphers for
+# every malformed supplied list, and invalid_bounds_report_version excludes those
+# same states from the version action, so syntax precedence holds for all states.
+# The trace witnesses below only corroborate concrete instances of it.
+proof :strict_suite_lists_report_ciphers do |s|
   qed
 end
 
@@ -182,5 +195,105 @@ proof :trace_credential_failure_report_credential do
 end
 
 proof :trace_version_precedes_credentials do
+  qed
+end
+
+proof :tls12_list_admits_tls12_suite do
+  qed
+end
+
+proof :tls13_list_admits_tls13_suite do
+  qed
+end
+
+proof :tls12_list_rejects_tls13_suite do
+  qed
+end
+
+proof :tls13_list_rejects_tls12_suite do
+  qed
+end
+
+proof :omitted_tls12_list_inherits do
+  qed
+end
+
+proof :omitted_tls13_list_inherits do
+  qed
+end
+
+proof :explicit_empty_list_rejects do
+  qed
+end
+
+proof :mixed_list_reports_first_failure do
+  qed
+end
+
+proof :unknown_only_list_reports_no_index do
+  qed
+end
+
+proof :malformed_entry_reports_index do
+  qed
+end
+
+proof :tls13_list_rejected_by_tls12_ceiling do
+  qed
+end
+
+proof :tls12_list_rejected_by_tls13_floor do
+  qed
+end
+
+proof :trace_publish_with_suite_lists do
+  qed
+end
+
+proof :trace_mixed_suite_list_cannot_publish do
+  qed
+end
+
+proof :trace_mixed_suite_list_reports_index do
+  qed
+end
+
+proof :trace_cipher_precedes_credentials do
+  qed
+end
+
+proof :selector_entry_reports_index do
+  qed
+end
+
+proof :trace_selector_list_reports_index do
+  qed
+end
+
+proof :tls13_selector_list_reports_no_index do
+  qed
+end
+
+proof :tls13_mixed_selector_list_reports_index do
+  qed
+end
+
+proof :tls13_selector_prefix_reports_index do
+  qed
+end
+
+proof :trace_tls13_selector_list_reports_no_index do
+  qed
+end
+
+proof :trace_suite_syntax_precedes_version do
+  qed
+end
+
+proof :trace_version_precedes_cipher_membership do
+  qed
+end
+
+proof :trace_tls13_list_above_ceiling do
   qed
 end

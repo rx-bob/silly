@@ -1,12 +1,15 @@
 # Startup-only TLS policy model. Protocol versions are abstract symbols ranked in
 # the provider's order. Provider capabilities and credential facts are inputs:
 # the machine decides only whether a context may be published and which startup
-# diagnostic a rejected preparation reports. Cipher, group and preference
-# decisions arrive in later stories.
+# diagnostic a rejected preparation reports. Cipher lists are abstract ordered
+# shapes: an entry is a TLS 1.2 name, a TLS 1.3 name, an unknown name the
+# provider does not configure, a selector keyword the setter expands but never
+# matches by name, or a malformed entry the syntax stage rejects (an expression
+# prefix, a separator, whitespace or an embedded NUL).
 #
 # Bound codes mirror the native boundary: omitted, TLS 1.2 and TLS 1.3.
-# Error fields: 0 none, 1 credential, 2 version.
-# Version bounds are not list entries, so error_index stays -1 in this story.
+# Error fields: 0 none, 1 credential, 2 version, 3 ciphers.
+# Version bounds and supplied empty lists are not entries, so their index is -1.
 
 type TlsVersion
   v12
@@ -17,6 +20,27 @@ type BoundCode
   omitted
   tls12
   tls13
+end
+
+# Suite identities. `typo` is a plausible exact name the provider does not
+# configure; `selector` is a keyword such as HIGH that the setter expands, so it
+# leaves real suites in the list but never matches by name; `malformed` is any
+# entry the syntax stage rejects before native assembly.
+type Suite
+  s12a
+  s13a
+  typo
+  selector
+  malformed
+end
+
+# A supplied list shape. Order matters for the first-failing-entry diagnostic;
+# longer lists reduce to the same rule.
+type SuiteList
+  inherited_default
+  supplied_empty
+  one(value: Suite)
+  two(first: Suite, second: Suite)
 end
 
 # Positive comparisons only: the kernel decides conditionals, not negations.
@@ -63,11 +87,172 @@ def admits(minimum: TlsVersion, maximum: TlsVersion, version: TlsVersion) : Bool
   version_rank(minimum) <= version_rank(version) and version_rank(version) <= version_rank(maximum)
 end
 
+# 1 for a TLS 1.2 suite, 2 for a TLS 1.3 suite, 0 for an entry that is not an
+# exact name of either generation.
+def suite_generation(suite: Suite) : Nat
+  case suite
+  when Suite.s12a then 1
+  when Suite.s13a then 2
+  when Suite.typo then 0
+  when Suite.selector then 0
+  when Suite.malformed then 0
+  end
+end
+
+# An entry belongs to a generation only when it names a suite of that generation.
+def suite_entry_valid(suite: Suite, generation: Nat) : Bool
+  suite_generation(suite) == generation
+end
+
+# The syntax stage rejects a malformed entry before native string assembly: an
+# expression prefix, a comma, whitespace or an embedded NUL.
+def syntax_error(suite: Suite) : Bool
+  suite == Suite.malformed
+end
+
+# Int constants give the index comparisons a concrete Int operand: a bare
+# non-negative literal is a Nat, and a law cannot mix Nat with Int.
+def index_none() : Int
+  -1
+end
+
+def index_zero() : Int
+  0
+end
+
+def index_one() : Int
+  1
+end
+
+# The first syntactically invalid entry, or -1.
+def first_syntax_error(shape: SuiteList) : Int
+  case shape
+  when SuiteList.inherited_default then -1
+  when SuiteList.supplied_empty then -1
+  when SuiteList.one(s) then (if syntax_error(s) then 0 else -1 end)
+  when SuiteList.two(s, t) then (if syntax_error(s) then 0 elsif syntax_error(t) then 1 else -1 end)
+  end
+end
+
+# A list is for one generation: a TLS 1.2 list needs a floor at or below 1.2,
+# a TLS 1.3 list a ceiling at or above 1.3.
+def list_excluded(generation: Nat, minimum: BoundCode, maximum: BoundCode, provider_max: TlsVersion) : Bool
+  if generation == 2 then version_rank(resolve_max(maximum, provider_max)) < 2
+  else version_rank(resolve_min(minimum, provider_max)) > 1 end
+end
+
+# Whether the native setter accepts an entry and leaves a non-empty list for the
+# generation: a suite of that generation, or a selector keyword the TLS 1.2
+# setter expands. The TLS 1.3 setter expands no keyword, so a list of selectors
+# leaves it empty and it rejects the string. An unknown name and a
+# wrong-generation name match nothing, so a list of those is rejected by the
+# setter without naming an entry.
+def setter_accepts(suite: Suite, generation: Nat) : Bool
+  suite_generation(suite) == generation or (suite == Suite.selector and generation == 1)
+end
+
+# Whether a supplied list for one generation contributes nothing the setter
+# accepts. The native setter then rejects the list without naming an entry.
+def list_unusable(shape: SuiteList, generation: Nat) : Bool
+  case shape
+  when SuiteList.inherited_default then false
+  when SuiteList.supplied_empty then false
+  when SuiteList.one(s) then not setter_accepts(s, generation)
+  when SuiteList.two(s, t) then (not setter_accepts(s, generation) and not setter_accepts(t, generation))
+  end
+end
+
+# Every entry names a suite of the list's generation.
+def list_ok(shape: SuiteList, generation: Nat) : Bool
+  case shape
+  when SuiteList.inherited_default then true
+  when SuiteList.supplied_empty then false
+  when SuiteList.one(s) then suite_generation(s) == generation
+  when SuiteList.two(s, t) then (suite_generation(s) == generation and suite_generation(t) == generation)
+  end
+end
+
+# The first entry that fails membership after the setters accepted the list, or
+# -1 when every entry is present or no entry could be tried. A selector the
+# setter expanded is absent from the stack under its own name, so an accepted
+# list whose first entry is a selector reports index 0. Lists that reached this
+# point were accepted, so a non-member at the first position is the first miss.
+def list_error(shape: SuiteList, generation: Nat) : Int
+  case shape
+  when SuiteList.inherited_default then -1
+  when SuiteList.supplied_empty then -1
+  when SuiteList.one(s) then (if setter_accepts(s, generation) then 0 else -1 end)
+  when SuiteList.two(s, t) then (if suite_generation(s) == generation then (if suite_generation(t) == generation then -1 else 1 end) else 0 end)
+  end
+end
+
+# A supplied list is rejected when its syntax fails, when its generation is
+# excluded by the bounds, or when an entry is not a suite of that generation.
+def list_rejected(generation: Nat, shape: SuiteList, minimum: BoundCode, maximum: BoundCode, provider_max: TlsVersion) : Bool
+  case shape
+  when SuiteList.inherited_default then false
+  when SuiteList.supplied_empty then true
+  when SuiteList.one(s) then (syntax_error(s) or suite_generation(s) != generation or list_excluded(generation, minimum, maximum, provider_max))
+  when SuiteList.two(s, t) then (syntax_error(s) or syntax_error(t) or suite_generation(s) != generation or suite_generation(t) != generation or list_excluded(generation, minimum, maximum, provider_max))
+  end
+end
+
+# A supplied list whose generation the bounds exclude.
+def list_out_of_range(generation: Nat, shape: SuiteList, minimum: BoundCode, maximum: BoundCode, provider_max: TlsVersion) : Bool
+  case shape
+  when SuiteList.inherited_default then false
+  when SuiteList.supplied_empty then false
+  when SuiteList.one(s) then list_excluded(generation, minimum, maximum, provider_max)
+  when SuiteList.two(s, t) then list_excluded(generation, minimum, maximum, provider_max)
+  end
+end
+
+# A supplied list the syntax stage rejects: empty, or a malformed entry.
+def list_syntactically_bad(shape: SuiteList) : Bool
+  case shape
+  when SuiteList.inherited_default then false
+  when SuiteList.supplied_empty then true
+  when SuiteList.one(s) then syntax_error(s)
+  when SuiteList.two(s, t) then (syntax_error(s) or syntax_error(t))
+  end
+end
+
+# Goose validates the syntax stage before the native builder checks bounds, so a
+# syntax failure decides the field before the version diagnostic.
+def cipher_syntax(shape12: SuiteList, shape13: SuiteList) : Bool
+  list_syntactically_bad(shape12) or list_syntactically_bad(shape13)
+end
+
+# 0 when both cipher lists are usable, 3 when any supplied list is rejected.
+def cipher_field(shape12: SuiteList, shape13: SuiteList, minimum: BoundCode, maximum: BoundCode, provider_max: TlsVersion) : Nat
+  (if list_rejected(1, shape12, minimum, maximum, provider_max) or list_rejected(2, shape13, minimum, maximum, provider_max) then 3
+  else 0 end)
+end
+
+# The first failing entry in production order: empty then syntax for the TLS 1.2
+# list, the same for the TLS 1.3 list, then bounds, setters and membership.
+# Supplied empty lists and lists with no usable entry report -1.
+def cipher_index(shape12: SuiteList, shape13: SuiteList, minimum: BoundCode, maximum: BoundCode, provider_max: TlsVersion) : Int
+  if shape12 == SuiteList.supplied_empty then -1
+  elsif first_syntax_error(shape12) != index_none() then first_syntax_error(shape12)
+  elsif shape13 == SuiteList.supplied_empty then -1
+  elsif first_syntax_error(shape13) != index_none() then first_syntax_error(shape13)
+  elsif list_out_of_range(1, shape12, minimum, maximum, provider_max) then -1
+  elsif list_out_of_range(2, shape13, minimum, maximum, provider_max) then -1
+  elsif list_unusable(shape12, 1) then -1
+  elsif list_unusable(shape13, 2) then -1
+  elsif list_ok(shape12, 1) == false then list_error(shape12, 1)
+  elsif list_ok(shape13, 2) == false then list_error(shape13, 2)
+  else -1 end
+end
+
 machine TlsPolicy
   field provider_max: TlsVersion
   field credentials_ok: Bool
   field min_code: BoundCode
   field max_code: BoundCode
+  field cipher12: SuiteList
+  field cipher13: SuiteList
   field configured: Bool
   field published: Bool
   field error_field: Nat
@@ -76,51 +261,66 @@ machine TlsPolicy
   field resolved_max: Option(TlsVersion)
 
   init(provider_max: TlsVersion, credentials_ok: Bool)
-  action configure(minimum: BoundCode, maximum: BoundCode)
+  action configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList)
   action prepare()
   action reject_version()
   action reject_credentials()
+  action reject_ciphers()
 
-  # Configuration only records requested bounds; it decides nothing. A later
-  # configuration replaces the recorded bounds, like the native builder.
-  law :configure_records_bounds do |s: TlsPolicy, minimum: BoundCode, maximum: BoundCode|
-    case s.configure(minimum, maximum)
-    when StepResult.accepted(n) then n.min_code == minimum and n.max_code == maximum and n.configured and not n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+  # Configuration only records the requested policy; it decides nothing. A later
+  # configuration replaces every recorded field, like the native builder.
+  law :configure_records_bounds do |s: TlsPolicy, minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList|
+    case s.configure(minimum, maximum, list12, list13)
+    when StepResult.accepted(n) then n.min_code == minimum and n.max_code == maximum and n.cipher12 == list12 and n.cipher13 == list13 and n.configured and not n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
     when StepResult.rejected(_) then false
     end
   end
 
-  # Publication is available only with admissible bounds and trusted credentials,
-  # and it exposes the resolved inclusive range with no error attached.
+  # Publication is available only with admissible bounds, usable cipher lists
+  # and trusted credentials, and it exposes the resolved range with no error.
   law :publication_requires_valid_setup do |s: TlsPolicy|
     case s.prepare()
-    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok and n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(resolve_min(s.min_code, s.provider_max)) and n.resolved_max == Option.some(resolve_max(s.max_code, s.provider_max))
-    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok)
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok and n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(resolve_min(s.min_code, s.provider_max)) and n.resolved_max == Option.some(resolve_max(s.max_code, s.provider_max))
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok)
     end
   end
 
-  # A version rejection is the only diagnostic for inadmissible bounds and it
-  # names the version field without publishing a context.
+  # A version rejection is the only diagnostic for inadmissible bounds once the
+  # syntax stage is clean, and it names the version field without publishing.
   law :invalid_bounds_report_version do |s: TlsPolicy|
     case s.reject_version()
-    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
-    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0)
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13) and not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13))
     end
   end
 
-  # A credential rejection is available only for admissible bounds with an
-  # untrusted key pair, and it names the credential field.
+  # A credential rejection is available only for admissible bounds, usable
+  # lists and an untrusted key pair, and it names the credential field.
   law :untrusted_credentials_report_credential do |s: TlsPolicy|
     case s.reject_credentials()
-    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok and not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
-    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok)
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok and not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok)
+    end
+  end
+
+  # A strict suite list is the only diagnostic for a rejected supplied list, and
+  # it names the ciphers field with the first failing entry index. Syntax
+  # precedence over the version diagnostic is encoded universally as an
+  # action-enablement partition: this law admits reject_ciphers whenever a
+  # supplied list is malformed, and invalid_bounds_report_version excludes those
+  # same states from reject_version. The witnesses below pin the partition to
+  # concrete states; they are corroboration, not the only statement of it.
+  law :strict_suite_lists_report_ciphers do |s: TlsPolicy|
+    case s.reject_ciphers()
+    when StepResult.accepted(n) then s.configured and (cipher_syntax(s.cipher12, s.cipher13) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) != 0)) and not n.published and n.error_field == 3 and n.error_index == cipher_index(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and (cipher_syntax(s.cipher12, s.cipher13) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) != 0)))
     end
   end
 
   # Version validation precedes credentials: the version diagnostic never
   # depends on the credential fact.
   law :version_diagnostic_precedes_credentials do |s: TlsPolicy|
-    implies (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0), (case s.reject_version()
+    implies (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13)), (case s.reject_version()
     when StepResult.accepted(n) then n.error_field == 2 and n.error_index == -1
     when StepResult.rejected(_) then false
     end)
@@ -159,7 +359,7 @@ end
 
 # A successful preparation with both bounds omitted publishes the provider range.
 law :trace_publish_omitted do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v12) and n.resolved_max == Option.some(TlsVersion.v13)
   when StepResult.rejected(_) then false
   end
@@ -167,7 +367,7 @@ end
 
 # Equal bounds are admissible: a TLS 1.3-only policy publishes 1.3 to 1.3.
 law :trace_publish_equal do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v13) and n.resolved_max == Option.some(TlsVersion.v13)
   when StepResult.rejected(_) then false
   end
@@ -175,7 +375,7 @@ end
 
 # Witness: reversed bounds (1.3 minimum, 1.2 maximum) cannot publish.
 law :trace_reversed_bounds_reject_publication do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(_) then false
   when StepResult.rejected(_) then true
   end
@@ -183,7 +383,7 @@ end
 
 # Witness: reversed bounds report the version field and publish nothing.
 law :trace_reversed_bounds_report_version do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
   when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
   when StepResult.rejected(_) then false
   end
@@ -191,7 +391,7 @@ end
 
 # Witness: an explicit TLS 1.3 ceiling above a TLS 1.2 provider cannot publish.
 law :trace_above_provider_max_reject_publication do
-  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(_) then false
   when StepResult.rejected(_) then true
   end
@@ -199,7 +399,7 @@ end
 
 # Witness: an explicit TLS 1.3 ceiling above a TLS 1.2 provider reports the version field.
 law :trace_above_provider_max_report_version do
-  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
   when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
   when StepResult.rejected(_) then false
   end
@@ -207,7 +407,7 @@ end
 
 # Witness: a mismatched key pair cannot publish admissible bounds.
 law :trace_credential_failure_reject_publication do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(_) then false
   when StepResult.rejected(_) then true
   end
@@ -215,7 +415,7 @@ end
 
 # Witness: a mismatched key pair reports the credential field and publishes nothing.
 law :trace_credential_failure_report_credential do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_credentials()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_credentials()
   when StepResult.accepted(n) then not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
   when StepResult.rejected(_) then false
   end
@@ -223,8 +423,163 @@ end
 
 # Witness: version validation precedes credentials, so both faults report the version.
 law :trace_version_precedes_credentials do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.tls13, max_code: BoundCode.tls12, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
   when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+# An explicit list admits only suites of its own generation.
+law :tls12_list_admits_tls12_suite do
+  cipher_field(SuiteList.one(Suite.s12a), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 0
+end
+
+law :tls13_list_admits_tls13_suite do
+  cipher_field(SuiteList.inherited_default, SuiteList.one(Suite.s13a), BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 0
+end
+
+# An explicit list never widens provider eligibility to another generation.
+law :tls12_list_rejects_tls13_suite do
+  suite_entry_valid(Suite.s13a, 1) == false
+end
+
+law :tls13_list_rejects_tls12_suite do
+  suite_entry_valid(Suite.s12a, 2) == false
+end
+
+# Omission inherits every suite the provider offers for that generation.
+law :omitted_tls12_list_inherits do
+  list_ok(SuiteList.inherited_default, 1) == true
+end
+
+law :omitted_tls13_list_inherits do
+  list_ok(SuiteList.inherited_default, 2) == true
+end
+
+# Explicit emptiness rejects with the ciphers field and no entry index.
+law :explicit_empty_list_rejects do
+  cipher_field(SuiteList.supplied_empty, SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.supplied_empty, SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == -1
+end
+
+# A mixed list rejects at its first failing index, whichever end it starts at.
+law :mixed_list_reports_first_failure do
+  cipher_field(SuiteList.two(Suite.s12a, Suite.typo), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.two(Suite.s12a, Suite.typo), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == index_one() and cipher_index(SuiteList.two(Suite.typo, Suite.s12a), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == index_zero()
+end
+
+# A list whose entries are all unknown never reaches membership, so no entry is named.
+law :unknown_only_list_reports_no_index do
+  cipher_field(SuiteList.one(Suite.typo), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.one(Suite.typo), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == -1
+end
+
+# A malformed entry (expression, separator, whitespace or NUL) is rejected by
+# the syntax stage at its index.
+law :malformed_entry_reports_index do
+  cipher_field(SuiteList.two(Suite.s12a, Suite.malformed), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.two(Suite.s12a, Suite.malformed), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == index_one()
+end
+
+# A selector the setter expands is accepted by the setter but absent from the
+# stack under its own name, so the membership scan names index 0.
+law :selector_entry_reports_index do
+  cipher_field(SuiteList.one(Suite.selector), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.one(Suite.selector), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == index_zero() and cipher_index(SuiteList.two(Suite.selector, Suite.selector), SuiteList.inherited_default, BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == index_zero()
+end
+
+# A selector is not a TLS 1.3 suite and the TLS 1.3 setter expands no keyword,
+# so a list made only of selectors is refused without an entry index.
+law :tls13_selector_list_reports_no_index do
+  cipher_field(SuiteList.inherited_default, SuiteList.one(Suite.selector), BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.inherited_default, SuiteList.one(Suite.selector), BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == -1
+end
+
+# A TLS 1.3 list that names one exact suite still reaches the membership scan, so
+# a selector after it is named at its own position.
+law :tls13_mixed_selector_list_reports_index do
+  cipher_field(SuiteList.inherited_default, SuiteList.two(Suite.s13a, Suite.selector), BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.inherited_default, SuiteList.two(Suite.s13a, Suite.selector), BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == index_one()
+end
+
+# The same list with the selector first names index 0: the scan walks the list in
+# order once the setter has accepted it.
+law :tls13_selector_prefix_reports_index do
+  cipher_field(SuiteList.inherited_default, SuiteList.two(Suite.selector, Suite.s13a), BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.inherited_default, SuiteList.two(Suite.selector, Suite.s13a), BoundCode.omitted, BoundCode.omitted, TlsVersion.v13) == index_zero()
+end
+
+# A list for a generation the bounds exclude rejects without an entry index.
+law :tls13_list_rejected_by_tls12_ceiling do
+  cipher_field(SuiteList.inherited_default, SuiteList.one(Suite.s13a), BoundCode.omitted, BoundCode.tls12, TlsVersion.v13) == 3 and cipher_index(SuiteList.inherited_default, SuiteList.one(Suite.s13a), BoundCode.omitted, BoundCode.tls12, TlsVersion.v13) == -1
+end
+
+law :tls12_list_rejected_by_tls13_floor do
+  cipher_field(SuiteList.one(Suite.s12a), SuiteList.inherited_default, BoundCode.tls13, BoundCode.omitted, TlsVersion.v13) == 3 and cipher_index(SuiteList.one(Suite.s12a), SuiteList.inherited_default, BoundCode.tls13, BoundCode.omitted, TlsVersion.v13) == -1
+end
+
+# Witness: a valid list for each enabled generation publishes.
+law :trace_publish_with_suite_lists do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.s12a), cipher13: SuiteList.one(Suite.s13a), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v12) and n.resolved_max == Option.some(TlsVersion.v13)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an unknown suite after a valid prefix cannot publish.
+law :trace_mixed_suite_list_cannot_publish do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# Witness: the same mixed list reports the ciphers field and the failing index.
+law :trace_mixed_suite_list_reports_index do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_one()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an untrusted key pair cannot hide a mixed list.
+law :trace_cipher_precedes_credentials do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_one()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: a selector-only list rejects with the ciphers field at index 0.
+law :trace_selector_list_reports_index do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.selector), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: the selector that the TLS 1.2 setter expands has no TLS 1.3 setter to
+# expand it, so that diagnostic carries no entry index.
+law :trace_tls13_selector_list_reports_no_index do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.one(Suite.selector), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: a syntax failure outranks an inadmissible TLS 1.3 floor.
+law :trace_suite_syntax_precedes_version do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.malformed), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: without a syntax failure a reversed range reports the version field
+# even when the TLS 1.2 list is excluded by it.
+law :trace_version_precedes_cipher_membership do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.one(Suite.s12a), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: a TLS 1.3 list above a TLS 1.2 ceiling reports the ciphers field.
+law :trace_tls13_list_above_ceiling do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.one(Suite.s13a), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == -1
   when StepResult.rejected(_) then false
   end
 end

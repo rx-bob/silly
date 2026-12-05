@@ -227,7 +227,10 @@ def accepted_by_c(minimum, maximum, arguments=()):
     lines = result.stdout.strip().splitlines()
     assert result.returncode == 0 and lines, (result.returncode, result.stdout, result.stderr)
     observed = lines[0].split()
-    assert observed[0] == 'ok' and observed[1] == 'TLSv1.3', lines
+    # The client offers its default range, so the negotiated version follows the
+    # provider: a TLS 1.2-only build can never answer TLSv1.3.
+    expected_version = 'TLSv1.3' if provider_max == 2 else 'TLSv1.2'
+    assert observed[0] == 'ok' and observed[1] == expected_version, lines
     assert len(observed) == 4 and observed[3] != 'none', lines
     assert alpn == 0, alpn
     assert reported == observed[1:], (reported, observed)
@@ -247,8 +250,91 @@ def rejected_by_c(minimum, maximum, arguments):
     assert_bounds(parse_bounds(lines[1:]), minimum, maximum)
 
 
-def policy_error(minimum, maximum, expected, certfile=cert, keyfile=key):
-    with Fixture(certfile, keyfile, (minimum, maximum)) as run:
+def suite_supported(name, generation):
+    """Whether the linked library configures this exact suite name."""
+    result = subprocess.run([fixture, '--suite-supported', name, generation],
+                            capture_output=True, text=True, timeout=10)
+    answer = result.stdout.strip()
+    assert result.returncode == 0 and answer in ('supported', 'unsupported'), \
+        (result.returncode, answer, result.stderr)
+    return answer == 'supported'
+
+
+def accepted_suite12(ciphers12, client_ciphers, minimum='1.2', maximum='1.2'):
+    """A client pinned to the configured TLS 1.2 suite must negotiate it."""
+    with Fixture(policy=(minimum, maximum, ciphers12, 'omit')) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        context = ssl.create_default_context(cafile=ca)
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.set_ciphers(client_ciphers)
+        with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+            with context.wrap_socket(raw, server_hostname='localhost') as conn:
+                assert conn.version() == 'TLSv1.2', conn.version()
+                assert conn.cipher()[0] == client_ciphers, conn.cipher()
+        alpn, reported, bounds = details(run)
+    assert reported[0] == 'TLSv1.2' and reported[1] == client_ciphers, reported
+    assert alpn == 0, alpn
+    assert_bounds(bounds, minimum, maximum)
+
+
+def rejected_suite12(ciphers12, client_ciphers, minimum='1.2', maximum='1.2'):
+    """A client pinned to a different TLS 1.2 suite must not negotiate."""
+    with Fixture(policy=(minimum, maximum, ciphers12, 'omit')) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        context = ssl.create_default_context(cafile=ca)
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.set_ciphers(client_ciphers)
+        try:
+            with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+                with context.wrap_socket(raw, server_hostname='localhost'):
+                    raise AssertionError('disjoint suite client unexpectedly connected')
+        except ssl.SSLError:
+            pass
+        lines = run.rest()
+        code = run.process.returncode
+    assert code == 0 and lines and lines[0].startswith('-4 '), (code, lines)
+    assert_bounds(parse_bounds(lines[1:]), minimum, maximum)
+
+
+def accepted_suite13(ciphers13, client_suite, minimum='1.3', maximum='1.3'):
+    """The independent C client pinned to the configured TLS 1.3 suite."""
+    with Fixture(policy=(minimum, maximum, 'omit', ciphers13)) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        result = subprocess.run([policy_client, port, 'localhost', ca,
+                                 '--suites', client_suite, '--min', '1.3'],
+                                capture_output=True, text=True, timeout=10)
+        alpn, reported, bounds = details(run)
+    lines = result.stdout.strip().splitlines()
+    assert result.returncode == 0 and lines, (result.returncode, result.stdout, result.stderr)
+    observed = lines[0].split()
+    # Every caller gates this on a TLS 1.3 provider, and the client asks for 1.3.
+    assert observed[0] == 'ok' and observed[1] == 'TLSv1.3', lines
+    assert observed[2] == client_suite, lines
+    assert alpn == 0, alpn
+    assert reported == observed[1:], (reported, observed)
+    assert_bounds(bounds, minimum, maximum)
+
+
+def rejected_suite13(ciphers13, client_suite, minimum='1.3', maximum='1.3'):
+    with Fixture(policy=(minimum, maximum, 'omit', ciphers13)) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        result = subprocess.run([policy_client, port, 'localhost', ca,
+                                 '--suites', client_suite, '--min', '1.3'],
+                                capture_output=True, text=True, timeout=10)
+        lines = run.rest()
+        code = run.process.returncode
+    assert result.returncode != 0 and result.stdout.startswith('fail '), (result.returncode, result.stdout)
+    assert code == 0 and lines and lines[0].startswith('-4 '), (code, lines)
+    assert_bounds(parse_bounds(lines[1:]), minimum, maximum)
+
+
+def policy_error(minimum, maximum, expected, certfile=cert, keyfile=key, lists=None):
+    policy = (minimum, maximum) if lists is None else (minimum, maximum, *lists)
+    with Fixture(certfile, keyfile, policy) as run:
         # Compare the first line before draining: a fixture that publishes must
         # fail here with the line mismatch, not after a read timeout.
         line = run.line()
@@ -289,16 +375,22 @@ for certfile, keyfile in ((cert + '.missing', key), (cert, os.path.join(director
 
 # Minimum-only, maximum-only, equal bounds and the omitted default are all
 # accepted with inclusive endpoints. The restricted client proves the bound.
+# Every case that needs a TLS 1.3 floor, ceiling or suite is gated on the linked
+# provider: a TLS 1.2-only build must report the version field instead.
 accepted('1.2', 'omit', 'TLSv1.2', ssl.TLSVersion.TLSv1_2)
 accepted('omit', '1.2', 'TLSv1.2', ssl.TLSVersion.TLSv1_2)
-accepted('1.2', '1.3', 'TLSv1.2', ssl.TLSVersion.TLSv1_2)
 accepted('1.2', 'omit', 'TLSv1.2', ssl.TLSVersion.TLSv1_2, offer=['http/1.1'])
-accepted_by_c('1.3', 'omit')
-accepted_by_c('1.3', '1.3')
 accepted_by_c('omit', 'omit')
-rejected_by_python('1.3', '1.3', ssl.TLSVersion.TLSv1_2)
-rejected_by_python('1.3', 'omit', ssl.TLSVersion.TLSv1_2)
-rejected_by_c('omit', '1.2', ('--min', '1.3'))
+if provider_max == 2:
+    accepted('1.2', '1.3', 'TLSv1.2', ssl.TLSVersion.TLSv1_2)
+    accepted_by_c('1.3', 'omit')
+    accepted_by_c('1.3', '1.3')
+    rejected_by_python('1.3', '1.3', ssl.TLSVersion.TLSv1_2)
+    rejected_by_python('1.3', 'omit', ssl.TLSVersion.TLSv1_2)
+    rejected_by_c('omit', '1.2', ('--min', '1.3'))
+else:
+    policy_error('1.3', 'omit', 'policy-error 2 -1')
+    policy_error('1.3', '1.3', 'policy-error 2 -1')
 # Reversed bounds fail before the fixture binds; the version field is named and
 # version bounds are not list entries.
 policy_error('1.3', '1.2', 'policy-error 2 -1')
@@ -315,5 +407,55 @@ diagnostic = policy_error('omit', 'omit', 'policy-error 1 -1', cert, os.path.joi
 assert cert not in diagnostic and key not in diagnostic and ca not in diagnostic, diagnostic
 with open(key, 'rb') as material:
     assert b'PRIVATE KEY' not in diagnostic.encode(), diagnostic
+
+# Configured suites are exact per generation: a client pinned to the configured
+# suite negotiates it, and a client pinned to another supported suite of the
+# same generation does not.
+SUITE12 = 'ECDHE-RSA-AES128-GCM-SHA256'
+SUITE12_OTHER = 'ECDHE-RSA-AES256-GCM-SHA384'
+SUITE13 = 'TLS_AES_128_GCM_SHA256'
+SUITE13_OTHER = 'TLS_AES_256_GCM_SHA384'
+accepted_suite12(SUITE12, SUITE12)
+accepted_suite12(f'{SUITE12}:{SUITE12_OTHER}', SUITE12_OTHER)
+rejected_suite12(SUITE12, SUITE12_OTHER)
+if provider_max == 2:
+    accepted_suite13(SUITE13, SUITE13)
+    accepted_suite13(f'{SUITE13}:{SUITE13_OTHER}', SUITE13_OTHER)
+    rejected_suite13(SUITE13, SUITE13_OTHER)
+# Startup diagnostics: the first invalid entry is named by index; a list that
+# names no suite of its generation, an expression, an explicit empty list, a
+# selector and a list excluded by the bounds each fail preparation.
+policy_error('omit', 'omit', 'policy-error 3 1', lists=(f'{SUITE12}:NOT-A-CIPHER', 'omit'))
+policy_error('omit', 'omit', 'policy-error 3 0', lists=(f'NOT-A-CIPHER:{SUITE12}', 'omit'))
+policy_error('omit', 'omit', 'policy-error 3 -1', lists=(SUITE13, 'omit'))
+policy_error('omit', 'omit', 'policy-error 3 -1', lists=('omit', SUITE12))
+policy_error('omit', 'omit', 'policy-error 3 -1', lists=('-AES128-SHA', 'omit'))
+policy_error('omit', 'omit', 'policy-error 3 -1', lists=('', 'omit'))
+policy_error('omit', 'omit', 'policy-error 3 -1', lists=('omit', ''))
+policy_error('omit', 'omit', 'policy-error 3 0', lists=('HIGH', 'omit'))
+# A separator inside an entry is a syntax failure at that entry; the native
+# setter treats both bytes as separators and the membership scan then names the
+# whole entry, so the direct path agrees with the Goose stage.
+policy_error('omit', 'omit', 'policy-error 3 0', lists=('AES128,AES256', 'omit'))
+policy_error('omit', 'omit', 'policy-error 3 1', lists=(f'{SUITE12}:AES128 SHA256', 'omit'))
+if provider_max == 2:
+    policy_error('1.3', 'omit', 'policy-error 3 -1', lists=(SUITE12, 'omit'))
+else:
+    policy_error('1.3', 'omit', 'policy-error 2 -1', lists=(SUITE12, 'omit'))
+policy_error('omit', '1.2', 'policy-error 3 -1', lists=('omit', SUITE13))
+# An optional provider-specific suite is asserted only when the linked library
+# really configures it and offers TLS 1.3 at all; otherwise the same name must
+# be refused, not accepted.
+optional = None
+if provider_max == 2:
+    optional = next((name for name in ('TLS_AEGIS_256_SHA512', 'TLS_AEGIS_128L_SHA256')
+                     if suite_supported(name, '1.3')), None)
+if optional is None:
+    policy_error('omit', 'omit', 'policy-error 3 -1', lists=('omit', 'TLS_AEGIS_256_SHA512'))
+    print('optional AEGIS suite absent from the linked provider and refused')
+else:
+    accepted_suite13(optional, optional)
+    print(f'optional suite {optional} negotiated')
 print('provider ALPN, verification and startup failures passed')
 print('provider policy bounds, publication and startup diagnostics passed')
+print('provider suite membership and cipher diagnostics passed')

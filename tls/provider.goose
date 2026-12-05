@@ -64,10 +64,22 @@ struct NativePolicyError {
 
 // A policy describes startup-only negotiation settings. An inherited bound
 // keeps the provider default: a TLS 1.2 floor and the library's maximum version.
-// Cipher lists, key-exchange groups and preference extend this same struct.
+//
+// Cipher list entries are colon-separated exact OpenSSL names: TLS 1.2 cipher
+// names for `ciphers12` and standard TLS 1.3 suite names for `ciphers13`, for
+// example "ECDHE-RSA-AES128-GCM-SHA256" and "TLS_AES_128_GCM_SHA256". A list is
+// inherited when its `_supplied` flag is false; a supplied list must contain at
+// least one entry, so a supplied empty string is an error. Selector keywords
+// ("HIGH", "DEFAULT") are expanded rather than matched, so the native
+// membership check rejects them with the index of the selector entry, and an
+// expression prefix such as "!aNULL" is rejected by the syntax stage.
 struct Policy {
     min_version: VersionBound = VersionBound.Inherit,
-    max_version: VersionBound = VersionBound.Inherit
+    max_version: VersionBound = VersionBound.Inherit,
+    ciphers12: const u8[:] = "",
+    ciphers12_supplied: bool = false,
+    ciphers13: const u8[:] = "",
+    ciphers13_supplied: bool = false
 }
 
 struct Context {
@@ -98,6 +110,11 @@ extern fn silly_tls_policy_free(policy: i64);
 
 // Codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3.
 extern fn silly_tls_policy_versions(policy: i64, minimum: i64, maximum: i64);
+
+// Ordered, colon-separated exact names. A zero flag leaves that generation's
+// provider defaults in place; a supplied list is copied by the builder.
+extern fn silly_tls_policy_ciphers(policy: i64, list12: const u8[:], set12: i64,
+    list13: const u8[:], set13: i64);
 
 extern fn silly_tls_context_create_policy(policy: i64, chain: const u8[:], key: const u8[:],
     error: NativePolicyError&) -> i64;
@@ -131,14 +148,92 @@ fn policy_field(code: i64) -> PolicyField {
     };
 }
 
+fn bool_code(value: bool) -> i64 {
+    return if value {
+        1
+    } else {
+        0
+    };
+}
+
+// Bytes an exact OpenSSL name never contains. The list separator is a colon, so
+// commas and whitespace in an entry are separators from a different syntax.
+fn cipher_separator(byte: u8) -> bool {
+    return byte == ',' || byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
+}
+
+// OpenSSL treats these leading bytes as list expressions, not names. A dash
+// inside a name ("AES128-SHA") stays valid.
+fn cipher_expression(byte: u8) -> bool {
+    return byte == '-' || byte == '+' || byte == '!' || byte == '@' || byte == '=';
+}
+
+// The zero-based index of the first entry that cannot be an exact name, or -1.
+// Empty entries, embedded NUL bytes, separators and expression prefixes are
+// rejected before native string assembly.
+fn invalid_cipher_entry(list: const u8[:]) -> i64 {
+    var index: i64 = 0;
+    var start: i64 = 0;
+    var position: i64 = 0;
+    while position < list.len {
+        if list[position] == ':' {
+            if position == start {
+                return index;
+            }
+            if cipher_expression(list[start]) {
+                return index;
+            }
+            index = index + 1;
+            start = position + 1;
+        } else if list[position] == 0 || cipher_separator(list[position]) {
+            return index;
+        }
+        position = position + 1;
+    }
+    if start == list.len {
+        return index;
+    }
+    return if cipher_expression(list[start]) {
+        index
+    } else {
+        -1
+    };
+}
+
+// A supplied list must be non-empty and every entry must be syntactically an
+// exact name. Unknown names and provider-unsupported suites pass this check and
+// fail the native membership check with the same entry index.
+fn cipher_error(list: const u8[:], supplied: bool) -> PolicyError {
+    if !supplied {
+        return PolicyError {
+        };
+    }
+    if list.len == 0 {
+        return PolicyError {
+            field: PolicyField.Ciphers,
+            index: -1
+        };
+    }
+    let invalid = invalid_cipher_entry(list);
+    if invalid >= 0 {
+        return PolicyError {
+            field: PolicyField.Ciphers,
+            index: invalid
+        };
+    }
+    return PolicyError {
+    };
+}
+
 // Prepare a context from a PEM certificate chain and its matching PEM private
 // key under a startup policy. Publication returns a nonzero handle together with
 // a neutral error (field None, index -1). A rejected policy returns a zero handle
 // and names the field that failed; an inherited bound keeps the provider default,
-// and version bounds are not list entries, so their index is -1. Internal
-// initialization failures report `PolicyField.Internal`; no caller input can
-// repair them, and no test can force them. Diagnostics never contain filesystem
-// paths or key material, and the policy builder is released on every path.
+// and version bounds or a supplied empty list are not list entries, so their
+// index is -1. Internal initialization failures report `PolicyField.Internal`;
+// no caller input can repair them, and no test can force them. Diagnostics never
+// contain filesystem paths or key material, and the policy builder is released
+// on every path.
 fn prepare_with_policy(chain: const u8[:], key: const u8[:], policy: Policy) -> Context, PolicyError {
     let builder = silly_tls_policy_new();
     if builder == 0 {
@@ -148,7 +243,21 @@ fn prepare_with_policy(chain: const u8[:], key: const u8[:], policy: Policy) -> 
             index: -1
         };
     }
+    let cipher12 = cipher_error(policy.ciphers12, policy.ciphers12_supplied);
+    if cipher12.field != PolicyField.None {
+        silly_tls_policy_free(builder);
+        return Context {
+        }, cipher12;
+    }
+    let cipher13 = cipher_error(policy.ciphers13, policy.ciphers13_supplied);
+    if cipher13.field != PolicyField.None {
+        silly_tls_policy_free(builder);
+        return Context {
+        }, cipher13;
+    }
     silly_tls_policy_versions(builder, bound_code(policy.min_version), bound_code(policy.max_version));
+    silly_tls_policy_ciphers(builder, policy.ciphers12, bool_code(policy.ciphers12_supplied),
+        policy.ciphers13, bool_code(policy.ciphers13_supplied));
     var native = NativePolicyError {
     };
     let handle = silly_tls_context_create_policy(builder, chain, key, native);

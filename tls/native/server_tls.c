@@ -34,12 +34,20 @@ static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outle
     return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
 /* Startup-only policy builder. Later releases extend the same struct with
- * cipher lists, key-exchange groups and an ordering preference. The startup
- * diagnostic layout (tls_policy_error) and the entry points are declared once
- * in native/tls_provider.h. */
+ * key-exchange groups and an ordering preference. The startup diagnostic layout
+ * (tls_policy_error) and the entry points are declared once in
+ * native/tls_provider.h. Cipher lists are owned copies, released with the
+ * builder. */
 typedef struct {
     int64_t minimum;
     int64_t maximum;
+    char *ciphers12;
+    int64_t ciphers12_length;
+    int64_t ciphers12_supplied;
+    char *ciphers13;
+    int64_t ciphers13_length;
+    int64_t ciphers13_supplied;
+    int64_t internal;
 } tls_policy;
 
 /* Codes 0-5 stay stable for later policy dimensions; 6 reports a provider
@@ -47,6 +55,7 @@ typedef struct {
 #define POLICY_FIELD_NONE 0
 #define POLICY_FIELD_CREDENTIAL 1
 #define POLICY_FIELD_VERSION 2
+#define POLICY_FIELD_CIPHERS 3
 #define POLICY_FIELD_INTERNAL 6
 
 /* Codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3. */
@@ -54,13 +63,51 @@ int64_t silly_tls_policy_new(void) {
     return (int64_t)(intptr_t)calloc(1, sizeof(tls_policy));
 }
 void silly_tls_policy_free(int64_t handle) {
-    free((tls_policy *)(intptr_t)handle);
+    tls_policy *policy = (tls_policy *)(intptr_t)handle;
+    if (!policy) return;
+    free(policy->ciphers12);
+    free(policy->ciphers13);
+    free(policy);
 }
 void silly_tls_policy_versions(int64_t handle, int64_t minimum, int64_t maximum) {
     tls_policy *policy = (tls_policy *)(intptr_t)handle;
     if (!policy) return;
     policy->minimum = minimum;
     policy->maximum = maximum;
+}
+
+/* Own a bounded copy of a caller-supplied list. 1 when copied, 0 when the slice
+ * is not a usable C string, -1 when allocation failed. */
+static int list_copy(tls_bytes source, char **copy, int64_t *length) {
+    *copy = NULL;
+    *length = 0;
+    if (!source.data || source.len <= 0 || (uint64_t)source.len >= INT_MAX ||
+        memchr(source.data, 0, (size_t)source.len)) return 0;
+    char *owned = malloc((size_t)source.len + 1);
+    if (!owned) return -1;
+    memcpy(owned, source.data, (size_t)source.len);
+    owned[source.len] = 0;
+    *copy = owned;
+    *length = source.len;
+    return 1;
+}
+
+void silly_tls_policy_ciphers(int64_t handle, tls_bytes ciphers12, int64_t supplied12,
+    tls_bytes ciphers13, int64_t supplied13) {
+    tls_policy *policy = (tls_policy *)(intptr_t)handle;
+    if (!policy) return;
+    free(policy->ciphers12);
+    free(policy->ciphers13);
+    policy->ciphers12 = NULL;
+    policy->ciphers13 = NULL;
+    policy->ciphers12_length = 0;
+    policy->ciphers13_length = 0;
+    policy->ciphers12_supplied = supplied12 != 0;
+    policy->ciphers13_supplied = supplied13 != 0;
+    if (policy->ciphers12_supplied &&
+        list_copy(ciphers12, &policy->ciphers12, &policy->ciphers12_length) < 0) policy->internal = 1;
+    if (policy->ciphers13_supplied &&
+        list_copy(ciphers13, &policy->ciphers13, &policy->ciphers13_length) < 0) policy->internal = 1;
 }
 
 /* The linked provider decides its own maximum; TLS 1.3 is the ceiling when
@@ -103,6 +150,63 @@ static int64_t policy_maximum(const tls_policy *policy) {
     return provider_maximum();
 }
 
+/* The resolved range in policy codes. policy_codes_valid already rejected a 1.3
+ * bound the linked provider cannot honour, so these answer 1 or 2. */
+static int64_t minimum_code(const tls_policy *policy) {
+    return policy && policy->minimum == 2 ? 2 : 1;
+}
+static int64_t maximum_code(const tls_policy *policy) {
+    if (policy && policy->maximum == 1) return 1;
+#if defined(TLS1_3_VERSION)
+    if (provider_maximum() >= (int64_t)TLS1_3_VERSION) return 2;
+#endif
+    return 1;
+}
+
+/* A supplied list must be a usable copy and belong to a generation the resolved
+ * bounds enable: a TLS 1.2 list needs a floor at or below 1.2, a TLS 1.3 list a
+ * ceiling at or above 1.3. Omitted lists inherit the provider defaults. */
+static int policy_lists_valid(const tls_policy *policy) {
+    if (!policy) return 1;
+    if (policy->ciphers12_supplied) {
+        if (!policy->ciphers12 || policy->ciphers12_length <= 0) return 0;
+        if (minimum_code(policy) > 1) return 0;
+    }
+    if (policy->ciphers13_supplied) {
+        if (!policy->ciphers13 || policy->ciphers13_length <= 0) return 0;
+        if (maximum_code(policy) < 2) return 0;
+    }
+    return 1;
+}
+
+/* The first requested name that did not survive into the context for this
+ * generation, or -1 when every entry is present. Comparing names catches suites
+ * the provider silently dropped and selector keywords it expanded. */
+static int64_t missing_cipher(SSL_CTX *ctx, const char *list, int64_t length, int generation) {
+    STACK_OF(SSL_CIPHER) *available = SSL_CTX_get_ciphers(ctx);
+    if (!available) return 0;
+    int64_t index = 0, start = 0;
+    while (start <= length) {
+        int64_t end = start;
+        while (end < length && list[end] != ':') end++;
+        int found = 0;
+        for (int i = 0; i < sk_SSL_CIPHER_num(available) && !found; ++i) {
+            const SSL_CIPHER *cipher = sk_SSL_CIPHER_value(available, i);
+            const char *name = SSL_CIPHER_get_name(cipher);
+            const char *version = SSL_CIPHER_get_version(cipher);
+            if (!name || !version || strlen(name) != (size_t)(end - start) ||
+                memcmp(name, list + start, (size_t)(end - start)) != 0) continue;
+            found = generation == 2 ? strcmp(version, "TLSv1.3") == 0
+                                    : strcmp(version, "TLSv1.3") != 0;
+        }
+        if (!found) return index;
+        if (end >= length) break;
+        index++;
+        start = end + 1;
+    }
+    return -1;
+}
+
 /* A zero handle always carries a diagnostic: the policy dimension that failed
  * (version, credential, or internal provider initialization). Messages are
  * deliberately generic and contain no paths or key material. */
@@ -122,6 +226,11 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
         if (error) error->field = POLICY_FIELD_VERSION;
         return 0;
     }
+    /* Cipher lists are checked before credentials: a supplied list for a
+     * generation the bounds exclude, or one the builder could not copy, is a
+     * cipher diagnostic regardless of the key pair. */
+    if (policy && policy->internal) { field = POLICY_FIELD_INTERNAL; goto fail; }
+    if (!policy_lists_valid(policy)) { field = POLICY_FIELD_CIPHERS; goto fail; }
     if (!tls_budget_init()) { field = POLICY_FIELD_INTERNAL; goto fail; }
     c = path_copy(chain); k = path_copy(key);
     if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
@@ -133,6 +242,38 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
         field = POLICY_FIELD_VERSION;
         goto fail;
     }
+    /* Apply each explicit list to its own setter, then prove every entry kept
+     * its exact name: the setters ignore unknown names and expand selectors. */
+    if (policy && policy->ciphers12_supplied &&
+        SSL_CTX_set_cipher_list(ctx, policy->ciphers12) != 1) {
+        field = POLICY_FIELD_CIPHERS;
+        goto fail;
+    }
+#if defined(TLS1_3_VERSION)
+    if (policy && policy->ciphers13_supplied &&
+        SSL_CTX_set_ciphersuites(ctx, policy->ciphers13) != 1) {
+        field = POLICY_FIELD_CIPHERS;
+        goto fail;
+    }
+#endif
+    if (policy && policy->ciphers12_supplied) {
+        int64_t missing = missing_cipher(ctx, policy->ciphers12, policy->ciphers12_length, 1);
+        if (missing >= 0) {
+            field = POLICY_FIELD_CIPHERS;
+            if (error) error->index = missing;
+            goto fail;
+        }
+    }
+#if defined(TLS1_3_VERSION)
+    if (policy && policy->ciphers13_supplied) {
+        int64_t missing = missing_cipher(ctx, policy->ciphers13, policy->ciphers13_length, 2);
+        if (missing >= 0) {
+            field = POLICY_FIELD_CIPHERS;
+            if (error) error->index = missing;
+            goto fail;
+        }
+    }
+#endif
     if (SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_check_private_key(ctx) != 1) {
