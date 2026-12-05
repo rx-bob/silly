@@ -21,6 +21,36 @@ fn valid_host(value: u8[:]) -> bool {
     return valid_reg_name(value[..end]);
 }
 
+// Name part of a validated authority: the reg-name before any port, or the whole
+// bracketed literal. Callers validate the authority before splitting it.
+fn host_name(value: u8[:]) -> const u8[:] {
+    if value.len == 0 {
+        return "";
+    }
+    if value[0] == '[' {
+        return value;
+    }
+    for index in value.len {
+        if value[index] == ':' {
+            return value[..index];
+        }
+    }
+    return value;
+}
+
+// Exact host names are portless reg-names without wildcard or percent bytes.
+fn valid_host_name(name: u8[:]) -> bool {
+    if name.len == 0 || !valid_reg_name(name) {
+        return false;
+    }
+    for byte in name {
+        if byte == '*' || byte == '%' {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn valid_literal_host(value: u8[:]) -> bool {
     var end = -1;
     for index in value.len {

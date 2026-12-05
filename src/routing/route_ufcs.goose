@@ -55,6 +55,14 @@ fn scope<R, F>(router: silly::Router<R>&, prefix: u8[:]) {
     silly::scope(router, prefix, F);
 }
 
+fn host<R, F>(router: silly::Router<R>&, name: u8[:]) {
+    silly::host(router, name, F);
+}
+
+fn alias<R>(router: silly::Router<R>&, name: u8[:]) {
+    silly::alias(router, name);
+}
+
 fn execution<R>(router: silly::Router<R>&, policy: silly::ExecutionClass) {
     silly::execution(router, policy);
 }

@@ -36,7 +36,25 @@ fn body_admission(driver: NoState&, parsed: ParsedHead, cap: i64) -> BodyAdmissi
 }
 
 fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64) -> BodyAdmission {
-    let selected = match_route(driver, parsed.method, parsed.target);
+    return body_admission(driver, parsed, cap, HostContext {
+        });
+}
+
+fn body_admission<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap);
+}
+
+fn body_admission<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap);
+}
+
+// Named hosts select their scope on the accepting listener before any body policy applies.
+fn body_admission(driver: NoState&, parsed: ParsedHead, cap: i64, host: HostContext) -> BodyAdmission {
+    return body_admission(driver, parsed, cap);
+}
+
+fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64, host: HostContext) -> BodyAdmission {
+    let selected = match_host_route(driver, host, parsed.method, parsed.target);
     if selected.result != RouteMatchResult.Matched
         && selected.result != RouteMatchResult.GeneratedOptions
         && selected.result != RouteMatchResult.MethodNotAllowed {
@@ -86,12 +104,19 @@ fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64) -> Bod
     };
 }
 
-fn body_admission<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
-    return body_admission(driver.plan, parsed, cap);
+fn body_admission<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead, cap: i64,
+    host: HostContext) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap, host);
 }
 
-fn body_admission<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {
-    return body_admission(driver.plan, parsed, cap);
+fn body_admission<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead, cap: i64,
+    host: HostContext) -> BodyAdmission {
+    return body_admission(driver.plan, parsed, cap, host);
+}
+
+fn body_admission<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead, cap: i64,
+    host: HostContext) -> BodyAdmission {
+    return body_admission(driver.lifecycle.plan, parsed, cap, host);
 }
 
 // Unknown expectation tokens fail; repeated 100-continue tokens are semantically identical.

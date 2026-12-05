@@ -24,7 +24,17 @@ struct RouteLimits {
     compiled_segments_max: i64 = 16384,
     method_bytes_max: i64 = 32,
     response_policies_max: i64 = 128,
+    host_scopes_max: i64 = 8,
+    host_bindings_max: i64 = 16,
+    host_bytes_max: i64 = 255,
 }
+
+// Inline capacity of the startup-owned host tables; RouteLimits bound their used counts below these.
+const HOST_SCOPES_MAX = 32;
+const HOST_BINDINGS_MAX = 128;
+// The single buffered listener implicitly owns every binding registered without a listener.
+const HOST_LISTENER_IMPLICIT = 0;
+
 enum RouteError {
     None,
     InvalidLimits,
@@ -44,6 +54,10 @@ enum RouteError {
     AlreadyPrepared,
     InvalidPolicy,
     PolicyLimit,
+    InvalidHost,
+    DuplicateHost,
+    HostScopeLimit,
+    HostBindingLimit,
 }
 struct RouteIssue {
     error: RouteError = RouteError.None,
@@ -73,7 +87,32 @@ struct RouteEntry<R> {
     policy: RoutePolicy = RoutePolicy {
     },
     response_policy: i64 = -1,
+    scope: i64 = 0,
+    scope_next: i64 = -1,
 }
+// A named host scope owns one registration-order chain of global route IDs.
+// Scope 0 is the unscoped group and always exists in a prepared plan.
+struct HostScope {
+    name_start: i64 = 0,
+    name_bytes: i64 = 0,
+    first_route: i64 = -1,
+    last_route: i64 = -1,
+    route_count: i64 = 0,
+}
+// A binding ties one exact host key to a scope on one listener; keys borrow plan bytes.
+struct HostBinding {
+    listener_id: i64 = HOST_LISTENER_IMPLICIT,
+    key_start: i64 = 0,
+    key_bytes: i64 = 0,
+    scope: i64 = 0,
+}
+// Explicit listener context required to select a named host scope.
+struct HostContext {
+    listener_id: i64 = HOST_LISTENER_IMPLICIT,
+    authority: const u8[:] = "",
+}
+const EMPTY_HOST_SCOPES: HostScope[0] = [];
+const EMPTY_HOST_BINDINGS: HostBinding[0] = [];
 struct Router<R> {
     entries: RouteEntry<R>[>..]&,
     segments: RouteSegment[>..]&,
@@ -89,6 +128,9 @@ struct Router<R> {
     },
     current_response_policy: i64 = -1,
     current_execution: ExecutionClass = ExecutionClass.Inline,
+    current_scope: i64 = 0,
+    host_scopes: HostScope[..HOST_SCOPES_MAX] = [],
+    host_bindings: HostBinding[..HOST_BINDINGS_MAX] = [],
     response_policies: ResponsePolicyEntry[>..] = [],
 }
 struct RoutePlan<R> {
@@ -98,6 +140,8 @@ struct RoutePlan<R> {
     limits: RouteLimits,
     issue: RouteIssue,
     response_policies: const ResponsePolicyEntry[:] = EMPTY_RESPONSE_POLICIES,
+    host_scopes: const HostScope[:] = EMPTY_HOST_SCOPES,
+    host_bindings: const HostBinding[:] = EMPTY_HOST_BINDINGS,
 }
 enum RouteMatchResult {
     Matched,
@@ -114,11 +158,15 @@ enum RouteMatchResult {
 struct RouteMatch {
     result: RouteMatchResult = RouteMatchResult.NotFound,
     route_id: i64 = -1,
+    scope: i64 = 0,
 }
 fn valid_route_limits(limits: RouteLimits) -> bool {
     return limits.routes_max >= 0 && limits.path_bytes_max > 0 && limits.segments_max >= 0
         && limits.captures_max >= 0 && limits.storage_bytes_max >= 0
-        && limits.compiled_segments_max >= 0 && limits.method_bytes_max > 0 && limits.response_policies_max >= 0;
+        && limits.compiled_segments_max >= 0 && limits.method_bytes_max > 0 && limits.response_policies_max >= 0
+        && limits.host_scopes_max >= 0 && limits.host_scopes_max <= HOST_SCOPES_MAX
+        && limits.host_bindings_max >= 0 && limits.host_bindings_max <= HOST_BINDINGS_MAX
+        && limits.host_bytes_max > 0;
 }
 
 fn route_fail<R>(router: Router<R>&, error: RouteError, conflicting: i64 = -1) {

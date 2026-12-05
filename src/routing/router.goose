@@ -91,6 +91,10 @@ fn retain_route<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R,
                 bytes: segment.bytes,
             });
     }
+    // The global route ID is the registration index; each scope chains its own IDs in order.
+    let route_id = router.entries.len;
+    host_scope_root(router);
+    let scope = router.current_scope;
     router.entries.push(RouteEntry<R> {
             method_start: method_start,
             method_bytes: method.len,
@@ -103,7 +107,26 @@ fn retain_route<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R,
             options: options,
             policy: router.policy,
             response_policy: router.current_response_policy,
+            scope: router.current_scope,
+            scope_next: -1,
         });
+    let previous = router.host_scopes[scope].last_route;
+    if previous >= 0 {
+        router.entries[previous].scope_next = route_id;
+    } else {
+        router.host_scopes[scope].first_route = route_id;
+    }
+    router.host_scopes[scope].last_route = route_id;
+    router.host_scopes[scope].route_count += 1;
+}
+
+// The unscoped group is scope 0 and exists in every prepared plan; later scopes are host blocks.
+fn host_scope_root<R>(router: Router<R>&) -> i64 {
+    if router.host_scopes.len == 0 {
+        router.host_scopes.push(HostScope {
+            });
+    }
+    return router.host_scopes.len - 1;
 }
 
 // Scope callbacks execute immediately; retained declarations copy the joined prefix.
@@ -146,6 +169,106 @@ fn scope<R, F>(router: Router<R>&, prefix: u8[:]) {
         router.current_response_policy = previous_response_policy;
         router.current_execution = previous_execution;
     }
+}
+
+// Copies one validated host scope name or binding key into bounded storage; returns its start.
+fn retain_host_bytes<R>(router: Router<R>&, name: u8[:]) -> i64 {
+    if name.len > router.limits.host_bytes_max {
+        route_fail(router, RouteError.InvalidHost);
+        return -1;
+    }
+    if router.bytes.len > router.limits.storage_bytes_max
+        || name.len > router.limits.storage_bytes_max - router.bytes.len {
+        route_fail(router, RouteError.StorageLimit);
+        return -1;
+    }
+    let start = router.bytes.len;
+    router.bytes.append(name);
+    return start;
+}
+
+// Host blocks are reusable named scopes: path scopes nest inside them, and the enclosing
+// prefix, policy, execution and scope registration state is restored on exit.
+fn host<R, F>(router: Router<R>&, name: u8[:]) {
+    if router.issue.error != RouteError.None {
+        return;
+    }
+    if router.prepared {
+        route_fail(router, RouteError.AlreadyPrepared);
+    } else if !valid_route_limits(router.limits) {
+        route_fail(router, RouteError.InvalidLimits);
+    } else if !valid_host_name(name) {
+        route_fail(router, RouteError.InvalidHost);
+    }
+    if router.issue.error != RouteError.None {
+        return;
+    }
+    host_scope_root(router);
+    // The unscoped root never counts against the named scope limit.
+    if router.host_scopes.len - 1 >= router.limits.host_scopes_max {
+        route_fail(router, RouteError.HostScopeLimit);
+        return;
+    }
+    let name_start = retain_host_bytes(router, name);
+    if router.issue.error != RouteError.None {
+        return;
+    }
+    let previous_start = router.prefix_start;
+    let previous_bytes = router.prefix_bytes;
+    let previous_policy = router.policy;
+    let previous_response_policy = router.current_response_policy;
+    let previous_execution = router.current_execution;
+    let previous_scope = router.current_scope;
+    router.host_scopes.push(HostScope {
+            name_start: name_start,
+            name_bytes: name.len,
+        });
+    router.current_scope = router.host_scopes.len - 1;
+    F(router);
+    router.current_scope = previous_scope;
+    router.prefix_start = previous_start;
+    router.prefix_bytes = previous_bytes;
+    router.policy = previous_policy;
+    router.current_response_policy = previous_response_policy;
+    router.current_execution = previous_execution;
+}
+
+// An alias binds one exact host name to the current scope on the implicit listener.
+fn alias<R>(router: Router<R>&, name: u8[:]) {
+    if router.issue.error != RouteError.None {
+        return;
+    }
+    if router.prepared {
+        route_fail(router, RouteError.AlreadyPrepared);
+    } else if !valid_route_limits(router.limits) {
+        route_fail(router, RouteError.InvalidLimits);
+    } else if !valid_host_name(name) {
+        route_fail(router, RouteError.InvalidHost);
+    } else if router.host_bindings.len >= router.limits.host_bindings_max {
+        route_fail(router, RouteError.HostBindingLimit);
+    }
+    if router.issue.error != RouteError.None {
+        return;
+    }
+    host_scope_root(router);
+    let scope = router.current_scope;
+    for binding in router.host_bindings {
+        if binding.listener_id == HOST_LISTENER_IMPLICIT && binding.scope == scope
+            && router.bytes[binding.key_start..binding.key_start + binding.key_bytes] == name {
+            route_fail(router, RouteError.DuplicateHost);
+            return;
+        }
+    }
+    let key_start = retain_host_bytes(router, name);
+    if router.issue.error != RouteError.None {
+        return;
+    }
+    router.host_bindings.push(HostBinding {
+            listener_id: HOST_LISTENER_IMPLICIT,
+            key_start: key_start,
+            key_bytes: name.len,
+            scope: scope,
+        });
 }
 
 fn get<R>(router: Router<R>&, path: u8[:], action: R, options: RouteOptions) {

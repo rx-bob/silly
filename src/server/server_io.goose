@@ -89,7 +89,12 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
     connection.http_minor = parsed.http_minor;
     connection.close_after_reply = !request_persistent(fields, parsed.http_minor);
     connection.response_policy = resolve_response_policy(driver, parsed, fields);
-    var admission = body_admission(driver, parsed, options.body_limits.bytes_max);
+    // Host selection carries the accepting listener explicitly; absolute-form authority wins over Host.
+    let host = HostContext {
+        listener_id: connection.listener_id,
+        authority: request_authority(parsed.target, fields),
+    };
+    var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
     if !admission.streamed {
         admission.cap = min(admission.cap, options.limits.body_bytes_max);
     } else if !driver_streaming(driver) {

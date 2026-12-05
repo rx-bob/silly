@@ -97,7 +97,12 @@ fn dispatch_route<R, A, S, H>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
 }
 
 fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
-    let selected = match_route(plan, ctx.request.method, ctx.request.target);
+    // Dispatch repeats admission's host selection on the request's own listener context.
+    let host = HostContext {
+        listener_id: ctx.request.listener_id,
+        authority: request_authority(ctx.request.target, ctx.request.headers),
+    };
+    let selected = match_host_route(plan, host, ctx.request.method, ctx.request.target);
     let audit = ctx.audit;
     if audit {
         audit.route_id = selected.route_id;
@@ -126,7 +131,7 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
         coordinate_endpoint(routed, plan.entries[selected.route_id].action, H, C);
     } else if selected.result == RouteMatchResult.GeneratedOptions
         || selected.result == RouteMatchResult.MethodNotAllowed {
-        route_method_reply(plan, ctx, selected.result);
+        route_method_reply(plan, ctx, selected);
     } else if selected.result == RouteMatchResult.NotFound {
         route_empty_reply(ctx, 404);
     } else if selected.result == RouteMatchResult.PathLimit {
@@ -137,14 +142,15 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
 }
 
 // Generated method responses use the ordinary bounded response builder and error renderer.
-fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , result: RouteMatchResult) {
+fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , selected: RouteMatch) {
     var allow: u8[>..] = [];
-    let error = route_allow(allow, plan, ctx.request.target, ctx.response.limits.header_bytes_max);
+    let error = route_allow_scoped(allow, plan, selected.scope, ctx.request.target,
+        ctx.response.limits.header_bytes_max);
     if error != ResponseError.None {
         fail_response(ctx.response, error);
         return;
     }
-    let status: i32 = if result == RouteMatchResult.GeneratedOptions {
+    let status: i32 = if selected.result == RouteMatchResult.GeneratedOptions {
         204
     } else {
         405

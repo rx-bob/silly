@@ -99,10 +99,12 @@ fn compile_route_segment(segment: RouteSegment&, path: u8[:], end: i64) -> Route
     return error;
 }
 
+// Duplicate and ambiguous shapes are scoped: the same method and path may serve two host groups.
 fn conflicting_route<R>(router: Router<R>&, method: u8[:], path: u8[:], segments: RouteSegment[:]) {
     for index in router.entries.len {
         let entry = router.entries[index];
-        if method != router.bytes[entry.method_start..entry.method_start + entry.method_bytes] {
+        if entry.scope != router.current_scope
+            || method != router.bytes[entry.method_start..entry.method_start + entry.method_bytes] {
             continue;
         }
         let previous = router.segments[entry.segment_start..entry.segment_start + entry.segment_count];
