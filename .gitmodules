@@ -1,3 +1,3 @@
 [submodule "vendors/quill"]
 	path = vendors/quill
-	url = https://github.com/rx-bob/quill.git
+	url = ./

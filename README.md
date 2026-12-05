@@ -26,7 +26,9 @@ goose build reference/app.goose --offline -O2 -o /tmp/silly-app
 /tmp/silly-app
 ```
 
-For an existing checkout, run `git submodule update --init --recursive` before building. Goose v2026.5 resolves package dependencies from the executable’s root source. Declare both imports there, including for a server that uses only default logging.
+For an existing checkout, run `git submodule sync --recursive` and `git submodule update --init --recursive` after pulling. Silly carries its [Quill](https://github.com/rx-bob/quill) revision in the same repository history so recursive clones can fetch the Linux async sink fix from their Silly origin. On Linux, an idle async sink waits 0.5 ms after waking to collect a batch. Producers can enqueue records during that interval.
+
+Goose v2026.5 resolves package dependencies from the executable’s root source. Declare both imports there, including for a server that uses only default logging.
 
 ```goose
 import silly from "../silly";
