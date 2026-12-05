@@ -150,7 +150,7 @@ fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: Buff
         app: driver.lifecycle.app,
         stream_start: slot.start,
         audit: ctx.audit,
-
+        logger: ctx.logger,
         route_captures: ctx.route_captures,
     };
     dispatch_route(driver.lifecycle.plan, typed, H);

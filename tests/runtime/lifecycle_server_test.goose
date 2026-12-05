@@ -47,9 +47,10 @@ const ALIASES = [silly::JsonAlias {
     }];
 
 fn define(router: silly::Router<Route>&) {
+    router.policy.automatic_options = true;
     router.scope("/api") {
         group =>
-        group.post("/normal", Route.Normal);
+        group.post("/:private", Route.Normal);
         group.get("/mcp", Route.Mcp);
         group.get("/admin", Route.Admin);
         group.get("/missing", Route.Missing);
@@ -101,6 +102,11 @@ fn actual(ctx: Context&, route: Route) {
         return;
     }
     if route == Route.Failed {
+        let logger = ctx.logger;
+        assert(logger);
+        logger.error("handler failure") {
+            event => event.text("request_id", ctx.header("X-Request-ID").value);
+        };
         silly::fail_response(ctx.response, silly::ResponseError.Application);
         return;
     }
@@ -212,6 +218,12 @@ thread_fn serve(listener: i32, wake: i32, mode: i32) {
     let plan = silly::prepare(router);
     assert(plan.issue.error == silly::RouteError.None);
     let options = silly::ServerOptions {
+        log_config: quill::Config {
+            format: quill::Format.Json,
+            output: quill::Output.Stderr,
+            async: true,
+            ..
+        },
         limits: silly::Limits {
             body_bytes_max: 1024,
             output_bytes_max: 262144,
@@ -248,6 +260,7 @@ fn record(kind: i32) -> silly::CompletionData {
 }
 
 fn ordinary(port: i32) {
+    let fields = "Connection: close\r\nAuthorization: Bearer private-token-marker\r\nX-Request-ID: r7\r\n";
     for item in["normal", "mcp", "admin", "missing", "failed"] {
         var socket = body_socket::connect(port);
         body_socket::send_bytes(socket, connection_socket::request(if item == "normal" {
@@ -255,7 +268,11 @@ fn ordinary(port: i32) {
             } else {
                 "GET"
             },
-            str("/api/", item), 1, "Connection: close\r\nX-Request-ID: r7\r\n", if item == "normal" {
+            str("/api/", if item == "normal" {
+                "private-segment-marker?private-query-marker"
+            } else {
+                item
+            }), 1, fields, if item == "normal" {
                 "abcdef"
             } else {
                 ""
@@ -326,6 +343,17 @@ fn not_found(port: i32) {
     silly_transport::close(socket);
 }
 
+fn generated_and_malformed(port: i32) {
+    var persistent = body_socket::connect(port);
+    body_socket::send_bytes(persistent, connection_socket::request("OPTIONS", "/api/mcp"));
+    connection_socket::exact(connection_socket::receive(persistent), 1, 204, "");
+    assert(record(3).selection == silly::CompletionSelection.Generated);
+    body_socket::send_bytes(persistent, "BROKEN\r\n\r\n");
+    connection_socket::exact(body_socket::receive_closed(persistent), 1, 400, "");
+    assert(record(3).selection == silly::CompletionSelection.Unavailable);
+    silly_transport::close(persistent);
+}
+
 fn run(mode: i32) {
     qlimit<Record>(32);
     qlimit<Stopped>(1);
@@ -346,6 +374,7 @@ fn run(mode: i32) {
         peer_reset(port.count as i32);
         partial_timeout(port.count as i32);
         not_found(port.count as i32);
+        generated_and_malformed(port.count as i32);
         pending = body_socket::connect(port.count as i32);
         assert(silly_transport::set_receive_buffer(pending, 1024).status == silly_transport::IoStatus.Ready);
         body_socket::send_bytes(pending, connection_socket::request("GET", "/api/large"));
@@ -378,7 +407,7 @@ fn run(mode: i32) {
     assert(stopped.app.stops == 1);
     if mode == 0 {
         assert(stopped.app.handlers == 7);
-        assert(stopped.app.transfers == 9);
+        assert(stopped.app.transfers == 11);
         assert(stopped.app.log == str("GMRHrmgrmg", "GMRrmgrmg", "GMRrmgrmg",
             "GMRHrmgrmg", "GMRHrmgrmg", "GMRHrmgrmg", "GMRHrmgrmg"));
     }

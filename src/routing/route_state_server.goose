@@ -174,7 +174,7 @@ fn dispatch_state_route<R, A, H, C>(driver: RouteDriver<R, A> & , ctx: BufferedC
         response: ctx.response,
         app: driver.app,
         audit: ctx.audit,
-
+        logger: ctx.logger,
         route_captures: ctx.route_captures,
         stream_start: ctx.stream_start,
     };

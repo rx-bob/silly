@@ -81,6 +81,11 @@ fn lane_initialize(seed: i64, owner: silly::Owner) -> App {
 
 fn define(router: silly::Router<Route>&, app: App&) {
     router.get("/inline", Route.Inline);
+    router.get(if app.owner == 0 {
+            "/owner-zero"
+        } else {
+            "/owner-one"
+        }, Route.Inline);
     router.post("/first", Route.First, silly::RouteOptions {
             execution: silly::ExecutionClass.Lane {
                 index: 0
@@ -103,6 +108,16 @@ fn define(router: silly::Router<Route>&, app: App&) {
 
 fn handle(ctx: silly::Context<App, silly::NoStream> & , route: Route) {
     let marker = ctx.header("X-Marker").value;
+    let logger = ctx.logger;
+    assert(logger);
+    if marker == "first-warm" || marker == "first" {
+        silly::audit_request_id(ctx, marker);
+        logger.info("executor application") {
+            event =>
+            event.text("request_id", marker);
+            event.flag("lane", ctx.app.lane);
+        };
+    }
     if route == Route.Inline {
         assert(!ctx.app.lane);
         ctx.text(200, str("io:", ctx.app.owner, ":", marker));
@@ -192,6 +207,12 @@ thread_fn supervisor(listener: i32, wake: i32, timeout: i64) {
         workers: 2,
         accept_queue_max: 4,
         worker: silly::WorkerOptions {
+            log_config: quill::Config {
+                format: quill::Format.Json,
+                output: quill::Output.Stderr,
+                async: true,
+                ..
+            },
             limits: silly::Limits {
                 head_bytes_max: 2048,
                 body_bytes_max: 2048,

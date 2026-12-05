@@ -93,6 +93,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
         response: response,
         app: app,
         audit: connection.completion,
+        logger: options.resolved_logger,
     };
     if !permit_inline(driver) {
         release_connection(connection);

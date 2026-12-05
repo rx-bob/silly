@@ -117,7 +117,7 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
             app: ctx.app,
             stream_start: ctx.stream_start,
             audit: ctx.audit,
-
+            logger: ctx.logger,
             route_captures: route_captures(plan, selected.route_id, ctx.request.target),
             ..
         };
