@@ -15,8 +15,14 @@ fn stream_wants_input<S>(slot: StreamSlot<S>&) -> bool {
         && input_wake(slot.producer.continuation.wake);
 }
 
+fn stream_tls_input_pending(connection: Connection&) -> bool {
+    return connection.tls_session != 0 && connection.tls_operation == 0
+        && silly_transport::silly_native_tls_pending(connection.tls_provider, connection.tls_session) > 0;
+}
+
 fn stream_input_ready<S>(slot: StreamSlot<S>&, connection: Connection&) -> bool {
-    return stream_wants_input(slot) && (connection.staged_read < connection.staged_bytes
+    return connection.tls_operation != 2 && stream_wants_input(slot) && (stream_tls_input_pending(connection)
+        || connection.staged_read < connection.staged_bytes
         || body_terminal(connection.reader.status) || slot.input_eof || slot.input_ended);
 }
 
@@ -58,10 +64,11 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         return;
     }
     if connection.staged_read == connection.staged_bytes && !slot.input_eof {
-        if (events & (silly_transport::READ | silly_transport::CLOSED)) == 0 {
+        let interest = if connection.tls_operation == 1 { connection.tls_want } else { silly_transport::READ };
+        if (events & (interest | silly_transport::CLOSED)) == 0 && !stream_tls_input_pending(connection) {
             return;
         }
-        let read = silly_transport::read(connection.socket, buffers.staging);
+        let read = connection_read(connection, buffers.staging);
         if read.status == silly_transport::IoStatus.Ready {
             connection.staged_read = 0;
             connection.staged_bytes = read.count;
