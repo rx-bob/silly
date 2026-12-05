@@ -101,6 +101,7 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
     storage.interests[1] = silly_transport::READ;
     for index in storage.connections.len {
         let connection .= storage.connections[index];
+        connection.poll_generation = connection.generation;
         storage.fds[index + 2] = connection.socket.fd;
         storage.interests[index + 2] = match connection.phase {
             Free => {
@@ -222,9 +223,16 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
         if connection.phase == ConnectionPhase.Free {
             continue;
         }
+        storage.events[index + 2] = owner_ready_event(connection, storage.events[index + 2]);
         sync_connection_phase(connection, now);
         let expired = connection_expired(connection, options, now);
-        if !expired && (storage.events[index + 2] & (storage.interests[index + 2] | silly_transport::ERROR | silly_transport::CLOSED)) == 0 && !input_pending(connection) {
+        let tls_wait = connection.tls_session != 0 && connection.tls_operation != 0
+            && connection.tls_want != 0 && !(connection.tls_operation == 1
+            && connection.tls_want == silly_transport::READ
+            && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue));
+        let event_mask = if tls_wait { connection.tls_want | silly_transport::ERROR | silly_transport::CLOSED }
+            else { silly_transport::READ | silly_transport::WRITE | silly_transport::ERROR | silly_transport::CLOSED };
+        if !expired && (storage.events[index + 2] & event_mask) == 0 && !input_pending(connection) {
             continue;
         }
         if serviced >= options.dispatches_per_turn {
@@ -256,6 +264,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     let buffers = connection_buffers(storage, options, index);
+    tls_observe_ready(connection, connection.poll_generation, storage.events[index + 2]);
     if connection.phase == ConnectionPhase.Closing {
         drive_tls_close(connection);
         return;
@@ -362,4 +371,12 @@ fn connection_buffers(storage: ServerStorage, options: ServerOptions, index: i64
 
 fn connection_expired(connection: Connection&, options: ServerOptions, now: i64) -> bool {
     return connection_timeout(connection, options, now) != TimeoutKind.None;
+}
+
+// Poll results belong to the generation registered before poll, even if a slot
+// was released and reused before those results are serviced.
+fn owner_ready_event(connection: Connection&, events: i32) -> i32 {
+    return if connection.phase != ConnectionPhase.Free && connection.poll_generation == connection.generation {
+        events
+    } else { 0 };
 }

@@ -137,7 +137,9 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
         }
         driver.current = index;
         let slot .= driver.slots[index];
+        storage.events[index + 2] = owner_ready_event(connection, storage.events[index + 2]);
         let events = storage.events[index + 2];
+        tls_observe_ready(connection, connection.poll_generation, events);
         if !slot.active && events == 0 && !input_pending(connection)
             && !connection_expired(connection, options, now) {
             continue;

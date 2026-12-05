@@ -90,3 +90,24 @@ the allowance returns an allocation failure to OpenSSL. The context disables
 server session caching and renegotiation. Shared context/certificate storage,
 allocator bookkeeping outside the requested blocks, thread stacks and kernel
 socket buffers are outside this per-session allocation limit.
+
+### TLS retry verification
+
+Run `scripts/verify-tls-retry.sh` with sibling checkouts of `libsaul` and
+`saul.goose`, or set `SAUL_DIR` and `SAUL_GOOSE_DIR` to their paths. It builds
+and runs the kernel proof, a broken-model control, the compiled Goose replay,
+and a disposable cursor mutation that must produce a mismatch. The replay
+uses the native provider table and inspects the actual bytes offered to it.
+
+The enumerated domain has a four-byte binary payload; start offsets 0, 1, and
+2; each positive success count up to the remaining offer; and both alternating
+read/write/read and write/read/write sequences. Each wait includes unrelated
+and repeated readiness. Eighteen success/cancellation traces and six provider
+failure traces exercise late wakeups; a separate case rejects an over-count.
+The generation gate is checked with a stale and a current poll generation.
+The test prints the input parameters before each trace, so the first failure
+identifies its independently reproducible case: rerun the command with
+`TLS_RETRY_TRACE=<id>` to select it. This finite replay is not a
+proof of arbitrary production executions. The inductive proof is separate;
+real sockets establish provider and integration behavior. Neither establishes
+fairness or eventual readiness for a silent peer.

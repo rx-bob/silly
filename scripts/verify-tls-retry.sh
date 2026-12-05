@@ -21,3 +21,27 @@ if ! grep -q 'want_preserves_offer' "$work/result"; then
   exit 1
 fi
 echo 'negative control rejected by want_preserves_offer'
+lib=$(cd "$saul_dir/zig-out/lib" && pwd)
+export LIBRARY_PATH="$lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export DYLD_LIBRARY_PATH="$lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+goose build tests/saul/tls_retry_test.goose --debug -o "$work/tls-retry-test"
+"$work/tls-retry-test"
+
+# Mutate only a disposable copy of the real cursor transition.
+saul_goose=$(cd "${SAUL_GOOSE_DIR:-../saul.goose}" && pwd)
+cp -R . "$work/subject"
+ln -s "$saul_goose" "$work/saul.goose"
+ln -s "$(cd "$saul_dir" && pwd)" "$work/libsaul"
+sed 's/cursor.payload_sent += payload;/cursor.payload_sent += payload + 1;/' src/http/wire_transfer.goose > "$work/subject/src/http/wire_transfer.goose"
+(cd "$work/subject" && goose build tests/saul/tls_retry_test.goose --debug -o "$work/broken-subject")
+if (cd "$work/subject" && TLS_RETRY_TRACE= "$work/broken-subject") > "$work/replay-result" 2>&1; then
+  echo 'production negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'cursor' "$work/replay-result"; then
+  cat "$work/replay-result" >&2
+  echo 'production negative control did not report cursor mismatch' >&2
+  exit 1
+fi
+echo 'production negative control rejected by cursor mismatch'

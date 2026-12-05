@@ -242,6 +242,7 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
 
 // Provider results preserve the exact readiness direction for the current operation.
 fn tls_result(connection: Connection&, raw: i64) -> silly_transport::IoResult {
+    connection.tls_ready = false;
     if raw >= 0 {
         connection.tls_want = 0;
         return silly_transport::IoResult {
@@ -312,23 +313,12 @@ fn write_tls_wire(connection: Connection&, cursor: WireCursor&, parts: WireParts
             ..
         };
     }
-    let offer = wire_offer(cursor, parts, if connection.tls_write_len > 0 {
-            connection.tls_write_len
-        } else {
-            budget
-        });
-    let size = if connection.tls_write_len > 0 {
-        connection.tls_write_len
-    } else {
-        offer.first.len
-    };
-    if size <= 0 || size > offer.first.len {
+    if !prepare_tls_write(connection, cursor, parts, budget) {
         cursor.status = WireStatus.InvalidState;
-        return WireWrite {
-            status: cursor.status,
-            ..
-        };
+        return WireWrite { status: cursor.status, .. };
     }
+    let offer = wire_offer(cursor, parts, connection.tls_write_len);
+    let size = connection.tls_write_len;
     let raw = silly_transport::silly_native_tls_write(connection.tls_provider, connection.tls_session, offer.first[..size]);
     let result = tls_result(connection, raw);
     connection.tls_operation = if result.status == silly_transport::IoStatus.WouldBlock {
@@ -358,5 +348,35 @@ fn drive_tls_close(connection: Connection&) {
         connection.tls_want = if raw == -1 { silly_transport::READ } else { silly_transport::WRITE };
     } else {
         release_connection(connection);
+    }
+}
+
+// Freeze the contiguous offer before entering the provider. A retry must retain
+// the same address, length and cursor until the provider commits bytes.
+fn prepare_tls_write(connection: Connection&, cursor: WireCursor, parts: WireParts, budget: i64) -> bool {
+    if budget <= 0 || !valid_wire_cursor(cursor, parts) || wire_complete(cursor, parts) {
+        return false;
+    }
+    let offer = wire_offer(cursor, parts, if connection.tls_write_len > 0 { connection.tls_write_len } else { budget });
+    let size = if connection.tls_write_len > 0 { connection.tls_write_len } else { offer.first.len };
+    if size <= 0 || size > offer.first.len { return false; }
+    let identity = silly_transport::silly_native_tls_offer_identity(offer.first[..size]);
+    let start = cursor.prefix_sent + cursor.payload_sent + cursor.suffix_sent;
+    if connection.tls_write_len > 0 {
+        return identity == connection.tls_write_identity && start == connection.tls_write_start;
+    }
+    connection.tls_write_len = size;
+    connection.tls_write_frozen_len = size;
+    connection.tls_write_identity = identity;
+    connection.tls_write_start = start;
+    connection.tls_operation = 2;
+    return true;
+}
+
+// Readiness is an observation for this generation, not an operation selector.
+fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
+    if connection.generation == generation && connection.phase != ConnectionPhase.Free
+        && connection.tls_want != 0 && (events & connection.tls_want) != 0 {
+        connection.tls_ready = true;
     }
 }

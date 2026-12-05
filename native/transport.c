@@ -221,3 +221,4 @@ int32_t silly_native_tls_inventory_fits(int64_t p, int64_t slots) {
 }
 
 int64_t silly_native_tls_close(int64_t p, int64_t s) { return tls_provider(p)->close(s); }
+int64_t silly_native_tls_offer_identity(silly_bytes b) { return (int64_t)(uintptr_t)b.data; }
