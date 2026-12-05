@@ -236,9 +236,13 @@ fn external_checks(config: Config&, mode: u8[:]) {
         pending_tls_fixture(config, mode, directory);
         let reference = "tests/integration/general_web/tls_reference.goose";
         if compile(config, reference, mode) {
+            // The reference harness drives its pinned policy cases through the same
+            // independent client the provider suite uses, so one binary pins a
+            // version, suite and group pair for both.
             command(config, str("run-tls-reference-", mode), ["python3",
                 "tests/integration/general_web/tls_reference.py",
-                binary(config, reference, mode), directory]);
+                binary(config, reference, mode), directory,
+                str(config.output, "/tls-policy-client-", mode)]);
             command(config, str("run-tls-duplex-", mode), ["python3",
                 "tests/integration/general_web/tls_duplex.py",
                 binary(config, reference, mode), directory]);

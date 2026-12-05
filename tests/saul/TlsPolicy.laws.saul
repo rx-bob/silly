@@ -755,6 +755,99 @@ law :invalid_preference_selects_nothing do |configured: SuiteList, client: Suite
   preferred_suite(configured, client, Preference.pref_invalid, client_default_order, wide_first) == Option.none
 end
 
+# --- Reference route policy -------------------------------------------------
+
+# The reference fixture pins one tuple: TLS 1.3, TLS_AES_128_GCM_SHA256 and X25519.
+# The three coordinates are independent, so a handshake is accepted only when the
+# resolved bounds admit the version, the TLS 1.3 list offers the suite, and the
+# context-wide group list contains the group - all at once.
+law :reference_policy_admits_the_pinned_tuple do
+  admits(resolve_min(BoundCode.tls13, TlsVersion.v13), resolve_max(BoundCode.tls13, TlsVersion.v13), TlsVersion.v13) and list_offers(SuiteList.one(Suite.s13a), Suite.s13a) and list_contains(GroupList.single(Group.gx25519), Group.gx25519, true)
+end
+
+# Changing only the version coordinate leaves the tuple inadmissible: a TLS 1.2
+# handshake is outside the resolved TLS 1.3 bounds.
+law :reference_version_coordinate_is_required do
+  not admits(resolve_min(BoundCode.tls13, TlsVersion.v13), resolve_max(BoundCode.tls13, TlsVersion.v13), TlsVersion.v12)
+end
+
+# Changing only the suite coordinate leaves it inadmissible: the pinned list offers
+# one suite, and the other eligible TLS 1.3 suite is not it.
+law :reference_suite_coordinate_is_required do
+  not list_offers(SuiteList.one(Suite.s13a), Suite.s13b)
+end
+
+# Changing only the group coordinate leaves it inadmissible: the pinned list holds
+# one group, and secp256r1 is implemented but not configured.
+law :reference_group_coordinate_is_required do
+  not list_contains(GroupList.single(Group.gx25519), Group.gsecp256r1, true)
+end
+
+
+# --- Reference negotiation --------------------------------------------------
+
+# One peer offer against the pinned route, as a single transition. The policy side
+# is the resolved bounds, the TLS 1.3 suite list and the context-wide group list;
+# the peer supplies one version, one suite and one group. A step is accepted only
+# when all three coordinates hold in the same state, so the conjunction the ground
+# laws above evaluate one at a time is exercised as one machine step, and the
+# replay can bind each offer to an observed handshake.
+machine ReferenceNegotiation
+  field min: TlsVersion
+  field max: TlsVersion
+  field suites: SuiteList
+  field groups: GroupList
+  field peer_version: Option(TlsVersion)
+  field peer_suite: Option(Suite)
+  field peer_group: Option(Group)
+  field negotiated: Bool
+
+  init(min: TlsVersion, max: TlsVersion, suites: SuiteList, groups: GroupList)
+  action offer(version: TlsVersion, suite: Suite, group: Group)
+
+  # Acceptance records the peer coordinates and needs all three predicates at
+  # once; refusal leaves the state unnegotiated and means at least one of them
+  # failed. Without the conjuncts on acceptance an always-accept step would
+  # satisfy the law by recording a peer coordinate it never admitted.
+  law :offer_is_accepted_exactly_when_all_three_coordinates_hold do |s: ReferenceNegotiation, version: TlsVersion, suite: Suite, group: Group|
+    case s.offer(version, suite, group)
+    when StepResult.accepted(n) then n.negotiated and n.peer_version == Option.some(version) and n.peer_suite == Option.some(suite) and n.peer_group == Option.some(group) and admits(s.min, s.max, version) and list_offers(s.suites, suite) and list_contains(s.groups, group, true)
+    when StepResult.rejected(_) then not (admits(s.min, s.max, version) and list_offers(s.suites, suite) and list_contains(s.groups, group, true))
+    end
+  end
+end
+
+# The admissible tuple: the pinned offer negotiates in one step.
+law :trace_reference_negotiation_accepts_the_pinned_offer do
+  case ReferenceNegotiation.new(min: TlsVersion.v13, max: TlsVersion.v13, suites: SuiteList.one(Suite.s13a), groups: GroupList.single(Group.gx25519), peer_version: Option.none, peer_suite: Option.none, peer_group: Option.none, negotiated: false).offer(TlsVersion.v13, Suite.s13a, Group.gx25519)
+  when StepResult.accepted(n) then n.negotiated and n.peer_version == Option.some(TlsVersion.v13) and n.peer_suite == Option.some(Suite.s13a) and n.peer_group == Option.some(Group.gx25519)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# The pinned offer with only the version changed is refused.
+law :trace_reference_negotiation_refuses_the_other_version do
+  case ReferenceNegotiation.new(min: TlsVersion.v13, max: TlsVersion.v13, suites: SuiteList.one(Suite.s13a), groups: GroupList.single(Group.gx25519), peer_version: Option.none, peer_suite: Option.none, peer_group: Option.none, negotiated: false).offer(TlsVersion.v12, Suite.s13a, Group.gx25519)
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# The pinned offer with only the suite changed is refused.
+law :trace_reference_negotiation_refuses_the_other_suite do
+  case ReferenceNegotiation.new(min: TlsVersion.v13, max: TlsVersion.v13, suites: SuiteList.one(Suite.s13a), groups: GroupList.single(Group.gx25519), peer_version: Option.none, peer_suite: Option.none, peer_group: Option.none, negotiated: false).offer(TlsVersion.v13, Suite.s13b, Group.gx25519)
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# The pinned offer with only the group changed is refused.
+law :trace_reference_negotiation_refuses_the_other_group do
+  case ReferenceNegotiation.new(min: TlsVersion.v13, max: TlsVersion.v13, suites: SuiteList.one(Suite.s13a), groups: GroupList.single(Group.gx25519), peer_version: Option.none, peer_suite: Option.none, peer_group: Option.none, negotiated: false).offer(TlsVersion.v13, Suite.s13a, Group.gsecp256r1)
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
 
 # An omitted minimum resolves to the TLS 1.2 floor for any provider maximum.
 law :omitted_minimum_keeps_floor do |provider_max: TlsVersion|
@@ -1339,6 +1432,15 @@ end
 law :trace_invalid_preference_reports_preference_field do
   case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, preference: Preference.pref_invalid, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_preference()
   when StepResult.accepted(n) then not n.published and n.error_field == 5 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: the pinned reference policy publishes TLS 1.3 to TLS 1.3 with no
+# diagnostic, which is the context the reference route serves on.
+law :trace_reference_policy_publishes do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.one(Suite.s13a), groups: GroupList.single(Group.gx25519), preference: Preference.pref_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v13) and n.resolved_max == Option.some(TlsVersion.v13)
   when StepResult.rejected(_) then false
   end
 end

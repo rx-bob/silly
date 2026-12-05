@@ -126,8 +126,9 @@ defaults apply, with TLS 1.2 as the minimum. The context must outlive the server
 and can be released after all sessions have stopped.
 
 ```goose
-import silly from "../silly";
-import tls from "../silly/tls";
+import quill from "../vendors/quill";
+import silly from "../";
+import tls from "../tls";
 
 fn serve_https<H>() -> silly::ServerResult {
     var context = silly_tls::prepare("server-chain.pem", "server-key.pem");
@@ -150,6 +151,137 @@ without `http/1.1` fails with `no_application_protocol`. This listener does not
 negotiate HTTP/2. Handshake slots and the absolute timeout are per owner; size
 `buffer_bytes_max` for the TLS allocation allowance as well as HTTP slabs.
 
+## Startup TLS policy
+
+`prepare_with_policy(chain, key, policy)` prepares the same context under an
+explicit policy and returns a structured diagnostic. A published context has a
+nonzero handle, `field: PolicyField.None` and `index: -1`; a rejected policy has a
+zero handle and names the dimension that failed. Ownership is unchanged: the
+context must outlive the server, `free_context` releases it after every session
+has stopped, and diagnostics never carry filesystem paths or key material. All
+parsing and validation happen while the context is prepared, so a listener never
+binds under a policy that cannot be applied.
+
+```goose
+import quill from "../vendors/quill";
+import silly from "../";
+import tls from "../tls";
+
+// One pinned tuple: TLS 1.3 only, one suite, one group. Every dimension these
+// bounds expose is supplied, so the provider applies exactly these; the TLS 1.2
+// suite list stays inherited and the TLS 1.3-only bounds exclude it.
+fn pinned() -> silly_tls::Policy {
+    return silly_tls::Policy {
+        min_version: silly_tls::VersionBound.Tls13,
+        max_version: silly_tls::VersionBound.Tls13,
+        ciphers13: "TLS_AES_128_GCM_SHA256",
+        ciphers13_supplied: true,
+        groups: "X25519",
+        groups_supplied: true
+    };
+}
+
+fn serve_pinned<H>() -> silly::ServerResult {
+    var context, error = silly_tls::prepare_with_policy(
+        "server-chain.pem", "server-key.pem", pinned());
+    assert(context.handle != 0);               // a rejection sets error.field
+    let options = silly::ServerOptions {
+        tls_provider: silly_tls::dispatch(), tls_context: context.handle,
+        address: "127.0.0.1", port: 8443,
+        handshake_timeout_ms: 10000, handshakes_max: 2,
+        ..
+    };
+    let result = silly::serve_buffered(options, H);
+    silly_tls::free_context(context);
+    return result;
+}
+```
+
+The block above is the compiled shape: `scripts/verify-tls-policy.sh` extracts
+`pinned()` from this page and from the reference fixture, normalises both and
+fails on any difference, and it instantiates `serve_pinned` with a concrete
+handler and builds it, so a documented body that no longer type-checks fails the
+verification rather than the reader.
+
+### Name formats
+
+Cipher lists are colon-separated exact OpenSSL names, one list per generation.
+`ciphers12` takes TLS 1.2 cipher names such as `ECDHE-RSA-AES128-GCM-SHA256` and
+`ciphers13` takes TLS 1.3 suite names such as `TLS_AES_128_GCM_SHA256`. A name of
+the other generation, a selector keyword (`HIGH`, `DEFAULT`) or a list expression
+(`!aNULL`, `-AES128-SHA`, `AES128,AES256`) is not an exact name: a selector is
+refused at its entry index, and a leading expression or separator by the syntax
+stage.
+
+`groups` is one ordered, colon-separated list of whole OpenSSL group names such as
+`X25519`, `secp256r1` or `X25519MLKEM768`. Resolution is ASCII case-insensitive
+against the names the linked provider implements, so `x25519` is the same group,
+and an alias such as `P-256` resolves to its canonical group, which is the name a
+negotiated handshake reports. Optional and ignore-if-unknown markers
+(`?X25519`, `*X25519`), other list expressions, separators and embedded NUL bytes
+are refused at the entry index, and a name the provider does not implement is
+reported by native resolution at its index. The list is context-wide, not
+per-version: the provider applies it to every enabled protocol, so it covers TLS
+1.2 as well, and a hybrid group stays a valid name on a TLS 1.2-only policy where
+it simply never negotiates.
+
+Naming a list is not a guarantee about the negotiated entry. A group or suite
+order is a preference the peer can override, because the provider selects from the
+intersection of this list and what the peer offers; a hybrid group the peer offers
+is negotiated outright when the inherited list leads with it.
+
+### Omission
+
+`VersionBound.Inherit` keeps the provider bound, so a policy without bounds still
+resolves the TLS 1.2 floor and the library maximum. A cipher or group list is
+inherited when its `_supplied` flag is false; a supplied list must contain at least
+one entry, so a supplied empty string is refused with index `-1`. `preference`
+defaults to `ProviderDefault`.
+
+### Preference
+
+`Preference.ProviderDefault` leaves the provider's own option word untouched, so an
+omitted preference behaves exactly like the default context. `ClientOrder` clears
+`SSL_OP_CIPHER_SERVER_PREFERENCE` and `ServerOrder` sets it. The setting applies to
+both generations and changes no eligibility: only the choice between two suites
+both sides accept changes, so a client preference follows the client's order and a
+server preference the configured one.
+
+### Rejected entries
+
+`field` names the failed dimension and `index` is either the zero-based position of
+the rejected list entry or `-1` when the failure is not an entry of a list. Version
+bounds, an empty list, a whole TLS 1.3 suite list the provider refuses, the
+preference code and the credential pair are list-level and report `-1`; the key
+pair is checked last, after every supplied list.
+
+| `field` | Code | `index` |
+| --- | --- | --- |
+| `Credential` | 1 | `-1`, unreadable chain/key or a key that does not match the chain |
+| `Version` | 2 | `-1`, reversed bounds or a bound the provider cannot serve |
+| `Ciphers` | 3 | entry position, or `-1` for a list-level refusal |
+| `Groups` | 4 | entry position, or `-1` for an empty list |
+| `Preference` | 5 | `-1`, a code outside the three modes |
+| `Internal` | 6 | `-1`, provider initialization failed; no caller input can repair it |
+
+### Fixtures
+
+The native provider fixture takes `<cert> <key> [min] [max] [ciphers12]
+[ciphers13] [groups] [preference]`: `omit` inherits that dimension, `1.2`/`1.3`
+select bounds, and the preference token is `omit`, `provider`, `client`, `server`
+or `code:N` for the native range check. It reports `policy-error <field> <index>`
+for a rejection and never listens in that case, which is how pre-bind rejection is
+proved without a listener.
+
+The reference fixture takes `<cert> <key> <listener fd> <wake fd>` and keeps the
+default policy, and an optional fifth argument selects `policy` for the pinned
+context above or `reject` for an inadmissible one. In `policy` mode the fixture
+probes the bare TLS 1.3 bounds first: only a version diagnostic means the build
+cannot serve TLS 1.3, so only that answer becomes `policy unsupported`, and any
+other preparation failure is reported as `policy-error` and fails the run. `reject` prints
+`policy-error 2 -1` and `policy not served` and exits nonzero before the listener
+is used, so pre-serving rejection is proved where the harness owns the listener.
+
 The reference fixture uses the same public provider and the prepared streaming
 entry point. From the repository root, generate disposable certificates and run
 the verified HTTPS fixture in debug and optimized modes with:
@@ -160,9 +292,25 @@ goose build scripts/check.goose --offline -o /tmp/silly-check
 SAUL_DIR=/path/to/libsaul SAUL_GOOSE_DIR=/path/to/saul.goose scripts/verify-tls-retry.sh
 ```
 
+Each provider configuration needs its own `GOOSE_HOME`. `CPATH` and `LIBRARY_PATH`
+are not part of goose's package-cache key, so a build that switches between the
+TLS 1.2 shim and a 3.6 keg can reuse the other provider's compiled objects. The
+policy and retry verifiers give themselves a private cache; an ad-hoc run does the
+same by exporting `GOOSE_HOME` to a fresh directory before building.
+
 The retry command checks the model and production replay. The live fixture
 verifies its CA and `localhost`, fetches `/` and `/download` over one TLS
-session, and overlaps a stalled peer.
+session, and overlaps a stalled peer. Its policy run pins TLS 1.3 with
+`TLS_AES_128_GCM_SHA256` and `X25519` and answers `/`, then changes one client
+coordinate at a time: a TLS 1.2-only client is refused by protocol version, a
+client offering only another TLS 1.3 suite is refused for want of a shared suite,
+and a client offering only `secp256r1` is refused for want of a shared group. Each
+refusal is followed by the pinned client again, so the listener is shown to stay
+healthy, and the run ends with the inadmissible policy above. The same three
+changed offers are then made against a second fixture running the default policy,
+where each is accepted, so the refusals are attributable to the pin rather than to
+a client that could never be acceptable. Every case prints a stable line naming
+the offer, the outcome and the negotiated tuple or alert.
 
 The external checks also exercise verified fixed and chunked duplex uploads,
 follow-on requests, waiting and cancellation, and a slow TLS reader against a

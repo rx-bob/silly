@@ -8,6 +8,7 @@
 import cases from "./policy_cases";
 import checks from "./policy_checks";
 import order from "./policy_order";
+import reference from "./policy_reference";
 import saul from "../../../saul.goose";
 import tls from "../../tls";
 
@@ -240,10 +241,11 @@ struct Shapes {
     hybrid: bool = false
 }
 
-// The linked library exposes no ordered read-back of configured groups, so the
-// group shape reaches the model from the table and production is held to the
-// publication, field and index. A configured group set is invisible to the
-// cipher read-back by construction.
+// No ordered read-back of configured groups exists: on OpenSSL 3.6 there is no
+// SSL_CTX getter, SSL_get1_groups is empty on a fresh SSL from a prepared context,
+// and SSL_CTX_get0_implemented_groups lists implemented names. The group shape
+// reaches the model from the table while production is held to publication, field
+// and index; the handshake evidence is the ReferenceNegotiation offer replay.
 fn check_production(directory: const u8[:], case: cases::Case) -> Shapes {
     if case.raw {
         let published, field, index = checks::prepare_raw(directory, case);
@@ -491,6 +493,7 @@ fn::main() {
     checks::assert_preference_application(argv[1]);
     checks::assert_group_recovery(argv[1], provider_max);
     order::assert_ordering(bundle, provider_max, argv[1]);
+    reference::assert_reference_negotiation(bundle);
     assert_optional_group(bundle, argv[1], provider_max, hybrid);
     print("tls policy replay passed on provider ", version_name(provider_max), ": ", cases.len, " cases");
 }

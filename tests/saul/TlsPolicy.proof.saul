@@ -197,6 +197,56 @@ proof :invalid_preference_selects_nothing do |configured, client, client_default
   qed
 end
 
+implement ReferenceNegotiation
+  def init(min: TlsVersion, max: TlsVersion, suites: SuiteList, groups: GroupList) : StepResult(ReferenceNegotiation)
+    StepResult.accepted(ReferenceNegotiation.new(min: min, max: max, suites: suites, groups: groups, peer_version: Option.none, peer_suite: Option.none, peer_group: Option.none, negotiated: false))
+  end
+
+  # One step decides the whole offer: the version must be inside the resolved
+  # bounds, the pinned suite list must offer the peer's suite, and the group list
+  # must contain the peer's group.
+  on offer(version: TlsVersion, suite: Suite, group: Group) do
+    guard admits(self.min, self.max, version) and list_offers(self.suites, suite) and list_contains(self.groups, group, true), :coordinates_not_admissible
+    self.with(peer_version: Option.some(version), peer_suite: Option.some(suite), peer_group: Option.some(group), negotiated: true)
+  end
+end
+
+proof :offer_is_accepted_exactly_when_all_three_coordinates_hold do |s, version, suite, group|
+  qed
+end
+
+proof :trace_reference_negotiation_accepts_the_pinned_offer do
+  qed
+end
+
+proof :trace_reference_negotiation_refuses_the_other_version do
+  qed
+end
+
+proof :trace_reference_negotiation_refuses_the_other_suite do
+  qed
+end
+
+proof :trace_reference_negotiation_refuses_the_other_group do
+  qed
+end
+
+proof :reference_policy_admits_the_pinned_tuple do
+  qed
+end
+
+proof :reference_version_coordinate_is_required do
+  qed
+end
+
+proof :reference_suite_coordinate_is_required do
+  qed
+end
+
+proof :reference_group_coordinate_is_required do
+  qed
+end
+
 proof :omitted_minimum_keeps_floor do |provider_max|
   qed
 end
@@ -577,6 +627,10 @@ proof :trace_invalid_preference_reports_preference_field do
 end
 
 proof :trace_explicit_preference_publishes do
+  qed
+end
+
+proof :trace_reference_policy_publishes do
   qed
 end
 

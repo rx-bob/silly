@@ -344,7 +344,11 @@ fn preference_json(code: i64) -> u8[>..] {
 // omitted lists, and a preference combined with a two-suite list. On a TLS
 // 1.2-only provider the TLS 1.3 pair is outside the bounds, so cases 44 and 45
 // replay the cipher diagnostic there and case 48 states the order in TLS 1.2.
-fn cases_tls13() -> Case[48] {
+// Cases 49-52 are the reference route's pinned policy: TLS 1.3 only with one
+// suite and one group, then the same tuple with exactly one coordinate changed -
+// the ceiling dropped to TLS 1.2, a TLS 1.2 suite named for the TLS 1.3 slot, and
+// an unimplemented group name.
+fn cases_tls13() -> Case[52] {
     return [
         prepared(0, 0, 0, 1, 2),
         prepared(1, 0, 1, 1, 1),
@@ -393,11 +397,19 @@ fn cases_tls13() -> Case[48] {
         with_preference(with13(prepared(45, 0, 0, 1, 2), TLS13_PAIR, 12), 2),
         with_raw_preference(refused(46, 0, 0, true, 5), 7),
         with_preference(prepared(47, 0, 0, 1, 2), 1),
-        with_preference(with12(prepared(48, 0, 0, 1, 2), TLS12_PAIR, 11), 2)
+        with_preference(with12(prepared(48, 0, 0, 1, 2), TLS12_PAIR, 11), 2),
+        with_groups(with13(prepared(49, 2, 2, 2, 2), TLS13_SUITE, 5), "X25519", 2),
+        with_groups(with13(refused(50, 2, 1, true, 2), TLS13_SUITE, 5), "X25519", 2),
+        with_groups(with13(refused(51, 0, 0, true, 3), TLS12_SUITE, 2), "X25519", 2),
+        with_groups(with13(refused_at(52, 2, 2, true, 4, 0), TLS13_SUITE, 5), "NOT-A-GROUP", 4)
     ];
 }
 
-fn cases_tls12() -> Case[48] {
+// A TLS 1.2-only provider cannot publish the pinned reference policy, so cases
+// 49, 50 and 52 report the version diagnostic that precedes their other
+// coordinates, while case 51 keeps the cipher diagnostic of its supplied TLS 1.3
+// list because its bounds are omitted.
+fn cases_tls12() -> Case[52] {
     return [
         prepared(0, 0, 0, 1, 1),
         prepared(1, 0, 1, 1, 1),
@@ -446,6 +458,10 @@ fn cases_tls12() -> Case[48] {
         with_preference(with13(refused(45, 0, 0, true, 3), TLS13_PAIR, 12), 2),
         with_raw_preference(refused(46, 0, 0, true, 5), 7),
         with_preference(prepared(47, 0, 0, 1, 1), 1),
-        with_preference(with12(prepared(48, 0, 0, 1, 1), TLS12_PAIR, 11), 2)
+        with_preference(with12(prepared(48, 0, 0, 1, 1), TLS12_PAIR, 11), 2),
+        with_groups(with13(refused(49, 2, 2, true, 2), TLS13_SUITE, 5), "X25519", 2),
+        with_groups(with13(refused(50, 2, 1, true, 2), TLS13_SUITE, 5), "X25519", 2),
+        with_groups(with13(refused(51, 0, 0, true, 3), TLS12_SUITE, 2), "X25519", 2),
+        with_groups(with13(refused(52, 2, 2, true, 2), TLS13_SUITE, 5), "NOT-A-GROUP", 4)
     ];
 }
