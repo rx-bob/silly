@@ -167,6 +167,7 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
             outstanding_per_owner: handle.reply_capacity,
             ..
         });
+    release_runtime_tls(handle);
     close_runtime_owners(handle.workers);
     close_runtime_owners(handle.lanes);
     silly_transport::close(handle.reports_reader);

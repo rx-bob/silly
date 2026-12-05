@@ -39,8 +39,11 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
         message: "invalid runtime options",
         ..
     };
-    if valid_runtime_options(options) && (executor || options.executor.lanes == 0)
-        && valid_runtime_listeners(listeners, wake) {
+    var validation = options;
+    validation.worker.listener_tls_provider = options.listener_tls_provider;
+    validation.worker.listener_tls_context = options.listener_tls_context;
+    if valid_runtime_options(validation) && (executor || options.executor.lanes == 0)
+        && valid_runtime_listeners(listeners, wake) && valid_runtime_tls(options, listeners.len) {
         if acquire_runtime_lease() {
             result = runtime_owned(options, listeners, control, seed, W, S);
             if result.drain == DrainStatus.None {
@@ -72,8 +75,19 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
         reply_capacity: options.executor.outstanding_per_owner,
         ..
     };
+    for index in listeners.len {
+        if options.listener_tls_provider[index] != 0 {
+            if silly_transport::silly_native_tls_context_retain(options.listener_tls_provider[index], options.listener_tls_context[index]) == 0 {
+                release_runtime_tls(handle);
+                return invalid_shutdown_result(ServerError.InvalidOptions);
+            }
+            handle.tls_provider[index] = options.listener_tls_provider[index];
+            handle.tls_context[index] = options.listener_tls_context[index];
+        }
+    }
     let opened = open_shutdown_owners(handle);
     if !opened.ok {
+        release_runtime_tls(handle);
         return opened;
     }
     handle.epoch = runtime_control_begin();
@@ -82,6 +96,7 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
         close_runtime_owners(handle.lanes);
         silly_transport::close(handle.reports_reader);
         silly_transport::close(handle.reports_writer);
+        release_runtime_tls(handle);
         return invalid_shutdown_result(ServerError.ShutdownBusy);
     }
     handle.active = true;
@@ -126,10 +141,13 @@ fn open_shutdown_owners(handle: ShutdownHandle&) -> ServerResult {
 fn spawn_runtime_workers<C, W>(options: RuntimeOptions, workers: RuntimeWorker[:],
     lanes: RuntimeWorker[:], report_wake: i32, seed: C, epoch: i64) {
     let writers = runtime_owner_writers(lanes);
+    var worker_settings = options.worker;
+    worker_settings.listener_tls_provider = options.listener_tls_provider;
+    worker_settings.listener_tls_context = options.listener_tls_context;
     for owner in workers.len {
         workers[owner].thread = thread_spawn_contained(W, WorkerStart {
                 control_epoch: epoch,
-                options: options.worker,
+                options: worker_settings,
                 owner: owner,
                 wake: workers[owner].reader.fd,
                 report_wake: report_wake,
@@ -197,4 +215,29 @@ fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions,
     let result = run_runtime(options, listener.descriptor, wake.reader, seed, W);
     silly_transport::close(wake.writer);
     return result;
+}
+
+fn valid_runtime_tls(options: RuntimeOptions, count: i64) -> bool {
+    for index in 4 {
+        let provider = options.listener_tls_provider[index];
+        let context = options.listener_tls_context[index];
+        if (provider == 0) != (context == 0) || (index >= count && provider != 0) {
+            return false;
+        }
+        if provider != 0 && silly_transport::silly_native_tls_inventory_fits(provider,
+            options.workers * options.worker.connections_max) == 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn release_runtime_tls(handle: ShutdownHandle&) {
+    for index in 4 {
+        if handle.tls_context[index] != 0 {
+            silly_transport::silly_native_tls_context_release(handle.tls_provider[index], handle.tls_context[index]);
+            handle.tls_context[index] = 0;
+            handle.tls_provider[index] = 0;
+        }
+    }
 }

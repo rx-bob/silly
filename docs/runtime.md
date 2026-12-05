@@ -110,3 +110,16 @@ when route preparation fails, including a failed Stop hook after resource releas
 E6.S2 adds [bounded blocking executors](executors.md) through `run_runtime_with_executor`,
 with a second concrete thread bridge, copied request/response snapshots and addressed
 completion queues. `run_runtime` rejects executor-enabled options without that bridge.
+
+### HTTPS listener groups
+
+Set matching entries in `RuntimeOptions.listener_tls_provider` and
+`listener_tls_context` before calling `run_runtime_listeners` or
+`run_runtime_listeners_with_executor`. The array index is the descriptor's
+position in the listener group. Set the TLS entry to `silly_tls::dispatch()`
+and the handle returned by `silly_tls::prepare(chain, key)`. Leave both entries
+zero for a cleartext listener. The supervisor retains the configured contexts
+until all workers have joined, including across a pending shutdown. Each worker
+checks its own handshake cap and the acceptance timestamp before allocating a
+session. Budget 1 MiB per connection slot on every TLS-capable worker, plus the
+existing slab and executor reservations.

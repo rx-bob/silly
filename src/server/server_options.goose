@@ -6,6 +6,8 @@ import.server_errors;
 let TLS_SESSION_BYTES = 1024 * 1024;
 
 struct ServerOptions {
+    listener_tls_provider: i64[4] = [0; 4],
+    listener_tls_context: i64[4] = [0; 4],
     tls_provider: i64 = 0,
     tls_context: i64 = 0,
     address: const u8[:] = "127.0.0.1",
@@ -61,7 +63,8 @@ fn valid_server_options(options: ServerOptions) -> bool {
     if options.work_bytes_per_turn <= 0 || options.accepts_per_turn <= 0 || options.dispatches_per_turn <= 0
         || options.accepts_per_turn > options.connections_max || options.idle_timeout_ms <= 0
         || options.handshake_timeout_ms <= 0 || options.handshakes_max <= 0
-        || options.handshakes_max > options.connections_max || options.head_timeout_ms <= 0 || options.body_timeout_ms <= 0 || options.write_timeout_ms <= 0
+        || options.handshakes_max > options.connections_max || options.head_timeout_ms <= 0
+        || options.body_timeout_ms <= 0 || options.write_timeout_ms <= 0
         || options.poll_timeout_ms <= 0 || options.poll_timeout_ms > options.idle_timeout_ms {
         return false;
     }

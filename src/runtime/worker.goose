@@ -71,7 +71,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
             return worker_io_failure(ServerError.Clock, clock);
         }
         let completed = drain_executor_results<Tag>(storage, options, driver, clock.count, E);
-        let exhausted = drain_worker_accepts<Tag>(storage.connections, options.accepts_per_turn, clock.count,
+        let exhausted = drain_worker_tls_accepts<Tag>(storage.connections, options, clock.count,
             driver_control_epoch(driver));
         prepare_poll(storage, silly_transport::Descriptor {
             }, wake);
@@ -107,7 +107,14 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
 // Refusal closes immediately; no descriptor can accumulate outside the mailbox or fixed slots.
 // True means the drain budget ran out, so the next poll must not sleep.
 fn drain_worker_accepts<Tag>(connections: Connection[:], budget: i64, now: i64, epoch: i64 = 0) -> bool {
-    for attempt in budget {
+    var options = ServerOptions {
+    };
+    options.accepts_per_turn = budget;
+    return drain_worker_tls_accepts<Tag>(connections, options, now, epoch);
+}
+
+fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOptions, now: i64, epoch: i64 = 0) -> bool {
+    for attempt in options.accepts_per_turn {
         let message, present = qpoll<AcceptMessage<Tag>>();
         if !present {
             return false;
@@ -116,19 +123,45 @@ fn drain_worker_accepts<Tag>(connections: Connection[:], budget: i64, now: i64, 
             fd: message.fd
         };
         let index = available_connection(connections);
-        if index < 0 || runtime_control_stage(epoch) != 0 {
+        if index < 0 || runtime_control_stage(epoch) != 0 || message.listener_id < 0 || message.listener_id >= 4 {
             silly_transport::close(socket);
             continue;
+        }
+        let provider = options.listener_tls_provider[message.listener_id];
+        var session: i64 = 0;
+        let accepted = if message.accepted_ms < 0 {
+            now
+        } else {
+            message.accepted_ms
+        };
+        if provider != 0 {
+            if timeout_elapsed(now, accepted, options.handshake_timeout_ms)
+                || !handshake_slot_available(connections, options.handshakes_max) {
+                silly_transport::close(socket);
+                continue;
+            }
+            session = silly_transport::silly_native_tls_create(provider,
+                options.listener_tls_context[message.listener_id], socket.fd);
+            if session == 0 {
+                silly_transport::close(socket);
+                continue;
+            }
         }
         let generation = connections[index].generation + 1;
         connections[index] = Connection {
             listener_id: message.listener_id,
+            accepted_ms: accepted,
+            tls_provider: provider,
+            tls_session: session,
             socket: socket,
             generation: generation,
-            phase: ConnectionPhase.Reading,
+            phase: if session == 0 {
+                ConnectionPhase.Reading
+            } else {
+                ConnectionPhase.Handshake
+            },
             active_ms: now,
             phase_started_ms: now,
-            timed_phase: ConnectionPhase.Reading,
             ..
         };
     }

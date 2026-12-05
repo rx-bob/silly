@@ -6,6 +6,8 @@ import.executor_types;
 let IO_WORKERS_MAX = 4;
 
 struct WorkerOptions {
+    listener_tls_provider: i64[4] = [0; 4],
+    listener_tls_context: i64[4] = [0; 4],
     limits: Limits = Limits {
     },
     connections_max: i64 = 16,
@@ -29,6 +31,8 @@ struct WorkerOptions {
 }
 
 struct RuntimeOptions {
+    listener_tls_provider: i64[4] = [0; 4],
+    listener_tls_context: i64[4] = [0; 4],
     shutdown_timeout_ms: i64 = 5000,
     signal_token: i64 = 0,
     workers: i64 = 1,
@@ -42,7 +46,9 @@ struct RuntimeOptions {
 }
 
 fn worker_server_options(options: WorkerOptions) -> ServerOptions {
-    return ServerOptions {
+    var server = ServerOptions {
+        listener_tls_provider: options.listener_tls_provider,
+        listener_tls_context: options.listener_tls_context,
         limits: options.limits,
         connections_max: options.connections_max,
         response_head_bytes_max: options.response_head_bytes_max,
@@ -62,10 +68,20 @@ fn worker_server_options(options: WorkerOptions) -> ServerOptions {
         route_limits: options.route_limits,
         ..
     };
+    for index in 4 {
+        if options.listener_tls_provider[index] != 0 {
+            server.tls_provider = options.listener_tls_provider[index];
+            server.tls_context = options.listener_tls_context[index];
+            break;
+        }
+    }
+    return server;
 }
 
 fn worker_options(options: ServerOptions) -> WorkerOptions {
     return WorkerOptions {
+        listener_tls_provider: options.listener_tls_provider,
+        listener_tls_context: options.listener_tls_context,
         limits: options.limits,
         connections_max: options.connections_max,
         response_head_bytes_max: options.response_head_bytes_max,
@@ -89,8 +105,12 @@ fn worker_options(options: ServerOptions) -> WorkerOptions {
 // Call after validating worker options; each addend fits its configured slab budget.
 fn worker_buffer_bytes(options: WorkerOptions) -> i64 {
     let server = worker_server_options(options);
-    return options.connections_max * (options.limits.head_bytes_max + options.response_head_bytes_max
-        + options.limits.output_bytes_max + options.limits.body_bytes_max + server_read_bytes(server));
+    var per_slot = options.limits.head_bytes_max + options.response_head_bytes_max
+        + options.limits.output_bytes_max + options.limits.body_bytes_max + server_read_bytes(server);
+    if server.tls_provider != 0 {
+        per_slot += TLS_SESSION_BYTES;
+    }
+    return options.connections_max * per_slot;
 }
 
 // Includes a temporary dequeued descriptor per worker and one accepted by the supervisor.

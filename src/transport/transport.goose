@@ -221,3 +221,7 @@ extern fn silly_native_tls_inventory_fits(provider: i64, slots: i64) -> i32;
 extern fn silly_native_tls_close(provider: i64, session: i64) -> i64;
 
 extern fn silly_native_tls_offer_identity(input: const u8[:]) -> i64;
+
+extern fn silly_native_tls_context_retain(provider: i64, context: i64) -> i64;
+
+extern fn silly_native_tls_context_release(provider: i64, context: i64);

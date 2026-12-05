@@ -31,6 +31,8 @@ struct RuntimeExit {
 }
 
 struct ShutdownHandle {
+    tls_provider: i64[4] = [0; 4],
+    tls_context: i64[4] = [0; 4],
     active: bool = false,
     epoch: i64 = 0,
     ticket: i64 = 0,
