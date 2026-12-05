@@ -87,3 +87,37 @@ E4.S1 extends `parse_head` with a caller-owned `HeaderIndexEntry` array. Collect
 builds sorted name metadata and retains source offsets without changing raw fields.
 Both output owners clear on rejection. The production server retains this index through
 handler use; see [indexed header access](request_headers.md).
+
+## Request-head verification
+
+Run `./scripts/verify-http-machines.sh` with sibling saul.goose and libsaul
+checkouts, Goose, Zig, Python 3, Z3 and CBMC. RequestHead verifies Host
+cardinality and framing selection. FramingFields processes individual decimal
+digits, commits length items across fields or comma lists, and accumulates
+transfer codings in order. Its final decision distinguishes unsupported codings
+(501) from bad framing (400).
+
+HeadScanner verifies structural CRLF boundaries on otherwise valid request
+lines and fields, byte offsets, sticky terminal states and incomplete EOF.
+Differential replay compares the compiled parser with the models on 53 raw
+heads, checking scanner and EOF observations at every prefix. The corpus
+includes the signed 64-bit decimal boundary, conflicting and equivalent
+lengths, coding order and malformed delimiters. The scanner model assumes
+admitted line lengths and does not implement method, target or Host syntax.
+
+A pipeline check compares the compiled reader with the model's emitted octets
+and its first unconsumed offset: the head scanner's terminal offset plus the
+chunk machine's wire byte count. Both locate the following request and the
+compiled parser checks its target. CBMC separately checks the production
+scanner from the CR of the empty line after a valid HTTP/1.0 request line for
+every candidate LF and following octet.
+
+
+The backpressure proof also checks the compiled incremental scanner on arbitrary
+append-only input with fixed valid limits. It compares delivery of one more byte
+with a longer cumulative view at the same cursor. Both executions must see the
+same byte, present the same bounded line slices to the classifiers, and agree
+on the entire scanner state at the next cut or terminal return. When a head
+reaches its exact configured limit, the longer view may perform the limit check
+on its next iteration. The proof requires the same result and consumed offset.
+Empty appends, sticky terminal scans and EOF have separate obligations.

@@ -101,3 +101,104 @@ Verification on 2026-10-27 with Goose runtime `4d3da949e563`:
   writes, malformed/unfinished input, inactivity and exact handler counts.
 - Formatting and whitespace checks pass. Existing ignored docs/reference directories
   retain that status; consumer code remains untouched.
+
+## Fixed-length Saul conformance check
+
+Run `./scripts/verify-fixed-body.sh` with sibling checkouts of `saul.goose`
+and `libsaul`, Goose, Zig, and a C compiler. The runner compares the production
+reader with `tests/saul/FixedBody.laws.saul` after initialization, each read,
+and EOF. It also checks the produced count and exact output bytes.
+
+The 1,024 traces cover declared lengths 0 through 7 and every partition of
+every prefix of a seven-byte binary input. Each starts with an empty read,
+retains the unconsumed suffix across reads, and offers the remaining input
+again after EOF to check sticky completion or truncation. Output capacity and
+work budget are sufficient for each read. Coverage is exhaustive within
+this input and partition domain.
+
+## Fixed-length boundary proof
+
+Run `./scripts/prove-fixed-body.sh`. The first stage uses the sibling libsaul
+kernel to check `FixedBody.proof.saul` against the laws. Its induction proves
+that completion is equivalent to zero remaining bytes after initialization and
+every modeled read or EOF. The read laws quantify over natural-number lengths
+and state exactly how many bytes a read takes on either side of the boundary.
+
+The second stage uses Goose and CBMC 6.11.0 (on PATH, via `CBMC`, or from the
+sibling saul.goose proof toolchain). It compiles the production constructor and
+reader into the proof input. For every nonnegative signed 64-bit declared length
+and prior offset up to that length, it checks a read from the corresponding
+fixed-body state with 0–8 arbitrary input bytes, eight bytes of output space,
+and work budget eight. The expected count is the smaller of the offered bytes
+and the distance to the boundary. CBMC checks the returned counts, copied
+bytes, next offset, remaining length, phase, framing, and completion status.
+Unwinding assertions check the loop bounds. Larger individual reads and
+output- or work-limited calls are outside this implementation proof.
+
+## Chunked-body and partition verification
+
+Run `./scripts/verify-http-machines.sh` with the fixed-length proof prerequisites,
+Python 3 and Z3. The runner checks the named law failures for the six reviewed
+mutations of FixedBody, ChunkBody and RequestHead. Temporary mutants run only
+after the original bundle passes.
+
+ChunkBody models completed grammar tokens, including their encoded widths,
+and records the consumed wire offset and each emitted payload octet. Its laws
+constrain the next phase after each token, premature EOF, malformed framing,
+and absorbing terminal states. The compiled reader supplies the observed bytes
+and counters in replay. CBMC checks the production reader at either byte of a
+data separator and the final LF of an empty trailer line. Size-line grammar,
+arbitrary trailer syntax, limits and output backpressure are outside these
+symbolic implementation checks.
+
+The Z3 induction in `tests/saul/partition_induction.smt2` proves that grouping
+a deterministic, byte-at-a-time transition into deliveries preserves its state,
+including the cursor and emitted sequence. A terminal transition leaves the
+suffix untouched. This theorem assumes the same transition at every byte.
+
+For the compiled bulk APIs, `tests/saul/partitions.goose` checks every possible
+last cut of every prefix. Starting from the canonical state and accumulated
+output at that cut must yield the complete one-shot state, cursor and bytes for
+the longer prefix. Induction on the number of cuts covers every partition of
+each fixture, including cuts inside sizes, data, CRLFs and trailers. The
+fixtures include three pipelined requests (fixed, empty chunked and multi-chunk)
+and two malformed or incomplete body inputs, with sufficient work and output
+capacity. The same fixtures compare zero-, one- and multi-byte output buffers
+and varying work limits, then resume the actual paused reader.
+
+## Split independence under backpressure
+
+Run `python3 -B tests/saul/backpressure/prove.py` from the repository root.
+The HTTP verification runner includes this proof. It requires Goose, Python 3,
+Z3 and CBMC (set `CBMC` to select the binary).
+
+For fixed and chunked request bodies, every positive-work read of valid,
+disjoint input and output slices consumes a prefix of the same serial byte
+processing. This holds for arbitrary byte values and representable lengths,
+including empty slices, malformed messages, budget exhaustion and bytes from
+the next message. At equal wire positions the reader has emitted identical
+payload bytes in order. A caller must retain the unconsumed suffix and supply
+the same EOF after draining available input. Schedules that eventually supply
+needed bytes, output space and work reach the same terminal status and stop
+at the same offset. A schedule that withholds output forever can stay blocked.
+A nonpositive work budget on an active reader yields `InvalidLimits`.
+
+**How the proof connects to the implementation.** Goose emits the production
+functions with `-O0` so their call boundaries remain visible. CBMC checks the
+constructor, the induction step for metadata, the bulk loop entry, an arbitrary
+loop iteration, every way to exit or pause, and EOF. It verifies the original
+minimum-count and cursor calculations at signed 64-bit widths. For the copy
+loop it checks the actual source and destination index expressions and the
+value stored at an arbitrary iteration. The runner requires the straight-line
+copy loop shape before applying this reduction. The Z3 induction in
+`payload.smt2` connects these pointwise writes to a sequence of single-byte
+steps. `partition_induction.smt2` composes those steps across deliveries.
+
+**Assumptions.** Input remains immutable, the caller owns the reader, and
+its state is established by the public constructor and subsequent calls.
+The proof represents valid buffers by logical byte positions. Metadata
+classification uses the same deterministic, terminating grammar helpers in
+each schedule. Both acceptance and rejection are admitted. The proof checks
+the scheduling and boundary consequences of either result. Grammar conformance
+of the classifiers, the separate cap policy in `collect_body`, native allocation,
+transport scheduling and compiler optimizations are outside this theorem.

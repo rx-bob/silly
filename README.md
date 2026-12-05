@@ -55,25 +55,6 @@ let options = silly::ServerOptions {
 };
 ```
 
-Core server imports compile their native transport and file helpers automatically via `silly.build`. Importing `silly/client` also compiles its native transport and links `libcurl` and `zlib` through the package sidecar:
-
-No application sidecar is needed for the client package.
-
-## Access logging
-
-An ordinary `serve` call writes an INFO route inventory at startup and one INFO access record when each HTTP transfer finishes. The default asynchronous logger writes to stderr. Quill chooses pretty output for a terminal and logfmt for a pipe or file. Set `format: quill::Format.Json` for JSON lines.
-
-Supply a caller-owned logger when startup code, middleware, and handlers should share a destination. Close it after the server and any deferred shutdown have finished.
-
-```goose
-var log = quill::new(quill::Config { format: quill::Format.Json, output: quill::Output.Stderr, async: true, .. });
-let options = silly::ServerOptions { log_selection: silly::ServerLog.Borrowed { logger: log }, .. };
-let result = silly::serve<Route>(options, routes, handle);
-quill::close(log);
-```
-
-To disable the server-owned logger, pass `silly::ServerOptions { log_config: quill::Config { level: quill::OFF, .. }, .. }`. For supervised workers, use the same fields on `RuntimeOptions.worker`. See [handler correlation](docs/middleware.md) and [runtime logging and shutdown](docs/runtime.md).
-
 ## Usage
 
 Import `silly` from a sibling directory, define a `Route` enum, register routes, and dispatch matched requests in your handler:
