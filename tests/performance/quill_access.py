@@ -186,6 +186,25 @@ def healthy(args, workers, mode):
     return result
 
 
+def stalled(args, workers):
+    proc, capture, port, cmd = start(args.binary, workers, 'info', args.timeout, False)
+    result = None
+    try:
+        result = workload(port, args.stall_requests, args.concurrency, args.timeout)
+        progress = workload(port, args.concurrency * 2, args.concurrency, args.timeout)
+    finally:
+        stop(proc, capture, args.timeout, already_draining=False)
+    result.update(command=cmd, workers=workers, accepted_records=capture.access,
+                  drop_notices=capture.drops, dropped_records=capture.dropped_records,
+                  progress_completed=progress['completed'], stderr_lines=capture.lines)
+    # A drop notice demonstrates bounded queue saturation, not merely a full pipe.
+    result['passed'] = (result['completed'] == args.stall_requests and capture.drops > 0
+                        and progress['completed'] == args.concurrency * 2 and capture.access > 0
+                        and capture.dropped_records > progress['completed']
+                        and capture.routes == 1 and capture.access + capture.dropped_records == result['completed'] + progress['completed'])
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('binary', help='path to the single optimized fixture binary')
@@ -212,7 +231,7 @@ def main():
               'build_command': args.build_command, 'binary': args.binary,
               'parameters': vars(args).copy(), 'healthy': [], 'stalled': []}
     try:
-        for workers in (1,):
+        for workers in (1, args.workers):
             runs = []
             for repetition in range(args.repetitions):
                 for mode in (('off', 'info') if repetition % 2 == 0 else ('info', 'off')):
@@ -231,6 +250,7 @@ def main():
             report['healthy'].append({'workers': workers, 'runs': runs, 'off_rps': off_rps,
                 'info_rps': info_rps, 'off_p99_ms': off_p99, 'info_p99_ms': info_p99,
                 'ratios': ratios, 'result': 'pass' if passed else 'miss'})
+            report['stalled'].append(stalled(args, workers))
         report['result'] = 'pass' if all(x['result'] == 'pass' for x in report['healthy']) and all(x['passed'] for x in report['stalled']) else 'miss'
     except (OSError, RuntimeError, TimeoutError, http.client.HTTPException, threading.BrokenBarrierError) as exc:
         report['result'] = 'inconclusive'
