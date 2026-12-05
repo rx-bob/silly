@@ -266,6 +266,12 @@ fn external_checks(config: Config&, mode: u8[:]) {
             command(config, str("run-tls-close-", mode), ["python3", "tests/server/tls_close_test.py",
                 binary(config, close_source, mode), directory]);
         }
+        let virtual_hosts = "tests/integration/general_web/virtual_hosts_fixture.goose";
+        if compile(config, virtual_hosts, mode) {
+            command(config, str("run-virtual-hosts-", mode), ["python3",
+                "tests/integration/general_web/virtual_hosts_test.py",
+                binary(config, virtual_hosts, mode)]);
+        }
         client_fixture(config, mode, true, directory);
     }
     client_fixture(config, mode, false, directory);
