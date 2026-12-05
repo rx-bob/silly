@@ -13,6 +13,7 @@ enum Route {
     RootHealth,
     ApiHealth,
     WebHealth,
+    ApiUpload,
 }
 struct Stopped {
     ok: bool,
@@ -28,6 +29,10 @@ fn define(router: silly::Router<Route>&) {
             automatic_options: true,
         };
         api.get("/health", Route.ApiHealth);
+        api.post("/upload", Route.ApiUpload, silly::RouteOptions {
+                body_bytes_max: 4,
+                ..
+            });
     };
     router.host("web") {
         web =>
@@ -46,6 +51,9 @@ fn handle(ctx: Context&, route: Route) {
         },
         WebHealth => {
             "web-ok"
+        },
+        ApiUpload => {
+            "uploaded"
         },
     };
     assert(silly::begin_response(ctx.response, 200) == silly::ResponseError.None);
@@ -69,7 +77,7 @@ thread_fn serve(listener: i32, wake: i32) {
     let options = silly::ServerOptions {
         port: 0,
         limits: silly::Limits {
-            body_bytes_max: 0,
+            body_bytes_max: 64,
             output_bytes_max: 32,
             ..
         },
@@ -194,6 +202,102 @@ fn request(port: i32, method: u8[:], target: u8[:], host: u8[:], expected: Expec
     silly_transport::close(client);
 }
 
+fn receive_until(socket: silly_transport::Descriptor, needle: u8[:]) -> u8[>..] {
+    var output: u8[>..] = [];
+    var bytes: u8[1024] = [0; 1024];
+    let deadline = now() + DEADLINE_MS;
+    while now() < deadline {
+        let result = silly_transport::read(socket, bytes);
+        match result.status {
+            Ready => {
+                assert(result.count <= 4096 - output.len);
+                output.append(bytes[..result.count]);
+                if find(output, needle) >= 0 {
+                    return output;
+                }
+            },
+            Closed => {
+                return output;
+            },
+            WouldBlock => {
+                ready(socket, silly_transport::READ, deadline);
+            },
+            Interrupted => {
+            },
+            _ => {
+                assert(false);
+            },
+        }
+    }
+    abort("host server integration response needle timed out");
+}
+
+fn raw_request(port: i32, raw: u8[:], prefix: u8[:]) {
+    var client = connect(port);
+    send_bytes(client, raw);
+    let response = receive_closed(client);
+    assert(starts_with(response, prefix));
+    silly_transport::close(client);
+}
+
+fn expect_continue_upload(port: i32) {
+    var client = connect(port);
+    send_bytes(client,
+        "POST /upload HTTP/1.1\r\nHost: api.silly.test\r\nContent-Length: 4\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n");
+    let interim = receive_until(client, "\r\n\r\n");
+    assert(starts_with(interim, "HTTP/1.1 100 Continue\r\n\r\n"));
+    send_bytes(client, "abcd");
+    let final_resp = receive_closed(client);
+    assert(starts_with(final_resp, "HTTP/1.1 200 "));
+    let separator = find(final_resp, "\r\n\r\n");
+    assert(separator >= 0);
+    assert(final_resp[separator + 4..] == "uploaded");
+    silly_transport::close(client);
+}
+
+fn keep_alive_host_switch(port: i32) {
+    var client = connect(port);
+    send_bytes(client, "GET /health HTTP/1.1\r\nHost: api.silly.test\r\n\r\n");
+    let r1 = receive_until(client, "api-ok");
+    assert(starts_with(r1, "HTTP/1.1 200 "));
+    send_bytes(client, "GET /health HTTP/1.1\r\nHost: web.silly.test\r\n\r\n");
+    let r2 = receive_until(client, "web-ok");
+    assert(starts_with(r2, "HTTP/1.1 200 "));
+    send_bytes(client,
+        "GET http://api.silly.test/health HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n");
+    let r3 = receive_closed(client);
+    assert(starts_with(r3, "HTTP/1.1 200 "));
+    let sep = find(r3, "\r\n\r\n");
+    assert(sep >= 0);
+    assert(r3[sep + 4..] == "api-ok");
+    silly_transport::close(client);
+}
+
+fn verify_early_rejections(p: i32) {
+    // HTTP/1.1 invalid/missing/duplicate Host -> 400.
+    raw_request(p, "GET /health HTTP/1.1\r\nConnection: close\r\n\r\n", "HTTP/1.1 400 ");
+    raw_request(p, "GET /health HTTP/1.1\r\nHost: api.silly.test\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 400 ");
+    raw_request(p, "GET /health HTTP/1.1\r\nHost: bad host\r\nConnection: close\r\n\r\n", "HTTP/1.1 400 ");
+    // HTTP/1.0 missing Host with no default -> 400.
+    raw_request(p, "GET /health HTTP/1.0\r\n\r\n", "HTTP/1.0 400 ");
+    // Expect: 100-continue with unknown host -> 421 Misdirected Request, no 100 Continue.
+    raw_request(p,
+        str("POST /upload HTTP/1.1\r\nHost: unknown.silly.test\r\nContent-Length: 2\r\n",
+        "Expect: 100-continue\r\nConnection: close\r\n\r\n"),
+        "HTTP/1.1 421 Misdirected Request\r\n");
+    // Expect: 100-continue with matched host and missing route -> 404, no 100 Continue.
+    raw_request(p,
+        str("POST /missing HTTP/1.1\r\nHost: api.silly.test\r\nContent-Length: 2\r\n",
+        "Expect: 100-continue\r\nConnection: close\r\n\r\n"),
+        "HTTP/1.1 404 Not Found\r\n");
+    // Expect: 100-continue exceeding per-scope route body_bytes_max (4) -> 413, no 100 Continue.
+    raw_request(p,
+        str("POST /upload HTTP/1.1\r\nHost: api.silly.test\r\nContent-Length: 8\r\n",
+        "Expect: 100-continue\r\nConnection: close\r\n\r\n"),
+        "HTTP/1.1 413 Content Too Large\r\n");
+}
+
 fn run() {
     qlimit<Stopped>(1);
     var listener = silly_transport::listen("127.0.0.1", 0, 8);
@@ -217,8 +321,8 @@ fn run() {
             allow: ""
         });
     request(p, "GET", "/health", "unknown.silly.test", ExpectedReply {
-            status: 200,
-            body: "root-ok",
+            status: 421,
+            body: "",
             allow: ""
         });
     request(p, "GET", "http://api.silly.test/health", "web.silly.test", ExpectedReply {
@@ -236,6 +340,11 @@ fn run() {
             body: "",
             allow: ""
         });
+    verify_early_rejections(p);
+    // Expect: 100-continue within route body_bytes_max -> 100 Continue then 200.
+    expect_continue_upload(p);
+    // Keep-alive connection resets host selection on each request.
+    keep_alive_host_switch(p);
     assert(silly_transport::notify(wake.writer).status == silly_transport::IoStatus.Ready);
     let stopped, present = qget<Stopped>(DEADLINE_MS);
     assert(present);

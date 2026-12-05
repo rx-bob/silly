@@ -88,12 +88,8 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
     }
     connection.http_minor = parsed.http_minor;
     connection.close_after_reply = !request_persistent(fields, parsed.http_minor);
-    connection.response_policy = resolve_response_policy(driver, parsed, fields);
-    // Host selection carries the accepting listener explicitly; absolute-form authority wins over Host.
-    let host = HostContext {
-        listener_id: connection.listener_id,
-        authority: request_authority(parsed.target, fields),
-    };
+    // Host selection carries the accepting listener and transport scheme; absolute-form authority wins over Host.
+    let host = effective_host_context(parsed, connection.listener_id, connection.tls_provider != 0);
     var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
     if !admission.streamed {
         admission.cap = min(admission.cap, options.limits.body_bytes_max);
@@ -103,8 +99,17 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
     connection.execution_lane = admission.execution_lane;
     connection.completion.route_id = admission.route_id;
     connection.completion.selection = admission.selection;
-    if finish_policy_request(connection, buffers, options, parsed, E) {
-        return;
+    connection.host_selection = admission.host;
+    if admission.status == 421 || admission.status == 400 {
+        // Unknown authority (421) or HTTP/1.0 lacking authority with no default (400):
+        // no host handler, interim 100, or host policy runs.
+        connection.response_policy = ResponsePolicyState {
+        };
+    } else {
+        connection.response_policy = resolve_response_policy(driver, parsed, fields);
+        if finish_policy_request(connection, buffers, options, parsed, E) {
+            return;
+        }
     }
     continue_request_body(connection, buffers, options, AdmittedHead {
             parsed: parsed,

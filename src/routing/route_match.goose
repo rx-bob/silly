@@ -23,6 +23,38 @@ fn request_authority(target: u8[:], fields: HeaderView[:]) -> const u8[:] {
     return "";
 }
 
+// Effective authority and default port from a validated request head and accepting listener transport.
+fn effective_host_context(parsed: ParsedHead, listener_id: i64, is_tls: bool) -> HostContext {
+    if parsed.target_form == TargetForm.Absolute {
+        return HostContext {
+            listener_id: listener_id,
+            authority: parsed.authority,
+            port: if parsed.target_scheme == TargetScheme.Https {
+                443
+            } else {
+                80
+            },
+        };
+    }
+    let default_port: i64 = if is_tls {
+        443
+    } else {
+        80
+    };
+    if parsed.target_form == TargetForm.Authority {
+        return HostContext {
+            listener_id: listener_id,
+            authority: parsed.authority,
+            port: default_port,
+        };
+    }
+    return HostContext {
+        listener_id: listener_id,
+        authority: parsed.host,
+        port: default_port,
+    };
+}
+
 fn host_binding_matches(key: const u8[:], kind: HostPatternKind, norm_name: u8[:], ip_literal: bool) -> bool {
     if kind == HostPatternKind.Exact {
         return key == norm_name;

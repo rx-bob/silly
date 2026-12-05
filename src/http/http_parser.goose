@@ -133,6 +133,7 @@ fn parse_head(input: u8[:], fields: HeaderView[>..]&, index: HeaderIndexEntry[>.
     parsed.head_bytes = scan.head_bytes;
     parsed.framing = framing.kind;
     parsed.content_length = framing.content_length;
+    parsed.host = framing.host;
     return parsed;
 }
 

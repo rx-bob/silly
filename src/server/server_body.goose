@@ -22,6 +22,8 @@ struct BodyAdmission {
     cap: i64,
     route_id: i64 = -1,
     selection: CompletionSelection = CompletionSelection.Unavailable,
+    host: HostSelection = HostSelection {
+    },
 }
 
 fn body_admission(driver: NoState&, parsed: ParsedHead, cap: i64) -> BodyAdmission {
@@ -54,7 +56,34 @@ fn body_admission(driver: NoState&, parsed: ParsedHead, cap: i64, host: HostCont
 }
 
 fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64, host: HostContext) -> BodyAdmission {
-    let selected = match_host_route(driver, host, parsed.method, parsed.target);
+    if driver.issue.error != RouteError.None {
+        return BodyAdmission {
+            status: 400,
+            cap: cap,
+            selection: CompletionSelection.Unavailable,
+            ..
+        };
+    }
+    let host_sel = host_select(driver, host);
+    if host_sel.status == HostSelectStatus.Unmatched {
+        return BodyAdmission {
+            status: if host.authority.len == 0 {
+                400
+            } else {
+                421
+            },
+            cap: cap,
+            selection: CompletionSelection.Unavailable,
+            host: host_sel,
+            ..
+        };
+    }
+    return admit_scoped_route(driver, parsed, cap, host_sel);
+}
+
+fn admit_scoped_route<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64,
+    host_sel: HostSelection) -> BodyAdmission {
+    let selected = match_scoped_route(driver, host_sel.scope, parsed.method, parsed.target);
     if selected.result != RouteMatchResult.Matched
         && selected.result != RouteMatchResult.GeneratedOptions
         && selected.result != RouteMatchResult.MethodNotAllowed {
@@ -72,6 +101,8 @@ fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64, host: 
             } else {
                 CompletionSelection.Unavailable
             },
+            host: host_sel,
+            ..
         };
     }
     if selected.result == RouteMatchResult.GeneratedOptions
@@ -80,6 +111,7 @@ fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64, host: 
             complete_response: true,
             cap: cap,
             selection: CompletionSelection.Generated,
+            host: host_sel,
             ..
         };
     }
@@ -100,6 +132,7 @@ fn body_admission<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64, host: 
         },
         route_id: selected.route_id,
         selection: CompletionSelection.Matched,
+        host: host_sel,
         ..
     };
 }

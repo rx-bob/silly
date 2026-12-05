@@ -57,6 +57,8 @@ struct Connection {
     draining: bool = false,
     completion: CompletionData = CompletionData {
     },
+    host_selection: HostSelection = HostSelection {
+    },
     completion_pending: bool = false,
     response_started: bool = false,
     response_policy: ResponsePolicyState = ResponsePolicyState {
