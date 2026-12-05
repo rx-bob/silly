@@ -1,0 +1,1 @@
+c_sources = ["../../tls/native/test_accessors.c"];

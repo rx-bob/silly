@@ -1,0 +1,230 @@
+# Startup-only TLS policy model. Protocol versions are abstract symbols ranked in
+# the provider's order. Provider capabilities and credential facts are inputs:
+# the machine decides only whether a context may be published and which startup
+# diagnostic a rejected preparation reports. Cipher, group and preference
+# decisions arrive in later stories.
+#
+# Bound codes mirror the native boundary: omitted, TLS 1.2 and TLS 1.3.
+# Error fields: 0 none, 1 credential, 2 version.
+# Version bounds are not list entries, so error_index stays -1 in this story.
+
+type TlsVersion
+  v12
+  v13
+end
+
+type BoundCode
+  omitted
+  tls12
+  tls13
+end
+
+# Positive comparisons only: the kernel decides conditionals, not negations.
+def version_rank(version: TlsVersion) : Nat
+  if (version == TlsVersion.v13) then 2 else 1 end
+end
+
+# An omitted minimum keeps the provider's TLS 1.2 floor.
+def resolve_min(minimum: BoundCode, provider_max: TlsVersion) : TlsVersion
+  if (minimum == BoundCode.tls13) then TlsVersion.v13 else TlsVersion.v12 end
+end
+
+# An omitted maximum resolves to the supplied provider maximum.
+def resolve_max(maximum: BoundCode, provider_max: TlsVersion) : TlsVersion
+  if (maximum == BoundCode.omitted) then provider_max
+  elsif (maximum == BoundCode.tls12) then TlsVersion.v12
+  else TlsVersion.v13 end
+end
+
+# A TLS 1.2 floor admits the provider range unless the ceiling exceeds it.
+def low_floor_error(maximum: BoundCode, provider_max: TlsVersion) : Nat
+  if version_rank(resolve_max(maximum, provider_max)) > version_rank(provider_max) then 2 else 0 end
+end
+
+# A TLS 1.3 floor needs a TLS 1.3 provider and a ceiling at or above the floor.
+def high_floor_error(maximum: BoundCode, provider_max: TlsVersion) : Nat
+  if version_rank(provider_max) < 2 then 2
+  elsif version_rank(resolve_max(maximum, provider_max)) < 2 then 2
+  else 0 end
+end
+
+# 0 when version setup admits the range, 2 when it rejects it. The dispatch on
+# the floor keeps the decision opaque until both bounds are concrete.
+def bound_error(minimum: BoundCode, maximum: BoundCode, provider_max: TlsVersion) : Nat
+  case minimum
+  when BoundCode.tls13 then high_floor_error(maximum, provider_max)
+  when BoundCode.tls12 then low_floor_error(maximum, provider_max)
+  when BoundCode.omitted then low_floor_error(maximum, provider_max)
+  end
+end
+
+# Inclusive membership between resolved bounds.
+def admits(minimum: TlsVersion, maximum: TlsVersion, version: TlsVersion) : Bool
+  version_rank(minimum) <= version_rank(version) and version_rank(version) <= version_rank(maximum)
+end
+
+machine TlsPolicy
+  field provider_max: TlsVersion
+  field credentials_ok: Bool
+  field min_code: BoundCode
+  field max_code: BoundCode
+  field configured: Bool
+  field published: Bool
+  field error_field: Nat
+  field error_index: Int
+  field resolved_min: Option(TlsVersion)
+  field resolved_max: Option(TlsVersion)
+
+  init(provider_max: TlsVersion, credentials_ok: Bool)
+  action configure(minimum: BoundCode, maximum: BoundCode)
+  action prepare()
+  action reject_version()
+  action reject_credentials()
+
+  # Configuration only records requested bounds; it decides nothing. A later
+  # configuration replaces the recorded bounds, like the native builder.
+  law :configure_records_bounds do |s: TlsPolicy, minimum: BoundCode, maximum: BoundCode|
+    case s.configure(minimum, maximum)
+    when StepResult.accepted(n) then n.min_code == minimum and n.max_code == maximum and n.configured and not n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  # Publication is available only with admissible bounds and trusted credentials,
+  # and it exposes the resolved inclusive range with no error attached.
+  law :publication_requires_valid_setup do |s: TlsPolicy|
+    case s.prepare()
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok and n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(resolve_min(s.min_code, s.provider_max)) and n.resolved_max == Option.some(resolve_max(s.max_code, s.provider_max))
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok)
+    end
+  end
+
+  # A version rejection is the only diagnostic for inadmissible bounds and it
+  # names the version field without publishing a context.
+  law :invalid_bounds_report_version do |s: TlsPolicy|
+    case s.reject_version()
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0)
+    end
+  end
+
+  # A credential rejection is available only for admissible bounds with an
+  # untrusted key pair, and it names the credential field.
+  law :untrusted_credentials_report_credential do |s: TlsPolicy|
+    case s.reject_credentials()
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok and not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok)
+    end
+  end
+
+  # Version validation precedes credentials: the version diagnostic never
+  # depends on the credential fact.
+  law :version_diagnostic_precedes_credentials do |s: TlsPolicy|
+    implies (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0), (case s.reject_version()
+    when StepResult.accepted(n) then n.error_field == 2 and n.error_index == -1
+    when StepResult.rejected(_) then false
+    end)
+  end
+end
+
+# An omitted minimum resolves to the TLS 1.2 floor for any provider maximum.
+law :omitted_minimum_keeps_floor do |provider_max: TlsVersion|
+  resolve_min(BoundCode.omitted, provider_max) == TlsVersion.v12
+end
+
+# An omitted maximum resolves to the supplied provider maximum.
+law :omitted_maximum_uses_provider_max do |provider_max: TlsVersion|
+  resolve_max(BoundCode.omitted, provider_max) == provider_max
+end
+
+# Reversed resolved bounds (1.3 floor, 1.2 ceiling) are inadmissible.
+law :reversed_bounds_are_inadmissible do |provider_max: TlsVersion|
+  bound_error(BoundCode.tls13, BoundCode.tls12, provider_max) != 0
+end
+
+# A TLS 1.3 floor above a TLS 1.2 provider is inadmissible.
+law :floor_above_provider_max_is_inadmissible do |maximum: BoundCode|
+  bound_error(BoundCode.tls13, maximum, TlsVersion.v12) != 0
+end
+
+# A TLS 1.3 ceiling above a TLS 1.2 provider is inadmissible.
+law :ceiling_above_provider_max_is_inadmissible do |minimum: BoundCode|
+  bound_error(minimum, BoundCode.tls13, TlsVersion.v12) != 0
+end
+
+# Admissible resolved bounds admit both endpoints inclusively.
+law :admissible_bounds_are_inclusive do |minimum: BoundCode, maximum: BoundCode, provider_max: TlsVersion|
+  if bound_error(minimum, maximum, provider_max) == 0 then admits(resolve_min(minimum, provider_max), resolve_max(maximum, provider_max), resolve_min(minimum, provider_max)) and admits(resolve_min(minimum, provider_max), resolve_max(maximum, provider_max), resolve_max(maximum, provider_max)) else true end
+end
+
+# A successful preparation with both bounds omitted publishes the provider range.
+law :trace_publish_omitted do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v12) and n.resolved_max == Option.some(TlsVersion.v13)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Equal bounds are admissible: a TLS 1.3-only policy publishes 1.3 to 1.3.
+law :trace_publish_equal do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v13) and n.resolved_max == Option.some(TlsVersion.v13)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: reversed bounds (1.3 minimum, 1.2 maximum) cannot publish.
+law :trace_reversed_bounds_reject_publication do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# Witness: reversed bounds report the version field and publish nothing.
+law :trace_reversed_bounds_report_version do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an explicit TLS 1.3 ceiling above a TLS 1.2 provider cannot publish.
+law :trace_above_provider_max_reject_publication do
+  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# Witness: an explicit TLS 1.3 ceiling above a TLS 1.2 provider reports the version field.
+law :trace_above_provider_max_report_version do
+  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: a mismatched key pair cannot publish admissible bounds.
+law :trace_credential_failure_reject_publication do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# Witness: a mismatched key pair reports the credential field and publishes nothing.
+law :trace_credential_failure_report_credential do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_credentials()
+  when StepResult.accepted(n) then not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: version validation precedes credentials, so both faults report the version.
+law :trace_version_precedes_credentials do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.tls13, max_code: BoundCode.tls12, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end

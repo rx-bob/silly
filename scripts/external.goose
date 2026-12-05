@@ -172,6 +172,7 @@ fn client_receipt_exhaustion(config: Config&, mode: u8[:]) {
 
 fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     let executable = str(config.output, "/tls-provider-", mode);
+    let policy_client = str(config.output, "/tls-policy-client-", mode);
     let flag = if mode == "debug" {
         "-O0"
     } else {
@@ -186,9 +187,13 @@ fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         && command(config, str("build-tls-provider-", mode),
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
         "tests/transport/tls_provider_fixture.c", "tls/native/server_tls.c",
-        "-lssl", "-lcrypto", "-o", executable]) {
+        "tls/native/test_accessors.c",
+        "-lssl", "-lcrypto", "-o", executable])
+        && command(config, str("build-tls-policy-client-", mode),
+        ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
+        "tests/transport/tls_policy_client.c", "-lssl", "-lcrypto", "-o", policy_client]) {
         command(config, str("run-tls-provider-", mode),
-            ["python3", "tests/transport/tls_provider_test.py", executable, directory]);
+            ["python3", "tests/transport/tls_provider_test.py", executable, directory, policy_client]);
     }
 }
 

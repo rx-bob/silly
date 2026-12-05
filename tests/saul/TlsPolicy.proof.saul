@@ -1,0 +1,186 @@
+require "LAWS"
+
+implement TlsPolicy
+  def init(provider_max: TlsVersion, credentials_ok: Bool) : StepResult(TlsPolicy)
+    StepResult.accepted(TlsPolicy.new(provider_max: provider_max, credentials_ok: credentials_ok, min_code: BoundCode.omitted, max_code: BoundCode.omitted, configured: false, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none))
+  end
+
+  on configure(minimum: BoundCode, maximum: BoundCode) do
+    self.with(min_code: minimum, max_code: maximum, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
+  end
+
+  on prepare() do
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and self.credentials_ok, :invalid_setup
+    self.with(published: true, error_field: 0, error_index: -1, resolved_min: Option.some(resolve_min(self.min_code, self.provider_max)), resolved_max: Option.some(resolve_max(self.max_code, self.provider_max)))
+  end
+
+  on reject_version() do
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) != 0, :not_version_error
+    self.with(published: false, error_field: 2, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
+  end
+
+  on reject_credentials() do
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and not self.credentials_ok, :not_credential_error
+    self.with(published: false, error_field: 1, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
+  end
+end
+
+proof :configure_records_bounds do |s, minimum, maximum|
+  qed
+end
+
+proof :publication_requires_valid_setup do |s|
+  qed
+end
+
+proof :invalid_bounds_report_version do |s|
+  qed
+end
+
+proof :untrusted_credentials_report_credential do |s|
+  qed
+end
+
+proof :version_diagnostic_precedes_credentials do |s|
+  qed
+end
+
+proof :omitted_minimum_keeps_floor do |provider_max|
+  qed
+end
+
+proof :omitted_maximum_uses_provider_max do |provider_max|
+  qed
+end
+
+proof :reversed_bounds_are_inadmissible do |provider_max|
+  qed
+end
+
+proof :floor_above_provider_max_is_inadmissible do |maximum|
+  qed
+end
+
+proof :ceiling_above_provider_max_is_inadmissible do |minimum|
+  case minimum
+  when BoundCode.omitted
+    qed
+  when BoundCode.tls12
+    qed
+  when BoundCode.tls13
+    qed
+  end
+end
+
+proof :admissible_bounds_are_inclusive do |minimum, maximum, provider_max|
+  case minimum
+  when BoundCode.omitted
+    case maximum
+    when BoundCode.omitted
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    when BoundCode.tls12
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    when BoundCode.tls13
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    end
+  when BoundCode.tls12
+    case maximum
+    when BoundCode.omitted
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    when BoundCode.tls12
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    when BoundCode.tls13
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    end
+  when BoundCode.tls13
+    case maximum
+    when BoundCode.omitted
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    when BoundCode.tls12
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    when BoundCode.tls13
+      case provider_max
+      when TlsVersion.v12
+        qed
+      when TlsVersion.v13
+        qed
+      end
+    end
+  end
+end
+
+proof :trace_publish_omitted do
+  qed
+end
+
+proof :trace_publish_equal do
+  qed
+end
+
+proof :trace_reversed_bounds_reject_publication do
+  qed
+end
+
+proof :trace_reversed_bounds_report_version do
+  qed
+end
+
+proof :trace_above_provider_max_reject_publication do
+  qed
+end
+
+proof :trace_above_provider_max_report_version do
+  qed
+end
+
+proof :trace_credential_failure_reject_publication do
+  qed
+end
+
+proof :trace_credential_failure_report_credential do
+  qed
+end
+
+proof :trace_version_precedes_credentials do
+  qed
+end

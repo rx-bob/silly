@@ -31,7 +31,7 @@ saul_goose=$(cd "${SAUL_GOOSE_DIR:-../saul.goose}" && pwd)
 ln -s "$saul_goose" "$work/saul.goose"
 ln -s "$(cd "$saul_dir" && pwd)" "$work/libsaul"
 mkdir -p "$work/subject/tests/saul"
-cp -R src native silly.goose silly.build "$work/subject/"
+cp -R src native vendors silly.goose silly.build "$work/subject/"
 cp tests/saul/tls_retry* tests/saul/TlsRetry*.saul "$work/subject/tests/saul/"
 (cd "$work/subject" && goose build tests/saul/tls_retry_test.goose --offline --debug -o "$work/tls-retry-test" && "$work/tls-retry-test")
 

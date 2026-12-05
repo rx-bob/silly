@@ -1,5 +1,6 @@
 #include <openssl/ssl.h>
 #include "session_budget.h"
+#include "session_internal.h"
 #include <openssl/err.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -9,7 +10,6 @@
 #include <sys/socket.h>
 #include "../../native/tls_provider.h"
 
-typedef struct { uint8_t *data; int64_t len; } tls_bytes;
 /* Handles are owner-confined native pointers, never descriptors. */
 static char *path_copy(tls_bytes s) {
     if (!s.data || s.len <= 0 || (uint64_t)s.len >= SIZE_MAX || memchr(s.data, 0, (size_t)s.len)) return NULL;
@@ -33,25 +33,124 @@ static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outle
     }
     return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
-/* Negative codes are deliberately generic and contain no paths or key material. */
-int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
-    if (!tls_budget_init()) return 0;
-    char *c = path_copy(chain), *k = path_copy(key);
+/* Startup-only policy builder. Later releases extend the same struct with
+ * cipher lists, key-exchange groups and an ordering preference. The startup
+ * diagnostic layout (tls_policy_error) and the entry points are declared once
+ * in native/tls_provider.h. */
+typedef struct {
+    int64_t minimum;
+    int64_t maximum;
+} tls_policy;
+
+/* Codes 0-5 stay stable for later policy dimensions; 6 reports a provider
+ * initialization failure that the caller cannot repair from its own input. */
+#define POLICY_FIELD_NONE 0
+#define POLICY_FIELD_CREDENTIAL 1
+#define POLICY_FIELD_VERSION 2
+#define POLICY_FIELD_INTERNAL 6
+
+/* Codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3. */
+int64_t silly_tls_policy_new(void) {
+    return (int64_t)(intptr_t)calloc(1, sizeof(tls_policy));
+}
+void silly_tls_policy_free(int64_t handle) {
+    free((tls_policy *)(intptr_t)handle);
+}
+void silly_tls_policy_versions(int64_t handle, int64_t minimum, int64_t maximum) {
+    tls_policy *policy = (tls_policy *)(intptr_t)handle;
+    if (!policy) return;
+    policy->minimum = minimum;
+    policy->maximum = maximum;
+}
+
+/* The linked provider decides its own maximum; TLS 1.3 is the ceiling when
+ * the headers expose it, otherwise TLS 1.2 is both floor and ceiling. */
+static int64_t provider_maximum(void) {
+#if defined(TLS_MAX_VERSION)
+    return (int64_t)TLS_MAX_VERSION;
+#elif defined(TLS1_3_VERSION)
+    return (int64_t)TLS1_3_VERSION;
+#else
+    return (int64_t)TLS1_2_VERSION;
+#endif
+}
+static int policy_codes_valid(const tls_policy *policy) {
+    if (!policy) return 1;
+    if (policy->minimum < 0 || policy->minimum > 2 || policy->maximum < 0 || policy->maximum > 2) return 0;
+#if defined(TLS1_3_VERSION)
+    return 1;
+#else
+    return policy->minimum != 2 && policy->maximum != 2;
+#endif
+}
+/* An omitted minimum keeps the TLS 1.2 floor. */
+static int64_t policy_minimum(const tls_policy *policy) {
+#if defined(TLS1_3_VERSION)
+    if (policy && policy->minimum == 2) return (int64_t)TLS1_3_VERSION;
+#else
+    (void)policy;
+#endif
+    return (int64_t)TLS1_2_VERSION;
+}
+/* An omitted maximum resolves to the provider maximum. */
+static int64_t policy_maximum(const tls_policy *policy) {
+    if (policy) {
+        if (policy->maximum == 1) return (int64_t)TLS1_2_VERSION;
+#if defined(TLS1_3_VERSION)
+        if (policy->maximum == 2) return (int64_t)TLS1_3_VERSION;
+#endif
+    }
+    return provider_maximum();
+}
+
+/* A zero handle always carries a diagnostic: the policy dimension that failed
+ * (version, credential, or internal provider initialization). Messages are
+ * deliberately generic and contain no paths or key material. */
+int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_bytes key,
+    tls_policy_error *error) {
+    const tls_policy *policy = (const tls_policy *)(intptr_t)handle;
+    int64_t maximum_provider = provider_maximum();
+    int64_t minimum = policy_minimum(policy);
+    int64_t maximum = policy_maximum(policy);
+    int64_t field = POLICY_FIELD_NONE;
+    char *c = NULL, *k = NULL;
     SSL_CTX *ctx = NULL;
-    if (!c || !k) goto fail;
+    if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; }
+    /* Reject an unsatisfiable or unsupported range before any context work. */
+    if (!policy_codes_valid(policy) || minimum > maximum ||
+        minimum > maximum_provider || maximum > maximum_provider) {
+        if (error) error->field = POLICY_FIELD_VERSION;
+        return 0;
+    }
+    if (!tls_budget_init()) { field = POLICY_FIELD_INTERNAL; goto fail; }
+    c = path_copy(chain); k = path_copy(key);
+    if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
     ctx = SSL_CTX_new(TLS_server_method());
-    if (!ctx) goto fail;
+    if (!ctx) { field = POLICY_FIELD_INTERNAL; goto fail; }
     SSL_CTX_set_default_passwd_cb(ctx, reject_password);
-    if (!SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) ||
-        SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
+    if (SSL_CTX_set_min_proto_version(ctx, (int)minimum) != 1 ||
+        SSL_CTX_set_max_proto_version(ctx, (int)maximum) != 1) {
+        field = POLICY_FIELD_VERSION;
+        goto fail;
+    }
+    if (SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
-        SSL_CTX_check_private_key(ctx) != 1) goto fail;
+        SSL_CTX_check_private_key(ctx) != 1) {
+        field = POLICY_FIELD_CREDENTIAL;
+        goto fail;
+    }
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
     SSL_CTX_set_options(ctx, SSL_OP_NO_RENEGOTIATION);
     SSL_CTX_set_alpn_select_cb(ctx, select_alpn, NULL);
     free(c); free(k); return (int64_t)(intptr_t)ctx;
 fail:
+    if (error) error->field = field;
     SSL_CTX_free(ctx); free(c); free(k); return 0;
+}
+/* The two-argument entry point keeps its signature and applies the defaults. */
+int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
+    tls_policy_error ignored;
+    return silly_tls_context_create_policy(0, chain, key, &ignored);
 }
 void silly_tls_context_free(int64_t handle) { SSL_CTX_free((SSL_CTX *)(intptr_t)handle); }
 static int bio_create(BIO *b) { BIO_set_init(b, 1); BIO_set_data(b, NULL); return 1; }
@@ -108,10 +207,6 @@ static void free_ssl(int64_t session) {
     SSL_free(s);
     BIO_meth_free(method);
 }
-typedef struct {
-    int64_t ssl;
-    struct tls_budget *budget;
-} tls_session;
 
 #define TLS_SESSION_LIMIT (1024 * 1024)
 

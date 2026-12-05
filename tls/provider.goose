@@ -23,6 +23,53 @@ extern fn silly_tls_pending(session: i64) -> i64;
 
 extern fn silly_tls_alpn(session: i64) -> i64;
 
+// A protocol version bound: the TLS 1.2 and TLS 1.3 version values plus
+// `Inherit`, which keeps the provider default. One field carries both the value
+// and whether the caller supplied it, so `VersionBound.Tls13` is unambiguously
+// an explicit floor. The native boundary encodes these as 0, 1 and 2.
+enum VersionBound {
+    Inherit,
+    Tls12,
+    Tls13
+}
+
+// Startup policy fields. Version is the only field this release consumes; later
+// fields keep their identifier stable so diagnostics do not change meaning.
+// `Internal` (code 6) reports a provider initialization failure that no caller
+// input can repair, such as an allocation failing before any policy check.
+enum PolicyField {
+    None,
+    Credential,
+    Version,
+    Ciphers,
+    Groups,
+    Preference,
+    Internal
+}
+
+// Startup diagnostic for a rejected policy. `field` names the policy dimension
+// that failed. `index` is the zero-based position of a rejected list entry, or
+// -1 when the failure is not an entry of a list.
+struct PolicyError {
+    field: PolicyField = PolicyField.None,
+    index: i64 = -1
+}
+
+// Native mirror of PolicyError. The C boundary carries only integer codes; the
+// enum mapping stays in Goose so the FFI layout is a plain pair of i64 values.
+struct NativePolicyError {
+    field: i64 = 0,
+    index: i64 = -1
+}
+
+// A policy describes startup-only negotiation settings. An inherited bound
+// keeps the provider default: a TLS 1.2 floor and the library's maximum version.
+// Cipher lists, key-exchange groups and preference extend this same struct.
+struct Policy {
+    min_version: VersionBound = VersionBound.Inherit,
+    max_version: VersionBound = VersionBound.Inherit
+}
+
 struct Context {
     handle: i64 = 0
 }
@@ -45,12 +92,83 @@ struct Result {
     count: i64 = 0
 }
 
-// A zero handle reports an invalid or unreadable certificate/key pair. No key
-// material or filesystem paths are returned in this startup diagnostic.
-fn prepare(chain: const u8[:], key: const u8[:]) -> Context {
-    return Context {
-        handle: silly_tls_context_create(chain, key)
+extern fn silly_tls_policy_new() -> i64;
+
+extern fn silly_tls_policy_free(policy: i64);
+
+// Codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3.
+extern fn silly_tls_policy_versions(policy: i64, minimum: i64, maximum: i64);
+
+extern fn silly_tls_context_create_policy(policy: i64, chain: const u8[:], key: const u8[:],
+    error: NativePolicyError&) -> i64;
+
+// One mapping for both bounds: Inherit 0, TLS 1.2 1, TLS 1.3 2.
+fn bound_code(bound: VersionBound) -> i64 {
+    return if bound == VersionBound.Tls13 {
+        2
+    } else if bound == VersionBound.Tls12 {
+        1
+    } else {
+        0
     };
+}
+
+fn policy_field(code: i64) -> PolicyField {
+    return if code == 1 {
+        PolicyField.Credential
+    } else if code == 2 {
+        PolicyField.Version
+    } else if code == 3 {
+        PolicyField.Ciphers
+    } else if code == 4 {
+        PolicyField.Groups
+    } else if code == 5 {
+        PolicyField.Preference
+    } else if code == 6 {
+        PolicyField.Internal
+    } else {
+        PolicyField.None
+    };
+}
+
+// Prepare a context from a PEM certificate chain and its matching PEM private
+// key under a startup policy. Publication returns a nonzero handle together with
+// a neutral error (field None, index -1). A rejected policy returns a zero handle
+// and names the field that failed; an inherited bound keeps the provider default,
+// and version bounds are not list entries, so their index is -1. Internal
+// initialization failures report `PolicyField.Internal`; no caller input can
+// repair them, and no test can force them. Diagnostics never contain filesystem
+// paths or key material, and the policy builder is released on every path.
+fn prepare_with_policy(chain: const u8[:], key: const u8[:], policy: Policy) -> Context, PolicyError {
+    let builder = silly_tls_policy_new();
+    if builder == 0 {
+        return Context {
+        }, PolicyError {
+            field: PolicyField.Internal,
+            index: -1
+        };
+    }
+    silly_tls_policy_versions(builder, bound_code(policy.min_version), bound_code(policy.max_version));
+    var native = NativePolicyError {
+    };
+    let handle = silly_tls_context_create_policy(builder, chain, key, native);
+    silly_tls_policy_free(builder);
+    return Context {
+        handle: handle
+    }, PolicyError {
+        field: policy_field(native.field),
+        index: native.index
+    };
+}
+
+// A zero handle reports an invalid or unreadable certificate/key pair. No key
+// material or filesystem paths are returned in this startup diagnostic. Both
+// bounds are inherited, so the default policy preserves the TLS 1.2 floor and
+// the provider maximum of the linked library.
+fn prepare(chain: const u8[:], key: const u8[:]) -> Context {
+    let context, error = prepare_with_policy(chain, key, Policy {
+        });
+    return context;
 }
 
 fn free_context(context: Context&) {

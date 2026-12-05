@@ -17,4 +17,26 @@ struct silly_tls_dispatch {
     void (*context_release)(int64_t context);
     int (*inventory_fits)(int64_t slots);
 };
+
+/* Canonical C boundary for the optional OpenSSL provider. Goose passes a slice
+ * as a pointer/length pair and a startup diagnostic as a pair of integers. */
+typedef struct {
+    uint8_t *data;
+    int64_t len;
+} tls_bytes;
+
+typedef struct tls_policy_error {
+    int64_t field;
+    int64_t index;
+} tls_policy_error;
+
+/* Policy fields: 0 none, 1 credential, 2 version, 3 ciphers, 4 groups,
+ * 5 preference, 6 internal. Version codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3.
+ * `index` is the rejected list entry, or -1 when the field is not a list. */
+int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key);
+int64_t silly_tls_context_create_policy(int64_t policy, tls_bytes chain, tls_bytes key,
+    tls_policy_error *error);
+int64_t silly_tls_policy_new(void);
+void silly_tls_policy_free(int64_t policy);
+void silly_tls_policy_versions(int64_t policy, int64_t minimum, int64_t maximum);
 #endif
