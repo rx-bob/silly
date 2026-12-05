@@ -9,6 +9,11 @@ proof=tests/saul/TlsRetry.proof.saul
 "$saul" check "$laws" "$proof"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
+
+# CPATH and LIBRARY_PATH are not part of goose's cache key, so a cached object
+# from another keg could be reused. Give this verifier its own package cache.
+export GOOSE_HOME="$work/goose"
+
 # A wait must never commit plaintext. Verify the named law catches this bug.
 sed 's/self.with(phase: 2, direction: direction, ended: false)/self.with(phase: 2, direction: direction, ended: false, cursor: self.cursor + 1)/' "$proof" > "$work/broken.saul"
 if "$saul" check "$laws" "$work/broken.saul" > "$work/result" 2>&1; then

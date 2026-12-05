@@ -202,17 +202,28 @@ def coordinate_controls():
 
 
 def rejected_mode():
-    """An inadmissible policy is reported and the fixture exits without serving."""
+    """An inadmissible policy is reported and the fixture exits without serving.
+
+    Both stdout lines are printed by the fixture itself, so they cannot prove the
+    listener was never used. The harness therefore queues a connection on its own
+    listener before starting the fixture and sends a complete, bogus TLS record on
+    it: a fixture that accepts answers or closes, and one that rejects before
+    serving leaves the connection queued and silent.
+    """
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        reader, writer = socket.socketpair()
-        with reader, writer:
-            result = subprocess.run(
-                [binary, certs / "server.pem", certs / "server.key",
-                 str(listener.fileno()), str(reader.fileno()), "reject"],
-                pass_fds=(listener.fileno(), reader.fileno()),
-                capture_output=True, text=True, timeout=20)
+        with socket.create_connection(listener.getsockname(), timeout=5) as probe:
+            probe.sendall(b"\x16\x03\x01\x00\x2f" + b"\x00" * 0x2f)
+            reader, writer = socket.socketpair()
+            with reader, writer:
+                result = subprocess.run(
+                    [binary, certs / "server.pem", certs / "server.key",
+                     str(listener.fileno()), str(reader.fileno()), "reject"],
+                    pass_fds=(listener.fileno(), reader.fileno()),
+                    capture_output=True, text=True, timeout=20)
+            readable, _, _ = select.select([probe], [], [], 0.5)
+            assert not readable, "fixture served a queued connection although it reported no policy"
     assert result.returncode == 1, (result.returncode, result.stdout)
     assert "policy-error 2 -1" in result.stdout.splitlines(), result.stdout
     assert "policy not served" in result.stdout.splitlines(), result.stdout

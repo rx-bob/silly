@@ -1,9 +1,7 @@
-// Replay the version-constrained startup policy against the real TLS provider.
-// Each case runs production `prepare_with_policy` first, then replays the same
-// decision against the Saul model and compares the snapshots. The model receives
-// the provider maximum derived from the linked library. The capability tables
-// live in ./policy_cases and state their expectations independently of the
-// model, including the configured suite lists for both generations.
+// Replay the version-constrained startup policy against the real TLS provider:
+// production `prepare_with_policy` runs first, then the same decision replays
+// against the Saul model with the provider maximum from the linked library. The
+// capability tables in ./policy_cases state their own expectations.
 
 import cases from "./policy_cases";
 import checks from "./policy_checks";
@@ -232,8 +230,7 @@ fn provider_maximum(directory: const u8[:]) -> i64 {
 }
 
 // Model inputs and observed shapes: the cipher read-back, the table's group shape
-// and the provider's hybrid-group capability, which is a provider fact the model
-// treats as an input like the ceiling.
+// and the provider's hybrid capability, an input like the ceiling.
 struct Shapes {
     cipher12: i64 = 0,
     cipher13: i64 = 0,
@@ -241,11 +238,10 @@ struct Shapes {
     hybrid: bool = false
 }
 
-// No ordered read-back of configured groups exists: on OpenSSL 3.6 there is no
-// SSL_CTX getter, SSL_get1_groups is empty on a fresh SSL from a prepared context,
-// and SSL_CTX_get0_implemented_groups lists implemented names. The group shape
-// reaches the model from the table while production is held to publication, field
-// and index; the handshake evidence is the ReferenceNegotiation offer replay.
+// No ordered read-back of configured groups exists on OpenSSL 3.6: no SSL_CTX
+// getter, an empty SSL_get1_groups, and SSL_CTX_get0_implemented_groups listing
+// implemented names. The group shape comes from the table and the reference offer
+// replay is the handshake evidence; production is held to publication, field, index.
 fn check_production(directory: const u8[:], case: cases::Case) -> Shapes {
     if case.raw {
         let published, field, index = checks::prepare_raw(directory, case);
@@ -260,13 +256,17 @@ fn check_production(directory: const u8[:], case: cases::Case) -> Shapes {
             groups: case.groups_shape
         };
     }
+    let chain = if case.unusable_chain {
+        str("")
+    } else {
+        str(directory, "/server.pem")
+    };
     let key = if case.credentials_ok {
         str(directory, "/server.key")
     } else {
         str(directory, "/ca.key")
     };
-    var context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"), key,
-        request_policy(case));
+    var context, error = silly_tls::prepare_with_policy(chain, key, request_policy(case));
     let published = context.handle != 0;
     if published != case.published {
         print("production mismatch case ", case.id, " publication expected ",

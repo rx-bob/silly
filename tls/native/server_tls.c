@@ -373,15 +373,14 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
         if (error) error->field = POLICY_FIELD_VERSION;
         return 0;
     }
-    /* Cipher lists are checked before credentials: a supplied list for a
-     * generation the bounds exclude, or one the builder could not copy, is a
-     * cipher diagnostic regardless of the key pair. */
+    /* Every supplied list and the preference are checked before the key pair: a
+     * supplied list for a generation the bounds exclude, or one the builder
+     * could not copy, is a list diagnostic regardless of the key pair, and an
+     * unusable slice or a mismatched key never masks one. */
     if (policy && policy->internal) { field = POLICY_FIELD_INTERNAL; goto fail; }
     if (!policy_lists_valid(policy)) { field = POLICY_FIELD_CIPHERS; goto fail; }
     if (!policy_groups_valid(policy)) { field = POLICY_FIELD_GROUPS; goto fail; }
     if (!tls_budget_init()) { field = POLICY_FIELD_INTERNAL; goto fail; }
-    c = path_copy(chain); k = path_copy(key);
-    if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
     ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx) { field = POLICY_FIELD_INTERNAL; goto fail; }
     SSL_CTX_set_default_passwd_cb(ctx, reject_password);
@@ -456,6 +455,11 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
     } else if (policy && policy->preference == 1) {
         SSL_CTX_clear_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
     }
+    /* The key pair is checked last, after every supplied list and the
+     * preference: an unusable slice or a mismatched key reports the credential
+     * field only when no earlier dimension failed. */
+    c = path_copy(chain); k = path_copy(key);
+    if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
     if (SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_check_private_key(ctx) != 1) {

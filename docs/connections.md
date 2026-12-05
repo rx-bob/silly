@@ -209,9 +209,11 @@ Cipher lists are colon-separated exact OpenSSL names, one list per generation.
 `ciphers12` takes TLS 1.2 cipher names such as `ECDHE-RSA-AES128-GCM-SHA256` and
 `ciphers13` takes TLS 1.3 suite names such as `TLS_AES_128_GCM_SHA256`. A name of
 the other generation, a selector keyword (`HIGH`, `DEFAULT`) or a list expression
-(`!aNULL`, `-AES128-SHA`, `AES128,AES256`) is not an exact name: a selector is
-refused at its entry index, and a leading expression or separator by the syntax
-stage.
+(`!aNULL`, `-AES128-SHA`, `AES128,AES256`) is not an exact name. A selector is
+refused at its entry index in a TLS 1.2 list, and in a TLS 1.3 list at its index
+only when an exact suite precedes it: the TLS 1.3 setter refuses a selector-only
+list wholesale, so that refusal reports index `-1`. A leading expression or
+separator is refused by the syntax stage.
 
 `groups` is one ordered, colon-separated list of whole OpenSSL group names such as
 `X25519`, `secp256r1` or `X25519MLKEM768`. Resolution is ASCII case-insensitive
@@ -253,7 +255,7 @@ server preference the configured one.
 the rejected list entry or `-1` when the failure is not an entry of a list. Version
 bounds, an empty list, a whole TLS 1.3 suite list the provider refuses, the
 preference code and the credential pair are list-level and report `-1`; the key
-pair is checked last, after every supplied list.
+pair is checked last, after every supplied list and the preference.
 
 | `field` | Code | `index` |
 | --- | --- | --- |
@@ -280,7 +282,10 @@ probes the bare TLS 1.3 bounds first: only a version diagnostic means the build
 cannot serve TLS 1.3, so only that answer becomes `policy unsupported`, and any
 other preparation failure is reported as `policy-error` and fails the run. `reject` prints
 `policy-error 2 -1` and `policy not served` and exits nonzero before the listener
-is used, so pre-serving rejection is proved where the harness owns the listener.
+is used, so pre-serving rejection is proved where the harness owns the listener:
+the harness queues a connection on that listener before the run and sends a
+complete but bogus TLS record on it, then requires the connection unanswered after
+the fixture exits. A fixture that accepted a connection could not pass that check.
 
 The reference fixture uses the same public provider and the prepared streaming
 entry point. From the repository root, generate disposable certificates and run

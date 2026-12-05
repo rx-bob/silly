@@ -222,7 +222,8 @@ struct Case {
     groups_supplied: bool = false,
     groups_shape: i64 = 0,
     preference: i64 = 0,
-    raw: bool = false
+    raw: bool = false,
+    unusable_chain: bool = false
 }
 
 // A published case: both bounds resolve to the supplied codes.
@@ -304,6 +305,16 @@ fn with_raw_preference(case: Case, code: i64) -> Case {
     return result;
 }
 
+// A case whose chain slice is unusable: the replay passes an empty slice instead
+// of the certificate path, so the credential stage fails on the copy rather than
+// on the key material. The model sees the same `credentials_ok` input either way,
+// and the diagnostic order is what these cases pin.
+fn with_unusable_chain(case: Case) -> Case {
+    var result = case;
+    result.unusable_chain = true;
+    return result;
+}
+
 // Abstract preference identities for the model state.
 fn preference_json(code: i64) -> u8[>..] {
     if code == 2 {
@@ -347,8 +358,11 @@ fn preference_json(code: i64) -> u8[>..] {
 // Cases 49-52 are the reference route's pinned policy: TLS 1.3 only with one
 // suite and one group, then the same tuple with exactly one coordinate changed -
 // the ceiling dropped to TLS 1.2, a TLS 1.2 suite named for the TLS 1.3 slot, and
-// an unimplemented group name.
-fn cases_tls13() -> Case[52] {
+// an unimplemented group name. Cases 53-54 pin the diagnostic order against an
+// unusable chain slice: a supplied list with a typo at index 1 is reported before
+// the credential, while an omitted list still leaves the credential diagnostic
+// last. Case 17 states the same order for a readable but mismatched key.
+fn cases_tls13() -> Case[54] {
     return [
         prepared(0, 0, 0, 1, 2),
         prepared(1, 0, 1, 1, 1),
@@ -401,7 +415,9 @@ fn cases_tls13() -> Case[52] {
         with_groups(with13(prepared(49, 2, 2, 2, 2), TLS13_SUITE, 5), "X25519", 2),
         with_groups(with13(refused(50, 2, 1, true, 2), TLS13_SUITE, 5), "X25519", 2),
         with_groups(with13(refused(51, 0, 0, true, 3), TLS12_SUITE, 2), "X25519", 2),
-        with_groups(with13(refused_at(52, 2, 2, true, 4, 0), TLS13_SUITE, 5), "NOT-A-GROUP", 4)
+        with_groups(with13(refused_at(52, 2, 2, true, 4, 0), TLS13_SUITE, 5), "NOT-A-GROUP", 4),
+        with_unusable_chain(with13(refused_at(53, 0, 0, false, 3, 1), "TLS_AES_128_GCM_SHA256:NOT-A-CIPHER", 6)),
+        with_unusable_chain(refused(54, 0, 0, false, 1))
     ];
 }
 
@@ -409,7 +425,7 @@ fn cases_tls13() -> Case[52] {
 // 49, 50 and 52 report the version diagnostic that precedes their other
 // coordinates, while case 51 keeps the cipher diagnostic of its supplied TLS 1.3
 // list because its bounds are omitted.
-fn cases_tls12() -> Case[52] {
+fn cases_tls12() -> Case[54] {
     return [
         prepared(0, 0, 0, 1, 1),
         prepared(1, 0, 1, 1, 1),
@@ -462,6 +478,8 @@ fn cases_tls12() -> Case[52] {
         with_groups(with13(refused(49, 2, 2, true, 2), TLS13_SUITE, 5), "X25519", 2),
         with_groups(with13(refused(50, 2, 1, true, 2), TLS13_SUITE, 5), "X25519", 2),
         with_groups(with13(refused(51, 0, 0, true, 3), TLS12_SUITE, 2), "X25519", 2),
-        with_groups(with13(refused(52, 2, 2, true, 2), TLS13_SUITE, 5), "NOT-A-GROUP", 4)
+        with_groups(with13(refused(52, 2, 2, true, 2), TLS13_SUITE, 5), "NOT-A-GROUP", 4),
+        with_unusable_chain(with12(refused_at(53, 0, 0, false, 3, 1), "ECDHE-RSA-AES128-GCM-SHA256:NOT-A-CIPHER", 3)),
+        with_unusable_chain(refused(54, 0, 0, false, 1))
     ];
 }

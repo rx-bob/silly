@@ -518,6 +518,13 @@ diagnostic = policy_error('omit', 'omit', 'policy-error 1 -1', cert, os.path.joi
 assert cert not in diagnostic and key not in diagnostic and ca not in diagnostic, diagnostic
 with open(key, 'rb') as material:
     assert b'PRIVATE KEY' not in diagnostic.encode(), diagnostic
+# The key pair is checked last, after every supplied list and the preference. An
+# empty chain slice is its own credential diagnostic, and it cannot mask a list:
+# the same unusable chain still reports the list's field, its index for a typo
+# after a known name, and -1 for a list the provider refuses wholesale.
+policy_error('omit', 'omit', 'policy-error 1 -1', '')
+policy_error('omit', 'omit', 'policy-error 3 1', '', lists=('ECDHE-RSA-AES128-GCM-SHA256:NOT-A-CIPHER',))
+policy_error('omit', 'omit', 'policy-error 3 -1', '', lists=('NOT-A-CIPHER',))
 
 # Configured suites are exact per generation: a client pinned to the configured
 # suite negotiates it, and a client pinned to another supported suite of the

@@ -173,9 +173,10 @@ if ! (cd "$work/subject" && "$work/tls-policy-test" "$work/certs") > "$work/repl
 fi
 cat "$work/replay-result"
 
-# Reference-policy coverage: the pinned tuple and its three one-coordinate cases
-# replay on any provider, so a silently dropped case fails this gate.
-for id in 49 50 51 52; do
+# Reference-policy and diagnostic-order coverage: the pinned tuple, its three
+# one-coordinate cases and the two unusable-chain cases replay on any provider,
+# so a silently dropped case fails this gate.
+for id in 49 50 51 52 53 54; do
   if ! grep -q "^case $id " "$work/replay-result"; then
     cat "$work/replay-result" >&2
     echo "replay did not cover reference case $id" >&2
@@ -183,11 +184,11 @@ for id in 49 50 51 52; do
   fi
 done
 case_count=$(sed -n 's/^tls policy replay passed on provider [^:]*: \([0-9]*\) cases$/\1/p' "$work/replay-result" | head -1)
-if [ "$case_count" != "52" ]; then
-  echo "replay covered ${case_count:-no} cases, expected 52" >&2
+if [ "$case_count" != "54" ]; then
+  echo "replay covered ${case_count:-no} cases, expected 54" >&2
   exit 1
 fi
-echo "reference policy cases 49-52 replayed over $case_count cases per provider"
+echo "reference policy cases 49-52 and diagnostic order 53-54 replayed over $case_count cases per provider"
 
 # Reference-negotiation coverage: the four offers of the ReferenceNegotiation
 # machine replay, so dropping or reordering one fails before the handshake
@@ -343,6 +344,33 @@ if ! grep -q 'production mismatch' "$work/production-result"; then
   exit 1
 fi
 echo 'production negative control rejected by production mismatch'
+
+# Credential-precedence control: restore the older order that copied the chain
+# and key before the list stages, so an unusable slice is reported before a
+# supplied list with a typo at a known index. Case 53 states the documented
+# order - every supplied list and the preference before the key pair - and must
+# then fail with the credential field in place of the ciphers field.
+cp -R "$work/subject" "$work/precedence-subject"
+sed '/^    ctx = SSL_CTX_new(TLS_server_method());$/i\
+    c = path_copy(chain); k = path_copy(key);\
+    if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
+' "$work/precedence-subject/tls/native/server_tls.c" > "$work/server_tls.c"
+if cmp -s "$work/server_tls.c" "$work/precedence-subject/tls/native/server_tls.c"; then
+  echo 'credential-precedence mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/server_tls.c" "$work/precedence-subject/tls/native/server_tls.c"
+(cd "$work/precedence-subject" && goose build tests/saul/tls_policy_test.goose --offline --debug -o "$work/tls-policy-precedence-broken")
+if (cd "$work/precedence-subject" && "$work/tls-policy-precedence-broken" "$work/certs") > "$work/precedence-result" 2>&1; then
+  echo 'credential-precedence negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'production mismatch case 53 field expected 3 actual 1' "$work/precedence-result"; then
+  cat "$work/precedence-result" >&2
+  echo 'credential-precedence negative control did not report case 53 in the credential field' >&2
+  exit 1
+fi
+echo 'credential-precedence negative control rejected by the ciphers field'
 
 # Strict-suite production control: disable the exact-name membership scan so the
 # provider silently drops an unknown suite after a valid prefix. The unchanged
