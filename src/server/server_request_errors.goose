@@ -77,6 +77,9 @@ fn request_eof<E>(connection: Connection&, buffers: ConnectionBuffers, options: 
 }
 
 fn request_timeout<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) {
+    if connection.completion.timeout == TimeoutKind.Handshake {
+        handshake_failure(options.resolved_logger, "timeout", 0);
+    }
     if connection.phase == ConnectionPhase.Executing {
         connection.completion.execution = ExecutionOutcome.Deadline;
         request_error(connection, buffers, options, ResponseFailure {

@@ -63,6 +63,8 @@ fn::main() {
         ..
     };
     tls_dispatch_test::exercise(storage, options);
+    tls_dispatch_test::failed_handshakes(storage, options, quill::DEBUG);
+    tls_dispatch_test::failed_handshakes(storage, options, quill::INFO);
 }
 
 fn exercise(storage: silly::ServerStorage&, options: silly::ServerOptions) {
@@ -113,4 +115,42 @@ fn exercise(storage: silly::ServerStorage&, options: silly::ServerOptions) {
     assert(storage.connections[0].input_bytes == 1);
     assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 2);
     print("TLS poll direction dispatch passed");
+}
+
+fn failed_handshakes(storage: silly::ServerStorage&, options: silly::ServerOptions, level: quill::Level) {
+    var logger = quill::new(quill::Config {
+            level: level,
+            format: quill::Format.Json,
+            output: quill::Output.Stderr,
+            ..
+        });
+    var settings = options;
+    settings.resolved_logger = logger;
+    var driver = silly::NoState {
+    };
+    let slot .= storage.connections[0];
+    slot = silly::Connection {
+        tls_provider: tls_dispatch_fixture_provider(),
+        tls_session: 1,
+        phase: silly::ConnectionPhase.Handshake,
+        ..
+    };
+    if level == quill::DEBUG {
+        silly::service_tls_handshake(slot, 1, logger);
+        assert(slot.tls_want == silly_transport::READ);
+        silly::service_tls_handshake(slot, 2, logger);
+        assert(slot.tls_want == silly_transport::WRITE);
+    }
+    silly::service_tls_handshake(slot, 3, logger);
+    assert(slot.phase == silly::ConnectionPhase.Free);
+    slot = silly::Connection {
+        tls_provider: tls_dispatch_fixture_provider(),
+        tls_session: 1,
+        phase: silly::ConnectionPhase.Handshake,
+        ..
+    };
+    silly::service_connection(storage, settings, settings.handshake_timeout_ms + 1, driver, 0,
+        handler, silly::default_response_error, silly::no_server_observer);
+    assert(slot.phase == silly::ConnectionPhase.Free);
+    quill::close(logger);
 }

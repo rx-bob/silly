@@ -284,7 +284,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     if connection.phase == ConnectionPhase.Handshake {
-        service_tls_handshake(connection, now);
+        service_tls_handshake(connection, now, options.resolved_logger);
         return;
     }
     if connection.phase == ConnectionPhase.Executing {
@@ -324,7 +324,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     sync_connection_phase(connection, now);
 }
 
-fn service_tls_handshake(connection: Connection&, now: i64) {
+fn service_tls_handshake(connection: Connection&, now: i64, logger: const quill::Logger&) {
     let raw = silly_transport::silly_native_tls_handshake(connection.tls_provider, connection.tls_session);
     let result = tls_result(connection, raw);
     if result.status == silly_transport::IoStatus.Ready {
@@ -334,8 +334,26 @@ fn service_tls_handshake(connection: Connection&, now: i64) {
         connection.active_ms = now;
         sync_connection_phase(connection, now);
     } else if result.status != silly_transport::IoStatus.WouldBlock {
+        handshake_failure(logger, if result.status == silly_transport::IoStatus.Closed {
+                "closed"
+            } else {
+                "transport"
+            }, raw);
         release_connection(connection);
     }
+}
+
+fn handshake_failure(logger: const quill::Logger&, cause: const u8[:], code: i64) {
+    guard quill::enabled(logger, quill::DEBUG)else {
+        return;
+    }
+    logger.debug("tls handshake failed") {
+        event =>
+        event.text("cause", cause);
+        if code != 0 {
+            event.int("transport_code", code);
+        }
+    };
 }
 
 fn input_pending(connection: Connection&) -> bool {
