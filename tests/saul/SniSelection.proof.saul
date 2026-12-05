@@ -1,0 +1,165 @@
+require "LAWS"
+
+def sni_fallback_cred(default_cred: Option(Nat), _first_cred: Option(Nat)) : Option(Nat)
+  default_cred
+end
+
+def sni_fallback_listener(accepting_listener: Nat, default_cred: Option(Nat), _first_cred: Option(Nat)) : Option(Nat)
+  if default_cred != Option.none then Option.some(accepting_listener) else Option.none end
+end
+
+def sni_fallback_ok(default_cred: Option(Nat), _first_cred: Option(Nat)) : Bool
+  default_cred != Option.none
+end
+
+def resolve_sni_cred(accepting_listener: Nat, default_cred: Option(Nat), first_cred: Option(Nat), query: SniQuery, matched_listener: Nat, matched_cred: Option(Nat)) : Option(Nat)
+  case query
+  when SniQuery.known(_name) then
+    if matched_listener == accepting_listener and matched_cred != Option.none then
+      matched_cred
+    else
+      sni_fallback_cred(default_cred, first_cred)
+    end
+  when SniQuery.absent then sni_fallback_cred(default_cred, first_cred)
+  when SniQuery.unknown then sni_fallback_cred(default_cred, first_cred)
+  end
+end
+
+def resolve_sni_listener(accepting_listener: Nat, default_cred: Option(Nat), first_cred: Option(Nat), query: SniQuery, matched_listener: Nat, matched_cred: Option(Nat)) : Option(Nat)
+  case query
+  when SniQuery.known(_name) then
+    if matched_listener == accepting_listener and matched_cred != Option.none then
+      Option.some(accepting_listener)
+    else
+      sni_fallback_listener(accepting_listener, default_cred, first_cred)
+    end
+  when SniQuery.absent then sni_fallback_listener(accepting_listener, default_cred, first_cred)
+  when SniQuery.unknown then sni_fallback_listener(accepting_listener, default_cred, first_cred)
+  end
+end
+
+def resolve_sni_ok(accepting_listener: Nat, default_cred: Option(Nat), first_cred: Option(Nat), query: SniQuery, matched_listener: Nat, matched_cred: Option(Nat)) : Bool
+  case query
+  when SniQuery.known(_name) then
+    if matched_listener == accepting_listener and matched_cred != Option.none then
+      true
+    else
+      sni_fallback_ok(default_cred, first_cred)
+    end
+  when SniQuery.absent then sni_fallback_ok(default_cred, first_cred)
+  when SniQuery.unknown then sni_fallback_ok(default_cred, first_cred)
+  end
+end
+
+implement SniMapPlan
+  def init() : StepResult(SniMapPlan)
+    StepResult.accepted(SniMapPlan.new(configured: false, has_conflict: false, bad_key: false, bad_cred: false, published: false, error_code: 0))
+  end
+
+  on configure(has_conflict: Bool, bad_key: Bool, bad_cred: Bool) do
+    self.with(configured: true, has_conflict: has_conflict, bad_key: bad_key, bad_cred: bad_cred, published: false, error_code: 0)
+  end
+
+  on prepare() do
+    guard self.configured and not self.has_conflict and not self.bad_key and not self.bad_cred, :invalid_sni_map
+    self.with(published: true, error_code: 0)
+  end
+
+  on reject_preparation() do
+    guard self.configured and (self.has_conflict or self.bad_key or self.bad_cred), :valid_sni_map
+    self.with(published: false, error_code: 1)
+  end
+end
+
+implement SniSelection
+  def init(accepting_listener: Nat, published: Bool, default_cred: Option(Nat), first_cred: Option(Nat)) : StepResult(SniSelection)
+    StepResult.accepted(SniSelection.new(accepting_listener: accepting_listener, published: published, default_cred: default_cred, first_cred: first_cred, selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none))
+  end
+
+  on select_known_sni(name: Nat, matched_listener: Nat, matched_cred: Option(Nat)) do
+    guard self.published, :sni_map_not_published
+    if matched_listener == self.accepting_listener then
+      if matched_cred != Option.none then
+        self.with(selected_cred: matched_cred, selected_listener: Option.some(self.accepting_listener), handshake_ok: true)
+      else
+        self.with(selected_cred: sni_fallback_cred(self.default_cred, self.first_cred), selected_listener: sni_fallback_listener(self.accepting_listener, self.default_cred, self.first_cred), handshake_ok: sni_fallback_ok(self.default_cred, self.first_cred))
+      end
+    else
+      self.with(selected_cred: sni_fallback_cred(self.default_cred, self.first_cred), selected_listener: sni_fallback_listener(self.accepting_listener, self.default_cred, self.first_cred), handshake_ok: sni_fallback_ok(self.default_cred, self.first_cred))
+    end
+  end
+
+  on select_absent_sni() do
+    guard self.published, :sni_map_not_published
+    self.with(selected_cred: sni_fallback_cred(self.default_cred, self.first_cred), selected_listener: sni_fallback_listener(self.accepting_listener, self.default_cred, self.first_cred), handshake_ok: sni_fallback_ok(self.default_cred, self.first_cred))
+  end
+
+  on select_unknown_sni() do
+    guard self.published, :sni_map_not_published
+    self.with(selected_cred: sni_fallback_cred(self.default_cred, self.first_cred), selected_listener: sni_fallback_listener(self.accepting_listener, self.default_cred, self.first_cred), handshake_ok: sni_fallback_ok(self.default_cred, self.first_cred))
+  end
+
+  on select_http_scope(scope: Nat) do
+    self.with(http_scope: Option.some(scope))
+  end
+end
+
+proof :sni_published_implies_valid do
+  init do qed end
+  step do |s, act, ih|
+    case act
+    when SniMapPlanAction.configure(hc, bk, bc) then qed
+    when SniMapPlanAction.prepare then qed
+    when SniMapPlanAction.reject_preparation then qed
+    end
+  end
+end
+
+proof :sni_failed_preparations_never_publish do |s| qed end
+proof :sni_rejected_plan_records_error do |s| qed end
+
+proof :sni_credential_belongs_to_accepting_listener do
+  init do |accepting_listener, published, default_cred, first_cred| qed end
+  step do |s, act, ih|
+    case act
+    when SniSelectionAction.select_known_sni(name, matched_listener, matched_cred) then
+      case matched_cred
+      when Option.none
+        case s.default_cred
+        when Option.none then qed
+        when Option.some(_c) then qed
+        end
+      when Option.some(_mc)
+        case s.default_cred
+        when Option.none then qed
+        when Option.some(_c) then qed
+        end
+      end
+    when SniSelectionAction.select_absent_sni then
+      case s.default_cred
+      when Option.none then qed
+      when Option.some(_c) then qed
+      end
+    when SniSelectionAction.select_unknown_sni then
+      case s.default_cred
+      when Option.none then qed
+      when Option.some(_c) then qed
+      end
+    when SniSelectionAction.select_http_scope(scope) then qed
+    end
+  end
+end
+
+proof :sni_known_selects_matching_credential do |accepting_listener, def_cred, first_cred, name, cred| qed end
+proof :sni_explicit_default_on_absent_or_unknown do |accepting_listener, def_cred, first_cred| qed end
+proof :sni_unknown_without_default_fails do |accepting_listener, first_cred| qed end
+proof :sni_cross_listener_credential_rejected do |accepting_listener, other_listener, name, other_cred, first_cred| qed end
+proof :http_selection_cannot_mutate_sni_credential do |s, scope| qed end
+proof :sni_listener_isolation do |entries, other_listener, other_name, other_cred, req_listener, req_name| qed end
+
+proof :trace_sni_known_selects_leaf do qed end
+proof :trace_sni_absent_with_default_selects_default do qed end
+proof :trace_sni_absent_without_default_fails do qed end
+proof :trace_sni_unknown_with_default_selects_default do qed end
+proof :trace_sni_unknown_without_default_fails do qed end
+proof :trace_sni_http_switch_preserves_credential do qed end

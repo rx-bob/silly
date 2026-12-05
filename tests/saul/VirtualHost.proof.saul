@@ -1,0 +1,518 @@
+require "LAWS"
+
+def selector_outranks(a: Binding, b: Binding) : Bool
+  outranks_patterns(binding_pattern(a), binding_port(a), binding_pattern(b), binding_port(b))
+end
+
+def selector_pick_better(best: Option(Binding), cand: Binding, req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : Option(Binding)
+  if binding_listener(cand) != req_listener then
+    best
+  elsif eligible(cand, req_listener, req_host, req_port) then
+    case best
+    when Option.none then Option.some(cand)
+    when Option.some(b) then
+      if selector_outranks(cand, b) then Option.some(cand) else Option.some(b) end
+    end
+  else
+    best
+  end
+end
+
+implement VirtualHostSelector
+  def init(req_listener: Nat, req_host: CanonicalHost, req_port: Nat) : StepResult(VirtualHostSelector)
+    StepResult.accepted(VirtualHostSelector.new(req_listener: req_listener, req_host: req_host, req_port: req_port, best: Option.none))
+  end
+
+  on step_candidate(cand: Binding) do
+    self.with(best: selector_pick_better(self.best, cand, self.req_listener, self.req_host, self.req_port))
+  end
+
+  on reset(req_listener: Nat, req_host: CanonicalHost, req_port: Nat) do
+    self.with(req_listener: req_listener, req_host: req_host, req_port: req_port, best: Option.none)
+  end
+end
+
+implement VirtualHostPlan
+  def init() : StepResult(VirtualHostPlan)
+    StepResult.accepted(VirtualHostPlan.new(configured: false, has_conflict: false, multiple_defaults: false, malformed_pattern: false, unknown_scope: false, published: false, error_code: 0))
+  end
+
+  on configure(has_conflict: Bool, multiple_defaults: Bool, malformed_pattern: Bool, unknown_scope: Bool) do
+    self.with(configured: true, has_conflict: has_conflict, multiple_defaults: multiple_defaults, malformed_pattern: malformed_pattern, unknown_scope: unknown_scope, published: false, error_code: 0)
+  end
+
+  on prepare() do
+    guard self.configured and not self.has_conflict and not self.multiple_defaults and not self.malformed_pattern and not self.unknown_scope, :invalid_plan
+    self.with(published: true, error_code: 0)
+  end
+
+  on reject_preparation() do
+    guard self.configured and (self.has_conflict or self.multiple_defaults or self.malformed_pattern or self.unknown_scope), :valid_plan
+    self.with(published: false, error_code: 1)
+  end
+end
+
+implement VirtualHostRequest
+  def init(published: Bool, listener: Nat) : StepResult(VirtualHostRequest)
+    StepResult.accepted(VirtualHostRequest.new(published: published, listener: listener, head_valid: false, selected_scope: Option.none, admitted_scope: Option.none, dispatched_scope: Option.none, status: 0))
+  end
+
+  on invalid_head() do
+    self.with(head_valid: false, selected_scope: Option.none, admitted_scope: Option.none, dispatched_scope: Option.none, status: 400)
+  end
+
+  on valid_head() do
+    self.with(head_valid: true, selected_scope: Option.none, admitted_scope: Option.none, dispatched_scope: Option.none, status: 0)
+  end
+
+  on select(winner: Option(Nat), listener_default: Option(Nat)) do
+    guard self.published and self.head_valid, :cannot_select
+    self.with(selected_scope: resolve_select_scope(winner, listener_default), admitted_scope: Option.none, dispatched_scope: Option.none, status: resolve_select_status(winner, listener_default))
+  end
+
+  on route_miss() do
+    guard self.published and self.head_valid and self.selected_scope != Option.none, :no_selected_scope
+    self.with(admitted_scope: Option.none, dispatched_scope: Option.none, status: 404)
+  end
+
+  on admit() do
+    guard self.published and self.head_valid and self.selected_scope != Option.none, :no_selected_scope
+    self.with(admitted_scope: self.selected_scope, dispatched_scope: Option.none, status: 0)
+  end
+
+  on dispatch() do
+    guard self.published and self.head_valid and self.admitted_scope != Option.none and self.selected_scope == self.admitted_scope, :not_admitted
+    self.with(dispatched_scope: self.admitted_scope, status: 200)
+  end
+
+  on next_request() do
+    self.with(head_valid: false, selected_scope: Option.none, admitted_scope: Option.none, dispatched_scope: Option.none, status: 0)
+  end
+end
+
+proof :canonicalization_idempotence do |raw|
+  case raw
+  when RawAuthority.raw_dns(host, upper, dot, double_dot)
+    if double_dot
+      qed
+    else
+      qed
+    end
+  when RawAuthority.raw_ip(addr, br)
+    qed
+  when RawAuthority.raw_empty
+    qed
+  when RawAuthority.raw_malformed
+    qed
+  end
+end
+
+proof :fold_ascii_byte_idempotent do
+  qed
+end
+proof :bytes_uppercase_and_trailing_dot do qed end
+proof :bytes_double_trailing_dot_rejected do qed end
+proof :bytes_normalize_idempotent_trace do qed end
+
+proof :best_step_preserves_maximal_rank do |porta, portb, da, db|
+  case da
+  when BoundedDepth.d1
+    case db
+    when BoundedDepth.d1
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when BoundedDepth.d2 then qed
+    when BoundedDepth.d3 then qed
+    end
+  when BoundedDepth.d2
+    case db
+    when BoundedDepth.d1 then qed
+    when BoundedDepth.d2
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when BoundedDepth.d3 then qed
+    end
+  when BoundedDepth.d3
+    case db
+    when BoundedDepth.d1 then qed
+    when BoundedDepth.d2 then qed
+    when BoundedDepth.d3
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    end
+  end
+end
+
+proof :fold_best_winner_is_eligible do |bs, req_listener, req_host, req_port|
+  induct bs do
+  when List.nil
+    qed
+  when List.cons(head, tail)
+    qed
+  end
+end
+
+proof :fold_best_head_dominated do |pa, porta, pb, portb|
+  case pa
+  when NamePattern.exact(_ch)
+    case pb
+    when NamePattern.exact(_bh)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.wildcard(_bsuf, _bd) then qed
+    when NamePattern.ip_literal(_ba)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.malformed then qed
+    end
+  when NamePattern.wildcard(_csuf, _cd)
+    case pb
+    when NamePattern.exact(_bh) then qed
+    when NamePattern.wildcard(_bsuf, _bd) then qed
+    when NamePattern.ip_literal(_ba) then qed
+    when NamePattern.malformed then qed
+    end
+  when NamePattern.ip_literal(_ca)
+    case pb
+    when NamePattern.exact(_bh)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.wildcard(_bsuf, _bd) then qed
+    when NamePattern.ip_literal(_ba)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.malformed then qed
+    end
+  when NamePattern.malformed
+    case pb
+    when NamePattern.exact(_bh) then qed
+    when NamePattern.wildcard(_bsuf, _bd) then qed
+    when NamePattern.ip_literal(_ba) then qed
+    when NamePattern.malformed
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_cp)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    end
+  end
+end
+proof :equivalent_winners_unique do |a, b, req_listener, req_host, req_port| qed end
+proof :listener_isolation do |best, cl, cs, cpat, cport, req_listener, req_host, req_port|
+  qed
+end
+proof :order_independence_of_winning_scope do |ea, sa, pa, porta, eb, sb, pb, portb|
+  case ea
+  when Eligibility.elig_no
+    case eb
+    when Eligibility.elig_no then qed
+    when Eligibility.elig_yes then qed
+    end
+  when Eligibility.elig_yes
+    case eb
+    when Eligibility.elig_no then qed
+    when Eligibility.elig_yes
+      case pa
+  when NamePattern.exact(_ha)
+    case pb
+    when NamePattern.exact(_hb)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.wildcard(_sb, _db) then qed
+    when NamePattern.ip_literal(_ab)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.malformed then qed
+    end
+  when NamePattern.wildcard(_sa, _da)
+    case pb
+    when NamePattern.exact(_hb) then qed
+    when NamePattern.wildcard(_sb, _db) then qed
+    when NamePattern.ip_literal(_ab) then qed
+    when NamePattern.malformed then qed
+    end
+  when NamePattern.ip_literal(_aa)
+    case pb
+    when NamePattern.exact(_hb)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.wildcard(_sb, _db) then qed
+    when NamePattern.ip_literal(_ab)
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when NamePattern.malformed then qed
+    end
+  when NamePattern.malformed
+    case pb
+    when NamePattern.exact(_hb) then qed
+    when NamePattern.wildcard(_sb, _db) then qed
+    when NamePattern.ip_literal(_ab) then qed
+    when NamePattern.malformed
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    end
+  end
+  end
+  end
+end
+proof :order_independence_wildcard_depth do |ea, sa, da, porta, eb, sb, db, portb|
+  case ea
+  when Eligibility.elig_no
+    case eb
+    when Eligibility.elig_no then qed
+    when Eligibility.elig_yes then qed
+    end
+  when Eligibility.elig_yes
+    case eb
+    when Eligibility.elig_no then qed
+    when Eligibility.elig_yes
+      case da
+  when BoundedDepth.d1
+    case db
+    when BoundedDepth.d1
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when BoundedDepth.d2 then qed
+    when BoundedDepth.d3 then qed
+    end
+  when BoundedDepth.d2
+    case db
+    when BoundedDepth.d1 then qed
+    when BoundedDepth.d2
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    when BoundedDepth.d3 then qed
+    end
+  when BoundedDepth.d3
+    case db
+    when BoundedDepth.d1 then qed
+    when BoundedDepth.d2 then qed
+    when BoundedDepth.d3
+      case porta
+      when Option.none
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      when Option.some(_ap)
+        case portb
+        when Option.none then qed
+        when Option.some(_bp) then qed
+        end
+      end
+    end
+  end
+  end
+  end
+end
+
+proof :exact_and_longest_suffix_precedence do |d_short, d_long, s_exact, s_long, s_short, req_listener, req_port| qed end
+proof :port_tie_breaking do |s_portless, s_explicit, s_wrong_port, req_listener, req_port, other_port| qed end
+proof :default_only_on_miss do |winner, def_scope|
+  case winner
+  when Option.none
+    qed
+  when Option.some(w)
+    qed
+  end
+end
+
+proof :selector_step_matches_reference do |req_listener, req_host, req_port, cand|
+  qed
+end
+proof :selector_exact_and_longest_suffix_precedence do |d_short, d_long, s_exact, s_long, s_short, req_listener, req_port|
+  qed
+end
+
+proof :published_implies_valid do
+  init do qed end
+  step do |s, act, ih|
+    case act
+    when VirtualHostPlanAction.configure(hc, md, mp, us) then qed
+    when VirtualHostPlanAction.prepare then qed
+    when VirtualHostPlanAction.reject_preparation then qed
+    end
+  end
+end
+
+proof :failed_preparations_never_publish do |s| qed end
+proof :rejected_plan_records_error do |s| qed end
+
+proof :dispatch_uses_admitted_scope do
+  init do |published, listener| qed end
+  step do |s, act, ih|
+    case act
+    when VirtualHostRequestAction.invalid_head then qed
+    when VirtualHostRequestAction.valid_head then qed
+    when VirtualHostRequestAction.select(winner, listener_default) then qed
+    when VirtualHostRequestAction.route_miss then qed
+    when VirtualHostRequestAction.admit then qed
+    when VirtualHostRequestAction.dispatch then qed
+    when VirtualHostRequestAction.next_request then qed
+    end
+  end
+end
+
+proof :dispatch_requires_valid_head_and_admission do |s| qed end
+
+proof :invalid_heads_cannot_dispatch do |s| qed end
+proof :admission_uses_selected_scope do |s| qed end
+proof :route_miss_blocks_dispatch do |s| qed end
+proof :previous_selection_cannot_determine_fresh_request do |s| qed end
+
+proof :trace_equal_rank_aliases do qed end
+proof :trace_conflicting_scopes_not_publishable do qed end
+proof :trace_different_listeners_isolated do qed end
+proof :trace_wrong_port_exact_does_not_hide_wildcard do qed end
+proof :trace_nested_wildcard_beats_broad_wildcard do qed end
+proof :trace_ip_literal_never_matches_wildcard do qed end
+proof :trace_present_and_absent_defaults do qed end
+proof :trace_keepalive_next_request_resets do qed end
+proof :trace_keepalive_fresh_select_miss do qed end

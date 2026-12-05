@@ -1,0 +1,204 @@
+# TLS SNI certificate map preparation and handshake selection model.
+#
+# Abstraction boundary:
+# - Listener IDs, SNI host name IDs, credential IDs, and HTTP scope IDs are
+#   modeled as unbounded Nat values.
+# - Normalized SNI keys are assumed canonicalized by the same DNS normalization
+#   boundary specified in VirtualHost.laws.saul.
+# - Cryptographic handshake internals, private-key matching, and OpenSSL
+#   callbacks are external assumptions; this model specifies map publication,
+#   per-listener SNI lookup, explicit default vs no-default failure, and
+#   separation from HTTP host selection.
+
+type SniQuery
+  absent
+  known(name: Nat)
+  unknown
+end
+
+type CertEntry
+  entry(listener: Nat, name: Nat, cred: Nat)
+end
+
+def no_cred() : Option(Nat)
+  Option.none
+end
+
+def lookup_sni(entries: List(CertEntry), req_listener: Nat, req_name: Nat) : Option(Nat)
+  case entries
+  when List.nil then Option.none
+  when List.cons(head, tail) then
+    case head
+    when CertEntry.entry(l, n, c) then
+      if l == req_listener and n == req_name then
+        Option.some(c)
+      else
+        lookup_sni(tail, req_listener, req_name)
+      end
+    end
+  end
+end
+
+# Plan preparation and publication for a listener certificate map.
+machine SniMapPlan
+  field configured: Bool
+  field has_conflict: Bool
+  field bad_key: Bool
+  field bad_cred: Bool
+  field published: Bool
+  field error_code: Nat
+
+  init()
+  action configure(has_conflict: Bool, bad_key: Bool, bad_cred: Bool)
+  action prepare()
+  action reject_preparation()
+
+  invariant :sni_published_implies_valid do |s: SniMapPlan|
+    implies s.published, (s.configured and not s.has_conflict and not s.bad_key and not s.bad_cred)
+  end
+
+  law :sni_failed_preparations_never_publish do |s: SniMapPlan|
+    case s.prepare()
+    when StepResult.accepted(n) then s.configured and not s.has_conflict and not s.bad_key and not s.bad_cred and n.published and n.error_code == 0
+    when StepResult.rejected(_) then not (s.configured and not s.has_conflict and not s.bad_key and not s.bad_cred)
+    end
+  end
+
+  law :sni_rejected_plan_records_error do |s: SniMapPlan|
+    case s.reject_preparation()
+    when StepResult.accepted(n) then s.configured and (s.has_conflict or s.bad_key or s.bad_cred) and not n.published and n.error_code != 0
+    when StepResult.rejected(_) then not (s.configured and (s.has_conflict or s.bad_key or s.bad_cred))
+    end
+  end
+end
+
+# Per-connection SNI selection and HTTP scope separation machine.
+machine SniSelection
+  field accepting_listener: Nat
+  field published: Bool
+  field default_cred: Option(Nat)
+  field first_cred: Option(Nat)
+  field selected_cred: Option(Nat)
+  field selected_listener: Option(Nat)
+  field handshake_ok: Bool
+  field http_scope: Option(Nat)
+
+  init(accepting_listener: Nat, published: Bool, default_cred: Option(Nat), first_cred: Option(Nat))
+  action select_known_sni(name: Nat, matched_listener: Nat, matched_cred: Option(Nat))
+  action select_absent_sni()
+  action select_unknown_sni()
+  action select_http_scope(scope: Nat)
+
+  invariant :sni_credential_belongs_to_accepting_listener do |s: SniSelection|
+    implies s.handshake_ok, (s.published and s.selected_listener == Option.some(s.accepting_listener) and s.selected_cred != Option.none)
+  end
+
+  law :sni_known_selects_matching_credential do |accepting_listener: Nat, def_cred: Option(Nat), first_cred: Option(Nat), name: Nat, cred: Nat|
+    case SniSelection.new(accepting_listener: accepting_listener, published: true, default_cred: def_cred, first_cred: first_cred, selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_known_sni(name, accepting_listener, Option.some(cred))
+    when StepResult.accepted(n) then n.handshake_ok and n.selected_cred == Option.some(cred) and n.selected_listener == Option.some(accepting_listener)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :sni_explicit_default_on_absent_or_unknown do |accepting_listener: Nat, def_cred: Nat, first_cred: Nat|
+    check_sni_absent_default(accepting_listener, def_cred, first_cred) and check_sni_unknown_default(accepting_listener, def_cred, first_cred)
+  end
+
+  # No-default law: absent or unknown SNI with no explicit default MUST fail
+  # the handshake and MUST NOT fall back to first_cred.
+  law :sni_unknown_without_default_fails do |accepting_listener: Nat, first_cred: Nat|
+    check_sni_unknown_no_default(accepting_listener, first_cred) and check_sni_absent_no_default(accepting_listener, first_cred)
+  end
+
+  law :sni_cross_listener_credential_rejected do |accepting_listener: Nat, other_listener: Nat, name: Nat, other_cred: Nat, first_cred: Nat|
+    implies other_listener != accepting_listener,
+      (case SniSelection.new(accepting_listener: accepting_listener, published: true, default_cred: no_cred(), first_cred: Option.some(first_cred), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_known_sni(name, other_listener, Option.some(other_cred))
+       when StepResult.rejected(_) then false
+       when StepResult.accepted(n) then not n.handshake_ok and n.selected_cred == no_cred() and n.selected_listener == no_cred()
+       end)
+  end
+
+  law :http_selection_cannot_mutate_sni_credential do |s: SniSelection, scope: Nat|
+    case s.select_http_scope(scope)
+    when StepResult.accepted(n) then
+      n.accepting_listener == s.accepting_listener and n.published == s.published and n.selected_cred == s.selected_cred and n.selected_listener == s.selected_listener and n.handshake_ok == s.handshake_ok and n.http_scope == Option.some(scope)
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+def check_sni_absent_default(accepting_listener: Nat, def_cred: Nat, first_cred: Nat) : Bool
+  case SniSelection.new(accepting_listener: accepting_listener, published: true, default_cred: Option.some(def_cred), first_cred: Option.some(first_cred), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_absent_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.handshake_ok and n.selected_cred == Option.some(def_cred) and n.selected_listener == Option.some(accepting_listener)
+  end
+end
+
+def check_sni_unknown_default(accepting_listener: Nat, def_cred: Nat, first_cred: Nat) : Bool
+  case SniSelection.new(accepting_listener: accepting_listener, published: true, default_cred: Option.some(def_cred), first_cred: Option.some(first_cred), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_unknown_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.handshake_ok and n.selected_cred == Option.some(def_cred) and n.selected_listener == Option.some(accepting_listener)
+  end
+end
+
+def check_sni_absent_no_default(accepting_listener: Nat, first_cred: Nat) : Bool
+  case SniSelection.new(accepting_listener: accepting_listener, published: true, default_cred: no_cred(), first_cred: Option.some(first_cred), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_absent_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then not n.handshake_ok and n.selected_cred == no_cred() and n.selected_listener == no_cred()
+  end
+end
+
+def check_sni_unknown_no_default(accepting_listener: Nat, first_cred: Nat) : Bool
+  case SniSelection.new(accepting_listener: accepting_listener, published: true, default_cred: no_cred(), first_cred: Option.some(first_cred), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_unknown_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then not n.handshake_ok and n.selected_cred == no_cred() and n.selected_listener == no_cred()
+  end
+end
+
+law :sni_listener_isolation do |entries: List(CertEntry), other_listener: Nat, other_name: Nat, other_cred: Nat, req_listener: Nat, req_name: Nat|
+  implies other_listener != req_listener,
+    lookup_sni(List.cons(CertEntry.entry(other_listener, other_name, other_cred), entries), req_listener, req_name) == lookup_sni(entries, req_listener, req_name)
+end
+
+# Concrete traces.
+law :trace_sni_known_selects_leaf do
+  case SniSelection.new(accepting_listener: 1, published: true, default_cred: Option.some(99), first_cred: Option.some(10), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_known_sni(42, 1, Option.some(20))
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.handshake_ok and n.selected_cred == Option.some(20) and n.selected_listener == Option.some(1)
+  end
+end
+
+law :trace_sni_absent_with_default_selects_default do
+  case SniSelection.new(accepting_listener: 1, published: true, default_cred: Option.some(99), first_cred: Option.some(10), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_absent_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.handshake_ok and n.selected_cred == Option.some(99) and n.selected_listener == Option.some(1)
+  end
+end
+
+law :trace_sni_absent_without_default_fails do
+  case SniSelection.new(accepting_listener: 1, published: true, default_cred: no_cred(), first_cred: Option.some(10), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_absent_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then not n.handshake_ok and n.selected_cred == no_cred() and n.selected_listener == no_cred()
+  end
+end
+
+law :trace_sni_unknown_with_default_selects_default do
+  case SniSelection.new(accepting_listener: 1, published: true, default_cred: Option.some(99), first_cred: Option.some(10), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_unknown_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.handshake_ok and n.selected_cred == Option.some(99) and n.selected_listener == Option.some(1)
+  end
+end
+
+law :trace_sni_unknown_without_default_fails do
+  case SniSelection.new(accepting_listener: 1, published: true, default_cred: no_cred(), first_cred: Option.some(10), selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none).select_unknown_sni()
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then not n.handshake_ok and n.selected_cred == no_cred() and n.selected_listener == no_cred()
+  end
+end
+
+law :trace_sni_http_switch_preserves_credential do
+  case SniSelection.new(accepting_listener: 1, published: true, default_cred: no_cred(), first_cred: Option.some(10), selected_cred: Option.some(20), selected_listener: Option.some(1), handshake_ok: true, http_scope: Option.some(100)).select_http_scope(200)
+  when StepResult.rejected(_) then false
+  when StepResult.accepted(n) then n.handshake_ok and n.selected_cred == Option.some(20) and n.selected_listener == Option.some(1) and n.http_scope == Option.some(200)
+  end
+end
