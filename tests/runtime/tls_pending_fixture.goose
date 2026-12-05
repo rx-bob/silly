@@ -6,6 +6,10 @@ import tls from "../../tls";
 import os;
 import std;
 
+extern fn tls_pending_observer(provider: i64, blocked: i32) -> i64;
+
+extern fn tls_pending_arm_handshake();
+
 extern fn tls_pending_small_sendbuf(fd: i32);
 
 extern fn tls_pending_set_epoch(epoch: i64);
@@ -51,7 +55,7 @@ fn handle(ctx: silly::Context<silly::NoState, silly::NoStream> & , route: Route)
     if route == Route.Large {
         assert(silly::begin_response(ctx.response, 200) == silly::ResponseError.None);
         let chunk: u8[4096] = ['x'; 4096];
-        for index in 512 {
+        for index in 2048 {
             assert(silly::append_body(ctx.response, chunk) == silly::ResponseError.None);
         }
         assert(silly::prepare_response(ctx.response) == silly::ResponseError.None);
@@ -84,6 +88,10 @@ thread_fn control(fd: i32, immediate: bool, drain: bool) {
                 fd: fd
             });
     } else {
+        if drain {
+            assert(tls_pending_fixture::tls_pending_command() == 'h');
+            tls_pending_fixture::tls_pending_arm_handshake();
+        }
         assert(tls_pending_fixture::tls_pending_command() == 's');
         silly_transport::notify(silly_transport::Descriptor {
                 fd: fd
@@ -125,7 +133,7 @@ fn settings(provider: i64, context: i64, drain: bool, zero: bool, stale: bool) -
         },
         worker: silly::WorkerOptions {
             limits: silly::Limits {
-                output_bytes_max: 2 * 1024 * 1024,
+                output_bytes_max: 8 * 1024 * 1024,
                 ..
             },
             connections_max: if stale {
@@ -166,7 +174,12 @@ fn::main() {
     if blocked {
         tls_pending_fixture::tls_pending_small_sendbuf(listener.descriptor.fd);
     }
-    let options = tls_pending_fixture::settings(silly_tls::dispatch(), context.handle, drain, zero, stale);
+    let provider = tls_pending_fixture::tls_pending_observer(silly_tls::dispatch(), if blocked && !zero {
+            1
+        } else {
+            0
+        });
+    let options = tls_pending_fixture::settings(provider, context.handle, drain, zero, stale);
     let immediate = argv.len > 4 && (argv[4] == "deliver" || stale);
     let thread = thread_spawn(tls_pending_fixture::control, wake.writer.fd, immediate, drain);
     var result = silly::run_runtime_with_executor(options, listener.descriptor, wake.reader, 0,

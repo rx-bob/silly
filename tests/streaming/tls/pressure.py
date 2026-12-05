@@ -51,7 +51,7 @@ def run(span, action):
                             deadline = time.monotonic() + 10
                             while True:
                                 value = int(request(probe, "/snapshot").read())
-                                if value == -1 if span else value > 0:
+                                if (span and value == -1) or (not span and value > 0):
                                     break
                                 assert time.monotonic() < deadline, "provider never reached requested wait"
                             if action == "disconnect":

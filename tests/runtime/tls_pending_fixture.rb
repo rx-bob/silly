@@ -124,6 +124,11 @@ begin
     tls.connect
     tls.write("GET /block HTTP/1.1\r\nHost: localhost\r\n\r\n")
     raise 'executor did not start' unless progress.read(1) == 'B'
+    control.write('h')
+    raise 'handshake observer not armed' unless progress.read(1) == 'A'
+    stalled = TCPSocket.new('127.0.0.1', port)
+    stalled.write("\x16\x03\x03")
+    raise 'stalled handshake did not reach provider' unless progress.read(1) == 'H'
     control.write('s')
     raise 'drain not active' unless progress.read(1) == 'D'
     control.write('r')
@@ -134,8 +139,10 @@ begin
     raise "drain failed: #{status.inspect}" unless status.success?
     pid = nil
     tls.close
+    raise 'stalled handshake remained open' unless stalled.read(1).nil?
+    stalled.close
   end
-  puts 'admitted executor reply delivered during active drain'
+  puts 'stalled handshake cancelled while admitted executor reply drained'
 ensure
   Process.kill('TERM', pid) rescue nil if pid
   Process.wait(pid) rescue nil if pid
@@ -168,6 +175,7 @@ begin
     tls.connect
     tls.write("GET /large HTTP/1.1\r\nHost: localhost\r\n\r\n")
     raise 'large response not admitted' unless progress.read(1) == 'B'
+    raise 'provider did not block writing' unless progress.read(1) == 'W'
     control.write('s')
     raise 'blocked client did not reach drain deadline' unless progress.read(1) == 'P'
     control.write('r')

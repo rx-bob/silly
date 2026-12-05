@@ -16,3 +16,29 @@ int64_t tls_pending_epoch(void) { pthread_mutex_lock(&lock); int64_t value = own
 void tls_pending_draining(void) { (void)write(1, "D", 1); }
 #include <sys/socket.h>
 void tls_pending_small_sendbuf(int32_t fd) { int value = 4096; (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &value, sizeof(value)); }
+
+/* Wrap the real provider to observe nonblocking outcomes without changing them. */
+#include "../../native/tls_provider.h"
+#include <stdatomic.h>
+static const struct silly_tls_dispatch *real_provider;
+static atomic_int watch_handshake, watch_write;
+static int64_t observed_handshake(int64_t s) {
+    int64_t result = real_provider->handshake(s);
+    if (result == -1 && atomic_exchange(&watch_handshake, 0)) (void)write(1, "H", 1);
+    return result;
+}
+static int64_t observed_write(int64_t s, const uint8_t *p, int64_t n) {
+    int64_t result = real_provider->write(s, p, n);
+    if (result == -2 && atomic_exchange(&watch_write, 0)) (void)write(1, "W", 1);
+    return result;
+}
+int64_t tls_pending_observer(int64_t provider, int32_t blocked) {
+    static struct silly_tls_dispatch table;
+    real_provider = (const struct silly_tls_dispatch *)(intptr_t)provider;
+    table = *real_provider;
+    table.handshake = observed_handshake;
+    table.write = observed_write;
+    atomic_store(&watch_write, blocked);
+    return (int64_t)(intptr_t)&table;
+}
+void tls_pending_arm_handshake(void) { atomic_store(&watch_handshake, 1); (void)write(1, "A", 1); }

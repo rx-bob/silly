@@ -9,6 +9,8 @@ import std;
 
 extern fn pressure_provider(provider: i64) -> i64;
 
+extern fn pressure_fragment_records(context: i64) -> i32;
+
 extern fn pressure_blocked() -> i64;
 
 var releases: i64 = 0;
@@ -173,6 +175,7 @@ fn::main() {
     assert(argv.len == 5);
     var context = silly_tls::prepare(argv[1], argv[2]);
     assert(context.handle != 0);
+    assert(pressure::pressure_fragment_records(context.handle) == 1);
     qlimit<pressure::Started>(1);
     qlimit<pressure::Began>(8);
     qlimit<pressure::Finished>(8);
