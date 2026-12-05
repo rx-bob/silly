@@ -49,7 +49,13 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
         } else if connection.staged_bytes - connection.staged_read < server_read_bytes(options) {
             storage.interests[index + 2] |= silly_transport::READ;
         }
-        timeout = min(timeout, stream_wait_ms(slot.producer, now));
+        if connection.tls_operation == 2 || (connection.tls_operation == 1
+            && connection.tls_want == silly_transport::WRITE) {
+            storage.interests[index + 2] = connection.tls_want;
+        }
+        if connection.tls_operation != 2 {
+            timeout = min(timeout, stream_wait_ms(slot.producer, now));
+        }
         if terminal(slot.producer.continuation) && connection.head_sent == connection.head_bytes
             && (!slot.ending || slot.cursor.status == WireStatus.Complete) {
             timeout = 0;
@@ -167,6 +173,10 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
     let events = storage.events[index + 2];
     let slot .= driver.slots[index];
     slot.input_stepped = false;
+    if connection.tls_operation == 2 {
+        service_stream(driver, connection, buffers, options, now, events, F, O);
+        return;
+    }
     if slot.input_enabled {
         if slot.input_started_ms < 0 {
             slot.input_started_ms = now;

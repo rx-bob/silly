@@ -192,6 +192,11 @@ fn external_checks(config: Config&, mode: u8[:]) {
     if tls {
         tls_provider_fixture(config, mode, directory);
         buffered_tls_fixture(config, mode, directory);
+        let pressure = "tests/streaming/tls/pressure.goose";
+        if compile(config, pressure, mode) {
+            command(config, str("run-tls-pressure-", mode), ["python3", "tests/streaming/tls/pressure.py",
+                binary(config, pressure, mode), directory]);
+        }
         let close_source = "tests/server/tls_close_fixture.goose";
         if compile(config, close_source, mode) {
             command(config, str("run-tls-close-", mode), ["python3", "tests/server/tls_close_test.py",

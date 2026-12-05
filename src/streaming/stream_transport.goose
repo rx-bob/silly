@@ -40,11 +40,24 @@ fn finish_stream_connection<R, A, S, F, O>(driver: StreamDriver<R, A, S> & ,
     }
     cancel_stream_slot(driver.slots[driver.current], F);
     finish_transfer(connection, driver, hooks, outcome, O);
-    if outcome != TransferOutcome.Delivered || connection.close_after_reply || connection.draining {
+    if outcome != TransferOutcome.Delivered {
         release_connection(connection);
+    } else if connection.close_after_reply || connection.draining {
+        close_after_transfer(connection);
     } else {
         reset_connection(connection);
     }
+}
+
+fn connection_wire_write(connection: Connection&, cursor: WireCursor&, parts: WireParts, budget: i64) -> WireWrite {
+    if connection.tls_session != 0 {
+        return write_tls_wire(connection, cursor, parts, budget);
+    }
+    return write_wire(connection.socket, cursor, parts, budget);
+}
+
+fn stream_write_interest(connection: Connection&) -> i32 {
+    return if connection.tls_operation == 2 { connection.tls_want } else { silly_transport::WRITE };
 }
 
 fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
@@ -55,7 +68,7 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
             ..
         };
         stream_commit(slot.producer, slot.producer.continuation.key);
-        let result = write_wire(connection.socket, cursor, WireParts {
+        let result = connection_wire_write(connection, cursor, WireParts {
                 prefix: head[..connection.head_bytes],
                 ..
             }, budget);
@@ -65,7 +78,7 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
     }
     let state .= slot.producer.continuation;
     if slot.ending {
-        return write_wire(connection.socket, slot.cursor, WireParts {
+        return connection_wire_write(connection, slot.cursor, WireParts {
                 prefix: "0\r\n\r\n",
                 ..
             }, budget);
@@ -87,7 +100,7 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
         };
         slot.chunk_started = true;
     }
-    let result = write_wire(connection.socket, slot.cursor, WireParts {
+    let result = connection_wire_write(connection, slot.cursor, WireParts {
             prefix: slot.prefix,
             payload: state.chunk[..state.produced],
             suffix: if slot.framing == ResponseFraming.Chunked {
@@ -126,7 +139,9 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         return;
     }
     let was_writable = stream_wants_write(slot, connection);
-    advance_stream_output(slot, connection, buffers, now, F);
+    if connection.tls_operation != 2 {
+        advance_stream_output(slot, connection, buffers, now, F);
+    }
     if producer.render_error {
         cancel_stream_slot(slot, F);
         render_stream_failure(connection, buffers, options, producer.continuation.failure);
@@ -155,7 +170,8 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     if !was_writable && stream_wants_write(slot, connection) {
         connection.active_ms = now;
     }
-    if !producer.commit_requested || (events & silly_transport::WRITE) == 0 {
+    if !producer.commit_requested || (events & stream_write_interest(connection)) == 0
+        || (connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE) {
         return;
     }
     let result = stream_socket_write(slot, connection, buffers.head, options.work_bytes_per_turn);
