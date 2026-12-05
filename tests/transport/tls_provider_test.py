@@ -332,6 +332,69 @@ def rejected_suite13(ciphers13, client_suite, minimum='1.3', maximum='1.3'):
     assert_bounds(parse_bounds(lines[1:]), minimum, maximum)
 
 
+def group_supported(name):
+    """Whether the linked library implements this exact group name."""
+    result = subprocess.run([fixture, '--group-supported', name],
+                            capture_output=True, text=True, timeout=10)
+    answer = result.stdout.strip()
+    assert result.returncode == 0 and answer in ('supported', 'unsupported'), \
+        (result.returncode, answer, result.stderr)
+    return answer == 'supported'
+
+
+def group_policy(names):
+    """Pin the version and suite so a configured group list is the only variable."""
+    if provider_max == 2:
+        return ('1.3', '1.3', 'omit', SUITE13, names)
+    return ('1.2', '1.2', SUITE12, 'omit', names)
+
+
+def group_client(port, names):
+    arguments = ['--groups', names]
+    if provider_max == 2:
+        arguments += ['--suites', SUITE13, '--min', '1.3', '--max', '1.3']
+    else:
+        arguments += ['--ciphers', SUITE12, '--min', '1.2', '--max', '1.2']
+    return subprocess.run([policy_client, port, 'localhost', ca, *arguments],
+                          capture_output=True, text=True, timeout=10)
+
+
+def accepted_group(names, client_groups, canonical):
+    """A client offering only `client_groups` must negotiate `canonical`."""
+    with Fixture(policy=group_policy(names)) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        result = group_client(port, client_groups)
+        alpn, reported, bounds = details(run)
+    lines = result.stdout.strip().splitlines()
+    assert result.returncode == 0 and lines, (result.returncode, result.stdout, result.stderr)
+    observed = lines[0].split()
+    assert observed[0] == 'ok' and len(observed) == 4, (names, lines)
+    version, suite = ('TLSv1.3', SUITE13) if provider_max == 2 else ('TLSv1.2', SUITE12)
+    assert observed[1] == version and observed[2] == suite, (names, lines)
+    assert observed[3].lower() == canonical.lower(), (names, lines)
+    assert reported[2].lower() == canonical.lower(), (reported, canonical)
+    assert alpn == 0, alpn
+    assert_bounds(bounds, '1.3' if provider_max == 2 else '1.2',
+                  '1.3' if provider_max == 2 else '1.2')
+
+
+def rejected_group(names, client_groups):
+    """A client whose only offered group is not configured must not connect."""
+    with Fixture(policy=group_policy(names)) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        result = group_client(port, client_groups)
+        lines = run.rest()
+        code = run.process.returncode
+    assert result.returncode != 0 and result.stdout.startswith('fail '), \
+        (result.returncode, result.stdout)
+    assert code == 0 and lines and lines[0].startswith('-4 '), (code, lines)
+    assert_bounds(parse_bounds(lines[1:]),
+                  '1.3' if provider_max == 2 else '1.2',
+                  '1.3' if provider_max == 2 else '1.2')
+
+
 def policy_error(minimum, maximum, expected, certfile=cert, keyfile=key, lists=None):
     policy = (minimum, maximum) if lists is None else (minimum, maximum, *lists)
     with Fixture(certfile, keyfile, policy) as run:
@@ -456,6 +519,57 @@ if optional is None:
 else:
     accepted_suite13(optional, optional)
     print(f'optional suite {optional} negotiated')
+# Groups are one ordered, context-wide setting with exact provider names. The
+# independent client offers exactly one group, so a configured list that omits
+# it cannot complete a handshake however the list is ordered, and a list that
+# contains it negotiates it.
+assert group_supported('X25519') and group_supported('secp256r1'), 'linked provider lost a required group'
+accepted_group('X25519', 'X25519', 'x25519')
+accepted_group('X25519:secp256r1', 'secp256r1', 'secp256r1')
+accepted_group('x25519', 'X25519', 'x25519')
+accepted_group('P-256', 'P-256', 'secp256r1')
+rejected_group('X25519', 'secp256r1')
+rejected_group('X25519', 'P-256')
+rejected_group('secp256r1', 'X25519')
+# Between two groups both sides accept, the peer's order decides: the provider
+# reports the first group the client offered that the context configures, so a
+# configured order alone cannot force a group.
+accepted_group('X25519:secp256r1', 'secp256r1:X25519', 'secp256r1')
+accepted_group('X25519:secp256r1', 'X25519:secp256r1', 'x25519')
+accepted_group('secp256r1:X25519', 'X25519:secp256r1', 'x25519')
+# Group startup diagnostics: the first name the linked provider does not
+# implement is named by index, and an explicit empty list carries no index.
+policy_error('omit', 'omit', 'policy-error 4 1', lists=('omit', 'omit', 'X25519:NOT-A-GROUP'))
+policy_error('omit', 'omit', 'policy-error 4 0', lists=('omit', 'omit', 'NOT-A-GROUP:X25519'))
+policy_error('omit', 'omit', 'policy-error 4 1', lists=('omit', 'omit', 'X25519:secp256r1,ffdhe2048'))
+policy_error('omit', 'omit', 'policy-error 4 -1', lists=('omit', 'omit', ''))
+# Expression prefixes are rejected by the Goose syntax stage at index 0 before
+# native assembly. The native builder resolves the prefixed bytes as a name and
+# reports the same index, so the direct path agrees on the index while only the
+# Goose stage refuses the class itself; an accepted prefix would leave the whole
+# list applied.
+for prefix in ('?', '*', '-', '+', '!', '@', '='):
+    policy_error('omit', 'omit', 'policy-error 4 0', lists=('omit', 'omit', f'{prefix}X25519'))
+# A hybrid group is an optional capability: assert it only when the linked
+# library exposes it, and require the diagnostic otherwise. Resolution asks the
+# provider, so a TLS 1.2-only build still prepares the name; only a TLS 1.3
+# provider can negotiate it.
+if not group_supported('X25519MLKEM768'):
+    policy_error('omit', 'omit', 'policy-error 4 0', lists=('omit', 'omit', 'X25519MLKEM768'))
+    print('optional hybrid group absent from the linked provider and refused')
+elif provider_max == 2:
+    accepted_group('X25519MLKEM768', 'X25519MLKEM768', 'X25519MLKEM768')
+    accepted_group('X25519:X25519MLKEM768', 'X25519MLKEM768', 'X25519MLKEM768')
+    # The peer-order rule covers the hybrid group too.
+    accepted_group('X25519MLKEM768:secp256r1', 'secp256r1:X25519MLKEM768', 'secp256r1')
+    accepted_group('secp256r1:X25519MLKEM768', 'X25519MLKEM768:secp256r1', 'X25519MLKEM768')
+    print('optional hybrid group X25519MLKEM768 negotiated')
+else:
+    with Fixture(policy=group_policy('X25519MLKEM768')) as run:
+        port = run.line()
+        assert port.isdigit(), port
+    print('optional hybrid group X25519MLKEM768 prepared but not negotiable below TLS 1.3')
+print('provider group lists passed')
 print('provider ALPN, verification and startup failures passed')
 print('provider policy bounds, publication and startup diagnostics passed')
 print('provider suite membership and cipher diagnostics passed')

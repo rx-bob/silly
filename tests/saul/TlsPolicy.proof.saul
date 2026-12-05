@@ -1,36 +1,88 @@
 require "LAWS"
 
 implement TlsPolicy
-  def init(provider_max: TlsVersion, credentials_ok: Bool) : StepResult(TlsPolicy)
-    StepResult.accepted(TlsPolicy.new(provider_max: provider_max, credentials_ok: credentials_ok, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: false, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none))
+  def init(provider_max: TlsVersion, credentials_ok: Bool, hybrid: Bool) : StepResult(TlsPolicy)
+    StepResult.accepted(TlsPolicy.new(provider_max: provider_max, credentials_ok: credentials_ok, hybrid: hybrid, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: false, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none))
   end
 
-  on configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList) do
-    self.with(min_code: minimum, max_code: maximum, cipher12: list12, cipher13: list13, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
+  on configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList, groups: GroupList) do
+    self.with(min_code: minimum, max_code: maximum, cipher12: list12, cipher13: list13, groups: groups, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 
   on prepare() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and self.credentials_ok, :invalid_setup
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and group_field(self.groups, self.hybrid) == 0 and self.credentials_ok, :invalid_setup
     self.with(published: true, error_field: 0, error_index: -1, resolved_min: Option.some(resolve_min(self.min_code, self.provider_max)), resolved_max: Option.some(resolve_max(self.max_code, self.provider_max)))
   end
 
   on reject_version() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) != 0 and not cipher_syntax(self.cipher12, self.cipher13), :not_version_error
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) != 0 and not cipher_syntax(self.cipher12, self.cipher13) and not group_syntax_bad(self.groups), :not_version_error
     self.with(published: false, error_field: 2, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 
   on reject_credentials() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and not self.credentials_ok, :not_credential_error
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and group_field(self.groups, self.hybrid) == 0 and not self.credentials_ok, :not_credential_error
     self.with(published: false, error_field: 1, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 
   on reject_ciphers() do
-    guard self.configured and (cipher_syntax(self.cipher12, self.cipher13) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) != 0)), :not_cipher_error
+    guard self.configured and (cipher_syntax(self.cipher12, self.cipher13) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) != 0 and not group_syntax_bad(self.groups))), :not_cipher_error
     self.with(published: false, error_field: 3, error_index: cipher_index(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max), resolved_min: Option.none, resolved_max: Option.none)
+  end
+
+  on reject_groups() do
+    guard self.configured and not cipher_syntax(self.cipher12, self.cipher13) and (group_syntax_bad(self.groups) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and group_membership_bad(self.groups, self.hybrid))), :not_group_error
+    self.with(published: false, error_field: 4, error_index: group_index(self.groups, self.hybrid), resolved_min: Option.none, resolved_max: Option.none)
   end
 end
 
-proof :configure_records_bounds do |s, minimum, maximum, list12, list13|
+implement GroupHandshake
+  def init(configured: GroupList, peer: GroupList, hybrid: Bool) : StepResult(GroupHandshake)
+    StepResult.accepted(GroupHandshake.new(configured: configured, peer: peer, hybrid: hybrid, negotiated: Option.none, published: false))
+  end
+
+  on configure_groups(configured: GroupList, peer: GroupList) do
+    self.with(configured: configured, peer: peer, negotiated: Option.none, published: false)
+  end
+
+  on narrow(keep: Group) do
+    guard list_contains(self.configured, keep, self.hybrid) == true, :entry_not_configured
+    self.with(configured: GroupList.single(keep), negotiated: Option.none, published: false)
+  end
+
+  on handshake() do
+    guard group_field(self.configured, self.hybrid) == 0 and negotiated_group(self.configured, self.peer, self.hybrid) != Option.none, :no_shared_group
+    self.with(published: true, negotiated: negotiated_group(self.configured, self.peer, self.hybrid))
+  end
+
+  on fail_prepare() do
+    guard group_field(self.configured, self.hybrid) != 0, :groups_prepared
+    self.with(published: false, negotiated: Option.none)
+  end
+end
+
+proof :configure_records_group_sets do |s, configured, peer|
+  qed
+end
+
+proof :handshake_needs_a_shared_group do |s|
+  qed
+end
+
+proof :disjoint_sets_cannot_handshake do |s|
+  qed
+end
+
+proof :unsupported_name_fails_preparation do |s|
+  qed
+end
+
+# Narrowing is enabled only for an entry the wider list already offered, so a
+# narrowed list cannot introduce an eligible group.
+proof :narrowing_keeps_a_configured_entry do |s, keep|
+  qed
+end
+
+proof :configure_records_bounds do |s, minimum, maximum, list12, list13, groups|
   qed
 end
 
@@ -46,11 +98,16 @@ proof :untrusted_credentials_report_credential do |s|
   qed
 end
 
-# The two machine laws are the universal statement: this one admits ciphers for
-# every malformed supplied list, and invalid_bounds_report_version excludes those
-# same states from the version action, so syntax precedence holds for all states.
-# The trace witnesses below only corroborate concrete instances of it.
+# The machine laws are the universal statement: this one admits ciphers for every
+# malformed supplied list, reject_groups_reports_group_field covers the group
+# stage, and invalid_bounds_report_version excludes those same states from the
+# version action, so the stage order holds for all states. The trace witnesses
+# below only corroborate concrete instances of it.
 proof :strict_suite_lists_report_ciphers do |s|
+  qed
+end
+
+proof :reject_groups_reports_group_field do |s|
   qed
 end
 
@@ -295,5 +352,109 @@ proof :trace_version_precedes_cipher_membership do
 end
 
 proof :trace_tls13_list_above_ceiling do
+  qed
+end
+
+proof :trace_publish_with_group_list do
+  qed
+end
+
+proof :trace_groups_are_context_wide do
+  qed
+end
+
+proof :trace_unknown_group_after_prefix do
+  qed
+end
+
+proof :trace_unknown_group_first do
+  qed
+end
+
+proof :trace_group_expression_prefix do
+  qed
+end
+
+proof :trace_explicit_empty_groups do
+  qed
+end
+
+proof :trace_group_syntax_precedes_version do
+  qed
+end
+
+proof :trace_group_syntax_precedes_credentials do
+  qed
+end
+
+proof :trace_unknown_group_precedes_credentials do
+  qed
+end
+
+proof :trace_cipher_syntax_precedes_groups do
+  qed
+end
+
+proof :trace_handshake_x25519 do
+  qed
+end
+
+proof :trace_disjoint_sets_cannot_handshake do
+  qed
+end
+
+proof :trace_peer_order_prefers_secp256r1 do
+  qed
+end
+
+proof :trace_peer_order_prefers_hybrid do
+  qed
+end
+
+proof :trace_peer_order_prefers_secp256r1_over_x25519 do
+  qed
+end
+
+proof :trace_peer_order_prefers_x25519 do
+  qed
+end
+
+proof :trace_inherited_list_prefers_available_hybrid do
+  qed
+end
+
+proof :trace_inherited_list_without_hybrid_follows_peer do
+  qed
+end
+
+proof :trace_inherited_list_follows_peer_classics do
+  qed
+end
+
+proof :trace_default_peer_prefers_hybrid do
+  qed
+end
+
+proof :trace_hybrid_unavailable_rejects_narrowing do
+  qed
+end
+
+proof :trace_hybrid_available_publishes do
+  qed
+end
+
+proof :trace_hybrid_unavailable_reports_index do
+  qed
+end
+
+proof :trace_narrow_keeps_a_configured_entry do
+  qed
+end
+
+proof :trace_narrow_rejects_absent_entry do
+  qed
+end
+
+proof :trace_unsupported_group_fails_preparation do
   qed
 end

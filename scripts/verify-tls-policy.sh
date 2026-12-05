@@ -94,7 +94,7 @@ echo 'law negative control rejected by publication_requires_valid_setup'
 # weakening the cipher guard to syntax errors only. The kernel must reject the
 # model and name the strict-suite laws; a mutation that only fails to compile is
 # not evidence.
-sed 's/self.configured and (cipher_syntax(self.cipher12, self.cipher13) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) != 0))/self.configured and cipher_syntax(self.cipher12, self.cipher13)/' "$proof" > "$work/guard.saul"
+sed 's/self.configured and (cipher_syntax(self.cipher12, self.cipher13) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) != 0 and not group_syntax_bad(self.groups)))/self.configured and cipher_syntax(self.cipher12, self.cipher13)/' "$proof" > "$work/guard.saul"
 if cmp -s "$proof" "$work/guard.saul"; then
   echo 'strict-suite law mutation did not apply' >&2
   exit 1
@@ -277,6 +277,30 @@ if [ "$provider" = "1.3" ]; then
 else
   echo "tls13 applied-suite production negative control skipped: provider $provider has no TLS 1.3 setter"
 fi
+
+# Group-membership control: disable the exact-name group scan so a list naming an
+# unimplemented group leaves only the setter rejection behind. Every entry the
+# scanner would name becomes an unnamed group failure, so the unchanged replay
+# must report the group case's preparation-result mismatch instead of the
+# expected first-failing index.
+cp -R "$work/subject" "$work/group-subject"
+sed 's/if (group_missing >= 0) {/if (group_missing >= 0 \&\& 0) {/' "$work/group-subject/tls/native/server_tls.c" > "$work/server_tls.c"
+if cmp -s "$work/server_tls.c" "$work/group-subject/tls/native/server_tls.c"; then
+  echo 'group-membership production mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/server_tls.c" "$work/group-subject/tls/native/server_tls.c"
+(cd "$work/group-subject" && goose build tests/saul/tls_policy_test.goose --offline --debug -o "$work/tls-policy-group-broken")
+if (cd "$work/group-subject" && "$work/tls-policy-group-broken" "$work/certs") > "$work/group-result" 2>&1; then
+  echo 'group-membership production negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'production mismatch case 35 index expected 1' "$work/group-result"; then
+  cat "$work/group-result" >&2
+  echo 'group-membership production negative control did not report a case 35 group index mismatch' >&2
+  exit 1
+fi
+echo 'group-membership production negative control rejected by a preparation-result mismatch'
 
 # Model-init control: the kernel accepts a wrong initial bound, so only the
 # replay against the correctly built production binary can catch it.

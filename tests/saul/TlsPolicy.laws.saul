@@ -8,8 +8,17 @@
 # prefix, a separator, whitespace or an embedded NUL).
 #
 # Bound codes mirror the native boundary: omitted, TLS 1.2 and TLS 1.3.
-# Error fields: 0 none, 1 credential, 2 version, 3 ciphers.
+# Error fields: 0 none, 1 credential, 2 version, 3 ciphers, 4 groups.
 # Version bounds and supplied empty lists are not entries, so their index is -1.
+#
+# Group lists are one ordered context-wide setting. An entry is a classic or
+# hybrid group the linked provider implements, an exact name it does not
+# implement, or a malformed entry the syntax stage rejects. The model knows three
+# groups; which of them the provider implements, in particular whether it
+# implements the hybrid group, is a provider input like the suite tables. A
+# configured order is a preference only: with a supplied list the peer's order
+# decides which shared group a handshake negotiates, while an inherited list keeps
+# the provider's default order, which leads with the hybrid group.
 
 type TlsVersion
   v12
@@ -41,6 +50,28 @@ type SuiteList
   supplied_empty
   one(value: Suite)
   two(first: Suite, second: Suite)
+end
+
+# Group identities. `mlkem768` stands for any hybrid group the provider may or
+# may not implement; `unknown` is an exact name the linked provider does not
+# implement; `malformed` is any entry the syntax stage rejects (the expression
+# prefixes OpenSSL accepts silently, a separator, whitespace or an embedded NUL).
+type Group
+  gx25519
+  gsecp256r1
+  gmlkem768
+  gunknown
+  gmalformed
+end
+
+# A group list shape. The same shapes describe a peer's offered set: its entries
+# are the peer's order of preference, and the inherited shape is the provider
+# default set, which a peer offers when it advertises its own defaults.
+type GroupList
+  provider_default
+  empty_list
+  single(value: Group)
+  pair(first: Group, second: Group)
 end
 
 # Positive comparisons only: the kernel decides conditionals, not negations.
@@ -246,13 +277,88 @@ def cipher_index(shape12: SuiteList, shape13: SuiteList, minimum: BoundCode, max
   else -1 end
 end
 
+# --- Group lists ---------------------------------------------------------
+
+# The syntax stage rejects an entry the Go scanner refuses: the expression
+# prefixes OpenSSL expands silently, a separator, whitespace or an embedded NUL.
+def group_syntax(group: Group) : Bool
+  group == Group.gmalformed
+end
+
+# Whether the linked provider implements this exact name. The classic groups are
+# always implemented; the hybrid group is a provider input, like the suite
+# tables and the provider ceiling, because a build whose library lacks it must
+# report the name at its index instead of publishing.
+def group_supported(group: Group, hybrid: Bool) : Bool
+  case group
+  when Group.gx25519 then true
+  when Group.gsecp256r1 then true
+  when Group.gmlkem768 then hybrid
+  when Group.gunknown then false
+  when Group.gmalformed then false
+  end
+end
+
+# The first syntactically invalid entry, or -1.
+def first_group_syntax_error(shape: GroupList) : Int
+  case shape
+  when GroupList.provider_default then -1
+  when GroupList.empty_list then -1
+  when GroupList.single(g) then (if group_syntax(g) then 0 else -1 end)
+  when GroupList.pair(g, h) then (if group_syntax(g) then 0 elsif group_syntax(h) then 1 else -1 end)
+  end
+end
+
+# Whether a supplied list fails the syntax stage.
+def group_syntax_bad(shape: GroupList) : Bool
+  first_group_syntax_error(shape) != index_none()
+end
+
+# The first entry the provider does not implement, or -1. Only a supplied list
+# with clean syntax reaches this scan.
+def first_unsupported_group(shape: GroupList, hybrid: Bool) : Int
+  case shape
+  when GroupList.provider_default then -1
+  when GroupList.empty_list then -1
+  when GroupList.single(g) then (if group_supported(g, hybrid) then -1 else 0 end)
+  when GroupList.pair(g, h) then (if group_supported(g, hybrid) then (if group_supported(h, hybrid) then -1 else 1 end) else 0 end)
+  end
+end
+
+# A supplied group list is rejected when it is empty, when an entry is malformed
+# or when an entry names a group the linked provider does not implement.
+def group_field(shape: GroupList, hybrid: Bool) : Nat
+  case shape
+  when GroupList.provider_default then 0
+  when GroupList.empty_list then 4
+  when GroupList.single(g) then (if group_supported(g, hybrid) then 0 else 4 end)
+  when GroupList.pair(g, h) then (if group_supported(g, hybrid) and group_supported(h, hybrid) then 0 else 4 end)
+  end
+end
+
+# Whether a supplied list rejects because an entry names an unimplemented group
+# rather than because of syntax: only these lists reach the native scan.
+def group_membership_bad(shape: GroupList, hybrid: Bool) : Bool
+  group_field(shape, hybrid) != 0 and not group_syntax_bad(shape)
+end
+
+# The diagnostic index: -1 for an empty list, otherwise the first failing entry
+# in syntax-then-membership order.
+def group_index(shape: GroupList, hybrid: Bool) : Int
+  if shape == GroupList.empty_list then -1
+  elsif first_group_syntax_error(shape) != index_none() then first_group_syntax_error(shape)
+  else first_unsupported_group(shape, hybrid) end
+end
+
 machine TlsPolicy
   field provider_max: TlsVersion
   field credentials_ok: Bool
+  field hybrid: Bool
   field min_code: BoundCode
   field max_code: BoundCode
   field cipher12: SuiteList
   field cipher13: SuiteList
+  field groups: GroupList
   field configured: Bool
   field published: Bool
   field error_field: Nat
@@ -260,18 +366,19 @@ machine TlsPolicy
   field resolved_min: Option(TlsVersion)
   field resolved_max: Option(TlsVersion)
 
-  init(provider_max: TlsVersion, credentials_ok: Bool)
-  action configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList)
+  init(provider_max: TlsVersion, credentials_ok: Bool, hybrid: Bool)
+  action configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList, groups: GroupList)
   action prepare()
   action reject_version()
   action reject_credentials()
   action reject_ciphers()
+  action reject_groups()
 
   # Configuration only records the requested policy; it decides nothing. A later
   # configuration replaces every recorded field, like the native builder.
-  law :configure_records_bounds do |s: TlsPolicy, minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList|
-    case s.configure(minimum, maximum, list12, list13)
-    when StepResult.accepted(n) then n.min_code == minimum and n.max_code == maximum and n.cipher12 == list12 and n.cipher13 == list13 and n.configured and not n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+  law :configure_records_bounds do |s: TlsPolicy, minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList, groups: GroupList|
+    case s.configure(minimum, maximum, list12, list13, groups)
+    when StepResult.accepted(n) then n.min_code == minimum and n.max_code == maximum and n.cipher12 == list12 and n.cipher13 == list13 and n.groups == groups and n.configured and not n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
     when StepResult.rejected(_) then false
     end
   end
@@ -280,8 +387,8 @@ machine TlsPolicy
   # and trusted credentials, and it exposes the resolved range with no error.
   law :publication_requires_valid_setup do |s: TlsPolicy|
     case s.prepare()
-    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok and n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(resolve_min(s.min_code, s.provider_max)) and n.resolved_max == Option.some(resolve_max(s.max_code, s.provider_max))
-    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and s.credentials_ok)
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and group_field(s.groups, s.hybrid) == 0 and s.credentials_ok and n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(resolve_min(s.min_code, s.provider_max)) and n.resolved_max == Option.some(resolve_max(s.max_code, s.provider_max))
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and group_field(s.groups, s.hybrid) == 0 and s.credentials_ok)
     end
   end
 
@@ -289,8 +396,8 @@ machine TlsPolicy
   # syntax stage is clean, and it names the version field without publishing.
   law :invalid_bounds_report_version do |s: TlsPolicy|
     case s.reject_version()
-    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13) and not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
-    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13))
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13) and not group_syntax_bad(s.groups) and not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13) and not group_syntax_bad(s.groups))
     end
   end
 
@@ -298,8 +405,8 @@ machine TlsPolicy
   # lists and an untrusted key pair, and it names the credential field.
   law :untrusted_credentials_report_credential do |s: TlsPolicy|
     case s.reject_credentials()
-    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok and not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
-    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and not s.credentials_ok)
+    when StepResult.accepted(n) then s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and group_field(s.groups, s.hybrid) == 0 and not s.credentials_ok and not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) == 0 and group_field(s.groups, s.hybrid) == 0 and not s.credentials_ok)
     end
   end
 
@@ -312,18 +419,147 @@ machine TlsPolicy
   # concrete states; they are corroboration, not the only statement of it.
   law :strict_suite_lists_report_ciphers do |s: TlsPolicy|
     case s.reject_ciphers()
-    when StepResult.accepted(n) then s.configured and (cipher_syntax(s.cipher12, s.cipher13) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) != 0)) and not n.published and n.error_field == 3 and n.error_index == cipher_index(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) and n.resolved_min == Option.none and n.resolved_max == Option.none
-    when StepResult.rejected(_) then not (s.configured and (cipher_syntax(s.cipher12, s.cipher13) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) != 0)))
+    when StepResult.accepted(n) then s.configured and (cipher_syntax(s.cipher12, s.cipher13) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) != 0 and not group_syntax_bad(s.groups))) and not n.published and n.error_field == 3 and n.error_index == cipher_index(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and (cipher_syntax(s.cipher12, s.cipher13) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and cipher_field(s.cipher12, s.cipher13, s.min_code, s.max_code, s.provider_max) != 0 and not group_syntax_bad(s.groups))))
+    end
+  end
+
+  # A group diagnostic is the only one for an empty group list, a malformed
+  # entry, or an entry the linked provider does not implement. Syntax failures
+  # come first because Goose validates them before it checks versions.
+  law :reject_groups_reports_group_field do |s: TlsPolicy|
+    case s.reject_groups()
+    when StepResult.accepted(n) then s.configured and not cipher_syntax(s.cipher12, s.cipher13) and (group_syntax_bad(s.groups) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and group_membership_bad(s.groups, s.hybrid))) and not n.published and n.error_field == 4 and n.error_index == group_index(s.groups, s.hybrid) and n.resolved_min == Option.none and n.resolved_max == Option.none
+    when StepResult.rejected(_) then not (s.configured and not cipher_syntax(s.cipher12, s.cipher13) and (group_syntax_bad(s.groups) or (bound_error(s.min_code, s.max_code, s.provider_max) == 0 and group_membership_bad(s.groups, s.hybrid))))
     end
   end
 
   # Version validation precedes credentials: the version diagnostic never
   # depends on the credential fact.
   law :version_diagnostic_precedes_credentials do |s: TlsPolicy|
-    implies (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13)), (case s.reject_version()
+    implies (s.configured and bound_error(s.min_code, s.max_code, s.provider_max) != 0 and not cipher_syntax(s.cipher12, s.cipher13) and not group_syntax_bad(s.groups)), (case s.reject_version()
     when StepResult.accepted(n) then n.error_field == 2 and n.error_index == -1
     when StepResult.rejected(_) then false
     end)
+  end
+end
+
+# --- Group selection -------------------------------------------------------
+
+# Whether a list can offer this group. The inherited list is the provider default
+# set, which enables every implemented group the model knows. An unimplemented
+# name and a malformed entry are in no set, and the hybrid group is offered only
+# when the provider implements it.
+def list_contains(shape: GroupList, group: Group, hybrid: Bool) : Bool
+  case shape
+  when GroupList.provider_default then group_supported(group, hybrid)
+  when GroupList.empty_list then false
+  when GroupList.single(g) then (g == group and group_supported(group, hybrid))
+  when GroupList.pair(g, h) then ((g == group or h == group) and group_supported(group, hybrid))
+  end
+end
+
+# The first group the peer offered that the configured list contains, or none. A
+# peer that offers its own default set offers the provider order, which puts the
+# hybrid group before X25519 and X25519 before P-256.
+def first_peer_group(configured: GroupList, peer: GroupList, hybrid: Bool) : Option(Group)
+  case peer
+  when GroupList.provider_default then
+    (if list_contains(configured, Group.gmlkem768, hybrid) then Option.some(Group.gmlkem768)
+     elsif list_contains(configured, Group.gx25519, hybrid) then Option.some(Group.gx25519)
+     elsif list_contains(configured, Group.gsecp256r1, hybrid) then Option.some(Group.gsecp256r1)
+     else Option.none end)
+  when GroupList.empty_list then Option.none
+  when GroupList.single(g) then
+    (if list_contains(configured, g, hybrid) then Option.some(g) else Option.none end)
+  when GroupList.pair(g, h) then
+    (if list_contains(configured, g, hybrid) then Option.some(g)
+     elsif list_contains(configured, h, hybrid) then Option.some(h)
+     else Option.none end)
+  end
+end
+
+# The negotiated group, or none when the sets are disjoint. Membership decides
+# eligibility in both cases; only the preference differs.
+#
+# - An explicit configured list leaves the preference to the peer: the first peer
+#   entry the context configures wins, so the configured order alone cannot force
+#   a group.
+# - An inherited configured list keeps the provider's default order, which leads
+#   with the hybrid group. An implemented hybrid the peer offers is therefore
+#   negotiated outright; otherwise the peer's order decides, exactly as with an
+#   explicit list.
+#
+# Production measures both: an omitted server list with a client offering
+# "secp256r1:X25519MLKEM768" negotiates X25519MLKEM768, the same shape with
+# classics only ("secp256r1:X25519") negotiates secp256r1, and an explicit server
+# list follows the peer order.
+def negotiated_group(configured: GroupList, peer: GroupList, hybrid: Bool) : Option(Group)
+  if configured == GroupList.provider_default then
+    (if list_contains(peer, Group.gmlkem768, hybrid) then Option.some(Group.gmlkem768)
+     else first_peer_group(configured, peer, hybrid) end)
+  else first_peer_group(configured, peer, hybrid) end
+end
+
+# A handshake model over the same group shapes: one context-wide configured list,
+# one peer offer, the provider's hybrid capability, and the negotiated group when
+# a shared entry exists. Narrowing is modelled as keeping one entry, so it can
+# only remove configured entries.
+machine GroupHandshake
+  field configured: GroupList
+  field peer: GroupList
+  field hybrid: Bool
+  field negotiated: Option(Group)
+  field published: Bool
+
+  init(configured: GroupList, peer: GroupList, hybrid: Bool)
+  action configure_groups(configured: GroupList, peer: GroupList)
+  action narrow(keep: Group)
+  action handshake()
+  action fail_prepare()
+
+  # Configuration only records the two sets and decides no group, like the native
+  # builder, which defers every group decision to handshake time.
+  law :configure_records_group_sets do |s: GroupHandshake, configured: GroupList, peer: GroupList|
+    case s.configure_groups(configured, peer)
+    when StepResult.accepted(n) then n.configured == configured and n.peer == peer and n.hybrid == s.hybrid and not n.published and n.negotiated == Option.none
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  # An explicit list narrows to one entry only when the wider list already offered
+  # it, so a narrowed list cannot add an eligible group.
+  law :narrowing_keeps_a_configured_entry do |s: GroupHandshake, keep: Group|
+    case s.narrow(keep)
+    when StepResult.accepted(n) then list_contains(s.configured, keep, s.hybrid) == true and n.configured == GroupList.single(keep) and n.peer == s.peer and not n.published and n.negotiated == Option.none
+    when StepResult.rejected(_) then not (list_contains(s.configured, keep, s.hybrid) == true)
+    end
+  end
+
+  # A handshake publishes only with a prepared list and a shared group, and it
+  # reports the peer-preferred member of the intersection.
+  law :handshake_needs_a_shared_group do |s: GroupHandshake|
+    case s.handshake()
+    when StepResult.accepted(n) then group_field(s.configured, s.hybrid) == 0 and negotiated_group(s.configured, s.peer, s.hybrid) != Option.none and n.published and n.negotiated == negotiated_group(s.configured, s.peer, s.hybrid)
+    when StepResult.rejected(_) then not (group_field(s.configured, s.hybrid) == 0 and negotiated_group(s.configured, s.peer, s.hybrid) != Option.none)
+    end
+  end
+
+  # Disjoint sets preclude a handshake however the lists are ordered.
+  law :disjoint_sets_cannot_handshake do |s: GroupHandshake|
+    implies negotiated_group(s.configured, s.peer, s.hybrid) == Option.none, (case s.handshake()
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end)
+  end
+
+  # A configured list the provider cannot prepare fails preparation before any
+  # peer set can matter.
+  law :unsupported_name_fails_preparation do |s: GroupHandshake|
+    case s.fail_prepare()
+    when StepResult.accepted(n) then group_field(s.configured, s.hybrid) != 0 and not n.published and n.negotiated == Option.none
+    when StepResult.rejected(_) then group_field(s.configured, s.hybrid) == 0
+    end
   end
 end
 
@@ -359,7 +595,7 @@ end
 
 # A successful preparation with both bounds omitted publishes the provider range.
 law :trace_publish_omitted do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v12) and n.resolved_max == Option.some(TlsVersion.v13)
   when StepResult.rejected(_) then false
   end
@@ -367,7 +603,7 @@ end
 
 # Equal bounds are admissible: a TLS 1.3-only policy publishes 1.3 to 1.3.
 law :trace_publish_equal do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v13) and n.resolved_max == Option.some(TlsVersion.v13)
   when StepResult.rejected(_) then false
   end
@@ -375,7 +611,7 @@ end
 
 # Witness: reversed bounds (1.3 minimum, 1.2 maximum) cannot publish.
 law :trace_reversed_bounds_reject_publication do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(_) then false
   when StepResult.rejected(_) then true
   end
@@ -383,7 +619,7 @@ end
 
 # Witness: reversed bounds report the version field and publish nothing.
 law :trace_reversed_bounds_report_version do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
   when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
   when StepResult.rejected(_) then false
   end
@@ -391,7 +627,7 @@ end
 
 # Witness: an explicit TLS 1.3 ceiling above a TLS 1.2 provider cannot publish.
 law :trace_above_provider_max_reject_publication do
-  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(_) then false
   when StepResult.rejected(_) then true
   end
@@ -399,7 +635,7 @@ end
 
 # Witness: an explicit TLS 1.3 ceiling above a TLS 1.2 provider reports the version field.
 law :trace_above_provider_max_report_version do
-  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  case TlsPolicy.new(provider_max: TlsVersion.v12, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
   when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
   when StepResult.rejected(_) then false
   end
@@ -407,7 +643,7 @@ end
 
 # Witness: a mismatched key pair cannot publish admissible bounds.
 law :trace_credential_failure_reject_publication do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(_) then false
   when StepResult.rejected(_) then true
   end
@@ -415,7 +651,7 @@ end
 
 # Witness: a mismatched key pair reports the credential field and publishes nothing.
 law :trace_credential_failure_report_credential do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_credentials()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_credentials()
   when StepResult.accepted(n) then not n.published and n.error_field == 1 and n.error_index == -1 and n.resolved_min == Option.none and n.resolved_max == Option.none
   when StepResult.rejected(_) then false
   end
@@ -423,7 +659,7 @@ end
 
 # Witness: version validation precedes credentials, so both faults report the version.
 law :trace_version_precedes_credentials do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
   when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
   when StepResult.rejected(_) then false
   end
@@ -512,7 +748,7 @@ end
 
 # Witness: a valid list for each enabled generation publishes.
 law :trace_publish_with_suite_lists do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.s12a), cipher13: SuiteList.one(Suite.s13a), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.s12a), cipher13: SuiteList.one(Suite.s13a), groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1 and n.resolved_min == Option.some(TlsVersion.v12) and n.resolved_max == Option.some(TlsVersion.v13)
   when StepResult.rejected(_) then false
   end
@@ -520,7 +756,7 @@ end
 
 # Witness: an unknown suite after a valid prefix cannot publish.
 law :trace_mixed_suite_list_cannot_publish do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
   when StepResult.accepted(_) then false
   when StepResult.rejected(_) then true
   end
@@ -528,7 +764,7 @@ end
 
 # Witness: the same mixed list reports the ciphers field and the failing index.
 law :trace_mixed_suite_list_reports_index do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
   when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_one()
   when StepResult.rejected(_) then false
   end
@@ -536,7 +772,7 @@ end
 
 # Witness: an untrusted key pair cannot hide a mixed list.
 law :trace_cipher_precedes_credentials do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.two(Suite.s12a, Suite.typo), cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
   when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_one()
   when StepResult.rejected(_) then false
   end
@@ -544,7 +780,7 @@ end
 
 # Witness: a selector-only list rejects with the ciphers field at index 0.
 law :trace_selector_list_reports_index do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.selector), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.selector), cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
   when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_zero()
   when StepResult.rejected(_) then false
   end
@@ -553,7 +789,7 @@ end
 # Witness: the selector that the TLS 1.2 setter expands has no TLS 1.3 setter to
 # expand it, so that diagnostic carries no entry index.
 law :trace_tls13_selector_list_reports_no_index do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.one(Suite.selector), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.one(Suite.selector), groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
   when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == -1
   when StepResult.rejected(_) then false
   end
@@ -561,7 +797,7 @@ end
 
 # Witness: a syntax failure outranks an inadmissible TLS 1.3 floor.
 law :trace_suite_syntax_precedes_version do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.malformed), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.malformed), cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
   when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_zero()
   when StepResult.rejected(_) then false
   end
@@ -570,7 +806,7 @@ end
 # Witness: without a syntax failure a reversed range reports the version field
 # even when the TLS 1.2 list is excluded by it.
 law :trace_version_precedes_cipher_membership do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.one(Suite.s12a), cipher13: SuiteList.inherited_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.one(Suite.s12a), cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_version()
   when StepResult.accepted(n) then not n.published and n.error_field == 2 and n.error_index == -1
   when StepResult.rejected(_) then false
   end
@@ -578,8 +814,231 @@ end
 
 # Witness: a TLS 1.3 list above a TLS 1.2 ceiling reports the ciphers field.
 law :trace_tls13_list_above_ceiling do
-  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, min_code: BoundCode.omitted, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.one(Suite.s13a), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.one(Suite.s13a), groups: GroupList.provider_default, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
   when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+# --- Group witnesses ------------------------------------------------------
+
+# Witness: one implemented group publishes with no diagnostic.
+law :trace_publish_with_group_list do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gx25519), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: the group list is one context-wide setting, so a TLS 1.3-only policy
+# publishes with it and no bound excludes it.
+law :trace_groups_are_context_wide do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls13, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gsecp256r1), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(n) then n.published and n.resolved_min == Option.some(TlsVersion.v13) and n.resolved_max == Option.some(TlsVersion.v13)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an unimplemented name after a valid prefix reports its own index.
+law :trace_unknown_group_after_prefix do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.pair(Group.gx25519, Group.gunknown), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == index_one()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: the same fault at the first position reports index 0.
+law :trace_unknown_group_first do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.pair(Group.gunknown, Group.gx25519), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an expression prefix the native setter would accept silently is a
+# syntax failure at index 0.
+law :trace_group_expression_prefix do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gmalformed), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an explicit empty group list reports the groups field with no index.
+law :trace_explicit_empty_groups do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.empty_list, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: group syntax outranks the version diagnostic.
+law :trace_group_syntax_precedes_version do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.tls13, max_code: BoundCode.tls12, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gmalformed), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an untrusted key pair cannot hide a group syntax failure.
+law :trace_group_syntax_precedes_credentials do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gmalformed), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an unsupported group name is reported before an untrusted key pair.
+law :trace_unknown_group_precedes_credentials do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: false, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.pair(Group.gx25519, Group.gunknown), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == index_one()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: a malformed cipher entry outranks a group failure.
+law :trace_cipher_syntax_precedes_groups do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.one(Suite.malformed), cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gmalformed), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_ciphers()
+  when StepResult.accepted(n) then not n.published and n.error_field == 3 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: the hybrid capability is a provider input. A provider that implements
+# the group publishes the list; one that does not reports the same list at index 0.
+law :trace_hybrid_available_publishes do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: true, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gmlkem768), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).prepare()
+  when StepResult.accepted(n) then n.published and n.error_field == 0 and n.error_index == -1
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_hybrid_unavailable_reports_index do
+  case TlsPolicy.new(provider_max: TlsVersion.v13, credentials_ok: true, hybrid: false, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.single(Group.gmlkem768), configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none).reject_groups()
+  when StepResult.accepted(n) then not n.published and n.error_field == 4 and n.error_index == index_zero()
+  when StepResult.rejected(_) then false
+  end
+end
+
+# --- Handshake witnesses --------------------------------------------------
+
+# Witness: a shared group negotiates exactly that group.
+law :trace_handshake_x25519 do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.single(Group.gx25519), peer: GroupList.single(Group.gx25519), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.published and n.negotiated == Option.some(Group.gx25519)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: disjoint sets preclude a handshake.
+law :trace_disjoint_sets_cannot_handshake do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.single(Group.gx25519), peer: GroupList.single(Group.gsecp256r1), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# Witness: the peer's order decides the preference, not the configured order. The
+# context lists the hybrid first and still negotiates P-256 because the peer
+# offered P-256 first.
+law :trace_peer_order_prefers_secp256r1 do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.pair(Group.gmlkem768, Group.gsecp256r1), peer: GroupList.pair(Group.gsecp256r1, Group.gmlkem768), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gsecp256r1)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: the same tuple with the peer order reversed negotiates the hybrid, so
+# only the peer decides between two groups the context configures.
+law :trace_peer_order_prefers_hybrid do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.pair(Group.gsecp256r1, Group.gmlkem768), peer: GroupList.pair(Group.gmlkem768, Group.gsecp256r1), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gmlkem768)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: two classic groups follow the peer order as well.
+law :trace_peer_order_prefers_secp256r1_over_x25519 do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.pair(Group.gx25519, Group.gsecp256r1), peer: GroupList.pair(Group.gsecp256r1, Group.gx25519), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gsecp256r1)
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :trace_peer_order_prefers_x25519 do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.pair(Group.gsecp256r1, Group.gx25519), peer: GroupList.pair(Group.gx25519, Group.gsecp256r1), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gx25519)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an inherited configured list keeps the provider order, which leads with
+# the hybrid group, so an implemented hybrid the peer offers is negotiated even
+# when the peer lists P-256 first. Production: omitted server list, client
+# secp256r1:X25519MLKEM768 -> X25519MLKEM768.
+law :trace_inherited_list_prefers_available_hybrid do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.provider_default, peer: GroupList.pair(Group.gsecp256r1, Group.gmlkem768), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gmlkem768)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: the same inherited tuple without the hybrid capability follows the
+# peer's order and negotiates P-256.
+law :trace_inherited_list_without_hybrid_follows_peer do
+  case GroupHandshake.new(hybrid: false, configured: GroupList.provider_default, peer: GroupList.pair(Group.gsecp256r1, Group.gmlkem768), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gsecp256r1)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: an inherited list with classics only follows the peer's order too.
+# Production: omitted server list, client secp256r1:X25519 -> secp256r1.
+law :trace_inherited_list_follows_peer_classics do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.provider_default, peer: GroupList.pair(Group.gsecp256r1, Group.gx25519), negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gsecp256r1)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: a peer offering its default set offers the provider order, so a hybrid
+# the context configures wins over P-256 when the peer lists it first.
+law :trace_default_peer_prefers_hybrid do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.pair(Group.gmlkem768, Group.gsecp256r1), peer: GroupList.provider_default, negotiated: Option.none, published: false).handshake()
+  when StepResult.accepted(n) then n.negotiated == Option.some(Group.gmlkem768)
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: a provider without the hybrid group refuses the narrowed list, so the
+# capability reaches the handshake model instead of being assumed.
+law :trace_hybrid_unavailable_rejects_narrowing do
+  case GroupHandshake.new(hybrid: false, configured: GroupList.single(Group.gmlkem768), peer: GroupList.single(Group.gmlkem768), negotiated: Option.none, published: false).narrow(Group.gmlkem768)
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# Witness: narrowing keeps an entry the wider list already offered.
+law :trace_narrow_keeps_a_configured_entry do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.pair(Group.gx25519, Group.gsecp256r1), peer: GroupList.single(Group.gsecp256r1), negotiated: Option.none, published: false).narrow(Group.gsecp256r1)
+  when StepResult.accepted(n) then n.configured == GroupList.single(Group.gsecp256r1) and n.negotiated == Option.none and not n.published
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Witness: narrowing cannot introduce an entry the list did not offer.
+law :trace_narrow_rejects_absent_entry do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.single(Group.gx25519), peer: GroupList.single(Group.gx25519), negotiated: Option.none, published: false).narrow(Group.gsecp256r1)
+  when StepResult.accepted(_) then false
+  when StepResult.rejected(_) then true
+  end
+end
+
+# Witness: an unsupported name fails preparation even after a valid prefix.
+law :trace_unsupported_group_fails_preparation do
+  case GroupHandshake.new(hybrid: true, configured: GroupList.pair(Group.gx25519, Group.gunknown), peer: GroupList.provider_default, negotiated: Option.none, published: false).fail_prepare()
+  when StepResult.accepted(n) then not n.published and n.negotiated == Option.none
   when StepResult.rejected(_) then false
   end
 end

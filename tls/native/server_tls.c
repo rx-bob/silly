@@ -47,6 +47,9 @@ typedef struct {
     char *ciphers13;
     int64_t ciphers13_length;
     int64_t ciphers13_supplied;
+    char *groups;
+    int64_t groups_length;
+    int64_t groups_supplied;
     int64_t internal;
 } tls_policy;
 
@@ -56,7 +59,12 @@ typedef struct {
 #define POLICY_FIELD_CREDENTIAL 1
 #define POLICY_FIELD_VERSION 2
 #define POLICY_FIELD_CIPHERS 3
+#define POLICY_FIELD_GROUPS 4
 #define POLICY_FIELD_INTERNAL 6
+
+/* Group resolution reports this sentinel when the provider probe itself fails,
+ * so a valid entry is never blamed for an internal failure. */
+#define GROUP_RESOLVE_INTERNAL (-2)
 
 /* Codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3. */
 int64_t silly_tls_policy_new(void) {
@@ -67,6 +75,7 @@ void silly_tls_policy_free(int64_t handle) {
     if (!policy) return;
     free(policy->ciphers12);
     free(policy->ciphers13);
+    free(policy->groups);
     free(policy);
 }
 void silly_tls_policy_versions(int64_t handle, int64_t minimum, int64_t maximum) {
@@ -108,6 +117,22 @@ void silly_tls_policy_ciphers(int64_t handle, tls_bytes ciphers12, int64_t suppl
         list_copy(ciphers12, &policy->ciphers12, &policy->ciphers12_length) < 0) policy->internal = 1;
     if (policy->ciphers13_supplied &&
         list_copy(ciphers13, &policy->ciphers13, &policy->ciphers13_length) < 0) policy->internal = 1;
+}
+
+void silly_tls_policy_groups(int64_t handle, tls_bytes groups, int64_t supplied) {
+    tls_policy *policy = (tls_policy *)(intptr_t)handle;
+    if (!policy) return;
+    free(policy->groups);
+    policy->groups = NULL;
+    policy->groups_length = 0;
+    policy->groups_supplied = supplied != 0;
+    /* A copy failure leaves a supplied list empty, so the create-time check
+     * reports it as a groups failure rather than an internal one. */
+    if (policy->groups_supplied &&
+        list_copy(groups, &policy->groups, &policy->groups_length) < 0) {
+        policy->groups = NULL;
+        policy->groups_length = 0;
+    }
 }
 
 /* The linked provider decides its own maximum; TLS 1.3 is the ceiling when
@@ -163,6 +188,14 @@ static int64_t maximum_code(const tls_policy *policy) {
     return 1;
 }
 
+/* A supplied group list must be a usable copy; it is one context-wide setting,
+ * so the resolved bounds never exclude it. Omitted lists inherit the provider
+ * defaults. */
+static int policy_groups_valid(const tls_policy *policy) {
+    if (!policy || !policy->groups_supplied) return 1;
+    return policy->groups && policy->groups_length > 0;
+}
+
 /* A supplied list must be a usable copy and belong to a generation the resolved
  * bounds enable: a TLS 1.2 list needs a floor at or below 1.2, a TLS 1.3 list a
  * ceiling at or above 1.3. Omitted lists inherit the provider defaults. */
@@ -207,6 +240,104 @@ static int64_t missing_cipher(SSL_CTX *ctx, const char *list, int64_t length, in
     return -1;
 }
 
+#if defined(SSL_CTRL_GET0_IMPLEMENTED_GROUPS)
+/* ASCII-only case folding: provider group names are ASCII and OpenSSL resolves
+ * them case-insensitively (a requested "X25519" appears as "x25519"). */
+static int group_name_equal(const char *name, const char *entry, int64_t length) {
+    if (!name || (int64_t)strlen(name) != length) return 0;
+    for (int64_t i = 0; i < length; ++i) {
+        unsigned char a = (unsigned char)name[i], b = (unsigned char)entry[i];
+        if (a >= 'A' && a <= 'Z') a = (unsigned char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (unsigned char)(b - 'A' + 'a');
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+/* The first requested group name the linked provider does not implement, or -1
+ * when every entry is an exact provider name. Resolution is case-insensitive and
+ * covers classic, finite-field and hybrid groups alike, so a newly supported
+ * hybrid can be requested by name while an unknown name, an optional marker or
+ * another list expression is named at its index. */
+static int64_t missing_group(SSL_CTX *ctx, const char *list, int64_t length) {
+    /* Ask the linked provider, not the configured range: the provider reports a
+     * hybrid group only while its own protocol ceiling allows it, while the name
+     * stays valid for a context whose bounds merely never negotiate it. */
+    SSL_CTX *probe = SSL_CTX_new(TLS_server_method());
+    STACK_OF(OPENSSL_CSTRING) *names = sk_OPENSSL_CSTRING_new_null();
+    int64_t missing = -1, index = 0, start = 0;
+    (void)ctx;
+    if (!probe || !names) {
+        if (probe) SSL_CTX_free(probe);
+        if (names) sk_OPENSSL_CSTRING_free(names);
+        return GROUP_RESOLVE_INTERNAL;
+    }
+    if (SSL_CTX_get0_implemented_groups(probe, 1, names) != 1) {
+        missing = GROUP_RESOLVE_INTERNAL;
+        goto done;
+    }
+    while (start <= length) {
+        int64_t end = start;
+        int found = 0;
+        while (end < length && list[end] != ':') end++;
+        for (int i = 0; i < sk_OPENSSL_CSTRING_num(names) && !found; ++i)
+            found = group_name_equal(sk_OPENSSL_CSTRING_value(names, i), list + start, end - start);
+        if (!found) { missing = index; goto done; }
+        if (end >= length) break;
+        index++; start = end + 1;
+    }
+done:
+    sk_OPENSSL_CSTRING_free(names);
+    SSL_CTX_free(probe);
+    return missing;
+}
+#else
+/* List syntax the Go stage rejects, refused here too so both resolution paths
+ * enforce one rule: an optional or expression marker, a separator or an embedded
+ * NUL cannot be part of an exact group name. Only this arm needs it, because the
+ * setter alone expands markers instead of refusing them. */
+static int group_entry_malformed(const char *entry, int64_t length) {
+    if (!entry || length <= 0) return 1;
+    switch (entry[0]) {
+        case '?': case '*': case '-': case '+': case '!': case '@': case '=': return 1;
+        default: break;
+    }
+    for (int64_t i = 0; i < length; ++i) {
+        char byte = entry[i];
+        if (byte == 0 || byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n') return 1;
+    }
+    return 0;
+}
+
+/* Same contract without an implemented-group list: accept a name when a scratch
+ * provider accepts the list, which is the same rule minus alias reporting. */
+static int64_t missing_group(SSL_CTX *ctx, const char *list, int64_t length) {
+    SSL_CTX *probe = SSL_CTX_new(TLS_server_method());
+    int64_t missing = -1, index = 0, start = 0;
+    (void)ctx;
+    if (!probe) return GROUP_RESOLVE_INTERNAL;
+    while (start <= length) {
+        int64_t end = start;
+        char name[128];
+        int found = 0;
+        while (end < length && list[end] != ':') end++;
+        if (group_entry_malformed(list + start, end - start) ||
+            end - start >= (int64_t)sizeof(name)) {
+            missing = index;
+            break;
+        }
+        memcpy(name, list + start, (size_t)(end - start));
+        name[end - start] = 0;
+        found = SSL_CTX_set1_groups_list(probe, name) == 1;
+        if (!found) { missing = index; break; }
+        if (end >= length) break;
+        index++; start = end + 1;
+    }
+    SSL_CTX_free(probe);
+    return missing;
+}
+#endif
+
 /* A zero handle always carries a diagnostic: the policy dimension that failed
  * (version, credential, or internal provider initialization). Messages are
  * deliberately generic and contain no paths or key material. */
@@ -231,6 +362,7 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
      * cipher diagnostic regardless of the key pair. */
     if (policy && policy->internal) { field = POLICY_FIELD_INTERNAL; goto fail; }
     if (!policy_lists_valid(policy)) { field = POLICY_FIELD_CIPHERS; goto fail; }
+    if (!policy_groups_valid(policy)) { field = POLICY_FIELD_GROUPS; goto fail; }
     if (!tls_budget_init()) { field = POLICY_FIELD_INTERNAL; goto fail; }
     c = path_copy(chain); k = path_copy(key);
     if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
@@ -274,6 +406,27 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
         }
     }
 #endif
+    /* Groups are one context-wide setting, so the provider applies this list to
+     * every enabled protocol, TLS 1.2 included. Apply it once, then resolve every
+     * requested name against the provider's implemented names: the setter expands
+     * aliases and accepts optional markers, so only the resolution decides. */
+    if (policy && policy->groups_supplied) {
+        int applied = SSL_CTX_set1_groups_list(ctx, policy->groups) == 1;
+        int64_t group_missing = missing_group(ctx, policy->groups, policy->groups_length);
+        if (group_missing == GROUP_RESOLVE_INTERNAL) {
+            field = POLICY_FIELD_INTERNAL;
+            goto fail;
+        }
+        if (group_missing >= 0) {
+            field = POLICY_FIELD_GROUPS;
+            if (error) error->index = group_missing;
+            goto fail;
+        }
+        if (!applied) {
+            field = POLICY_FIELD_GROUPS;
+            goto fail;
+        }
+    }
     if (SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_check_private_key(ctx) != 1) {

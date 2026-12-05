@@ -132,6 +132,60 @@ int64_t silly_tls_suite_supported(const char *name, int64_t generation) {
     return supported ? 1 : 0;
 }
 
+/* An entry the builder's fallback also refuses: a leading optional or
+ * expression marker, a separator or an embedded NUL is not an exact name. */
+static int group_name_malformed(tls_bytes name) {
+    switch (name.data[0]) {
+        case '?': case '*': case '-': case '+': case '!': case '@': case '=': return 1;
+        default: break;
+    }
+    for (int64_t i = 0; i < name.len; ++i) {
+        char byte = name.data[i];
+        if (byte == 0 || byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n') return 1;
+    }
+    return 0;
+}
+
+/* Whether the linked library implements this exact group name, resolved the way
+ * the policy builder does: ASCII case-insensitively against the provider's
+ * implemented names, so a hybrid group is asserted only when it exists. Providers
+ * without the implemented-group list answer through a scratch configuration,
+ * which is the builder's own fallback. */
+int64_t silly_tls_group_supported(tls_bytes name) {
+    if (!name.data || name.len <= 0 || name.len >= 128 || group_name_malformed(name)) return 0;
+#if defined(SSL_CTRL_GET0_IMPLEMENTED_GROUPS)
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) return 0;
+    STACK_OF(OPENSSL_CSTRING) *names = sk_OPENSSL_CSTRING_new_null();
+    int supported = 0;
+    if (names && SSL_CTX_get0_implemented_groups(ctx, 1, names) == 1) {
+        for (int i = 0; i < sk_OPENSSL_CSTRING_num(names) && !supported; ++i) {
+            const char *each = sk_OPENSSL_CSTRING_value(names, i);
+            if (!each || (int64_t)strlen(each) != name.len) continue;
+            supported = 1;
+            for (int64_t j = 0; j < name.len; ++j) {
+                unsigned char a = (unsigned char)each[j], b = name.data[j];
+                if (a >= 'A' && a <= 'Z') a = (unsigned char)(a - 'A' + 'a');
+                if (b >= 'A' && b <= 'Z') b = (unsigned char)(b - 'A' + 'a');
+                if (a != b) { supported = 0; break; }
+            }
+        }
+    }
+    if (names) sk_OPENSSL_CSTRING_free(names);
+    SSL_CTX_free(ctx);
+    return supported;
+#else
+    char text[128];
+    memcpy(text, name.data, (size_t)name.len);
+    text[name.len] = 0;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) return 0;
+    int supported = SSL_CTX_set1_groups_list(ctx, text) == 1;
+    SSL_CTX_free(ctx);
+    return supported;
+#endif
+}
+
 /* Slice form for the Goose replay, whose slices are not NUL-terminated. The
  * capability tables probe their second suite per generation through this. */
 int64_t silly_tls_suite_supported_slice(tls_bytes name, int64_t generation) {

@@ -33,10 +33,11 @@ enum VersionBound {
     Tls13
 }
 
-// Startup policy fields. Version is the only field this release consumes; later
-// fields keep their identifier stable so diagnostics do not change meaning.
-// `Internal` (code 6) reports a provider initialization failure that no caller
-// input can repair, such as an allocation failing before any policy check.
+// Startup policy fields. This release consumes `Credential` (code 1), `Version`
+// (2), `Ciphers` (3) and `Groups` (4); `Preference` (5) keeps its identifier for a
+// later field so diagnostics do not change meaning. `Internal` (code 6) reports a
+// provider initialization failure that no caller input can repair, such as an
+// allocation failing before any policy check.
 enum PolicyField {
     None,
     Credential,
@@ -73,13 +74,34 @@ struct NativePolicyError {
 // ("HIGH", "DEFAULT") are expanded rather than matched, so the native
 // membership check rejects them with the index of the selector entry, and an
 // expression prefix such as "!aNULL" is rejected by the syntax stage.
+//
+// `groups` is an ordered, colon-separated list of whole OpenSSL group names such
+// as "X25519", "secp256r1" or "X25519MLKEM768". Resolution is ASCII
+// case-insensitive against the names the linked provider implements, so "x25519"
+// is the same group, and an alias such as "P-256" resolves to its canonical
+// group, which is the name a negotiated handshake reports. It is one
+// context-wide setting, not a per-version list: the provider applies it to every
+// enabled protocol, including TLS 1.2. A supplied list must be non-empty and
+// every entry must be a whole name: optional or ignored markers ("?X25519",
+// "*X25519"), other list expressions, separators and embedded NUL bytes are
+// rejected at the entry index, and a name the linked provider does not implement
+// is reported by the native resolution at its index. Ordering alone cannot
+// guarantee a particular negotiated group: the provider selects from the
+// intersection of this list and the peer's key shares. A supplied order is a
+// preference the peer can override, because the peer's order decides between two
+// groups both sides accept. An inherited list keeps the provider's default order,
+// which leads with the hybrid group, so an implemented hybrid group the peer
+// offers is negotiated outright; with no hybrid in play the peer's order decides,
+// as it does for a supplied list.
 struct Policy {
     min_version: VersionBound = VersionBound.Inherit,
     max_version: VersionBound = VersionBound.Inherit,
     ciphers12: const u8[:] = "",
     ciphers12_supplied: bool = false,
     ciphers13: const u8[:] = "",
-    ciphers13_supplied: bool = false
+    ciphers13_supplied: bool = false,
+    groups: const u8[:] = "",
+    groups_supplied: bool = false
 }
 
 struct Context {
@@ -115,6 +137,10 @@ extern fn silly_tls_policy_versions(policy: i64, minimum: i64, maximum: i64);
 // provider defaults in place; a supplied list is copied by the builder.
 extern fn silly_tls_policy_ciphers(policy: i64, list12: const u8[:], set12: i64,
     list13: const u8[:], set13: i64);
+
+// One ordered, colon-separated group list, copied by the builder. A zero flag
+// keeps the provider's default groups.
+extern fn silly_tls_policy_groups(policy: i64, groups: const u8[:], supplied: i64);
 
 extern fn silly_tls_context_create_policy(policy: i64, chain: const u8[:], key: const u8[:],
     error: NativePolicyError&) -> i64;
@@ -168,19 +194,32 @@ fn cipher_expression(byte: u8) -> bool {
     return byte == '-' || byte == '+' || byte == '!' || byte == '@' || byte == '=';
 }
 
+// Group lists add the optional and ignore-if-unknown markers to the same
+// expression class. Only a leading byte is an expression; hyphens inside a name
+// ("P-256", "X25519MLKEM768") stay valid.
+fn group_expression(byte: u8) -> bool {
+    return cipher_expression(byte) || byte == '?' || byte == '*';
+}
+
+// Cipher and group lists share the scanner and differ only in which leading
+// bytes they treat as expressions.
+fn name_expression(byte: u8, groups: bool) -> bool {
+    if groups {
+        return group_expression(byte);
+    }
+    return cipher_expression(byte);
+}
+
 // The zero-based index of the first entry that cannot be an exact name, or -1.
 // Empty entries, embedded NUL bytes, separators and expression prefixes are
 // rejected before native string assembly.
-fn invalid_cipher_entry(list: const u8[:]) -> i64 {
+fn invalid_name_entry(list: const u8[:], groups: bool) -> i64 {
     var index: i64 = 0;
     var start: i64 = 0;
     var position: i64 = 0;
     while position < list.len {
         if list[position] == ':' {
-            if position == start {
-                return index;
-            }
-            if cipher_expression(list[start]) {
+            if position == start || name_expression(list[start], groups) {
                 return index;
             }
             index = index + 1;
@@ -193,11 +232,19 @@ fn invalid_cipher_entry(list: const u8[:]) -> i64 {
     if start == list.len {
         return index;
     }
-    return if cipher_expression(list[start]) {
+    return if name_expression(list[start], groups) {
         index
     } else {
         -1
     };
+}
+
+fn invalid_cipher_entry(list: const u8[:]) -> i64 {
+    return invalid_name_entry(list, false);
+}
+
+fn invalid_group_entry(list: const u8[:]) -> i64 {
+    return invalid_name_entry(list, true);
 }
 
 // A supplied list must be non-empty and every entry must be syntactically an
@@ -225,12 +272,41 @@ fn cipher_error(list: const u8[:], supplied: bool) -> PolicyError {
     };
 }
 
+// A supplied group list must be non-empty and every entry must be syntactically
+// an exact name. The native stage then resolves each name against the linked
+// provider rather than the policy's enabled protocols, so a hybrid group stays a
+// valid name for a TLS 1.2-only policy, where it simply never negotiates, while
+// a name the provider does not implement reports the same entry index.
+fn group_error(list: const u8[:], supplied: bool) -> PolicyError {
+    if !supplied {
+        return PolicyError {
+        };
+    }
+    if list.len == 0 {
+        return PolicyError {
+            field: PolicyField.Groups,
+            index: -1
+        };
+    }
+    let invalid = invalid_group_entry(list);
+    if invalid >= 0 {
+        return PolicyError {
+            field: PolicyField.Groups,
+            index: invalid
+        };
+    }
+    return PolicyError {
+    };
+}
+
 // Prepare a context from a PEM certificate chain and its matching PEM private
 // key under a startup policy. Publication returns a nonzero handle together with
 // a neutral error (field None, index -1). A rejected policy returns a zero handle
 // and names the field that failed; an inherited bound keeps the provider default,
 // and version bounds or a supplied empty list are not list entries, so their
-// index is -1. Internal initialization failures report `PolicyField.Internal`;
+// index is -1. Both cipher lists are checked before the group list, then the
+// native stage checks bounds, cipher membership, group resolution and finally
+// the key pair. Internal initialization failures report `PolicyField.Internal`;
 // no caller input can repair them, and no test can force them. Diagnostics never
 // contain filesystem paths or key material, and the policy builder is released
 // on every path.
@@ -255,9 +331,16 @@ fn prepare_with_policy(chain: const u8[:], key: const u8[:], policy: Policy) -> 
         return Context {
         }, cipher13;
     }
+    let groups = group_error(policy.groups, policy.groups_supplied);
+    if groups.field != PolicyField.None {
+        silly_tls_policy_free(builder);
+        return Context {
+        }, groups;
+    }
     silly_tls_policy_versions(builder, bound_code(policy.min_version), bound_code(policy.max_version));
     silly_tls_policy_ciphers(builder, policy.ciphers12, bool_code(policy.ciphers12_supplied),
         policy.ciphers13, bool_code(policy.ciphers13_supplied));
+    silly_tls_policy_groups(builder, policy.groups, bool_code(policy.groups_supplied));
     var native = NativePolicyError {
     };
     let handle = silly_tls_context_create_policy(builder, chain, key, native);

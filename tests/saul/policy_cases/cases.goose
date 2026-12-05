@@ -1,5 +1,7 @@
 namespace cases;
 
+import tls from "../../../tls";
+
 // Hand-written capability tables for the startup policy replay. Each table
 // states its expectations independently of the Saul model, and both suite cases
 // and provider-maximum cases live here so the replay file stays a driver.
@@ -12,6 +14,10 @@ extern fn silly_tls_context_ciphers_match(context: i64, generation: i64,
     requested: const u8[:]) -> i64;
 
 extern fn silly_tls_suite_supported_slice(name: const u8[:], generation: i64) -> i64;
+
+extern fn silly_tls_context_min_version(context: i64) -> i64;
+
+extern fn silly_tls_context_max_version(context: i64) -> i64;
 
 // The pair rows need a second suite per generation. A provider built without one
 // must say so here instead of failing later as a widening.
@@ -142,6 +148,60 @@ fn list_json(shape: i64) -> u8[>..] {
     return str("{\"$args\":[],\"$variant\":\"inherited_default\"}");
 }
 
+// Abstract group identities: 1 X25519, 2 secp256r1, 3 a hybrid group the model
+// records as implemented, 4 an exact name the linked provider does not
+// implement, 5 a malformed entry the syntax stage rejects.
+fn group_json(group: i64) -> u8[>..] {
+    if group == 2 {
+        return str("{\"$args\":[],\"$variant\":\"gsecp256r1\"}");
+    }
+    if group == 3 {
+        return str("{\"$args\":[],\"$variant\":\"gmlkem768\"}");
+    }
+    if group == 4 {
+        return str("{\"$args\":[],\"$variant\":\"gunknown\"}");
+    }
+    if group == 5 {
+        return str("{\"$args\":[],\"$variant\":\"gmalformed\"}");
+    }
+    return str("{\"$args\":[],\"$variant\":\"gx25519\"}");
+}
+
+// Abstract group-list shapes: 0 inherited, 1 supplied empty, 2 one X25519,
+// 3 two (X25519 then secp256r1), 4 one unimplemented name, 5 two (X25519 then
+// unimplemented), 6 one malformed entry, 7 two (unimplemented then X25519),
+// 8 two (X25519 then malformed), 9 one hybrid group.
+fn group_list_json(shape: i64) -> u8[>..] {
+    if shape == 1 {
+        return str("{\"$args\":[],\"$variant\":\"empty_list\"}");
+    }
+    if shape == 2 {
+        return str("{\"$args\":[", group_json(1), "],\"$variant\":\"single\"}");
+    }
+    if shape == 3 {
+        return str("{\"$args\":[", group_json(1), ",", group_json(2), "],\"$variant\":\"pair\"}");
+    }
+    if shape == 4 {
+        return str("{\"$args\":[", group_json(4), "],\"$variant\":\"single\"}");
+    }
+    if shape == 5 {
+        return str("{\"$args\":[", group_json(1), ",", group_json(4), "],\"$variant\":\"pair\"}");
+    }
+    if shape == 6 {
+        return str("{\"$args\":[", group_json(5), "],\"$variant\":\"single\"}");
+    }
+    if shape == 7 {
+        return str("{\"$args\":[", group_json(4), ",", group_json(1), "],\"$variant\":\"pair\"}");
+    }
+    if shape == 8 {
+        return str("{\"$args\":[", group_json(1), ",", group_json(5), "],\"$variant\":\"pair\"}");
+    }
+    if shape == 9 {
+        return str("{\"$args\":[", group_json(3), "],\"$variant\":\"single\"}");
+    }
+    return str("{\"$args\":[],\"$variant\":\"provider_default\"}");
+}
+
 struct Case {
     id: i64,
     min_code: i64,
@@ -157,7 +217,10 @@ struct Case {
     cipher12_shape: i64 = 0,
     cipher13: const u8[:] = "",
     cipher13_supplied: bool = false,
-    cipher13_shape: i64 = 0
+    cipher13_shape: i64 = 0,
+    groups: const u8[:] = "",
+    groups_supplied: bool = false,
+    groups_shape: i64 = 0
 }
 
 // A published case: both bounds resolve to the supplied codes.
@@ -212,6 +275,15 @@ fn with13(case: Case, list: const u8[:], shape: i64) -> Case {
     return result;
 }
 
+// Supplied group list plus the abstract shape the model must reproduce.
+fn with_groups(case: Case, list: const u8[:], shape: i64) -> Case {
+    var result = case;
+    result.groups = list;
+    result.groups_supplied = true;
+    result.groups_shape = shape;
+    return result;
+}
+
 // Hand-written expectations for a provider whose maximum is TLS 1.3. Cases 9+
 // cover configured suite lists: shapes are 0 inherited, 1 supplied empty,
 // 2 one TLS 1.2, 3 two (TLS 1.2 then typo), 4 one typo, 5 one TLS 1.3,
@@ -225,7 +297,15 @@ fn with13(case: Case, list: const u8[:], shape: i64) -> Case {
 // Cases 29-31 pin the TLS 1.3 selector classes: the TLS 1.3 setter expands no
 // keyword, so a selector-only list carries no index while a mixed list is named
 // at the selector's position. Cases 32-33 are published two-suite lists.
-fn cases_tls13() -> Case[34] {
+// Cases 34-42 cover the group list, which is one context-wide setting: shapes 0
+// inherited, 1 supplied empty, 2 one X25519, 3 two (X25519 then secp256r1),
+// 4 one unimplemented name, 5 two (X25519 then unimplemented), 6 one malformed
+// entry, 7 two (unimplemented then X25519), 8 two (X25519 then malformed),
+// 9 one hybrid group. Names resolve ASCII case-insensitively against the
+// provider's implemented names, so "x25519" is the same entry and an alias such
+// as "P-256" resolves to its canonical group; markers, separators, NUL and empty
+// entries are refused at their index.
+fn cases_tls13() -> Case[43] {
     return [
         prepared(0, 0, 0, 1, 2),
         prepared(1, 0, 1, 1, 1),
@@ -260,11 +340,20 @@ fn cases_tls13() -> Case[34] {
         with13(refused_at(30, 0, 0, true, 3, 1), "TLS_AES_128_GCM_SHA256:HIGH", 13),
         with13(refused_at(31, 0, 0, true, 3, 0), "HIGH:TLS_AES_128_GCM_SHA256", 14),
         with12(prepared(32, 0, 0, 1, 2), TLS12_PAIR, 11),
-        with13(prepared(33, 0, 0, 1, 2), TLS13_PAIR, 12)
+        with13(prepared(33, 0, 0, 1, 2), TLS13_PAIR, 12),
+        with_groups(prepared(34, 0, 0, 1, 2), "X25519", 2),
+        with_groups(refused_at(35, 0, 0, true, 4, 1), "X25519:NOT-A-GROUP", 5),
+        with_groups(refused_at(36, 0, 0, true, 4, 0), "NOT-A-GROUP:X25519", 7),
+        with_groups(refused(37, 0, 0, true, 4), "", 1),
+        with_groups(refused_at(38, 0, 0, true, 4, 0), "?X25519", 6),
+        with_groups(refused_at(39, 0, 0, true, 4, 1), "X25519:secp256r1,ffdhe2048", 8),
+        with_groups(prepared(40, 0, 0, 1, 2), "X25519:secp256r1", 3),
+        with_groups(refused_at(41, 0, 0, true, 4, 0), "-X25519", 6),
+        with_groups(refused_at(42, 0, 0, true, 4, 0), "NOT-A-GROUP", 4)
     ];
 }
 
-fn cases_tls12() -> Case[34] {
+fn cases_tls12() -> Case[43] {
     return [
         prepared(0, 0, 0, 1, 1),
         prepared(1, 0, 1, 1, 1),
@@ -299,7 +388,97 @@ fn cases_tls12() -> Case[34] {
         with13(refused(30, 0, 0, true, 3), "TLS_AES_128_GCM_SHA256:HIGH", 13),
         with13(refused(31, 0, 0, true, 3), "HIGH:TLS_AES_128_GCM_SHA256", 14),
         with12(prepared(32, 0, 0, 1, 1), TLS12_PAIR, 11),
-        with13(refused(33, 0, 0, true, 3), TLS13_PAIR, 12)
+        with13(refused(33, 0, 0, true, 3), TLS13_PAIR, 12),
+        with_groups(prepared(34, 0, 0, 1, 1), "X25519", 2),
+        with_groups(refused_at(35, 0, 0, true, 4, 1), "X25519:NOT-A-GROUP", 5),
+        with_groups(refused_at(36, 0, 0, true, 4, 0), "NOT-A-GROUP:X25519", 7),
+        with_groups(refused(37, 0, 0, true, 4), "", 1),
+        with_groups(refused_at(38, 0, 0, true, 4, 0), "?X25519", 6),
+        with_groups(refused_at(39, 0, 0, true, 4, 1), "X25519:secp256r1,ffdhe2048", 8),
+        with_groups(prepared(40, 0, 0, 1, 1), "X25519:secp256r1", 3),
+        with_groups(refused_at(41, 0, 0, true, 4, 0), "-X25519", 6),
+        with_groups(refused_at(42, 0, 0, true, 4, 0), "NOT-A-GROUP", 4)
     ];
 }
 
+// Production outcome for one supplied group list: whether a context published,
+// and otherwise the diagnostic field code (4 for groups) and the index.
+fn prepare_groups(directory: const u8[:], groups: const u8[:]) -> i64, i64, i64 {
+    var policy = silly_tls::Policy {
+    };
+    policy.groups = groups;
+    policy.groups_supplied = true;
+    let context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
+        str(directory, "/server.key"), policy);
+    if context.handle == 0 {
+        let field = if error.field == silly_tls::PolicyField.Groups {
+            4
+        } else {
+            0
+        };
+        return 0, field, error.index;
+    }
+    silly_tls::free_context(context);
+    return 1, 0, -1;
+}
+
+// A rejected group list must not poison the next preparation in the same
+// process: a narrower list publishes afterwards with the requested bounds.
+fn assert_group_recovery(directory: const u8[:], provider_max: i64) {
+    let refused, field, index = prepare_groups(directory, "X25519:NOT-A-GROUP");
+    if refused != 0 || field != 4 || index != 1 {
+        print("production mismatch group recovery refusal published ", refused, " field ", field,
+            " index ", index);
+        assert(false);
+    }
+    var policy = silly_tls::Policy {
+    };
+    policy.groups = "X25519";
+    policy.groups_supplied = true;
+    let context, second = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
+        str(directory, "/server.key"), policy);
+    if context.handle == 0 {
+        print("production mismatch group recovery did not publish after a rejected list");
+        assert(false);
+    }
+    let minimum = silly_tls_context_min_version(context.handle);
+    let maximum = silly_tls_context_max_version(context.handle);
+    silly_tls::free_context(context);
+    if minimum != 1 || maximum != provider_max {
+        print("production mismatch group recovery bounds ", minimum, " ", maximum);
+        assert(false);
+    }
+    print("recovered after a rejected group list with bounds ", minimum, "-", maximum);
+}
+
+// The hybrid group is an optional provider capability. The same case id states
+// both outcomes, so a build whose library lacks the group replays the refusal
+// instead of skipping the model.
+fn hybrid_case(provider_max: i64, hybrid: bool) -> Case {
+    if hybrid {
+        return with_groups(prepared(43, 0, 0, 1, provider_max), "X25519MLKEM768", 9);
+    }
+    return with_groups(refused_at(43, 0, 0, true, 4, 0), "X25519MLKEM768", 9);
+}
+
+// An embedded NUL cannot travel through a fixture argv string, so the public API
+// is the only place the syntax stage can observe it: build the slice at runtime
+// and require the first entry index.
+fn assert_nul_rejected(directory: const u8[:]) {
+    var list: u8[>..] = str("AES128");
+    list.push(0);
+    list.push('G');
+    list.push('C');
+    list.push('M');
+    var policy = silly_tls::Policy {
+    };
+    policy.ciphers12 = list;
+    policy.ciphers12_supplied = true;
+    let context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
+        str(directory, "/server.key"), policy);
+    if context.handle != 0 || error.field != silly_tls::PolicyField.Ciphers || error.index != 0 {
+        print("production mismatch nul entry field ", error.index);
+        assert(false);
+    }
+    print("embedded nul reported Ciphers at index 0");
+}

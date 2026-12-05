@@ -37,9 +37,10 @@ static void print_bounds(int64_t ctx) {
     fflush(stdout);
 }
 /* `fixture <cert> <key>` keeps the legacy default policy. Additional arguments
- * select explicit bounds and cipher lists so startup failures are observable
- * before listening: `<min> <max> <ciphers12> <ciphers13>`. `omit` inherits,
- * any other token (including an empty argument) is supplied. */
+ * select explicit bounds, cipher lists and one context-wide group list so
+ * startup failures are observable before listening:
+ * `<min> <max> <ciphers12> <ciphers13> <groups>`. `omit` inherits, any other
+ * token (including an empty argument) is supplied. */
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--provider-max") == 0) {
         printf("%lld\n", (long long)silly_tls_provider_max_version());
@@ -53,7 +54,13 @@ int main(int argc, char **argv) {
         puts(silly_tls_suite_supported(argv[2], generation) ? "supported" : "unsupported");
         return 0;
     }
-    if (argc < 3 || argc > 7) { puts("fixture-argument"); return 3; }
+    /* Test-only capability probe: a hybrid group is asserted only when the
+     * linked library really implements it. */
+    if (argc == 3 && strcmp(argv[1], "--group-supported") == 0) {
+        puts(silly_tls_group_supported(bytes(argv[2])) ? "supported" : "unsupported");
+        return 0;
+    }
+    if (argc < 3 || argc > 8) { puts("fixture-argument"); return 3; }
     int policy = argc > 3;
     int64_t minimum = 0, maximum = 0;
     if (argc > 3) {
@@ -76,9 +83,12 @@ int main(int argc, char **argv) {
          * argument reaches the provider as an explicitly empty list. */
         int supplied12 = argc > 5 && strcmp(argv[5], "omit") != 0;
         int supplied13 = argc > 6 && strcmp(argv[6], "omit") != 0;
+        int supplied_groups = argc > 7 && strcmp(argv[7], "omit") != 0;
         tls_bytes list12 = supplied12 ? bytes(argv[5]) : (tls_bytes){NULL, 0};
         tls_bytes list13 = supplied13 ? bytes(argv[6]) : (tls_bytes){NULL, 0};
+        tls_bytes groups = supplied_groups ? bytes(argv[7]) : (tls_bytes){NULL, 0};
         silly_tls_policy_ciphers(builder, list12, supplied12, list13, supplied13);
+        silly_tls_policy_groups(builder, groups, supplied_groups);
         tls_policy_error error = {0, -1};
         ctx = silly_tls_context_create_policy(builder, bytes(argv[1]), bytes(argv[2]), &error);
         silly_tls_policy_free(builder);

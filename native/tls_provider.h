@@ -44,4 +44,8 @@ void silly_tls_policy_versions(int64_t policy, int64_t minimum, int64_t maximum)
  * the builder cannot copy reports the ciphers field at create time. */
 void silly_tls_policy_ciphers(int64_t policy, tls_bytes ciphers12, int64_t supplied12,
     tls_bytes ciphers13, int64_t supplied13);
+/* One owned copy of an ordered, colon-separated exact group list. A zero flag
+ * keeps the provider defaults; a supplied list is copied, and a list the builder
+ * cannot copy reports the groups field at create time. */
+void silly_tls_policy_groups(int64_t policy, tls_bytes groups, int64_t supplied);
 #endif

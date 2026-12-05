@@ -18,6 +18,10 @@ const char *silly_tls_session_group_name(int64_t session);
  * optional provider-specific suite. */
 int64_t silly_tls_suite_supported(const char *name, int64_t generation);
 int64_t silly_tls_suite_supported_slice(tls_bytes name, int64_t generation);
+
+/* Whether the linked library implements this exact group name. The fixture and
+ * the replay probe an optional hybrid group before asserting it. */
+int64_t silly_tls_group_supported(tls_bytes name);
 /* The exact suites a prepared context holds for one generation. The count is
  * generation-filtered; the match predicate answers 1 only when the applied
  * suites, in the context's own order, are exactly the requested colon-separated
