@@ -1,11 +1,134 @@
 // Validated finite memory/work budgets for the initial single-owner HTTP server.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import.server_errors;
+
+const DEFAULT_SERVER_LOG = quill::Config {
+    output: quill::Output.Stderr,
+    async: true,
+    ..
+};
+const DISABLED_LOGGER = quill::Logger {
+    cfg: quill::Config {
+        level: quill::OFF,
+        ..
+    },
+    use_color: false,
+    fd: -1,
+    ctx: "",
+    ..
+};
+
+enum ServerLog {
+    Configured,
+    Borrowed {
+        logger: quill::Logger
+    }
+}
+
+// Resolve once at the outer server boundary. Copies passed downstream never own it.
+fn resolve_server_log(options: ServerOptions&) -> bool {
+    return resolve_server_log_with(options, open_server_log_sink);
+}
+
+fn open_server_log_sink(logger: quill::Logger&, config: quill::Config) -> i64 {
+    if quill::quill_jit() != 0 {
+        return 0;
+    }
+    match config.output {
+        RotatingFile file => {
+            if logger.fd >= 0 {
+                let daily: i32 = if file.daily {
+                    1
+                } else {
+                    0
+                };
+                let sink = quill::quill_sink_open_rotating(logger.fd, file.path, file.max_bytes, file.keep,
+                    daily, 0, logger.cfg.queue);
+                if sink != 0 {
+                    logger.fd = -1;
+                    logger.cfg.output = config.output;
+                }
+                return sink;
+            }
+            return quill::quill_sink_open(2, logger.cfg.queue);
+        },
+        _ => {
+            let dest = if logger.fd >= 0 {
+                logger.fd
+            } else if logger.cfg.output == quill::Output.Stderr {
+                2
+            } else {
+                1
+            };
+            return quill::quill_sink_open(dest, logger.cfg.queue);
+        },
+    }
+}
+
+fn resolve_server_log_with<Open>(options: ServerOptions&) -> bool {
+    if options.log_resolved {
+        return false;
+    }
+    options.log_resolved = true;
+    match options.log_selection {
+        Borrowed borrowed => {
+            options.resolved_logger = borrowed.logger;
+            return false;
+        },
+        Configured => {
+        },
+    }
+    var cfg = options.log_config;
+    if cfg.level >= quill::OFF {
+        options.resolved_logger = quill::Logger {
+            cfg: cfg,
+            use_color: false,
+            fd: -1,
+            ctx: "",
+            ..
+        };
+        return false;
+    }
+    let async_requested = cfg.async;
+    var rotating = false;
+    match cfg.output {
+        RotatingFile file => {
+            rotating = true;
+            cfg.output = quill::Output.File {
+                path: file.path
+            };
+        },
+        _ => {
+        },
+    }
+    cfg.async = false;
+    var logger = quill::new(cfg);
+    let async_needed = async_requested || rotating;
+    if async_needed {
+        let sink = Open(logger, options.log_config);
+        if sink == 0 {
+            quill::close(logger);
+            logger.cfg.level = quill::OFF;
+            quill::quill_write(2, "silly: cannot start async logger; access logging disabled\n");
+        } else {
+            logger.sink = sink;
+            logger.cfg.async = true;
+        }
+    }
+    options.resolved_logger = logger;
+    return true;
+}
 
 let TLS_SESSION_BYTES = 1024 * 1024;
 
 struct ServerOptions {
+    log_config: quill::Config = DEFAULT_SERVER_LOG,
+    log_selection: ServerLog = ServerLog.Configured,
+    resolved_logger: quill::Logger = DISABLED_LOGGER,
+    log_resolved: bool = false,
     listener_tls_provider: i64[4] = [0; 4],
     listener_tls_context: i64[4] = [0; 4],
     tls_provider: i64 = 0,

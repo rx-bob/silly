@@ -1,6 +1,8 @@
 // Prepared route owners remain alive throughout the single-owner server loop.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import std;
 
 import.route_captures;
@@ -16,6 +18,14 @@ fn serve<R, D, H>(options: ServerOptions) -> ServerResult {
 }
 
 fn serve_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
+    var resolved = options;
+    let owned = resolve_server_log(resolved);
+    let result = serve_resolved_with_errors<R>(resolved, D, H, E);
+    if owned { quill::close(resolved.resolved_logger); }
+    return result;
+}
+
+fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
             ok: false,
@@ -57,9 +67,13 @@ fn serve_prepared<R, H>(options: ServerOptions, plan: RoutePlan<R>) -> ServerRes
 }
 
 fn serve_prepared_with_errors<R, H, E>(options: ServerOptions, plan: RoutePlan<R>) -> ServerResult {
+    var resolved = options;
+    let owned = resolve_server_log(resolved);
     var app = NoState {
     };
-    return serve_prepared_with_cleanup_and_errors(options, plan, app, H, endpoint_cleanup, E);
+    let result = serve_prepared_with_cleanup_and_errors(resolved, plan, app, H, endpoint_cleanup, E);
+    if owned { quill::close(resolved.resolved_logger); }
+    return result;
 }
 
 // Like run_server, consumes listener and wake; the caller retains immutable plan owners.
@@ -103,6 +117,7 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
             app: ctx.app,
             stream_start: ctx.stream_start,
             audit: ctx.audit,
+
             route_captures: route_captures(plan, selected.route_id, ctx.request.target),
             ..
         };
