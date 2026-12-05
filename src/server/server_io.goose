@@ -97,6 +97,8 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
         admission.status = 501;
     }
     connection.execution_lane = admission.execution_lane;
+    connection.completion.listener_id = connection.listener_id;
+    connection.completion.scope = admission.host.scope;
     connection.completion.route_id = admission.route_id;
     connection.completion.selection = admission.selection;
     connection.host_selection = admission.host;
@@ -106,7 +108,7 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
         connection.response_policy = ResponsePolicyState {
         };
     } else {
-        connection.response_policy = resolve_response_policy(driver, parsed, fields);
+        connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
         if finish_policy_request(connection, buffers, options, parsed, E) {
             return;
         }

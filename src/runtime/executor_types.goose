@@ -19,6 +19,8 @@ struct ExecutorOptions {
 }
 struct ExecWork {
     listener_id: i64 = 0,
+    host_selection: HostSelection = HostSelection {
+    },
     key: TransferKey,
     lane: i64,
     deadline_ms: i64,

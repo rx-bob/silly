@@ -60,6 +60,11 @@ fn resolve_response_policy<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: Pa
     return resolve_response_policy(driver.lifecycle, parsed, fields);
 }
 
+fn resolve_response_policy<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead,
+    fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
+    return resolve_response_policy(driver.lifecycle, parsed, fields, admission);
+}
+
 fn queue_execution<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Connection&,
     buffers: ConnectionBuffers) -> ExecutionOutcome {
     return ExecutionOutcome.Unavailable;

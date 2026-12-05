@@ -96,13 +96,56 @@ fn dispatch_route<R, A, S, H>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
     dispatch_route_with_cleanup(plan, ctx, H, endpoint_cleanup);
 }
 
-fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
-    // Dispatch repeats admission's host selection on the request's own listener context.
+fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) -> RouteMatch {
+    if ctx.request.route_id >= 0 && ctx.request.route_id < plan.entries.len
+        && plan.issue.error == RouteError.None {
+        return RouteMatch {
+            result: RouteMatchResult.Matched,
+            route_id: ctx.request.route_id,
+            scope: plan.entries[ctx.request.route_id].scope,
+        };
+    }
+    let audit = ctx.audit;
+    if ctx.request.host_selection.status != HostSelectStatus.Unmatched
+        && ctx.request.host_selection.scope >= 0 {
+        if audit && audit.selection == CompletionSelection.Generated {
+            return RouteMatch {
+                result: if ctx.request.method == "OPTIONS" {
+                    RouteMatchResult.GeneratedOptions
+                } else {
+                    RouteMatchResult.MethodNotAllowed
+                },
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        if audit && audit.selection == CompletionSelection.NotFound {
+            return RouteMatch {
+                result: RouteMatchResult.NotFound,
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        if audit {
+            return RouteMatch {
+                result: RouteMatchResult.InvalidMethod,
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        return match_scoped_route(plan, ctx.request.host_selection.scope,
+            ctx.request.method, ctx.request.target);
+    }
+    // Unscoped direct caller path (no prior admission).
     let host = HostContext {
         listener_id: ctx.request.listener_id,
         authority: request_authority(ctx.request.target, ctx.request.headers),
     };
-    let selected = match_host_route(plan, host, ctx.request.method, ctx.request.target);
+    return match_host_route(plan, host, ctx.request.method, ctx.request.target);
+}
+
+fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
+    let selected = resolve_dispatched_match(plan, ctx);
     let audit = ctx.audit;
     if audit {
         audit.route_id = selected.route_id;

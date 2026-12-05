@@ -42,6 +42,7 @@ fn inherited_response_policy<R>(router: Router<R>&) -> ResponsePolicyEntry {
     var policy = ResponsePolicyEntry {
         prefix_start: router.prefix_start,
         prefix_bytes: router.prefix_bytes,
+        scope: router.current_scope,
         ..
     };
     if router.current_response_policy >= 0 {
@@ -88,12 +89,15 @@ fn response_policy_prefix(prefix: u8[:], path: u8[:]) -> bool {
         && (path.len == prefix.len || path[prefix.len] == '/');
 }
 
-// Unknown paths choose the longest configured literal prefix; latest declaration wins ties.
-fn scoped_response_policy<R>(plan: RoutePlan<R>, path: u8[:]) -> i64 {
+// Unknown paths choose the longest configured literal prefix in the same scope; latest declaration wins ties.
+fn scoped_response_policy<R>(plan: RoutePlan<R>, scope: i64, path: u8[:]) -> i64 {
     var selected: i64 = -1;
     var length: i64 = -1;
     for index in plan.response_policies.len {
         let entry = plan.response_policies[index];
+        if entry.scope != scope {
+            continue;
+        }
         let prefix = plan.bytes[entry.prefix_start..entry.prefix_start + entry.prefix_bytes];
         if entry.prefix_bytes >= length && response_policy_prefix(prefix, path) {
             selected = index;
@@ -103,10 +107,10 @@ fn scoped_response_policy<R>(plan: RoutePlan<R>, path: u8[:]) -> i64 {
     return selected;
 }
 
-fn response_policy<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:], fields: HeaderView[:]) -> ResponsePolicyState {
+fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
+    method: u8[:], target: u8[:], fields: HeaderView[:]) -> ResponsePolicyState {
     var state = ResponsePolicyState {
     };
-    let selected = match_route(plan, method, target);
     if selected.result == RouteMatchResult.InvalidPlan {
         state.error = ResponseError.InvalidState;
         return state;
@@ -118,7 +122,7 @@ fn response_policy<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:], fields: 
     let index = if selected.route_id >= 0 {
         plan.entries[selected.route_id].response_policy
     } else {
-        scoped_response_policy(plan, path)
+        scoped_response_policy(plan, selected.scope, path)
     };
     if index >= 0 && index < plan.response_policies.len {
         let entry = plan.response_policies[index];
@@ -128,12 +132,17 @@ fn response_policy<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:], fields: 
     if index >= 0 && index < plan.response_policies.len && selected.result == RouteMatchResult.MethodNotAllowed {
         state.method_not_allowed = true;
         var allow: u8[>..] = [];
-        state.error = route_allow(allow, plan, target, state.allow.cap);
+        state.error = route_allow_scoped(allow, plan, selected.scope, target, state.allow.cap);
         if state.error == ResponseError.None {
             state.allow.append(allow);
         }
     }
     return state;
+}
+
+fn response_policy<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:], fields: HeaderView[:]) -> ResponsePolicyState {
+    let selected = match_route(plan, method, target);
+    return response_policy_for_match(plan, selected, method, target, fields);
 }
 
 fn resolve_response_policy(driver: NoState&, parsed: ParsedHead, fields: HeaderView[:]) -> ResponsePolicyState {
@@ -154,4 +163,33 @@ fn resolve_response_policy<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHea
 fn resolve_response_policy<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead,
     fields: HeaderView[:]) -> ResponsePolicyState {
     return resolve_response_policy(driver.plan, parsed, fields);
+}
+
+fn resolve_response_policy(driver: NoState&, parsed: ParsedHead, fields: HeaderView[:],
+    admission: BodyAdmission) -> ResponsePolicyState {
+    return ResponsePolicyState {
+    };
+}
+
+fn resolve_response_policy<R>(driver: RoutePlan<R>&, parsed: ParsedHead,
+    fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
+    if admission.host.status == HostSelectStatus.Unmatched {
+        return ResponsePolicyState {
+        };
+    }
+    return response_policy_for_match(driver, RouteMatch {
+            result: admission.route_result,
+            route_id: admission.policy_route_id,
+            scope: admission.host.scope,
+        }, parsed.method, parsed.target, fields);
+}
+
+fn resolve_response_policy<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead,
+    fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
+    return resolve_response_policy(driver.plan, parsed, fields, admission);
+}
+
+fn resolve_response_policy<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead,
+    fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
+    return resolve_response_policy(driver.plan, parsed, fields, admission);
 }

@@ -121,6 +121,14 @@ fn host_scope_name<R>(plan: RoutePlan<R>, scope: i64) -> const u8[:] {
     return plan.bytes[named.name_start..named.name_start + named.name_bytes];
 }
 
+// Canonical host name for a committed HostSelection, borrowed from the prepared plan.
+fn selected_host_name<R>(plan: RoutePlan<R>, sel: HostSelection) -> const u8[:] {
+    if sel.status == HostSelectStatus.Unmatched || sel.scope < 0 {
+        return "";
+    }
+    return host_scope_name(plan, sel.scope);
+}
+
 // Number of routes owned by a scope; the unscoped group is scope 0.
 fn host_scope_route_count<R>(plan: RoutePlan<R>, scope: i64) -> i64 {
     if scope < 0 || scope >= plan.host_scopes.len {

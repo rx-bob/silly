@@ -21,6 +21,8 @@ struct BodyAdmission {
     status: i32 = 0,
     cap: i64,
     route_id: i64 = -1,
+    policy_route_id: i64 = -1,
+    route_result: RouteMatchResult = RouteMatchResult.NotFound,
     selection: CompletionSelection = CompletionSelection.Unavailable,
     host: HostSelection = HostSelection {
     },
@@ -96,6 +98,7 @@ fn admit_scoped_route<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64,
                 400
             },
             cap: cap,
+            route_result: selected.result,
             selection: if selected.result == RouteMatchResult.NotFound {
                 CompletionSelection.NotFound
             } else {
@@ -110,6 +113,8 @@ fn admit_scoped_route<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64,
         return BodyAdmission {
             complete_response: true,
             cap: cap,
+            policy_route_id: selected.route_id,
+            route_result: selected.result,
             selection: CompletionSelection.Generated,
             host: host_sel,
             ..
@@ -131,6 +136,8 @@ fn admit_scoped_route<R>(driver: RoutePlan<R>&, parsed: ParsedHead, cap: i64,
             cap
         },
         route_id: selected.route_id,
+        policy_route_id: selected.route_id,
+        route_result: RouteMatchResult.Matched,
         selection: CompletionSelection.Matched,
         host: host_sel,
         ..
@@ -150,6 +157,26 @@ fn body_admission<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead, ca
 fn body_admission<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead, cap: i64,
     host: HostContext) -> BodyAdmission {
     return body_admission(driver.lifecycle.plan, parsed, cap, host);
+}
+
+fn driver_selected_host(driver: NoState&, sel: HostSelection) -> const u8[:] {
+    return "";
+}
+
+fn driver_selected_host<R>(driver: RoutePlan<R>&, sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver, sel);
+}
+
+fn driver_selected_host<R, A>(driver: RouteDriver<R, A> & , sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver.plan, sel);
+}
+
+fn driver_selected_host<R, A>(driver: LifecycleDriver<R, A> & , sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver.plan, sel);
+}
+
+fn driver_selected_host<R, A, S>(driver: StreamDriver<R, A, S> & , sel: HostSelection) -> const u8[:] {
+    return selected_host_name(driver.lifecycle.plan, sel);
 }
 
 // Unknown expectation tokens fail; repeated 100-continue tokens are semantically identical.
