@@ -2,6 +2,7 @@
 namespace proxy_server;
 
 import client from "../../client";
+import quill from "../../vendors/quill";
 import silly from "../../";
 
 import std;
@@ -151,7 +152,7 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     return silly::HookResult.Ok;
 }
 
-thread_fn server(listener: i32, wake: i32, client: silly_client::Client) {
+thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_path: u8[..256], level: u8) {
     var app = App {
         client: client,
         ..
@@ -183,6 +184,15 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client) {
             ..
         });
     let result = silly::run_prepared_stream_server<Route, App, silly_client::ProxyTransfer>(silly::ServerOptions {
+            log_config: quill::Config {
+                level: level,
+                format: quill::Format.Json,
+                output: quill::Output.File {
+                    path: log_path
+                },
+                time: quill::Time.Off,
+                ..
+            },
             limits: silly::Limits {
                 body_bytes_max: 1024,
                 output_bytes_max: 256,

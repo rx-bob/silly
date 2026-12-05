@@ -1,6 +1,8 @@
 // Nonblocking admission, snapshots and consumption; callers poll the borrowed wake descriptor.
 namespace silly_client;
 
+import quill from "../vendors/quill";
+
 import.errors;
 import.native;
 import.types;
@@ -13,7 +15,7 @@ fn start_client(options: ClientOptions = ClientOptions {
         options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
         options.request_header_bytes_max, options.request_body_bytes_max];
     let result = silly_client_start(fields, options.ca_file);
-    return ClientStartResult {
+    var started = ClientStartResult {
         ok: result > 0,
         client: Client {
             epoch: if result > 0 {
@@ -28,30 +30,63 @@ fn start_client(options: ClientOptions = ClientOptions {
             ClientError.None
         },
     };
+    let logger = options.logger;
+    if logger {
+        started.client.logger = logger;
+        started.client.has_logger = true;
+    }
+    return started;
 }
 
 fn submit(client: Client, url: u8[:]) -> ClientSubmitResult {
-    let result = silly_client_submit(client.epoch, url);
-    return ClientSubmitResult {
-        ok: result > 0,
-        request: ClientRequest {
-            epoch: if result > 0 {
-                client.epoch
+    return submit_request(client, url);
+}
+
+fn outbound_log(logger: const quill::Logger&, has_logger: bool, fields: i64[:], correlation: u8[:] = "") {
+    if !has_logger || !quill::enabled(logger, quill::DEBUG) {
+        return;
+    }
+    logger.debug("outbound attempt") {
+        event =>
+        event.int("status", fields[0]);
+        event.int("error", fields[1]);
+        event.int("phase", fields[2]);
+        event.int("status_code", fields[3]);
+        event.int("redirect_hop", fields[4]);
+        if correlation.len > 0 {
+            event.text("correlation", correlation);
+        }
+    }
+}
+
+fn outbound_failure(client: Client, error: i64, hops: i64, correlation: u8[:]) {
+    if !client.has_logger || !quill::enabled(client.logger, quill::DEBUG) {
+        return;
+    }
+    let fields: i64[5] = [3, error, 0, 0, hops];
+    outbound_log(client.logger, true, fields, correlation);
+}
+
+fn claim_outbound(epoch: i64, token: i64, cancel: bool, logger: const quill::Logger&, has_logger: bool) -> bool {
+    if !has_logger || !quill::enabled(logger, quill::DEBUG) {
+        return silly_client_log_discard(epoch, token, if cancel {
+                1
             } else {
                 0
-            },
-            token: if result > 0 {
-                result
-            } else {
-                0
-            },
-        },
-        error: if result < 0 {
-            client_error(-result)
+            }) > 0;
+    }
+    var fields: i64[5] = [0; 5];
+    var correlation: u8[128] = [0; 128];
+    let claimed = silly_client_log_claim(epoch, token, if cancel {
+            1
         } else {
-            ClientError.None
-        },
-    };
+            0
+        }, fields, correlation);
+    if claimed <= 0 {
+        return false;
+    }
+    outbound_log(logger, has_logger, fields, correlation[..claimed - 1]);
+    return true;
 }
 
 fn snapshot(request: ClientRequest) -> ClientSnapshot {
@@ -63,6 +98,9 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
             error: client_error(-result),
             ..
         };
+    }
+    if fields[0] >= 2 && !request.proxy_owned {
+        claim_outbound(request.epoch, request.token, false, request.logger, request.has_logger);
     }
     return ClientSnapshot {
         ok: true,
@@ -122,7 +160,16 @@ fn cancel(request: ClientRequest) -> ClientOperation {
 
 // Release only terminal requests. Unread buffered bytes are discarded by explicit release.
 fn release(request: ClientRequest&) -> ClientOperation {
-    let result = client_operation(silly_client_release(request.epoch, request.token));
+    var code = silly_client_release(request.epoch, request.token);
+    if code == -16 {
+        claim_outbound(request.epoch, request.token, false, request.logger, request.has_logger);
+        code = silly_client_release(request.epoch, request.token);
+    }
+    if code == -13 && request.proxy_owned {
+        claim_outbound(request.epoch, request.token, false, request.logger, request.has_logger);
+        silly_client_abandon(request.epoch, request.token);
+    }
+    let result = client_operation(code);
     if result.ok {
         request = ClientRequest {
         };
@@ -150,7 +197,16 @@ fn stop_client(client: Client) -> ClientOperation {
 
 // Incomplete retains the handle and all owners. Retry after the native worker exits.
 fn finish_client(client: Client&) -> ClientFinishResult {
-    let result = silly_client_finish(client.epoch);
+    let ready = silly_client_finished_worker(client.epoch);
+    if ready == 1 {
+        while claim_outbound(client.epoch, 0, false, client.logger, client.has_logger) {
+        }
+    }
+    let result = if ready == 1 {
+        silly_client_finish(client.epoch)
+    } else {
+        ready
+    };
     if result == 1 {
         client = Client {
         };
@@ -184,6 +240,7 @@ fn abandon(request: ClientRequest&) -> ClientOperation {
             ..
         };
     }
+    claim_outbound(request.epoch, request.token, true, request.logger, request.has_logger);
     let result = client_operation(silly_client_abandon(request.epoch, request.token));
     if result.ok || result.error == ClientError.Stale {
         request = ClientRequest {

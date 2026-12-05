@@ -1,6 +1,12 @@
 // Every borrowed slice is consumed synchronously; callbacks retain only native-owned slots.
 namespace silly_client;
 
+extern fn silly_client_log_claim(epoch: i64, token: i64, cancel: i64, fields: i64[:], correlation: u8[:]) -> i64;
+
+extern fn silly_client_log_discard(epoch: i64, token: i64, cancel: i64) -> i64;
+
+extern fn silly_client_finished_worker(epoch: i64) -> i64;
+
 extern fn silly_client_start(options: const i64[:], ca_file: const u8[:]) -> i64;
 
 extern fn silly_client_submit(epoch: i64, url: const u8[:]) -> i64;

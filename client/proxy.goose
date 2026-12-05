@@ -48,7 +48,14 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
         for index in forwarded.fields.len {
             fields.push(forward_header(forwarded, index));
         }
-        state.failure.error = admit_proxy_request(state, ctx.request, options, fields);
+        var client = options.client;
+        client.proxy_owned = true;
+        let logger = ctx.logger;
+        if logger {
+            client.logger = logger;
+            client.has_logger = true;
+        }
+        state.failure.error = admit_proxy_request(state, ctx.request, options, client, fields);
     }
     let result = silly::start_stream(ctx, 200, state);
     if result != silly::ResponseError.None {
@@ -63,12 +70,13 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
 }
 
 fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
-    options: ProxyOptions, fields: RequestHeader[:]) -> ClientError {
+    options: ProxyOptions, client: Client, fields: RequestHeader[:]) -> ClientError {
     var outgoing = RequestOptions {
         method: request.method,
         headers: fields,
         decoding: options.decoding,
         suppress_default_accept: options.suppress_default_accept,
+        correlation: options.correlation,
         ..
     };
     match request.body_state {
@@ -92,7 +100,7 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             return ClientError.Invalid;
         },
     }
-    let admitted = submit_request(options.client, options.target_url, outgoing);
+    let admitted = submit_request(client, options.target_url, outgoing);
     if admitted.ok {
         state.upstream = admitted.request;
     }

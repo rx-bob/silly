@@ -38,7 +38,7 @@ fn follow_redirect(client: Client, parent: ClientRequest, approved_url: u8[:],
             ..
         };
     }
-    var next = submit_request(client, approved_url, options);
+    var next = submit_request_hop(client, approved_url, options, parent.redirect_hops + 1);
     if next.ok {
         next.request.redirect_hops = parent.redirect_hops + 1;
     }

@@ -24,6 +24,7 @@ struct ProxyOptions {
     poll_interval_ms: i64 = 1,
     pending_bytes_max: i64 = 4096,
     tag: u64 = 0,
+    correlation: const u8[:] = "",
 }
 struct ProxyFailure {
     error: ClientError,

@@ -157,6 +157,19 @@ fn native_files(config: Config&, mode: u8[:]) {
     }
 }
 
+fn client_receipt_exhaustion(config: Config&, mode: u8[:]) {
+    let executable = str(config.output, "/client-receipt-exhaustion-", mode);
+    let flag = if mode == "debug" {
+        "-O0"
+    } else {
+        "-O2"
+    };
+    if command(config, str("build-client-receipt-exhaustion-", mode),
+        ["cc", "-std=c11", flag, "-pthread", "tests/client/receipt_exhaustion.c", "-lcurl", "-lz", "-o", executable]) {
+        command(config, str("run-client-receipt-exhaustion-", mode), [argument(executable[..])]);
+    }
+}
+
 fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     let executable = str(config.output, "/tls-provider-", mode);
     let flag = if mode == "debug" {
@@ -243,4 +256,5 @@ fn external_checks(config: Config&, mode: u8[:]) {
         proxy_fixture(config, mode, true, directory);
     }
     native_files(config, mode);
+    client_receipt_exhaustion(config, mode);
 }

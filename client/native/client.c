@@ -19,8 +19,22 @@ enum { C_INVALID=1, C_CAPACITY, C_UNSUPPORTED, C_DNS, C_CONNECT, C_TLS, C_TIMEOU
        C_CANCELLED, C_RESET, C_LIMIT, C_PROTOCOL, C_INTERNAL, C_STALE, C_BUSY, C_DECODING };
 enum { C_FREE=-1, C_QUEUED, C_ACTIVE, C_COMPLETED, C_FAILED };
 enum { P_QUEUE, P_CONNECT, P_RESPONSE, P_BODY, P_COMPLETE, P_UPLOAD };
-enum { CLIENT_SLOTS=64, CLIENT_URL=4096, CLIENT_HEADERS=16384 };
+enum { CLIENT_SLOTS=64, CLIENT_URL=4096, CLIENT_HEADERS=16384, CLIENT_RECEIPTS=4096 };
+struct client_receipt {
+    struct client_receipt *next;
+    int64_t epoch, token, hops;
+    int claimed, status, error, phase;
+    long http_status;
+    size_t correlation_len;
+    char correlation[128];
+};
 struct client_slot {
+    int log_claimed;
+    int log_proxy_owned;
+    struct client_receipt *receipt;
+    int64_t log_hops;
+    char log_correlation[129];
+    size_t log_correlation_len;
     int status, error, phase, native_code, cancelled, paused, send_paused, abandoned;
     int body_mode, decode, upload_eof, upload_done, final_ready, interim_count, decoded, bodyless, head_open, location_error;
     int64_t upload_length, upload_total, upload_sent;
@@ -53,6 +67,13 @@ static pthread_mutex_t client_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t client_once = PTHREAD_ONCE_INIT;
 static int client_global_error;
 static int64_t client_epoch_counter, client_token_counter;
+static struct client_receipt *client_receipts;
+static size_t client_receipt_count;
+
+/* Caller holds client_lock. Outstanding receipts are capped across epochs. */
+static void client_receipt_free(struct client_receipt *receipt) {
+    if (receipt) { --client_receipt_count; free(receipt); }
+}
 
 static int64_t client_now(void) {
     struct timespec value;
@@ -73,6 +94,67 @@ static struct client_slot *client_find(int64_t epoch, int64_t token) {
         if (client_pool.slots[i].status != C_FREE && client_pool.slots[i].token == token)
             return &client_pool.slots[i];
     return NULL;
+}
+int64_t silly_client_log_claim(int64_t epoch, int64_t token, int64_t cancel, client_ints fields, client_bytes correlation) {
+    if (!fields.data || fields.len<5) return -C_INVALID;
+    pthread_mutex_lock(&client_lock);
+    struct client_slot *slot=client_find(epoch,token);
+    if (!slot && token) {
+        for (struct client_receipt *receipt=client_receipts;receipt;receipt=receipt->next) {
+            if (receipt->epoch!=epoch || receipt->token!=token) continue;
+            if (receipt->claimed) { pthread_mutex_unlock(&client_lock); return 0; }
+            fields.data[0]=receipt->status; fields.data[1]=receipt->error; fields.data[2]=receipt->phase;
+            fields.data[3]=receipt->http_status; fields.data[4]=receipt->hops;
+            if (receipt->correlation_len && correlation.data && correlation.len >= (int64_t)receipt->correlation_len)
+                memcpy(correlation.data,receipt->correlation,receipt->correlation_len);
+            int64_t length=(int64_t)receipt->correlation_len;
+            receipt->claimed=1;
+            pthread_mutex_unlock(&client_lock); return length+1;
+        }
+    }
+    if (!token && epoch && epoch==client_pool.epoch) {
+        for (int i=0;i<client_pool.capacity;i++) {
+            struct client_slot *candidate=&client_pool.slots[i];
+            if (candidate->status>=C_COMPLETED && !candidate->log_claimed && !candidate->log_proxy_owned) { slot=candidate; break; }
+        }
+    }
+    if (!slot || slot->log_claimed || (slot->status<C_COMPLETED && !cancel)) {
+        pthread_mutex_unlock(&client_lock); return 0;
+    }
+    int live=slot->status==C_QUEUED || slot->status==C_ACTIVE;
+    if (live && cancel) { slot->cancelled=1; client_wakeup(); }
+    fields.data[0]=live ? C_FAILED : slot->status;
+    fields.data[1]=live ? C_CANCELLED : slot->error;
+    fields.data[2]=slot->phase;
+    fields.data[3]=slot->http_status;
+    fields.data[4]=slot->log_hops;
+    if (correlation.data && correlation.len >= (int64_t)slot->log_correlation_len && slot->log_correlation_len)
+        memcpy(correlation.data,slot->log_correlation,slot->log_correlation_len);
+    int64_t length=(int64_t)slot->log_correlation_len;
+    slot->log_claimed=1;
+    pthread_mutex_unlock(&client_lock); return length+1;
+}
+int64_t silly_client_log_discard(int64_t epoch, int64_t token, int64_t cancel) {
+    pthread_mutex_lock(&client_lock);
+    struct client_slot *slot=client_find(epoch,token);
+    if (!token && epoch && epoch==client_pool.epoch) {
+        for (int i=0;i<client_pool.capacity;i++) {
+            struct client_slot *candidate=&client_pool.slots[i];
+            if (candidate->status>=C_COMPLETED && !candidate->log_claimed && !candidate->log_proxy_owned) { slot=candidate; break; }
+        }
+    }
+    if (!slot || slot->log_claimed || (slot->status<C_COMPLETED && !cancel)) {
+        pthread_mutex_unlock(&client_lock); return 0;
+    }
+    if (slot->status<C_COMPLETED && cancel) { slot->cancelled=1; client_wakeup(); }
+    slot->log_claimed=1;
+    pthread_mutex_unlock(&client_lock); return 1;
+}
+int64_t silly_client_finished_worker(int64_t epoch) {
+    pthread_mutex_lock(&client_lock);
+    int64_t result=!epoch || epoch!=client_pool.epoch ? -C_STALE
+        : (client_pool.stopping && client_pool.exited ? 1 : 0);
+    pthread_mutex_unlock(&client_lock); return result;
 }
 static int client_curl_error(CURLcode code) {
     switch (code) {
@@ -327,7 +409,7 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
     if (!error) slot->phase = P_COMPLETE;
     slot->http_status = status; slot->connects = connects;
     if (error) slot->pending = slot->taken = 0;
-    if (slot->abandoned) { memset(slot,0,sizeof *slot); slot->status=C_FREE; }
+    if (slot->abandoned) { client_receipt_free(slot->receipt); memset(slot,0,sizeof *slot); slot->status=C_FREE; }
     client_notify(); pthread_mutex_unlock(&client_lock);
 }
 static int client_expired(struct client_slot *slot, int64_t now) {
@@ -566,8 +648,10 @@ static int client_request_headers(client_bytes headers, int decode) {
 }
 int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes method,
                             client_bytes headers, client_bytes body, client_ints options) {
-    if (!options.data || options.len!=3 || options.data[0]<0 || options.data[0]>2
-        || options.data[1]<-1 || options.data[2]<0 || options.data[2]>1) return -C_INVALID;
+    if (!options.data || options.len<5 || options.len>133 || options.data[0]<0 || options.data[0]>2
+        || options.data[1]<-1 || options.data[2]<0 || options.data[2]>1
+        || options.data[4]<0 || options.data[4]>2) return -C_INVALID;
+    for (int64_t i=5;i<options.len;i++) if (options.data[i]<0 || options.data[i]>255) return -C_INVALID;
     int mode=(int)options.data[0], decode=(int)options.data[2];
     if (!method.data || method.len<1 || method.len>32 || !client_token(method.data,(size_t)method.len)
         || !client_request_headers(headers,decode) || body.len<0
@@ -592,8 +676,17 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     if (index==client_pool.capacity) { pthread_mutex_unlock(&client_lock); return -C_CAPACITY; }
     if (client_token_counter==INT64_MAX) { pthread_mutex_unlock(&client_lock); return -C_LIMIT; }
     struct client_slot *slot=&client_pool.slots[index];
+    /* A diagnostic cannot change request admission. If storage is unavailable,
+       a terminal event can still be claimed while this slot remains live. */
+    struct client_receipt *receipt=options.data[4]==2 && client_receipt_count<CLIENT_RECEIPTS
+        ? calloc(1,sizeof *receipt) : NULL;
+    if (receipt) ++client_receipt_count;
     memset(slot,0,sizeof *slot);
     slot->status=C_QUEUED; slot->phase=P_QUEUE; slot->token=++client_token_counter;
+    slot->log_hops=options.data[3]; slot->log_correlation_len=(size_t)(options.len-5);
+    slot->log_proxy_owned=options.data[4]!=0;
+    slot->receipt=receipt;
+    for (size_t i=0;i<slot->log_correlation_len;i++) slot->log_correlation[i]=(char)options.data[i+5];
     slot->admitted_ms=slot->phase_ms=slot->activity_ms=client_now();
     memcpy(slot->url,copied,strlen(copied)+1); memcpy(slot->method,method.data,(size_t)method.len);
     if (headers.len) memcpy(slot->request_headers,headers.data,(size_t)headers.len);
@@ -606,9 +699,9 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     client_wakeup(); client_notify(); pthread_mutex_unlock(&client_lock); return token;
 }
 int64_t silly_client_submit(int64_t epoch, client_bytes url) {
-    int64_t values[3]={0,-1,0};
+    int64_t values[5]={0,-1,0,0,0};
     return silly_client_request(epoch,url,(client_bytes){(uint8_t *)"GET",3},
-        (client_bytes){NULL,0},(client_bytes){NULL,0},(client_ints){values,3});
+        (client_bytes){NULL,0},(client_bytes){NULL,0},(client_ints){values,5});
 }
 int64_t silly_client_upload(int64_t epoch, int64_t token, client_bytes bytes) {
     if (bytes.len<0 || (!bytes.data && bytes.len)) return -C_INVALID;
@@ -723,10 +816,15 @@ int64_t silly_client_cancel(int64_t epoch, int64_t token) {
 int64_t silly_client_abandon(int64_t epoch, int64_t token) {
     pthread_mutex_lock(&client_lock);
     struct client_slot *slot=client_find(epoch,token);
-    if (!slot) { pthread_mutex_unlock(&client_lock); return -C_STALE; }
+    if (!slot) {
+        struct client_receipt **link=&client_receipts;
+        while (*link && ((*link)->epoch!=epoch || (*link)->token!=token)) link=&(*link)->next;
+        if (*link) { struct client_receipt *old=*link; *link=old->next; client_receipt_free(old); }
+        pthread_mutex_unlock(&client_lock); return -C_STALE;
+    }
     if (slot->status==C_QUEUED || slot->status==C_ACTIVE) {
         slot->abandoned=1; slot->cancelled=1; client_wakeup();
-    } else { memset(slot,0,sizeof *slot); slot->status=C_FREE; }
+    } else { client_receipt_free(slot->receipt); memset(slot,0,sizeof *slot); slot->status=C_FREE; }
     pthread_mutex_unlock(&client_lock); return 0;
 }
 int64_t silly_client_release(int64_t epoch, int64_t token) {
@@ -734,7 +832,8 @@ int64_t silly_client_release(int64_t epoch, int64_t token) {
     struct client_slot *slot=client_find(epoch,token);
     if (!slot) { pthread_mutex_unlock(&client_lock); return -C_STALE; }
     if (slot->status<C_COMPLETED) { pthread_mutex_unlock(&client_lock); return -C_BUSY; }
-    memset(slot,0,sizeof *slot); slot->status=C_FREE;
+    if (!slot->log_claimed) { pthread_mutex_unlock(&client_lock); return -16; }
+    client_receipt_free(slot->receipt); memset(slot,0,sizeof *slot); slot->status=C_FREE;
     client_wakeup(); pthread_mutex_unlock(&client_lock);
     return 0;
 }
@@ -764,6 +863,17 @@ int64_t silly_client_finish(int64_t epoch) {
     if (!epoch || epoch!=client_pool.epoch) { pthread_mutex_unlock(&client_lock); return -C_STALE; }
     if (!client_pool.stopping || !client_pool.exited) { pthread_mutex_unlock(&client_lock); return 0; }
     pthread_join(client_pool.worker,NULL);
+    for (int i=0;i<client_pool.capacity;i++) {
+        struct client_slot *slot=&client_pool.slots[i];
+        struct client_receipt *receipt=slot->receipt;
+        if (!receipt) continue;
+        receipt->epoch=epoch; receipt->token=slot->token; receipt->hops=slot->log_hops;
+        receipt->claimed=slot->log_claimed; receipt->status=slot->status; receipt->error=slot->error;
+        receipt->phase=slot->phase; receipt->http_status=slot->http_status;
+        receipt->correlation_len=slot->log_correlation_len;
+        memcpy(receipt->correlation,slot->log_correlation,receipt->correlation_len);
+        receipt->next=client_receipts; client_receipts=receipt;
+    }
     close(client_pool.notification[0]); close(client_pool.notification[1]);
     memset(&client_pool,0,sizeof client_pool);
     pthread_mutex_unlock(&client_lock);

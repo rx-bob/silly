@@ -1,6 +1,8 @@
 // Epoch/token handles name native-owned resources; copies never transfer or duplicate ownership.
 namespace silly_client;
 
+import quill from "../vendors/quill";
+
 enum ClientError {
     None,
     Invalid,
@@ -34,6 +36,7 @@ enum ClientPhase {
     Upload
 }
 struct ClientOptions {
+    logger: const quill::Logger? = null,
     concurrency_max: i64 = 4,
     queue_max: i64 = 16,
     response_header_bytes_max: i64 = 16384,
@@ -49,12 +52,18 @@ struct ClientOptions {
     request_body_bytes_max: i64 = 64 * 1024 * 1024,
 }
 struct Client {
-    epoch: i64 = 0
+    epoch: i64 = 0,
+    logger: quill::Logger = default<quill::Logger>(),
+    has_logger: bool = false,
+    proxy_owned: bool = false,
 }
 struct ClientRequest {
     epoch: i64 = 0,
     token: i64 = 0,
     redirect_hops: i64 = 0,
+    logger: quill::Logger = default<quill::Logger>(),
+    has_logger: bool = false,
+    proxy_owned: bool = false,
 }
 struct ClientStartResult {
     ok: bool,

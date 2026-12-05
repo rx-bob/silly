@@ -12,6 +12,8 @@ import.proxy_fixture;
 import.proxy_server;
 import client.proxy;
 
+extern fn test_pid() -> i32 = "getpid";
+
 fn pause() {
     const fds: i32[1] = [-1];
     const interests: i32[1] = [0];
@@ -20,6 +22,15 @@ fn pause() {
 }
 
 fn run() {
+    let log_path = str("/tmp/silly-proxy-outbound-", test_pid(), ".log");
+    var mode: u8[>..] = [];
+    env("SILLY_PROXY_LOG_LEVEL", mode);
+    let level = if mode == "info" {
+        quill::INFO
+    } else {
+        quill::DEBUG
+    };
+    assert(write_file(log_path, ""));
     qlimit<proxy_server::Started>(1);
     qlimit<proxy_server::Stopped>(1);
     var client = silly_client::start_client(silly_client::ClientOptions {
@@ -37,7 +48,10 @@ fn run() {
     assert(port.status == silly_transport::IoStatus.Ready);
     var wake = silly_transport::wake_pair();
     assert(wake.status == silly_transport::IoStatus.Ready);
-    let owner = thread_spawn(proxy_server::server, listener.descriptor.fd, wake.reader.fd, client.client);
+    var owned_path: u8[..256] = [];
+    owned_path.append(log_path);
+    let owner = thread_spawn(proxy_server::server, listener.descriptor.fd, wake.reader.fd,
+        client.client, owned_path, level);
     listener.descriptor.fd = -1;
     wake.reader.fd = -1;
     let started, ready = qget<proxy_server::Started>(10000);
@@ -51,6 +65,13 @@ fn run() {
     assert(done);
     assert(stopped.ok);
     assert(thread_wait(owner));
+    var logs: u8[>..] = [];
+    assert(read_file(log_path, logs));
+    let outbound = find(logs, "\"msg\":\"outbound attempt\"");
+    assert((level == quill::DEBUG && outbound >= 0) || (level == quill::INFO && outbound < 0));
+    assert(find(logs, "\"msg\":\"http access\"") >= 0);
+    assert(find(logs, "Bearer supplied") < 0);
+    delete_file(log_path);
     silly_transport::close(wake.writer);
     assert(silly_client::stop_client(client.client).ok);
     for turn in 1000 {
