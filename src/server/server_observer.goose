@@ -53,7 +53,85 @@ fn finish_transfer<D, O>(connection: Connection&, driver: D&, hooks: HookState&,
     }
     connection.completion_pending = false;
     connection.completion.transfer = outcome;
+    access_record(hooks.logger, connection.completion, hooks.log_owner, connection.response_started);
     observe_server(driver, hooks, ServerEvent.TransferFinished {
             completion: connection.completion,
         }, O);
+}
+
+fn access_record(logger: const quill::Logger&, data: const CompletionData&, owner: i64, started: bool) {
+    guard quill::enabled(logger, quill::INFO)else {
+        return;
+    }
+    logger.info("http access") {
+        event =>
+        event.text("method", data.method);
+        if owner >= 0 {
+            event.int("inventory_id", owner);
+        }
+        if data.selection == CompletionSelection.Matched {
+            event.int("route_id", data.route_id);
+        } else {
+            let category = match data.selection {
+                Generated => "generated",
+                NotFound => "not_found",
+                _ => "unavailable",
+            };
+            event.text("selection", category);
+        }
+        event.int("status", if started {
+                data.status as i64
+            } else {
+                0
+            });
+        event.int("wire_bytes", data.wire_bytes);
+        event.text("outcome", if data.transfer == TransferOutcome.Delivered {
+                "delivered"
+            } else {
+                "cancelled"
+            });
+        if data.audit.request_id.len > 0 {
+            event.text("request_id", data.audit.request_id);
+        }
+    };
+}
+
+fn route_inventory<R>(logger: const quill::Logger&, plan: RoutePlan<R>&, owner: i64) {
+    guard quill::enabled(logger, quill::INFO)else {
+        return;
+    }
+    for id in plan.entries.len {
+        logger.info("http route") {
+            event =>
+            if owner >= 0 {
+                event.int("inventory_id", owner);
+            }
+            event.int("route_id", id);
+            event.text("method", route_method(plan, id));
+            event.text("route_path", route_path(plan, id));
+        };
+    }
+}
+
+fn log_driver_routes(logger: const quill::Logger&, driver: NoState&) -> i64 {
+    return -1;
+}
+
+fn log_driver_routes<R>(logger: const quill::Logger&, plan: RoutePlan<R>&) -> i64 {
+    route_inventory(logger, plan, -1);
+    return -1;
+}
+
+fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: RouteDriver<R, A> & ) -> i64 {
+    route_inventory(logger, driver.plan, -1);
+    return -1;
+}
+
+fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: LifecycleDriver<R, A> & ) -> i64 {
+    route_inventory(logger, driver.plan, -1);
+    return -1;
+}
+
+fn log_driver_routes<R, A, S>(logger: const quill::Logger&, driver: StreamDriver<R, A, S> & ) -> i64 {
+    return log_driver_routes(logger, driver.lifecycle);
 }

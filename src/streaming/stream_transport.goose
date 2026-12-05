@@ -181,6 +181,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     let result = stream_socket_write(slot, connection, buffers.head, options.work_bytes_per_turn);
     connection.completion.wire_bytes += result.count;
     if result.count > 0 {
+        connection.response_started = true;
         connection.active_ms = now;
     }
     if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {

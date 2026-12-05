@@ -98,5 +98,7 @@ enum ServerEvent {
     Stop,
 }
 struct HookState {
+    logger: quill::Logger = DISABLED_LOGGER,
+    log_owner: i64 = -1,
     failure: HookResult = HookResult.Ok,
 }

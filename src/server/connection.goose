@@ -58,6 +58,7 @@ struct Connection {
     completion: CompletionData = CompletionData {
     },
     completion_pending: bool = false,
+    response_started: bool = false,
     response_policy: ResponsePolicyState = ResponsePolicyState {
     },
 }

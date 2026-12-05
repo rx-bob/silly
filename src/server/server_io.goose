@@ -217,6 +217,9 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
     } else {
         write_tls_wire(connection, cursor, parts, budget)
     };
+    if result.count > 0 && connection.phase != ConnectionPhase.Continue {
+        connection.response_started = true;
+    }
     connection.completion.wire_bytes += result.count;
     connection.head_sent = cursor.prefix_sent;
     connection.body_sent = cursor.payload_sent;

@@ -128,6 +128,8 @@ fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: s
         hooks: hooks,
         ..
     };
+    hooks.logger = options.resolved_logger;
+    hooks.log_owner = log_driver_routes(options.resolved_logger, driver);
     let result = Loop(storage, options, owned_listener, owned_wake, driver);
     for &connection in connections {
         finish_transfer(connection, driver, hooks, TransferOutcome.Cancelled, O);
