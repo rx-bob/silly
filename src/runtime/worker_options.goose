@@ -1,11 +1,17 @@
 // Flat copied worker settings and conservative process-wide admission reservations.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import.executor_types;
 
 let IO_WORKERS_MAX = 4;
 
 struct WorkerOptions {
+    log_config: quill::Config = DEFAULT_SERVER_LOG,
+    log_selection: ServerLog = ServerLog.Configured,
+    resolved_logger: quill::Logger = DISABLED_LOGGER,
+    log_resolved: bool = false,
     listener_tls_provider: i64[4] = [0; 4],
     listener_tls_context: i64[4] = [0; 4],
     limits: Limits = Limits {
@@ -47,6 +53,10 @@ struct RuntimeOptions {
 
 fn worker_server_options(options: WorkerOptions) -> ServerOptions {
     var server = ServerOptions {
+        log_config: options.log_config,
+        log_selection: options.log_selection,
+        resolved_logger: options.resolved_logger,
+        log_resolved: options.log_resolved,
         listener_tls_provider: options.listener_tls_provider,
         listener_tls_context: options.listener_tls_context,
         limits: options.limits,
@@ -80,6 +90,10 @@ fn worker_server_options(options: WorkerOptions) -> ServerOptions {
 
 fn worker_options(options: ServerOptions) -> WorkerOptions {
     return WorkerOptions {
+        log_config: options.log_config,
+        log_selection: options.log_selection,
+        resolved_logger: options.resolved_logger,
+        log_resolved: options.log_resolved,
         listener_tls_provider: options.listener_tls_provider,
         listener_tls_context: options.listener_tls_context,
         limits: options.limits,

@@ -1,6 +1,8 @@
 // A single supervisor owns admission; up to four independent I/O owners consume addressed queues.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import std;
 
 import.executor;
@@ -32,6 +34,12 @@ fn run_runtime_listeners<C, W>(options: RuntimeOptions, listeners: silly_transpo
 
 fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, seed: C, executor: bool) -> ServerResult {
+    var resolved = options;
+    var log_options = worker_server_options(resolved.worker);
+    let outer = !log_options.log_resolved;
+    let owned_log = resolve_server_log(log_options);
+    resolved.worker.resolved_logger = log_options.resolved_logger;
+    resolved.worker.log_resolved = true;
     var control = wake;
     var result = ServerResult {
         ok: false,
@@ -39,13 +47,13 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
         message: "invalid runtime options",
         ..
     };
-    var validation = options;
+    var validation = resolved;
     validation.worker.listener_tls_provider = options.listener_tls_provider;
     validation.worker.listener_tls_context = options.listener_tls_context;
     if valid_runtime_options(validation) && (executor || options.executor.lanes == 0)
         && valid_runtime_listeners(listeners, wake) && valid_runtime_tls(options, listeners.len) {
         if acquire_runtime_lease() {
-            result = runtime_owned(options, listeners, control, seed, W, S);
+            result = runtime_owned(resolved, listeners, control, seed, W, S);
             if result.drain == DrainStatus.None {
                 release_runtime_lease();
             }
@@ -59,6 +67,18 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
         }
     }
     close_runtime_inputs(listeners, control);
+    if result.drain == DrainStatus.Incomplete {
+        result.pending.logger = resolved.worker.resolved_logger;
+        result.pending.owned_log = owned_log;
+        result.pending.report_log = outer;
+    } else {
+        if outer {
+            report_server_failure(resolved.worker.resolved_logger, result);
+        }
+        if owned_log {
+            quill::close(resolved.worker.resolved_logger);
+        }
+    }
     return result;
 }
 
@@ -187,6 +207,29 @@ fn open_runtime_workers(workers: RuntimeWorker[:]) -> ServerResult {
 
 // Production bind convenience. External shutdown users pass their listener/control to run_runtime.
 fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions, seed: C) -> ServerResult {
+    var resolved = options;
+    var log_options = worker_server_options(resolved.worker);
+    let outer = !log_options.log_resolved;
+    let owned = resolve_server_log(log_options);
+    resolved.worker.resolved_logger = log_options.resolved_logger;
+    resolved.worker.log_resolved = true;
+    var result = serve_runtime_resolved(address, port, resolved, seed, W);
+    if result.drain == DrainStatus.Incomplete {
+        result.pending.logger = log_options.resolved_logger;
+        result.pending.owned_log = owned;
+        result.pending.report_log = outer;
+    } else {
+        if outer {
+            report_server_failure(log_options.resolved_logger, result);
+        }
+        if owned {
+            quill::close(log_options.resolved_logger);
+        }
+    }
+    return result;
+}
+
+fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: RuntimeOptions, seed: C) -> ServerResult {
     if !valid_runtime_options(options) || port < 0 || port > 65535 {
         return ServerResult {
             ok: false,

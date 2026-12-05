@@ -1,6 +1,8 @@
 // Flat owning shutdown state can outlive the supervisor's stack; it contains no borrowed Goose views.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import.lifecycle_types;
 
 enum DrainStatus {
@@ -31,6 +33,9 @@ struct RuntimeExit {
 }
 
 struct ShutdownHandle {
+    owned_log: bool = false,
+    report_log: bool = false,
+    logger: quill::Logger = DISABLED_LOGGER,
     tls_provider: i64[4] = [0; 4],
     tls_context: i64[4] = [0; 4],
     active: bool = false,

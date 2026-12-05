@@ -58,6 +58,17 @@ fn::main() {
         }, logger_ownership_test::routes, logger_ownership_test::handle);
     assert(!result.ok);
     assert(result.error == silly::ServerError.InvalidOptions);
+    let runtime_result = silly::serve_runtime("127.0.0.1", -1, silly::RuntimeOptions {
+            worker: silly::WorkerOptions {
+                log_selection: silly::ServerLog.Borrowed {
+                    logger: borrowed
+                },
+                ..
+            },
+            ..
+        }, 0, logger_ownership_test::noop_worker);
+    assert(!runtime_result.ok);
+    assert(runtime_result.error == silly::ServerError.InvalidOptions);
     quill::info(borrowed, "borrowed logger remains open");
     quill::close(borrowed);
     var failed = silly::ServerOptions {

@@ -159,12 +159,14 @@ fn options(timeout: i64) -> silly::RuntimeOptions {
     };
 }
 
-thread_fn supervisor(listener: i32, wake: i32, mode: i64) {
-    let result = silly::run_runtime_with_executor(options(if mode == 2 {
+thread_fn supervisor(listener: i32, wake: i32, mode: i64, selection: silly::ServerLog) {
+    var settings = options(if mode == 2 {
             5000
         } else {
             50
-        }), silly_transport::Descriptor {
+        });
+    settings.worker.log_selection = selection;
+    let result = silly::run_runtime_with_executor(settings, silly_transport::Descriptor {
             fd: listener
         },
         silly_transport::Descriptor {
@@ -179,7 +181,7 @@ thread_fn supervisor(listener: i32, wake: i32, mode: i64) {
         }));
 }
 
-fn start(mode: i64 = 0) -> Running {
+fn start(mode: i64 = 0, selection: silly::ServerLog = silly::ServerLog.Configured) -> Running {
     assert(native_control::native_test_reset(0) == 0);
     qlimit<ForeignResource>(1);
     qlimit<Started>(2);
@@ -192,7 +194,7 @@ fn start(mode: i64 = 0) -> Running {
     assert(port.status == silly_transport::IoStatus.Ready);
     var wake = silly_transport::wake_pair();
     assert(wake.status == silly_transport::IoStatus.Ready);
-    let thread = thread_spawn(supervisor, listener.descriptor.fd, wake.reader.fd, mode);
+    let thread = thread_spawn(supervisor, listener.descriptor.fd, wake.reader.fd, mode, selection);
     listener.descriptor.fd = -1;
     wake.reader.fd = -1;
     let first, has_first = qget<Started>(10000);

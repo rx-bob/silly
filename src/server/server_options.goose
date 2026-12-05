@@ -221,3 +221,41 @@ fn server_read_bytes(options: ServerOptions) -> i64 {
         options.work_bytes_per_turn
     };
 }
+
+fn report_server_failure(logger: const quill::Logger&, result: ServerResult) {
+    if result.ok || result.error == ServerError.None || result.error == ServerError.IncompleteDrain
+        || !quill::enabled(logger, quill::ERROR) {
+        return;
+    }
+    let cause = match result.error {
+        InvalidOptions => "invalid_options",
+        Listen => "listen",
+        Accept => "accept",
+        Wake => "wake",
+        Clock => "clock",
+        Poll => "poll",
+        Routes => "routes",
+        Hook => "hook",
+        WorkerAborted => "worker_aborted",
+        WorkerExited => "worker_exited",
+        InvalidShutdownHandle => "invalid_shutdown_handle",
+        ShutdownBusy => "shutdown_busy",
+        _ => "unknown",
+    };
+    logger.error("server failure") {
+        event =>
+        event.text("cause", cause);
+        if result.system_error != 0 {
+            event.int("system_error", result.system_error as i64);
+        }
+    };
+}
+
+fn finish_server_log(options: ServerOptions&, result: ServerResult, outer: bool, owned: bool) {
+    if outer {
+        report_server_failure(options.resolved_logger, result);
+    }
+    if owned {
+        quill::close(options.resolved_logger);
+    }
+}

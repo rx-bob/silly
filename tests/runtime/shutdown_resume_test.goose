@@ -19,8 +19,22 @@ struct PendingClients {
     idle: silly_transport::Descriptor,
 }
 
-fn run() {
-    var running = shutdown_socket::start();
+fn run(borrowed: bool = false) {
+    var logger = quill::new(quill::Config {
+            output: quill::Output.File {
+                path: "/tmp/silly-runtime-borrowed-test.log"
+            },
+            async: true,
+            ..
+        });
+    let selection: silly::ServerLog = if borrowed {
+        silly::ServerLog.Borrowed {
+            logger: logger
+        }
+    } else {
+        silly::ServerLog.Configured
+    };
+    var running = shutdown_socket::start(0, selection);
     assert(native_control::native_test_arm(1) == 0);
     var client = body_socket::connect(running.port);
     body_socket::send_bytes(client, connection_socket::request("GET", "/blocking"));
@@ -32,6 +46,9 @@ fn run() {
     assert(returned.error == silly::ServerError.IncompleteDrain);
     assert(returned.drain == silly::DrainStatus.Incomplete);
     assert(returned.pending.active);
+    assert(returned.pending.owned_log == !borrowed);
+    assert(returned.pending.logger.sink != 0);
+    quill::info(returned.pending.logger, "pending logger still live");
     connection_socket::closed(client);
     connection_socket::closed(pending_clients.queued);
     connection_socket::closed(pending_clients.partial);
@@ -48,6 +65,7 @@ fn run() {
     assert(again.pending.active);
     let rejected = silly::resume_shutdown(stale, 10);
     assert(rejected.error == silly::ServerError.InvalidShutdownHandle);
+    quill::info(again.pending.logger, "logger survives stale handle");
     shutdown_socket::resource_open(running.foreign);
     assert(native_control::native_test_release() == 0);
     var final_handle = again.pending;
@@ -56,6 +74,8 @@ fn run() {
     assert(done.ok);
     assert(done.drain == silly::DrainStatus.Complete);
     assert(!done.pending.active);
+    quill::info(logger, "borrowed logger usable after runtime");
+    quill::close(logger);
     shutdown_socket::stopped();
     shutdown_socket::close_peer(running.foreign);
     assert(native_control::native_test_metric(3) == 1);
@@ -141,6 +161,6 @@ fn::main() {
     shutdown_resume_test::run();
     shutdown_resume_test::graceful_before_deadline();
     // A complete drain releases the process lease and all fixed mailboxes for the next runtime.
-    shutdown_resume_test::run();
+    shutdown_resume_test::run(true);
     print("bounded incomplete shutdown retains native ownership until resumed drain completes");
 }

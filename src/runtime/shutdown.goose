@@ -1,6 +1,8 @@
 // Resumable drain ownership. A deadline never terminates application/native threads.
 namespace silly;
 
+import quill from "../../vendors/quill";
+
 import std;
 
 import.executor;
@@ -179,7 +181,7 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         release_runtime_lease();
     }
     handle.active = false;
-    return ServerResult {
+    let result = ServerResult {
         ok: handle.prior_ok && !poisoned,
         error: if poisoned {
             ServerError.WorkerAborted
@@ -204,6 +206,14 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         unrecovered_owners: handle.unrecovered_owners,
         ..
     };
+    if handle.report_log {
+        report_server_failure(handle.logger, result);
+    }
+    if handle.owned_log {
+        quill::close(handle.logger);
+        handle.owned_log = false;
+    }
+    return result;
 }
 
 fn remember_shutdown_result(handle: ShutdownHandle&, result: ServerResult) {
