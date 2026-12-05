@@ -112,23 +112,10 @@ fn port(text: u8[:]) -> i32 {
     return result;
 }
 
-fn::main() {
-    let argv = args();
-    var context = silly_tls::prepare(argv[1], argv[2]);
-    assert(context.handle != 0);
-    var listener = silly_transport::listen("127.0.0.1", tls_pending_fixture::port(argv[3]), 128);
-    var wake = silly_transport::wake_pair();
-    assert(listener.status == silly_transport::IoStatus.Ready);
-    let drain = argv.len > 4 && argv[4] == "drain";
-    let blocked = argv.len > 4 && (argv[4] == "blocked" || argv[4] == "zero");
-    let zero = argv.len > 4 && argv[4] == "zero";
-    let stale = argv.len > 4 && argv[4] == "stale";
-    if blocked {
-        tls_pending_fixture::tls_pending_small_sendbuf(listener.descriptor.fd);
-    }
-    let options = silly::RuntimeOptions {
-        listener_tls_provider: [silly_tls::dispatch(), 0, 0, 0],
-        listener_tls_context: [context.handle, 0, 0, 0],
+fn settings(provider: i64, context: i64, drain: bool, zero: bool, stale: bool) -> silly::RuntimeOptions {
+    return silly::RuntimeOptions {
+        listener_tls_provider: [provider, 0, 0, 0],
+        listener_tls_context: [context, 0, 0, 0],
         shutdown_timeout_ms: if drain {
             5000
         } else if zero {
@@ -163,12 +150,30 @@ fn::main() {
         },
         ..
     };
+}
+
+fn::main() {
+    let argv = args();
+    var context = silly_tls::prepare(argv[1], argv[2]);
+    assert(context.handle != 0);
+    var listener = silly_transport::listen("127.0.0.1", tls_pending_fixture::port(argv[3]), 128);
+    var wake = silly_transport::wake_pair();
+    assert(listener.status == silly_transport::IoStatus.Ready);
+    let drain = argv.len > 4 && argv[4] == "drain";
+    let blocked = argv.len > 4 && (argv[4] == "blocked" || argv[4] == "zero");
+    let zero = argv.len > 4 && argv[4] == "zero";
+    let stale = argv.len > 4 && argv[4] == "stale";
+    if blocked {
+        tls_pending_fixture::tls_pending_small_sendbuf(listener.descriptor.fd);
+    }
+    let options = tls_pending_fixture::settings(silly_tls::dispatch(), context.handle, drain, zero, stale);
     let immediate = argv.len > 4 && (argv[4] == "deliver" || stale);
     let thread = thread_spawn(tls_pending_fixture::control, wake.writer.fd, immediate, drain);
     var result = silly::run_runtime_with_executor(options, listener.descriptor, wake.reader, 0,
         tls_pending_fixture::worker, tls_pending_fixture::lane);
     if !immediate && !drain {
-        assert(result.drain == silly::DrainStatus.Incomplete && result.pending.active);
+        assert(result.drain == silly::DrainStatus.Incomplete);
+        assert(result.pending.active);
         silly_tls::free_context(context);
         tls_pending_fixture::tls_pending_report();
         tls_pending_fixture::tls_pending_wait();
@@ -180,19 +185,25 @@ fn::main() {
     assert(thread_wait(thread));
     silly_transport::close(wake.writer);
     if !immediate && !drain && !blocked {
-        var next_context = silly_tls::prepare(argv[1], argv[2]);
-        var next_listener = silly_transport::listen("127.0.0.1", tls_pending_fixture::port(argv[3]), 128);
-        var next_wake = silly_transport::wake_pair();
-        assert(next_context.handle != 0 && next_listener.status == silly_transport::IoStatus.Ready);
-        var next_options = options;
-        next_options.listener_tls_context[0] = next_context.handle;
-        let next_thread = thread_spawn(tls_pending_fixture::stop_again, next_wake.writer.fd);
-        tls_pending_fixture::tls_pending_restarted();
-        let next_result = silly::run_runtime_with_executor(next_options, next_listener.descriptor, next_wake.reader, 0,
-            tls_pending_fixture::worker, tls_pending_fixture::lane);
-        assert(next_result.ok && next_result.drain == silly::DrainStatus.Complete);
-        assert(thread_wait(next_thread));
-        silly_transport::close(next_wake.writer);
-        silly_tls::free_context(next_context);
+        tls_pending_fixture::restart(options, argv[1], argv[2], argv[3]);
     }
+}
+
+fn restart(options: silly::RuntimeOptions, certificate: const u8[:], key: const u8[:], port_text: const u8[:]) {
+    var next_context = silly_tls::prepare(certificate, key);
+    var next_listener = silly_transport::listen("127.0.0.1", tls_pending_fixture::port(port_text), 128);
+    var next_wake = silly_transport::wake_pair();
+    assert(next_context.handle != 0);
+    assert(next_listener.status == silly_transport::IoStatus.Ready);
+    var next_options = options;
+    next_options.listener_tls_context[0] = next_context.handle;
+    let next_thread = thread_spawn(tls_pending_fixture::stop_again, next_wake.writer.fd);
+    tls_pending_fixture::tls_pending_restarted();
+    let next_result = silly::run_runtime_with_executor(next_options, next_listener.descriptor, next_wake.reader, 0,
+        tls_pending_fixture::worker, tls_pending_fixture::lane);
+    assert(next_result.ok);
+    assert(next_result.drain == silly::DrainStatus.Complete);
+    assert(thread_wait(next_thread));
+    silly_transport::close(next_wake.writer);
+    silly_tls::free_context(next_context);
 }

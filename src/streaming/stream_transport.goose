@@ -57,7 +57,11 @@ fn connection_wire_write(connection: Connection&, cursor: WireCursor&, parts: Wi
 }
 
 fn stream_write_interest(connection: Connection&) -> i32 {
-    return if connection.tls_operation == 2 { connection.tls_want } else { silly_transport::WRITE };
+    return if connection.tls_operation == 2 {
+        connection.tls_want
+    } else {
+        silly_transport::WRITE
+    };
 }
 
 fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,

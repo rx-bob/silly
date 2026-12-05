@@ -115,7 +115,11 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
                 }
             },
             Closing => {
-                if connection.tls_want != 0 { connection.tls_want } else { silly_transport::WRITE }
+                if connection.tls_want != 0 {
+                    connection.tls_want
+                } else {
+                    silly_transport::WRITE
+                }
             },
             Reading => {
                 silly_transport::READ
@@ -181,7 +185,8 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
         let generation = connections[index].generation + 1;
         var session: i64 = 0;
         if options.tls_provider != 0 {
-            session = silly_transport::silly_native_tls_create(options.tls_provider, options.tls_context, result.descriptor.fd);
+            session = silly_transport::silly_native_tls_create(options.tls_provider, options.tls_context,
+                result.descriptor.fd);
             if session == 0 {
                 var failed = result.descriptor;
                 silly_transport::close(failed);
@@ -230,8 +235,11 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
             && connection.tls_want != 0 && !(connection.tls_operation == 1
             && connection.tls_want == silly_transport::READ
             && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue));
-        let event_mask = if tls_wait { connection.tls_want | silly_transport::ERROR | silly_transport::CLOSED }
-            else { silly_transport::READ | silly_transport::WRITE | silly_transport::ERROR | silly_transport::CLOSED };
+        let event_mask = if tls_wait {
+            connection.tls_want | silly_transport::ERROR | silly_transport::CLOSED
+        } else {
+            silly_transport::READ | silly_transport::WRITE | silly_transport::ERROR | silly_transport::CLOSED
+        };
         if !expired && (storage.events[index + 2] & event_mask) == 0 && !input_pending(connection) {
             continue;
         }
@@ -263,23 +271,20 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         sync_connection_phase(connection, now);
         return;
     }
+    let events = storage.events[index + 2];
+    if connection.tls_operation == 2 && (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+        release_connection(connection);
+        return;
+    }
     let buffers = connection_buffers(storage, options, index);
-    tls_observe_ready(connection, connection.poll_generation, storage.events[index + 2]);
+    tls_observe_ready(connection, connection.poll_generation, events);
     if connection.phase == ConnectionPhase.Closing {
         drive_tls_close(connection);
         return;
     }
     if connection.phase == ConnectionPhase.Handshake {
-        let raw = silly_transport::silly_native_tls_handshake(connection.tls_provider, connection.tls_session);
-        let result = tls_result(connection, raw);
-        if result.status == silly_transport::IoStatus.Ready {
-            connection.tls_protocol = silly_transport::silly_native_tls_protocol(connection.tls_provider, connection.tls_session);
-            connection.phase = ConnectionPhase.Reading;
-            connection.active_ms = now;
-            sync_connection_phase(connection, now);
-        } else if result.status != silly_transport::IoStatus.WouldBlock {
-            release_connection(connection);
-        }
+        service_tls_handshake(connection, now);
         return;
     }
     if connection.phase == ConnectionPhase.Executing {
@@ -317,6 +322,20 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         connection.phase_started_ms = now;
     }
     sync_connection_phase(connection, now);
+}
+
+fn service_tls_handshake(connection: Connection&, now: i64) {
+    let raw = silly_transport::silly_native_tls_handshake(connection.tls_provider, connection.tls_session);
+    let result = tls_result(connection, raw);
+    if result.status == silly_transport::IoStatus.Ready {
+        connection.tls_protocol = silly_transport::silly_native_tls_protocol(connection.tls_provider,
+            connection.tls_session);
+        connection.phase = ConnectionPhase.Reading;
+        connection.active_ms = now;
+        sync_connection_phase(connection, now);
+    } else if result.status != silly_transport::IoStatus.WouldBlock {
+        release_connection(connection);
+    }
 }
 
 fn input_pending(connection: Connection&) -> bool {
@@ -378,5 +397,7 @@ fn connection_expired(connection: Connection&, options: ServerOptions, now: i64)
 fn owner_ready_event(connection: Connection&, events: i32) -> i32 {
     return if connection.phase != ConnectionPhase.Free && connection.poll_generation == connection.generation {
         events
-    } else { 0 };
+    } else {
+        0
+    };
 }

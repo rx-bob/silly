@@ -64,7 +64,11 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         return;
     }
     if connection.staged_read == connection.staged_bytes && !slot.input_eof {
-        let interest = if connection.tls_operation == 1 { connection.tls_want } else { silly_transport::READ };
+        let interest = if connection.tls_operation == 1 {
+            connection.tls_want
+        } else {
+            silly_transport::READ
+        };
         if (events & (interest | silly_transport::CLOSED)) == 0 && !stream_tls_input_pending(connection) {
             return;
         }

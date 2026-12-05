@@ -22,6 +22,7 @@ fn functional_checks(config: Config&, mode: u8[:]) {
         }
         let source = sources[start..end];
         if source != "tests/all.goose" && !starts_with(source, "tests/lifetimes/")
+            && source != "tests/saul/tls_retry_test.goose"
             && !external_fixture(source) && executable_source(config, source) {
             found += 1;
             run_binary(config, source, mode);

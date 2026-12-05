@@ -86,7 +86,8 @@ fn executable_source(config: Config&, path: u8[:]) -> bool {
 }
 
 fn external_fixture(path: u8[:]) -> bool {
-    return ends_with(path, "/general_web/tls_reference.goose")
+    return ends_with(path, "/tls_pending_fixture.goose") || ends_with(path, "/tls_runtime_fixture.goose")
+        || ends_with(path, "/general_web/tls_reference.goose")
         || ends_with(path, "/streaming/tls/pressure.goose") || ends_with(path, "/tls_close_fixture.goose")
         || ends_with(path, "/tls_buffered_fixture.goose") || ends_with(path, "/client_transport_test.goose")
         || ends_with(path, "/client_http_test.goose")
@@ -108,6 +109,9 @@ fn ffi_fixture(path: u8[:]) -> bool {
         "tests/integration/general_web/tls_reference.goose",
         "tests/streaming/tls/pressure.goose",
         "tests/server/tls_dispatch_test.goose",
+        "tests/runtime/tls_admission_test.goose",
+        "tests/runtime/tls_runtime_fixture.goose",
+        "tests/runtime/tls_pending_fixture.goose",
         "tests/server/tls_close_state_test.goose",
         "tests/client/client_fixture.goose",
         "tests/files/files_fixture.goose",

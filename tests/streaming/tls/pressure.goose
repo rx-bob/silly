@@ -2,13 +2,13 @@
 namespace pressure;
 
 import silly from "../../../";
-
-import std;
-
-import os;
 import tls from "../../../tls";
 
+import os;
+import std;
+
 extern fn pressure_provider(provider: i64) -> i64;
+
 extern fn pressure_blocked() -> i64;
 
 var releases: i64 = 0;
@@ -74,7 +74,7 @@ fn step(state: State&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> s
         return silly::StreamStep.Done;
     }
     state.emitted += 1;
-    let bytes: u8[4096] = [(state.emitted % 251) as u8; 4096];
+    let bytes: u8[4096] = [(state.emitted % 251)as u8; 4096];
     assert(silly::append(out, bytes));
     return silly::StreamStep.Chunk {
         flush: false,
@@ -159,10 +159,13 @@ fn serve(listener: i32, wake: i32, context: i64) {
 fn descriptor(number: const u8[:]) -> silly_transport::Descriptor {
     var fd: i32 = 0;
     for digit in number {
-        assert(digit >= '0' && digit <= '9');
+        assert(digit >= '0');
+        assert(digit <= '9');
         fd = fd * 10 + (digit - '0');
     }
-    return silly_transport::Descriptor { fd: fd };
+    return silly_transport::Descriptor {
+        fd: fd
+    };
 }
 
 fn::main() {
@@ -177,7 +180,8 @@ fn::main() {
     qlimit<pressure::Stopped>(1);
     pressure::serve(pressure::descriptor(argv[3]).fd, pressure::descriptor(argv[4]).fd, context.handle);
     let stopped, done = qpoll<pressure::Stopped>();
-    assert(done && stopped.ok);
+    assert(done);
+    assert(stopped.ok);
     assert(pressure::releases == 1);
     let transfer, present = qpoll<pressure::Finished>();
     assert(present);

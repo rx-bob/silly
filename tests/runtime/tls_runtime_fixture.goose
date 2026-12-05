@@ -52,7 +52,8 @@ fn::main() {
     var plain = silly_transport::listen("127.0.0.1", tls_runtime_fixture::port(argv[3]), 128);
     var secure = silly_transport::listen("127.0.0.1", tls_runtime_fixture::port(argv[4]), 128);
     var wake = silly_transport::wake_pair();
-    assert(plain.status == silly_transport::IoStatus.Ready && secure.status == silly_transport::IoStatus.Ready);
+    assert(plain.status == silly_transport::IoStatus.Ready);
+    assert(secure.status == silly_transport::IoStatus.Ready);
     var listeners: silly_transport::Descriptor[2] = [plain.descriptor, secure.descriptor];
     let options = silly::RuntimeOptions {
         listener_tls_provider: [0, silly_tls::dispatch(), 0, 0],
@@ -63,5 +64,6 @@ fn::main() {
     let result = silly::run_runtime_listeners(options, listeners, wake.reader, 0, tls_runtime_fixture::worker);
     assert(thread_wait(thread));
     silly_transport::close(wake.writer);
-    assert(result.ok && result.drain == silly::DrainStatus.Complete);
+    assert(result.ok);
+    assert(result.drain == silly::DrainStatus.Complete);
 }

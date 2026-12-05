@@ -277,7 +277,8 @@ fn connection_read(connection: Connection&, output: u8[:]) -> silly_transport::I
     if connection.tls_session == 0 {
         return silly_transport::read(connection.socket, output);
     }
-    let result = tls_result(connection, silly_transport::silly_native_tls_read(connection.tls_provider, connection.tls_session, output));
+    let raw = silly_transport::silly_native_tls_read(connection.tls_provider, connection.tls_session, output);
+    let result = tls_result(connection, raw);
     connection.tls_operation = if result.status == silly_transport::IoStatus.WouldBlock {
         1
     } else {
@@ -313,13 +314,23 @@ fn write_tls_wire(connection: Connection&, cursor: WireCursor&, parts: WireParts
             ..
         };
     }
+    if connection.tls_operation == 2 && connection.tls_want != 0 && !connection.tls_ready {
+        return WireWrite {
+            status: WireStatus.Blocked,
+            ..
+        };
+    }
     if !prepare_tls_write(connection, cursor, parts, budget) {
         cursor.status = WireStatus.InvalidState;
-        return WireWrite { status: cursor.status, .. };
+        return WireWrite {
+            status: cursor.status,
+            ..
+        };
     }
     let offer = wire_offer(cursor, parts, connection.tls_write_len);
     let size = connection.tls_write_len;
-    let raw = silly_transport::silly_native_tls_write(connection.tls_provider, connection.tls_session, offer.first[..size]);
+    let raw = silly_transport::silly_native_tls_write(connection.tls_provider, connection.tls_session,
+        offer.first[..size]);
     let result = tls_result(connection, raw);
     connection.tls_operation = if result.status == silly_transport::IoStatus.WouldBlock {
         2
@@ -342,10 +353,15 @@ fn close_after_transfer(connection: Connection&) {
     connection.phase = ConnectionPhase.Closing;
     drive_tls_close(connection);
 }
+
 fn drive_tls_close(connection: Connection&) {
     let raw = silly_transport::silly_native_tls_close(connection.tls_provider, connection.tls_session);
     if raw == -1 || raw == -2 {
-        connection.tls_want = if raw == -1 { silly_transport::READ } else { silly_transport::WRITE };
+        connection.tls_want = if raw == -1 {
+            silly_transport::READ
+        } else {
+            silly_transport::WRITE
+        };
     } else {
         release_connection(connection);
     }
@@ -357,9 +373,19 @@ fn prepare_tls_write(connection: Connection&, cursor: WireCursor, parts: WirePar
     if budget <= 0 || !valid_wire_cursor(cursor, parts) || wire_complete(cursor, parts) {
         return false;
     }
-    let offer = wire_offer(cursor, parts, if connection.tls_write_len > 0 { connection.tls_write_len } else { budget });
-    let size = if connection.tls_write_len > 0 { connection.tls_write_len } else { offer.first.len };
-    if size <= 0 || size > offer.first.len { return false; }
+    let offer = wire_offer(cursor, parts, if connection.tls_write_len > 0 {
+            connection.tls_write_len
+        } else {
+            budget
+        });
+    let size = if connection.tls_write_len > 0 {
+        connection.tls_write_len
+    } else {
+        offer.first.len
+    };
+    if size <= 0 || size > offer.first.len {
+        return false;
+    }
     let identity = silly_transport::silly_native_tls_offer_identity(offer.first[..size]);
     let start = cursor.prefix_sent + cursor.payload_sent + cursor.suffix_sent;
     if connection.tls_write_len > 0 {

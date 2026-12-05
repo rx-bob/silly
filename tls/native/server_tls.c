@@ -93,7 +93,11 @@ static int64_t create_ssl(int64_t context, int32_t fd) {
     BIO_set_data(bio, (void *)(intptr_t)fd);
     SSL_set_bio(s, bio, bio);
     /* Method outlives BIO: freed alongside session below. */
-    SSL_set_app_data(s, method);
+    if (!SSL_set_app_data(s, method)) {
+        SSL_free(s);
+        BIO_meth_free(method);
+        return 0;
+    }
     SSL_set_accept_state(s);
     return (int64_t)(intptr_t)s;
 }

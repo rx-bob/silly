@@ -106,3 +106,22 @@ after the lane receives Stop, proving the task still gets an abandoned reply.
 release for an owned producer waiting for activity. `runtime_server_test` also covers
 blocked writers and repeated runtime reuse. `signal_adapter_test` uses exec children
 for both signals and tests actual runtime shutdown and handler restoration.
+
+## HTTPS ownership
+
+A prepared TLS context must remain alive until its listeners and connections have
+stopped. The connection owner releases the TLS session and closes its socket.
+After an ordinary close response, the TLS owner sends `close_notify`;
+provider retries use their requested readiness direction and remain bounded by
+the write deadline. Fatal errors and forced stops release the session promptly.
+
+The low-level `run_server*` and `run_prepared_stream_server` entry points consume
+both listener and wake reader. Writing to the paired wake writer requests an
+immediate stop, including active connections; the caller retains and closes the
+writer. The convenience `serve_buffered`, routed `serve`, and streaming `serve`
+entry points create their wake pair internally and do not expose its writer, so
+use a low-level entry point when the application must initiate a stop. Supervised
+runtime entry points use the caller's shutdown wake and their configured drain
+deadline as described above. The TLS fixtures exercise immediate wake during
+an upload, a waiting producer, a blocked download, an idle connection and a
+stalled handshake; they check cancellation and producer release.

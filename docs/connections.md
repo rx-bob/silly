@@ -111,3 +111,61 @@ identifies its independently reproducible case: rerun the command with
 proof of arbitrary production executions. The inductive proof is separate;
 real sockets establish provider and integration behavior. Neither establishes
 fairness or eventual readiness for a silent peer.
+
+## HTTPS listeners
+
+Import `silly/tls` only in applications that serve HTTPS. The package builds its
+native adapter and requires OpenSSL development headers and `libssl`/`libcrypto`.
+On macOS with Homebrew OpenSSL, set `CPATH` and `LIBRARY_PATH` to its `include`
+and `lib` directories when building. Core-only applications retain their POSIX link dependencies.
+
+Prepare one context from a PEM certificate chain and its matching PEM private
+key before starting the listener. Preparation returns a zero handle for invalid
+or unreadable input; the diagnostic does not include key material. OpenSSL server
+defaults apply, with TLS 1.2 as the minimum. The context must outlive the server
+and can be released after all sessions have stopped.
+
+```goose
+import silly from "../silly";
+import tls from "../silly/tls";
+
+fn serve_https<H>() -> silly::ServerResult {
+    var context = silly_tls::prepare("server-chain.pem", "server-key.pem");
+    assert(context.handle != 0);
+    let options = silly::ServerOptions {
+        tls_provider: silly_tls::dispatch(), tls_context: context.handle,
+        address: "127.0.0.1", port: 8443,
+        handshake_timeout_ms: 10000, handshakes_max: 2,
+        ..
+    };
+    let result = silly::serve_buffered(options, H);
+    silly_tls::free_context(context);
+    return result;
+}
+```
+
+The server selects `http/1.1` whenever the client offers that protocol, independent of
+its position in the ALPN list. No ALPN extension falls back to HTTP/1; an offer
+without `http/1.1` fails with `no_application_protocol`. This listener does not
+negotiate HTTP/2. Handshake slots and the absolute timeout are per owner; size
+`buffer_bytes_max` for the TLS allocation allowance as well as HTTP slabs.
+
+The reference fixture uses the same public provider and the prepared streaming
+entry point. From the repository root, generate disposable certificates and run
+the verified HTTPS fixture in debug and optimized modes with:
+
+```sh
+goose build scripts/check.goose --offline -o /tmp/silly-check
+/tmp/silly-check --group external --mode both
+SAUL_DIR=/path/to/libsaul SAUL_GOOSE_DIR=/path/to/saul.goose scripts/verify-tls-retry.sh
+```
+
+The retry command checks the model and production replay. The live fixture
+verifies its CA and `localhost`, fetches `/` and `/download` over one TLS
+session, and overlaps a stalled peer.
+
+The external checks also exercise verified fixed and chunked duplex uploads,
+follow-on requests, waiting and cancellation, and a slow TLS reader against a
+multi-chunk response. The retry replay covers offsets 0–2, positive short writes,
+both readiness orders, cancellation and provider failure; it is finite test
+evidence alongside the separate model proof and real socket fixtures.

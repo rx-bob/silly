@@ -26,7 +26,8 @@ fn::main() {
     assert(argv.len == 4);
     var port: i32 = 0;
     for digit in argv[3] {
-        assert(digit >= '0' && digit <= '9');
+        assert(digit >= '0');
+        assert(digit <= '9');
         port = port * 10 + (digit - '0');
     }
     var context = silly_tls::prepare(argv[1], argv[2]);
@@ -41,10 +42,12 @@ fn::main() {
     };
     var listener = silly_transport::listen("127.0.0.1", port, 128);
     var wake = silly_transport::wake_pair();
-    assert(listener.status == silly_transport::IoStatus.Ready && wake.status == silly_transport::IoStatus.Ready);
+    assert(listener.status == silly_transport::IoStatus.Ready);
+    assert(wake.status == silly_transport::IoStatus.Ready);
     var state = silly::NoState {
     };
-    let result = silly::run_server_state(options, listener.descriptor, wake.reader, state, tls_buffered_fixture::handler);
+    let result = silly::run_server_state(options, listener.descriptor, wake.reader, state,
+        tls_buffered_fixture::handler);
     silly_transport::close(wake.writer);
     silly_tls::free_context(context);
     assert(result.ok);

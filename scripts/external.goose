@@ -190,15 +190,39 @@ fn buffered_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     }
 }
 
+fn runtime_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let source = "tests/runtime/tls_runtime_fixture.goose";
+    if compile(config, source, mode) {
+        command(config, str("run-tls-runtime-", mode), [argument(config.ruby[..]),
+            "tests/runtime/tls_runtime_fixture.rb", binary(config, source, mode),
+            str(directory, "/server.pem"), str(directory, "/server.key"), str(directory, "/ca.pem")]);
+    }
+}
+
+fn pending_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let source = "tests/runtime/tls_pending_fixture.goose";
+    if compile(config, source, mode) {
+        command(config, str("run-tls-pending-", mode), [argument(config.ruby[..]),
+            "tests/runtime/tls_pending_fixture.rb", binary(config, source, mode),
+            str(directory, "/server.pem"), str(directory, "/server.key"), str(directory, "/ca.pem")]);
+    }
+}
+
 fn external_checks(config: Config&, mode: u8[:]) {
     let directory = str(config.output, "/tls-", mode);
     let tls = tls_files(config, directory, mode);
     if tls {
         tls_provider_fixture(config, mode, directory);
         buffered_tls_fixture(config, mode, directory);
+        runtime_tls_fixture(config, mode, directory);
+        pending_tls_fixture(config, mode, directory);
         let reference = "tests/integration/general_web/tls_reference.goose";
         if compile(config, reference, mode) {
-            command(config, str("run-tls-duplex-", mode), ["python3", "tests/integration/general_web/tls_duplex.py",
+            command(config, str("run-tls-reference-", mode), ["python3",
+                "tests/integration/general_web/tls_reference.py",
+                binary(config, reference, mode), directory]);
+            command(config, str("run-tls-duplex-", mode), ["python3",
+                "tests/integration/general_web/tls_duplex.py",
                 binary(config, reference, mode), directory]);
         }
         let pressure = "tests/streaming/tls/pressure.goose";

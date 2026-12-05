@@ -77,7 +77,8 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
     };
     for index in listeners.len {
         if options.listener_tls_provider[index] != 0 {
-            if silly_transport::silly_native_tls_context_retain(options.listener_tls_provider[index], options.listener_tls_context[index]) == 0 {
+            if silly_transport::silly_native_tls_context_retain(options.listener_tls_provider[index],
+                options.listener_tls_context[index]) == 0 {
                 release_runtime_tls(handle);
                 return invalid_shutdown_result(ServerError.InvalidOptions);
             }

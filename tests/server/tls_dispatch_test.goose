@@ -61,46 +61,55 @@ fn::main() {
         hooks: hooks,
         ..
     };
+    tls_dispatch_test::exercise(storage, options);
+}
+
+fn exercise(storage: silly::ServerStorage&, options: silly::ServerOptions) {
     var driver = silly::NoState {
     };
     let dummy = silly_transport::Descriptor {
     };
     silly::prepare_poll(storage, dummy, dummy);
-    assert(interests[2] == silly_transport::WRITE);
-    events[2] = silly_transport::WRITE;
+    assert(storage.interests[2] == silly_transport::WRITE);
+    storage.events[2] = silly_transport::WRITE;
     silly::service_connections(storage, options, 10, driver, tls_dispatch_test::handler,
         silly::default_response_error, silly::no_server_observer);
-    assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 1 && slots[0].head_sent == 0);
+    assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 1);
+    assert(storage.connections[0].head_sent == 0);
     silly::prepare_poll(storage, dummy, dummy);
-    assert(interests[2] == silly_transport::READ);
-    events[2] = silly_transport::WRITE;
+    assert(storage.interests[2] == silly_transport::READ);
+    storage.events[2] = silly_transport::WRITE;
     silly::service_connections(storage, options, 10, driver, tls_dispatch_test::handler,
         silly::default_response_error, silly::no_server_observer);
-    assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 1 && slots[0].head_sent == 0);
-    events[2] = silly_transport::READ;
+    assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 1);
+    assert(storage.connections[0].head_sent == 0);
+    storage.events[2] = silly_transport::READ;
     // Avoid terminal cleanup: successful partial write advances cursor without closing.
-    slots[0].head_bytes = 4;
+    storage.connections[0].head_bytes = 4;
     silly::service_connections(storage, options, 10, driver, tls_dispatch_test::handler,
         silly::default_response_error, silly::no_server_observer);
-    assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 2 && slots[0].head_sent == 3);
-    slots[0].phase = silly::ConnectionPhase.Reading;
-    slots[0].tls_want = 0;
-    slots[0].tls_operation = 0;
-    events[2] = silly_transport::READ;
+    assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 2);
+    assert(storage.connections[0].head_sent == 3);
+    storage.connections[0].phase = silly::ConnectionPhase.Reading;
+    storage.connections[0].tls_want = 0;
+    storage.connections[0].tls_operation = 0;
+    storage.events[2] = silly_transport::READ;
     silly::prepare_poll(storage, dummy, dummy);
-    silly::service_connections(storage, options, 10, driver, tls_dispatch_test::handler,
-        silly::default_response_error, silly::no_server_observer);
-    assert(tls_dispatch_test::tls_dispatch_fixture_reads() == 1 && slots[0].input_bytes == 0);
-    silly::prepare_poll(storage, dummy, dummy);
-    assert(interests[2] == silly_transport::WRITE);
-    events[2] = silly_transport::READ;
     silly::service_connections(storage, options, 10, driver, tls_dispatch_test::handler,
         silly::default_response_error, silly::no_server_observer);
     assert(tls_dispatch_test::tls_dispatch_fixture_reads() == 1);
-    events[2] = silly_transport::WRITE;
+    assert(storage.connections[0].input_bytes == 0);
+    silly::prepare_poll(storage, dummy, dummy);
+    assert(storage.interests[2] == silly_transport::WRITE);
+    storage.events[2] = silly_transport::READ;
     silly::service_connections(storage, options, 10, driver, tls_dispatch_test::handler,
         silly::default_response_error, silly::no_server_observer);
-    assert(tls_dispatch_test::tls_dispatch_fixture_reads() == 2 && slots[0].input_bytes == 1);
+    assert(tls_dispatch_test::tls_dispatch_fixture_reads() == 1);
+    storage.events[2] = silly_transport::WRITE;
+    silly::service_connections(storage, options, 10, driver, tls_dispatch_test::handler,
+        silly::default_response_error, silly::no_server_observer);
+    assert(tls_dispatch_test::tls_dispatch_fixture_reads() == 2);
+    assert(storage.connections[0].input_bytes == 1);
     assert(tls_dispatch_test::tls_dispatch_fixture_writes() == 2);
     print("TLS poll direction dispatch passed");
 }
