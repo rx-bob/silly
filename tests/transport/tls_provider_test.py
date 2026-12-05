@@ -395,6 +395,54 @@ def rejected_group(names, client_groups):
                   '1.3' if provider_max == 2 else '1.2')
 
 
+def preference_details(run):
+    """The policy fixture's result line, negotiated line, bounds and bit."""
+    lines = run.rest()
+    code = run.process.returncode
+    assert code == 0, (code, lines)
+    assert len(lines) == 4, lines
+    status, alpn = map(int, lines[0].split())
+    assert status == 1 and alpn == 0, lines
+    reported = lines[1].split()
+    assert len(reported) == 3 and all(reported), lines
+    assert lines[3].startswith('preference '), lines
+    return reported, parse_bounds(lines[2:3]), int(lines[3].split()[1])
+
+
+def preference_offer(minimum, maximum, ciphers12, ciphers13, preference, arguments):
+    """Negotiate one preference mode and report its suite and provider option bit."""
+    policy = (minimum, maximum, ciphers12, ciphers13, 'omit', preference)
+    with Fixture(policy=policy) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        result = subprocess.run([policy_client, port, 'localhost', ca, *arguments],
+                                capture_output=True, text=True, timeout=10)
+        reported, bounds, bit = preference_details(run)
+    assert_bounds(bounds, minimum, maximum)
+    lines = result.stdout.strip().splitlines()
+    assert result.returncode == 0 and lines, (result.returncode, result.stdout, result.stderr)
+    observed = lines[0].split()
+    assert observed[0] == 'ok' and len(observed) == 4, lines
+    assert reported == observed[1:], (reported, observed)
+    return observed[1], observed[2], bit
+
+def python_preference12(ciphers12, preference, client_ciphers):
+    """A Python TLS 1.2 client offering its ciphers in a set order."""
+    with Fixture(policy=('1.2', '1.2', ciphers12, 'omit', 'omit', preference)) as run:
+        port = run.line()
+        assert port.isdigit(), port
+        context = ssl.create_default_context(cafile=ca)
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.set_ciphers(client_ciphers)
+        with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+            with context.wrap_socket(raw, server_hostname='localhost') as conn:
+                assert conn.version() == 'TLSv1.2', conn.version()
+                selected = conn.cipher()[0]
+        reported, bounds, bit = preference_details(run)
+    assert_bounds(bounds, '1.2', '1.2')
+    assert reported[0] == 'TLSv1.2' and reported[1] == selected, (reported, selected)
+    return selected, bit
+
 def policy_error(minimum, maximum, expected, certfile=cert, keyfile=key, lists=None):
     policy = (minimum, maximum) if lists is None else (minimum, maximum, *lists)
     with Fixture(certfile, keyfile, policy) as run:
@@ -569,6 +617,93 @@ else:
         port = run.line()
         assert port.isdigit(), port
     print('optional hybrid group X25519MLKEM768 prepared but not negotiable below TLS 1.3')
+
+# Cipher selection preference. Each mode is exercised with two mutually supported
+# suites of one generation and one authentication type, offered in opposite
+# orders, so certificate selection cannot explain which suite is negotiated.
+# Python's LibreSSL binding cannot order its offers, so the independent C client
+# supplies both orders.
+SERVER12 = f'{SUITE12}:{SUITE12_OTHER}'
+CLIENT12 = f'{SUITE12_OTHER}:{SUITE12}'
+SERVER13 = f'{SUITE13}:{SUITE13_OTHER}'
+CLIENT13 = f'{SUITE13_OTHER}:{SUITE13}'
+CLIENT12_ARGS = ('--ciphers', CLIENT12, '--min', '1.2', '--max', '1.2')
+SERVER12_ARGS = ('--ciphers', SERVER12, '--min', '1.2', '--max', '1.2')
+CLIENT13_ARGS = ('--suites', CLIENT13, '--min', '1.3', '--max', '1.3')
+probe = subprocess.run([fixture, '--provider-preference'], capture_output=True, text=True, timeout=10)
+assert probe.returncode == 0 and probe.stdout.strip() in ('0', '1'), (probe.returncode, probe.stdout)
+provider_bit = int(probe.stdout.strip())
+# A server preference selects the server's first compatible suite, a client
+# preference the client's first, and the provider default follows the client's
+# order on this provider, so an omitted preference matches an explicit one.
+version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'server', CLIENT12_ARGS)
+assert (version, suite, bit) == ('TLSv1.2', SUITE12, 1), (version, suite, bit)
+version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'client', CLIENT12_ARGS)
+assert (version, suite, bit) == ('TLSv1.2', SUITE12_OTHER, 0), (version, suite, bit)
+version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'provider', CLIENT12_ARGS)
+assert (suite, bit) == (SUITE12_OTHER, provider_bit), (suite, bit, provider_bit)
+version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'omit', CLIENT12_ARGS)
+assert (suite, bit) == (SUITE12_OTHER, provider_bit), (suite, bit, provider_bit)
+# The same two modes through the Python client, which orders its TLS 1.2 offers
+# with set_ciphers: the server's list decides under a server preference and the
+# client's under a client preference.
+selected, bit = python_preference12(SERVER12, 'server', CLIENT12)
+assert (selected, bit) == (SUITE12, 1), (selected, bit)
+selected, bit = python_preference12(SERVER12, 'client', CLIENT12)
+assert (selected, bit) == (SUITE12_OTHER, 0), (selected, bit)
+# Reversing the server's own order moves the server-preference result with it,
+# which proves the configured order is what decides and not the suite names.
+version, suite, bit = preference_offer('1.2', '1.2', CLIENT12, 'omit', 'server', CLIENT12_ARGS)
+assert (suite, bit) == (SUITE12_OTHER, 1), (suite, bit)
+version, suite, bit = preference_offer('1.2', '1.2', CLIENT12, 'omit', 'client', SERVER12_ARGS)
+assert (suite, bit) == (SUITE12, 0), (suite, bit)
+if provider_max == 2:
+    version, suite, bit = preference_offer('1.3', '1.3', 'omit', SERVER13, 'server', CLIENT13_ARGS)
+    assert (version, suite, bit) == ('TLSv1.3', SUITE13, 1), (version, suite, bit)
+    version, suite, bit = preference_offer('1.3', '1.3', 'omit', SERVER13, 'client', CLIENT13_ARGS)
+    assert (version, suite, bit) == ('TLSv1.3', SUITE13_OTHER, 0), (version, suite, bit)
+    version, suite, bit = preference_offer('1.3', '1.3', 'omit', SERVER13, 'provider', CLIENT13_ARGS)
+    assert (suite, bit) == (SUITE13_OTHER, provider_bit), (suite, bit, provider_bit)
+    version, suite, bit = preference_offer('1.3', '1.3', 'omit', CLIENT13, 'server', CLIENT13_ARGS)
+    assert (suite, bit) == (SUITE13_OTHER, 1), (suite, bit)
+# An omitted preference produces the same outcome as the legacy context for the
+# same offer and the same (inherited) suite configuration.
+with Fixture() as run:
+    port = run.line()
+    assert port.isdigit(), port
+    legacy = subprocess.run([policy_client, port, 'localhost', ca],
+                            capture_output=True, text=True, timeout=10)
+    legacy_lines = run.rest()
+    legacy_code = run.process.returncode
+# The legacy two-argument context prints no negotiated line, so it reports the
+# status and the inherited bounds only.
+assert legacy_code == 0 and len(legacy_lines) == 2, (legacy_code, legacy_lines)
+legacy_status, legacy_alpn = map(int, legacy_lines[0].split())
+assert legacy_status == 1 and legacy_alpn == 0, legacy_lines
+assert parse_bounds(legacy_lines[1:]) == (1, provider_max), legacy_lines
+legacy_observed = legacy.stdout.strip().splitlines()
+assert legacy.returncode == 0 and legacy_observed, (legacy.returncode, legacy.stdout, legacy.stderr)
+legacy_observed = legacy_observed[0].split()
+assert legacy_observed[0] == 'ok' and len(legacy_observed) == 4, legacy_observed
+version, suite, bit = preference_offer('omit', 'omit', 'omit', 'omit', 'omit', ())
+assert (version, suite) == (legacy_observed[1], legacy_observed[2]), (version, suite, legacy_observed)
+assert bit == provider_bit, bit
+# An explicit server preference still publishes with inherited suite lists.
+version, suite, bit = preference_offer('omit', 'omit', 'omit', 'omit', 'server', ())
+assert bit == 1 and suite != 'none', (version, suite, bit)
+# Startup diagnostics: a preference code outside 0-2 is its own field with no
+# list index, and version, cipher and group diagnostics still take precedence.
+policy_error('omit', 'omit', 'policy-error 5 -1', lists=('omit', 'omit', 'omit', 'code:7'))
+policy_error('omit', 'omit', 'policy-error 5 -1', lists=('omit', 'omit', 'omit', 'code:3'))
+policy_error('omit', 'omit', 'policy-error 5 -1', lists=('omit', 'omit', 'omit', 'code:-1'))
+policy_error('1.3', '1.2', 'policy-error 2 -1', lists=('omit', 'omit', 'omit', 'code:7'))
+policy_error('omit', 'omit', 'policy-error 3 1',
+             lists=(f'{SUITE12}:NOT-A-CIPHER', 'omit', 'omit', 'code:7'))
+policy_error('omit', 'omit', 'policy-error 4 1',
+             lists=('omit', 'omit', 'X25519:NOT-A-GROUP', 'code:7'))
+policy_error('omit', 'omit', 'fixture-argument', lists=('omit', 'omit', 'omit', 'banana'))
+print('provider cipher preference passed')
+
 print('provider group lists passed')
 print('provider ALPN, verification and startup failures passed')
 print('provider policy bounds, publication and startup diagnostics passed')

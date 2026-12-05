@@ -6,7 +6,13 @@
 /* Read-only inspection for fixtures and the Saul replay. These symbols live in
  * test_accessors.c, which is linked only by test builds, never by the shipped
  * tls package. Version answers use the policy code space: 0 omitted, 1 TLS 1.2,
- * 2 TLS 1.3. Name accessors answer NULL when the capability is absent. */
+ * 2 TLS 1.3. Name accessors answer NULL when the capability is absent.
+ *
+ * Call an accessor that touches libcrypto only after the first production
+ * context preparation: tls_budget_init installs the provider allocators there,
+ * and an earlier libcrypto call makes that install fail, so every later prepare
+ * reports an internal policy error. The replay probes the provider maximum
+ * first, which establishes the context. */
 int64_t silly_tls_context_min_version(int64_t context);
 int64_t silly_tls_context_max_version(int64_t context);
 int64_t silly_tls_provider_max_version(void);
@@ -29,5 +35,21 @@ int64_t silly_tls_group_supported(tls_bytes name);
 int64_t silly_tls_context_cipher_count(int64_t context, int64_t generation);
 int64_t silly_tls_context_ciphers_match(int64_t context, int64_t generation,
     tls_bytes requested);
+
+/* Cipher selection preference, read back as the provider option bit: 1 when
+ * SSL_OP_CIPHER_SERVER_PREFERENCE is set on the prepared context, 0 when it is
+ * clear. The provider probe answers the same bit on a fresh server context, which
+ * is the value an omitted preference must preserve; the option word lets the
+ * replay prove that an explicit preference changes only that bit. */
+int64_t silly_tls_context_server_preference(int64_t context);
+int64_t silly_tls_provider_server_preference(void);
+int64_t silly_tls_context_options_without_preference(int64_t context);
+
+/* Whether the provider's own inherited order lists the 256-bit suite of a
+ * modeled generation before its 128-bit sibling. It is read from the order of a
+ * fresh default context's applied list, so the ordering model takes it as a
+ * measured provider input instead of a constant; generations the provider does
+ * not apply decide nothing. */
+int64_t silly_tls_provider_default_wide_first(void);
 
 #endif

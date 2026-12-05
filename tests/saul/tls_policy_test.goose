@@ -6,6 +6,8 @@
 // model, including the configured suite lists for both generations.
 
 import cases from "./policy_cases";
+import checks from "./policy_checks";
+import order from "./policy_order";
 import saul from "../../../saul.goose";
 import tls from "../../tls";
 
@@ -31,6 +33,7 @@ struct Snapshot {
     cipher12: i64 = 0,
     cipher13: i64 = 0,
     groups: i64 = 0,
+    preference: i64 = 0,
     configured: bool = false,
     published: bool = false,
     field: i64 = 0,
@@ -97,6 +100,7 @@ fn state_json(snapshot: Snapshot&) -> u8[>..] {
         ",\"cipher12\":", cases::list_json(snapshot.cipher12),
         ",\"cipher13\":", cases::list_json(snapshot.cipher13),
         ",\"groups\":", cases::group_list_json(snapshot.groups),
+        ",\"preference\":", cases::preference_json(snapshot.preference),
         ",\"configured\":", boolean_text(snapshot.configured),
         ",\"published\":", boolean_text(snapshot.published),
         ",\"error_field\":", snapshot.field,
@@ -111,10 +115,22 @@ fn accepted_state(snapshot: Snapshot&) -> u8[>..] {
 }
 
 fn configure_json(min_code: i64, max_code: i64, shape12: i64, shape13: i64,
-    shape_groups: i64) -> u8[>..] {
+    shape_groups: i64, preference: i64) -> u8[>..] {
     return str("{\"name\":\"configure\",\"args\":[", code_json(min_code), ",",
         code_json(max_code), ",", cases::list_json(shape12), ",", cases::list_json(shape13), ",",
-        cases::group_list_json(shape_groups), "]}");
+        cases::group_list_json(shape_groups), ",", cases::preference_json(preference), "]}");
+}
+
+// The policy enum for a case's preference code. A code outside 0-2 never reaches
+// this mapping: the case's raw flag sends it to the native builder instead.
+fn preference_value(code: i64) -> silly_tls::Preference {
+    if code == 2 {
+        return silly_tls::Preference.ServerOrder;
+    }
+    if code == 1 {
+        return silly_tls::Preference.ClientOrder;
+    }
+    return silly_tls::Preference.ProviderDefault;
 }
 
 fn empty_action_json(name: const u8[:]) -> u8[>..] {
@@ -188,6 +204,7 @@ fn request_policy(case: cases::Case) -> silly_tls::Policy {
     policy.ciphers13_supplied = case.cipher13_supplied;
     policy.groups = case.groups;
     policy.groups_supplied = case.groups_supplied;
+    policy.preference = preference_value(case.preference);
     return policy;
 }
 
@@ -228,12 +245,25 @@ struct Shapes {
 // publication, field and index. A configured group set is invisible to the
 // cipher read-back by construction.
 fn check_production(directory: const u8[:], case: cases::Case) -> Shapes {
+    if case.raw {
+        let published, field, index = checks::prepare_raw(directory, case);
+        if published != 0 || field != case.field || index != case.error_index {
+            print("production mismatch case ", case.id, " raw preference published ", published,
+                " field ", field, " index ", index);
+            assert(false);
+        }
+        return Shapes {
+            cipher12: case.cipher12_shape,
+            cipher13: case.cipher13_shape,
+            groups: case.groups_shape
+        };
+    }
     let key = if case.credentials_ok {
         str(directory, "/server.key")
     } else {
         str(directory, "/ca.key")
     };
-    let context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"), key,
+    var context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"), key,
         request_policy(case));
     let published = context.handle != 0;
     if published != case.published {
@@ -258,11 +288,27 @@ fn check_production(directory: const u8[:], case: cases::Case) -> Shapes {
             groups: case.groups_shape
         };
     }
-    let minimum = silly_tls_context_min_version(context.handle);
-    let maximum = silly_tls_context_max_version(context.handle);
-    let shape12 = cases::applied_shape(context.handle, 1, case.cipher12_supplied, case.cipher12);
-    let shape13 = cases::applied_shape(context.handle, 2, case.cipher13_supplied, case.cipher13);
+    var shapes = check_published(context.handle, case);
     silly_tls::free_context(context);
+    return shapes;
+}
+
+// A published context must expose the bounds, suites and preference bit the case
+// states, and the table's shape must agree with the suite read-back before the
+// observed shape reaches the model.
+fn check_published(context: i64, case: cases::Case) -> Shapes {
+    let minimum = silly_tls_context_min_version(context);
+    let maximum = silly_tls_context_max_version(context);
+    let shape12 = cases::applied_shape(context, 1, case.cipher12_supplied, case.cipher12);
+    let shape13 = cases::applied_shape(context, 2, case.cipher13_supplied, case.cipher13);
+    let bit = checks::context_preference_bit(context);
+    let expected_bit = checks::expected_preference_bit(case.preference,
+        checks::provider_preference_bit());
+    if bit != expected_bit {
+        print("production mismatch case ", case.id, " preference bit expected ", expected_bit,
+            " actual ", bit);
+        assert(false);
+    }
     if minimum != case.resolved_min {
         print("production mismatch case ", case.id, " resolved min expected ", case.resolved_min,
             " actual ", minimum);
@@ -273,8 +319,6 @@ fn check_production(directory: const u8[:], case: cases::Case) -> Shapes {
             " actual ", maximum);
         assert(false);
     }
-    // The table states the shape independently of the read-back, so a published
-    // context must reproduce it before the observed shape reaches the model.
     if case.cipher12_supplied && shape12 != case.cipher12_shape {
         print("production mismatch case ", case.id, " cipher12 shape expected ",
             case.cipher12_shape, " actual ", shape12);
@@ -303,6 +347,7 @@ fn configured_state(provider_max: i64, case: cases::Case, shapes: Shapes&) -> Sn
         cipher12: shapes.cipher12,
         cipher13: shapes.cipher13,
         groups: shapes.groups,
+        preference: case.preference,
         configured: true
     };
 }
@@ -318,6 +363,7 @@ fn outcome_state(provider_max: i64, case: cases::Case, shapes: Shapes&) -> Snaps
         cipher12: shapes.cipher12,
         cipher13: shapes.cipher13,
         groups: shapes.groups,
+        preference: case.preference,
         configured: true,
         published: case.published,
         field: case.field,
@@ -347,6 +393,10 @@ fn replay_outcome(id: i64, replay: i64, provider_max: i64, case: cases::Case, sh
         replay_action(id, replay, "reject_groups", empty_action_json("reject_groups"), state);
         return;
     }
+    if case.field == 5 {
+        replay_action(id, replay, "reject_preference", empty_action_json("reject_preference"), state);
+        return;
+    }
     replay_action(id, replay, "reject_credentials", empty_action_json("reject_credentials"), state);
 }
 
@@ -371,7 +421,7 @@ fn replay_case(bundle: i64, case: cases::Case, provider_max: i64, shapes: Shapes
     assert(saul::replay_finish_init(replay, accepted_state(initial), reply));
     assert_matched(case.id, "init", reply);
     let arguments = configure_json(case.min_code, case.max_code, shapes.cipher12, shapes.cipher13,
-        shapes.groups);
+        shapes.groups, case.preference);
     var configured = configured_state(provider_max, case, shapes);
     replay_action(case.id, replay, "configure", arguments, accepted_state(configured));
     replay_outcome(case.id, replay, provider_max, case, shapes);
@@ -382,59 +432,18 @@ fn run_case(bundle: i64, directory: const u8[:], provider_max: i64, hybrid: bool
     print("case ", case.id, " min=", code_name(case.min_code), " max=", code_name(case.max_code),
         " credentials=", boolean_text(case.credentials_ok), " published=",
         boolean_text(case.published), " field=", case.field, " groups=",
-        boolean_text(case.groups_supplied), " provider=", version_name(provider_max));
+        boolean_text(case.groups_supplied), " preference=", case.preference, " provider=",
+        version_name(provider_max));
     var shapes = check_production(directory, case);
     shapes.hybrid = hybrid;
     replay_case(bundle, case, provider_max, shapes);
-}
-
-// A rejected list in this process must not poison the next preparation: the
-// same process prepares a fresh context successfully afterwards, and that
-// context carries the requested bounds and suite rather than merely a handle.
-fn assert_recovery(provider_max: i64, directory: const u8[:]) {
-    var bad = silly_tls::Policy {
-    };
-    bad.ciphers12 = "ECDHE-RSA-AES128-GCM-SHA256:NOT-A-CIPHER";
-    bad.ciphers12_supplied = true;
-    let refused_context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
-        str(directory, "/server.key"), bad);
-    if refused_context.handle != 0 || error.field != silly_tls::PolicyField.Ciphers
-        || error.index != 1 {
-        print("production mismatch recovery refusal field ", field_code(error.field), " index ",
-            error.index);
-        assert(false);
-    }
-    var good = silly_tls::Policy {
-    };
-    good.ciphers12 = cases::TLS12_SUITE;
-    good.ciphers12_supplied = true;
-    let context, second = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
-        str(directory, "/server.key"), good);
-    if context.handle == 0 {
-        print("production mismatch recovery did not publish after a rejected list");
-        assert(false);
-    }
-    let minimum = silly_tls_context_min_version(context.handle);
-    let maximum = silly_tls_context_max_version(context.handle);
-    let count = cases::applied_count(context.handle, 1);
-    let shape = cases::applied_shape(context.handle, 1, true, cases::TLS12_SUITE);
-    silly_tls::free_context(context);
-    if minimum != 1 || maximum != provider_max {
-        print("production mismatch recovery bounds ", minimum, " ", maximum);
-        assert(false);
-    }
-    if count != 1 || shape != 2 {
-        print("production mismatch recovery applied suites count ", count);
-        assert(false);
-    }
-    print("recovered after a rejected suite list with bounds ", minimum, "-", maximum);
 }
 
 // The hybrid group is an optional provider capability. The capability call is the
 // model's input as well as the fixture probe's, so a build whose library lacks the
 // group replays the refusal state instead of skipping the model.
 fn assert_optional_group(bundle: i64, directory: const u8[:], provider_max: i64, hybrid: bool) {
-    run_case(bundle, directory, provider_max, hybrid, cases::hybrid_case(provider_max, hybrid));
+    run_case(bundle, directory, provider_max, hybrid, checks::hybrid_case(provider_max, hybrid));
     if hybrid {
         print("hybrid group X25519MLKEM768 available and replayed");
     } else {
@@ -477,9 +486,11 @@ fn::main() {
     for case in cases {
         run_case(bundle, argv[1], provider_max, hybrid, case);
     }
-    assert_recovery(provider_max, argv[1]);
-    cases::assert_nul_rejected(argv[1]);
-    cases::assert_group_recovery(argv[1], provider_max);
+    checks::assert_recovery(provider_max, argv[1]);
+    checks::assert_nul_rejected(argv[1]);
+    checks::assert_preference_application(argv[1]);
+    checks::assert_group_recovery(argv[1], provider_max);
+    order::assert_ordering(bundle, provider_max, argv[1]);
     assert_optional_group(bundle, argv[1], provider_max, hybrid);
     print("tls policy replay passed on provider ", version_name(provider_max), ": ", cases.len, " cases");
 }

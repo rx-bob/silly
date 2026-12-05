@@ -33,11 +33,20 @@ enum VersionBound {
     Tls13
 }
 
+// Cipher selection preference for a prepared context. The linked provider orders
+// two suites both sides accept: `ClientOrder` and `ServerOrder` choose whose
+// order decides, and `ProviderDefault` leaves the provider's own option word
+// untouched, so an omitted preference behaves exactly like the legacy context.
+enum Preference {
+    ProviderDefault,
+    ClientOrder,
+    ServerOrder
+}
+
 // Startup policy fields. This release consumes `Credential` (code 1), `Version`
-// (2), `Ciphers` (3) and `Groups` (4); `Preference` (5) keeps its identifier for a
-// later field so diagnostics do not change meaning. `Internal` (code 6) reports a
-// provider initialization failure that no caller input can repair, such as an
-// allocation failing before any policy check.
+// (2), `Ciphers` (3), `Groups` (4) and `Preference` (5). `Internal` (code 6)
+// reports a provider initialization failure that no caller input can repair, such
+// as an allocation failing before any policy check.
 enum PolicyField {
     None,
     Credential,
@@ -93,6 +102,13 @@ struct NativePolicyError {
 // which leads with the hybrid group, so an implemented hybrid group the peer
 // offers is negotiated outright; with no hybrid in play the peer's order decides,
 // as it does for a supplied list.
+//
+// `preference` decides whose order the provider follows when both sides accept two
+// suites: `ServerOrder` sets the provider's server-preference option,
+// `ClientOrder` clears it, and `ProviderDefault` leaves the provider's own option
+// word untouched, so an omitted preference keeps the legacy behaviour. It applies
+// to both generations and changes no eligibility: the two sides still negotiate
+// from the mutually supported suites, and only the choice between them changes.
 struct Policy {
     min_version: VersionBound = VersionBound.Inherit,
     max_version: VersionBound = VersionBound.Inherit,
@@ -101,7 +117,8 @@ struct Policy {
     ciphers13: const u8[:] = "",
     ciphers13_supplied: bool = false,
     groups: const u8[:] = "",
-    groups_supplied: bool = false
+    groups_supplied: bool = false,
+    preference: Preference = Preference.ProviderDefault
 }
 
 struct Context {
@@ -142,6 +159,10 @@ extern fn silly_tls_policy_ciphers(policy: i64, list12: const u8[:], set12: i64,
 // keeps the provider's default groups.
 extern fn silly_tls_policy_groups(policy: i64, groups: const u8[:], supplied: i64);
 
+// Cipher selection preference: 0 provider default, 1 client order, 2 server
+// order. Any other code reports `PolicyField.Preference` at create time.
+extern fn silly_tls_policy_preference(policy: i64, preference: i64);
+
 extern fn silly_tls_context_create_policy(policy: i64, chain: const u8[:], key: const u8[:],
     error: NativePolicyError&) -> i64;
 
@@ -176,6 +197,18 @@ fn policy_field(code: i64) -> PolicyField {
 
 fn bool_code(value: bool) -> i64 {
     return if value {
+        1
+    } else {
+        0
+    };
+}
+
+// One mapping for the preference enum: ProviderDefault 0, ClientOrder 1,
+// ServerOrder 2.
+fn preference_code(preference: Preference) -> i64 {
+    return if preference == Preference.ServerOrder {
+        2
+    } else if preference == Preference.ClientOrder {
         1
     } else {
         0
@@ -305,8 +338,9 @@ fn group_error(list: const u8[:], supplied: bool) -> PolicyError {
 // and names the field that failed; an inherited bound keeps the provider default,
 // and version bounds or a supplied empty list are not list entries, so their
 // index is -1. Both cipher lists are checked before the group list, then the
-// native stage checks bounds, cipher membership, group resolution and finally
-// the key pair. Internal initialization failures report `PolicyField.Internal`;
+// native stage checks bounds, cipher membership, group resolution, the preference
+// code and finally the key pair. Internal initialization failures report
+// `PolicyField.Internal`;
 // no caller input can repair them, and no test can force them. Diagnostics never
 // contain filesystem paths or key material, and the policy builder is released
 // on every path.
@@ -341,6 +375,7 @@ fn prepare_with_policy(chain: const u8[:], key: const u8[:], policy: Policy) -> 
     silly_tls_policy_ciphers(builder, policy.ciphers12, bool_code(policy.ciphers12_supplied),
         policy.ciphers13, bool_code(policy.ciphers13_supplied));
     silly_tls_policy_groups(builder, policy.groups, bool_code(policy.groups_supplied));
+    silly_tls_policy_preference(builder, preference_code(policy.preference));
     var native = NativePolicyError {
     };
     let handle = silly_tls_context_create_policy(builder, chain, key, native);

@@ -143,7 +143,7 @@ ln -s "$(cd "$saul_dir" && pwd)" "$work/libsaul"
 cp -R src native tls silly.goose silly.build vendors "$work/subject/"
 cp tests/saul/tls_policy_test.goose tests/saul/tls_policy_test.build tests/saul/TlsPolicy*.saul \
   "$work/subject/tests/saul/"
-cp -R tests/saul/policy_cases "$work/subject/tests/saul/"
+cp -R tests/saul/policy_cases tests/saul/policy_checks tests/saul/policy_order "$work/subject/tests/saul/"
 (cd "$work/subject" && goose build tests/saul/tls_policy_test.goose --offline --debug -o "$work/tls-policy-test")
 # Keep the replay output: it states the provider maximum, which decides whether
 # the TLS 1.3 widening control below can run at all.
@@ -301,6 +301,152 @@ if ! grep -q 'production mismatch case 35 index expected 1' "$work/group-result"
   exit 1
 fi
 echo 'group-membership production negative control rejected by a preparation-result mismatch'
+
+# Preference control: apply the client-order mode where the server-order mode
+# belongs, so the prepared context clears the option bit an explicit server
+# preference must set. Every case still prepares and negotiates, so only the
+# replay's read-back of the effective option can see it.
+cp -R "$work/subject" "$work/preference-subject"
+sed 's/SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);/SSL_CTX_clear_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);/' "$work/preference-subject/tls/native/server_tls.c" > "$work/server_tls.c"
+if cmp -s "$work/server_tls.c" "$work/preference-subject/tls/native/server_tls.c"; then
+  echo 'preference production mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/server_tls.c" "$work/preference-subject/tls/native/server_tls.c"
+(cd "$work/preference-subject" && goose build tests/saul/tls_policy_test.goose --offline --debug -o "$work/tls-policy-preference-broken")
+if (cd "$work/preference-subject" && "$work/tls-policy-preference-broken" "$work/certs") > "$work/preference-result" 2>&1; then
+  echo 'preference production negative control unexpectedly passed' >&2
+  exit 1
+fi
+# The first published server-preference case depends on the provider: a TLS 1.3
+# build publishes case 45, a TLS 1.2-only build refuses it with the out-of-range
+# TLS 1.3 list and publishes the two-suite case 48 instead.
+if ! grep -Eq 'production mismatch case (45|48) preference bit expected 1 actual 0' "$work/preference-result"; then
+  cat "$work/preference-result" >&2
+  echo 'preference production negative control did not report the cleared option bit' >&2
+  exit 1
+fi
+echo 'preference production negative control rejected by a cleared option bit'
+
+# Ordering binding: the replay's CipherHandshake machine selects a suite from the
+# configured order after the provider applied exactly that pair, and these probes
+# make the same tuples negotiate for real. The suite the machine names and the
+# suite the fixture negotiates must agree, so a model whose choice logic diverged
+# from the provider fails here as well as in the kernel; on a TLS 1.2-only
+# provider the TLS 1.3 tuples are skipped, as in the capability tables.
+# Built from the audited tree, not the disposable subject: the subject omits
+# tests/transport, and every subject mutation asserts its own replay failure
+# first. A future control that mutates the ordering path in the subject must
+# extend this probe to copy the subject.
+cc -std=c11 -O2 -Wall -Wextra -Werror tests/transport/tls_provider_fixture.c \
+  tls/native/server_tls.c tls/native/test_accessors.c -lssl -lcrypto -o "$work/ordering-fx"
+cc -std=c11 -O2 -Wall -Wextra -Werror tests/transport/tls_policy_client.c \
+  -lssl -lcrypto -o "$work/ordering-cl"
+
+# Launch the fixture and wait for the port it listens on; it prints the port
+# only once the policy prepared, so a diagnostic is reported instead.
+order_fixture() {
+  order_fx_pid=
+  order_fx_port=
+  order_fx_tries=0
+  "$work/ordering-fx" "$work/certs/server.pem" "$work/certs/server.key" "$@" \
+    > "$work/order-fx.out" 2> "$work/order-fx.err" &
+  order_fx_pid=$!
+  while [ -z "$order_fx_port" ] && [ "$order_fx_tries" -lt 100 ]; do
+    order_fx_port=$(sed -n '1p' "$work/order-fx.out" 2>/dev/null || true)
+    case $order_fx_port in
+      ''|*[!0-9]*) order_fx_port= ;;
+    esac
+    if [ -z "$order_fx_port" ]; then sleep 0.1; fi
+    order_fx_tries=$((order_fx_tries + 1))
+  done
+  if [ -z "$order_fx_port" ]; then
+    cat "$work/order-fx.out" "$work/order-fx.err" >&2
+    echo 'ordering probe fixture did not start' >&2
+    exit 1
+  fi
+}
+
+# $1 label, $2 expected suite, $3 client flag, $4 client offer. The expected
+# value comes from the replay output, not from this script.
+order_check() {
+  order_result=$("$work/ordering-cl" "$order_fx_port" localhost "$work/certs/ca.pem" \
+    --min "$order_min" --max "$order_max" "$3" "$4")
+  wait "$order_fx_pid" || true
+  order_seen=$(printf '%s\n' "$order_result" | sed -n 's/^ok [^ ]* \([^ ]*\) .*/\1/p')
+  if [ "$order_seen" != "$2" ]; then
+    printf '%s\n' "$order_result" >&2
+    echo "ordering mismatch $1 expected $2 negotiated ${order_seen:-none}" >&2
+    exit 1
+  fi
+  echo "ordering $1 negotiated $order_seen (model and provider agree)"
+}
+
+order_server12=$(sed -n 's/^ordering server tls12 expected //p' "$work/replay-result" | head -1)
+order_client12=$(sed -n 's/^ordering client tls12 expected //p' "$work/replay-result" | head -1)
+order_server13=$(sed -n 's/^ordering server tls13 expected //p' "$work/replay-result" | head -1)
+order_client13=$(sed -n 's/^ordering client tls13 expected //p' "$work/replay-result" | head -1)
+if [ -z "$order_server12" ] || [ -z "$order_client12" ]; then
+  cat "$work/replay-result" >&2
+  echo 'replay did not report the TLS 1.2 ordering tuples' >&2
+  exit 1
+fi
+
+# The provider's inherited order, read from the replay's measurement: `wide` true
+# means the 256-bit suite of each generation is its first applied suite.
+order_wide=$(sed -n 's/^provider default order wide=true .*/true/p' "$work/replay-result" | head -1)
+if [ -z "$order_wide" ]; then
+  order_wide=$(sed -n 's/^provider default order wide=false .*/false/p' "$work/replay-result" | head -1)
+fi
+if [ "$order_wide" = "true" ]; then
+  order_inherited12=ECDHE-RSA-AES256-GCM-SHA384
+  order_inherited13=TLS_AES_256_GCM_SHA384
+else
+  order_inherited12=ECDHE-RSA-AES128-GCM-SHA256
+  order_inherited13=TLS_AES_128_GCM_SHA256
+fi
+if [ "$order_wide" != "true" ] && [ "$order_wide" != "false" ]; then
+  cat "$work/replay-result" >&2
+  echo 'replay did not report the provider default order' >&2
+  exit 1
+fi
+
+order_min=1.2
+order_max=1.2
+order_fixture 1.2 1.2 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384' omit omit server
+order_check 'server tls12' "$order_server12" --ciphers \
+  'ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256'
+order_fixture 1.2 1.2 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384' omit omit client
+order_check 'client tls12' "$order_client12" --ciphers \
+  'ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256'
+order_fixture 1.2 1.2 omit omit omit server
+order_check 'inherited server tls12' "$order_inherited12" --ciphers \
+  'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384'
+
+if [ "$provider" = "1.3" ]; then
+  if [ -z "$order_server13" ] || [ -z "$order_client13" ]; then
+    cat "$work/replay-result" >&2
+    echo 'replay did not report the TLS 1.3 ordering tuples' >&2
+    exit 1
+  fi
+  order_min=1.3
+  order_max=1.3
+  order_fixture 1.3 1.3 omit 'TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384' omit server
+  order_check 'server tls13' "$order_server13" --suites \
+    'TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256'
+  order_fixture 1.3 1.3 omit 'TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384' omit client
+  order_check 'client tls13' "$order_client13" --suites \
+    'TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256'
+  # The inherited order the model takes as an input: with both lists omitted and a
+  # server preference, the provider's own first suite wins even though the client
+  # lists the 128-bit one first. This is the state the old hard-coded order got
+  # wrong, so it is asserted against the measured `wide` input rather than a name.
+  order_fixture 1.3 1.3 omit omit omit server
+  order_check 'inherited server tls13' "$order_inherited13" --suites \
+    'TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384'
+else
+  echo "ordering tls13 probes skipped: provider $provider has no TLS 1.3 setter"
+fi
 
 # Model-init control: the kernel accepts a wrong initial bound, so only the
 # replay against the correctly built production binary can catch it.

@@ -48,4 +48,8 @@ void silly_tls_policy_ciphers(int64_t policy, tls_bytes ciphers12, int64_t suppl
  * keeps the provider defaults; a supplied list is copied, and a list the builder
  * cannot copy reports the groups field at create time. */
 void silly_tls_policy_groups(int64_t policy, tls_bytes groups, int64_t supplied);
+/* Cipher selection preference: 0 leaves the provider's option word untouched,
+ * 1 selects the client's order and 2 the server's order. Any other code reports
+ * the preference field at create time with no list index. */
+void silly_tls_policy_preference(int64_t policy, int64_t preference);
 #endif

@@ -30,6 +30,22 @@ static int64_t version_code(const char *text) {
     }
     return -1;
 }
+/* Preference tokens: `omit` never touches the builder, so the provider's own
+ * options stay in place; `provider`, `client` and `server` name the three modes;
+ * `code:N` forwards a raw native code so the provider's own range check is
+ * observable. -2 marks unrecognised text, so a raw negative code survives. */
+static int64_t preference_code(const char *text) {
+    if (strcmp(text, "omit") == 0) return 0;
+    if (strcmp(text, "provider") == 0) return 0;
+    if (strcmp(text, "client") == 0) return 1;
+    if (strcmp(text, "server") == 0) return 2;
+    if (strncmp(text, "code:", 5) == 0) {
+        char *end = NULL;
+        long value = strtol(text + 5, &end, 10);
+        if (end != text + 5 && *end == 0 && value >= -1 && value <= 9) return (int64_t)value;
+    }
+    return -2;
+}
 /* Report the prepared range in policy codes: 1 TLS 1.2, 2 TLS 1.3. */
 static void print_bounds(int64_t ctx) {
     printf("bounds %lld %lld\n", (long long)silly_tls_context_min_version(ctx),
@@ -37,13 +53,21 @@ static void print_bounds(int64_t ctx) {
     fflush(stdout);
 }
 /* `fixture <cert> <key>` keeps the legacy default policy. Additional arguments
- * select explicit bounds, cipher lists and one context-wide group list so
- * startup failures are observable before listening:
- * `<min> <max> <ciphers12> <ciphers13> <groups>`. `omit` inherits, any other
- * token (including an empty argument) is supplied. */
+ * select explicit bounds, cipher lists, one context-wide group list and the
+ * cipher selection preference so startup failures are observable before
+ * listening: `<min> <max> <ciphers12> <ciphers13> <groups> <preference>`. `omit`
+ * inherits, any other token (including an empty argument) is supplied. A
+ * preference token is always reported back as the effective provider option bit,
+ * so an omitted preference is visible as the provider's own value. */
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--provider-max") == 0) {
         printf("%lld\n", (long long)silly_tls_provider_max_version());
+        return 0;
+    }
+    /* Test-only capability probe: the provider's own preference bit, which an
+     * omitted preference must preserve. */
+    if (argc == 2 && strcmp(argv[1], "--provider-preference") == 0) {
+        printf("%lld\n", (long long)silly_tls_provider_server_preference());
         return 0;
     }
     /* Test-only capability probe: optional suites are asserted only when the
@@ -60,7 +84,7 @@ int main(int argc, char **argv) {
         puts(silly_tls_group_supported(bytes(argv[2])) ? "supported" : "unsupported");
         return 0;
     }
-    if (argc < 3 || argc > 8) { puts("fixture-argument"); return 3; }
+    if (argc < 3 || argc > 9) { puts("fixture-argument"); return 3; }
     int policy = argc > 3;
     int64_t minimum = 0, maximum = 0;
     if (argc > 3) {
@@ -70,6 +94,17 @@ int main(int argc, char **argv) {
     if (argc > 4) {
         maximum = version_code(argv[4]);
         if (maximum < 0) { puts("fixture-argument"); return 3; }
+    }
+    /* The token is always reported back; `omit` is a token that must leave the
+     * builder untouched, so a caller can compare an omitted preference with an
+     * explicit provider default. */
+    int preference_token = argc > 8;
+    int preference_given = 0;
+    int64_t preference = 0;
+    if (preference_token) {
+        preference = preference_code(argv[8]);
+        if (preference < -1) { puts("fixture-argument"); return 3; }
+        preference_given = strcmp(argv[8], "omit") != 0;
     }
     int64_t ctx;
     if (!policy) {
@@ -89,6 +124,7 @@ int main(int argc, char **argv) {
         tls_bytes groups = supplied_groups ? bytes(argv[7]) : (tls_bytes){NULL, 0};
         silly_tls_policy_ciphers(builder, list12, supplied12, list13, supplied13);
         silly_tls_policy_groups(builder, groups, supplied_groups);
+        if (preference_given) silly_tls_policy_preference(builder, preference);
         tls_policy_error error = {0, -1};
         ctx = silly_tls_context_create_policy(builder, bytes(argv[1]), bytes(argv[2]), &error);
         silly_tls_policy_free(builder);
@@ -123,6 +159,10 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
     print_bounds(ctx);
+    if (preference_token) {
+        printf("preference %lld\n", (long long)silly_tls_context_server_preference(ctx));
+        fflush(stdout);
+    }
     silly_tls_session_free(session); close(fd); silly_tls_context_free(ctx);
     return 0;
 }

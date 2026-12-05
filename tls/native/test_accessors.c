@@ -76,6 +76,71 @@ int64_t silly_tls_context_ciphers_match(int64_t handle, int64_t generation, tls_
     return start == requested.len ? 1 : 0;
 }
 
+/* The effective cipher selection preference of a prepared context. The policy
+ * dimension is one provider option bit, so reading it back proves what the
+ * builder applied without asserting anything about negotiation. */
+int64_t silly_tls_context_server_preference(int64_t handle) {
+    SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
+    if (!ctx) return 0;
+    return (SSL_CTX_get_options(ctx) & (uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE) != 0 ? 1 : 0;
+}
+
+/* The same bit on a fresh server context: the provider's own default, which an
+ * omitted preference must leave in place. */
+int64_t silly_tls_provider_server_preference(void) {
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) return 0;
+    int64_t bit = (SSL_CTX_get_options(ctx) & (uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE) != 0 ? 1 : 0;
+    SSL_CTX_free(ctx);
+    return bit;
+}
+
+/* The option word of a prepared context with the preference bit cleared. The
+ * replay prepares all three modes and compares these words, so the only
+ * difference an explicit preference may make is that one bit. */
+int64_t silly_tls_context_options_without_preference(int64_t handle) {
+    SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
+    if (!ctx) return 0;
+    return (int64_t)(SSL_CTX_get_options(ctx) & ~(uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE);
+}
+
+/* Position of one exact suite name in the context's applied list, or -1. */
+static int cipher_position(SSL_CTX *ctx, const char *name) {
+    STACK_OF(SSL_CIPHER) *stack = ctx ? SSL_CTX_get_ciphers(ctx) : NULL;
+    for (int i = 0; stack && i < sk_SSL_CIPHER_num(stack); ++i) {
+        const SSL_CIPHER *cipher = sk_SSL_CIPHER_value(stack, i);
+        const char *entry = cipher ? SSL_CIPHER_get_name(cipher) : NULL;
+        if (entry && strcmp(entry, name) == 0) return i;
+    }
+    return -1;
+}
+
+/* The provider's inherited preference order, measured: does the 256-bit suite of
+ * each modeled generation precede its 128-bit sibling in a fresh default
+ * context's applied list? The ordering model takes this as an input, because the
+ * provider decides it and a different build may decide differently. A generation
+ * the provider does not apply is ignored; with no modeled pair present the
+ * provider cannot be called wide-first. */
+int64_t silly_tls_provider_default_wide_first(void) {
+    static const char *const widths[2][2] = {
+        { "ECDHE-RSA-AES256-GCM-SHA384", "ECDHE-RSA-AES128-GCM-SHA256" },
+        { "TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256" },
+    };
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) return 0;
+    int decided = 0;
+    int wide = 1;
+    for (int pair = 0; pair < 2; ++pair) {
+        int wide_at = cipher_position(ctx, widths[pair][0]);
+        int narrow_at = cipher_position(ctx, widths[pair][1]);
+        if (wide_at < 0 || narrow_at < 0) continue;
+        decided = 1;
+        if (narrow_at < wide_at) wide = 0;
+    }
+    SSL_CTX_free(ctx);
+    return decided ? wide : 0;
+}
+
 static SSL *session_ssl(int64_t handle) {
     tls_session *session = (tls_session *)(intptr_t)handle;
     return session ? (SSL *)(intptr_t)session->ssl : NULL;

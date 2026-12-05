@@ -2,15 +2,15 @@ require "LAWS"
 
 implement TlsPolicy
   def init(provider_max: TlsVersion, credentials_ok: Bool, hybrid: Bool) : StepResult(TlsPolicy)
-    StepResult.accepted(TlsPolicy.new(provider_max: provider_max, credentials_ok: credentials_ok, hybrid: hybrid, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, configured: false, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none))
+    StepResult.accepted(TlsPolicy.new(provider_max: provider_max, credentials_ok: credentials_ok, hybrid: hybrid, min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default, cipher13: SuiteList.inherited_default, groups: GroupList.provider_default, preference: Preference.pref_default, configured: false, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none))
   end
 
-  on configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList, groups: GroupList) do
-    self.with(min_code: minimum, max_code: maximum, cipher12: list12, cipher13: list13, groups: groups, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
+  on configure(minimum: BoundCode, maximum: BoundCode, list12: SuiteList, list13: SuiteList, groups: GroupList, preference: Preference) do
+    self.with(min_code: minimum, max_code: maximum, cipher12: list12, cipher13: list13, groups: groups, preference: preference, configured: true, published: false, error_field: 0, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 
   on prepare() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and group_field(self.groups, self.hybrid) == 0 and self.credentials_ok, :invalid_setup
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and group_field(self.groups, self.hybrid) == 0 and preference_error(self.preference) == 0 and self.credentials_ok, :invalid_setup
     self.with(published: true, error_field: 0, error_index: -1, resolved_min: Option.some(resolve_min(self.min_code, self.provider_max)), resolved_max: Option.some(resolve_max(self.max_code, self.provider_max)))
   end
 
@@ -20,7 +20,7 @@ implement TlsPolicy
   end
 
   on reject_credentials() do
-    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and group_field(self.groups, self.hybrid) == 0 and not self.credentials_ok, :not_credential_error
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and group_field(self.groups, self.hybrid) == 0 and preference_error(self.preference) == 0 and not self.credentials_ok, :not_credential_error
     self.with(published: false, error_field: 1, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 
@@ -32,6 +32,11 @@ implement TlsPolicy
   on reject_groups() do
     guard self.configured and not cipher_syntax(self.cipher12, self.cipher13) and (group_syntax_bad(self.groups) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and group_membership_bad(self.groups, self.hybrid))), :not_group_error
     self.with(published: false, error_field: 4, error_index: group_index(self.groups, self.hybrid), resolved_min: Option.none, resolved_max: Option.none)
+  end
+
+  on reject_preference() do
+    guard self.configured and bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) == 0 and group_field(self.groups, self.hybrid) == 0 and preference_error(self.preference) != 0, :not_preference_error
+    self.with(published: false, error_field: 5, error_index: -1, resolved_min: Option.none, resolved_max: Option.none)
   end
 end
 
@@ -60,6 +65,30 @@ implement GroupHandshake
   end
 end
 
+implement CipherHandshake
+  def init(configured: SuiteList, client: SuiteList, preference: Preference, client_default_order: Bool, provider_wide_first: Bool) : StepResult(CipherHandshake)
+    StepResult.accepted(CipherHandshake.new(configured: configured, client: client, preference: preference, client_default_order: client_default_order, provider_wide_first: provider_wide_first, negotiated: Option.none, published: false))
+  end
+
+  on configure_offers(configured: SuiteList, client: SuiteList, preference: Preference) do
+    self.with(configured: configured, client: client, preference: preference, negotiated: Option.none, published: false)
+  end
+
+  on prefer_order(preference: Preference) do
+    self.with(preference: preference, negotiated: Option.none, published: false)
+  end
+
+  on choose_suite() do
+    guard preferred_suite(self.configured, self.client, self.preference, self.client_default_order, self.provider_wide_first) != Option.none, :no_shared_suite
+    self.with(published: true, negotiated: preferred_suite(self.configured, self.client, self.preference, self.client_default_order, self.provider_wide_first))
+  end
+
+  on fail_cipher_prepare() do
+    guard self.preference == Preference.pref_invalid, :preference_prepared
+    self.with(published: false, negotiated: Option.none)
+  end
+end
+
 proof :configure_records_group_sets do |s, configured, peer|
   qed
 end
@@ -82,7 +111,7 @@ proof :narrowing_keeps_a_configured_entry do |s, keep|
   qed
 end
 
-proof :configure_records_bounds do |s, minimum, maximum, list12, list13, groups|
+proof :configure_records_bounds do |s, minimum, maximum, list12, list13, groups, preference|
   qed
 end
 
@@ -112,6 +141,59 @@ proof :reject_groups_reports_group_field do |s|
 end
 
 proof :version_diagnostic_precedes_credentials do |s|
+  qed
+end
+
+proof :reject_preference_reports_preference_field do |s|
+  qed
+end
+
+proof :configure_records_offers do |s, configured, client, preference|
+  qed
+end
+
+proof :preference_change_keeps_the_offers do |s, preference|
+  qed
+end
+
+proof :explicit_preference_selects_the_chosen_order do |s|
+  qed
+end
+
+
+# The goal splits on the preference alone: the three valid codes satisfy
+# `preference_error == 0` outright, and the invalid one cannot be accepted because
+# `preferred_suite` is then `none`, which the step's guard rejects.
+proof :handshake_requires_a_valid_preference do |s|
+  case s.preference
+  when Preference.pref_default
+    qed
+  when Preference.pref_client
+    qed
+  when Preference.pref_server
+    qed
+  when Preference.pref_invalid
+    qed
+  end
+end
+
+proof :invalid_preference_never_negotiates do |s|
+  qed
+end
+
+proof :server_preference_takes_the_configured_order do |configured, client, client_default_order, wide_first|
+  qed
+end
+
+proof :client_preference_takes_the_client_order do |configured, client, client_default_order, wide_first|
+  qed
+end
+
+proof :default_preference_follows_the_provider_tie_choice do |configured, client, wide_first|
+  qed
+end
+
+proof :invalid_preference_selects_nothing do |configured, client, client_default_order, wide_first|
   qed
 end
 
@@ -456,5 +538,68 @@ proof :trace_narrow_rejects_absent_entry do
 end
 
 proof :trace_unsupported_group_fails_preparation do
+  qed
+end
+proof :trace_server_preference_prefers_the_configured_suite do
+  qed
+end
+
+proof :trace_client_preference_prefers_the_offered_suite do
+  qed
+end
+
+proof :trace_default_preference_follows_the_tie_choice do
+  qed
+end
+
+proof :trace_unoffered_suite_is_skipped do
+  qed
+end
+
+proof :trace_preference_change_keeps_the_offers do
+  qed
+end
+
+proof :trace_opposite_preferences_take_the_server_suite do
+  qed
+end
+
+proof :trace_opposite_preferences_take_the_client_suite do
+  qed
+end
+
+proof :trace_cipher_invalid_preference_fails_prepare do
+  qed
+end
+
+proof :trace_invalid_preference_reports_preference_field do
+  qed
+end
+
+proof :trace_explicit_preference_publishes do
+  qed
+end
+
+proof :trace_unconfigured_suite_is_skipped do
+  qed
+end
+
+proof :trace_disjoint_offers_select_nothing do
+  qed
+end
+
+proof :trace_inherited_server_preference_takes_the_provider_order do
+  qed
+end
+
+proof :trace_inherited_server_preference_follows_the_provider_order_input do
+  qed
+end
+
+proof :trace_supplied_order_ignores_the_provider_order do
+  qed
+end
+
+proof :trace_disjoint_machine_offers_do_not_negotiate do
   qed
 end

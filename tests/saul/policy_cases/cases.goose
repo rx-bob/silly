@@ -220,7 +220,9 @@ struct Case {
     cipher13_shape: i64 = 0,
     groups: const u8[:] = "",
     groups_supplied: bool = false,
-    groups_shape: i64 = 0
+    groups_shape: i64 = 0,
+    preference: i64 = 0,
+    raw: bool = false
 }
 
 // A published case: both bounds resolve to the supplied codes.
@@ -284,6 +286,38 @@ fn with_groups(case: Case, list: const u8[:], shape: i64) -> Case {
     return result;
 }
 
+// A cipher selection preference code: 0 provider default, 1 client order, 2
+// server order. A code outside 0-2 is the native builder's own rejection, so it
+// carries no index.
+fn with_preference(case: Case, code: i64) -> Case {
+    var result = case;
+    result.preference = code;
+    return result;
+}
+
+// A case the public enum cannot express: the replay reaches the native builder
+// directly, as the fixture's `code:N` token does.
+fn with_raw_preference(case: Case, code: i64) -> Case {
+    var result = case;
+    result.preference = code;
+    result.raw = true;
+    return result;
+}
+
+// Abstract preference identities for the model state.
+fn preference_json(code: i64) -> u8[>..] {
+    if code == 2 {
+        return str("{\"$args\":[],\"$variant\":\"pref_server\"}");
+    }
+    if code == 1 {
+        return str("{\"$args\":[],\"$variant\":\"pref_client\"}");
+    }
+    if code > 2 || code < 0 {
+        return str("{\"$args\":[],\"$variant\":\"pref_invalid\"}");
+    }
+    return str("{\"$args\":[],\"$variant\":\"pref_default\"}");
+}
+
 // Hand-written expectations for a provider whose maximum is TLS 1.3. Cases 9+
 // cover configured suite lists: shapes are 0 inherited, 1 supplied empty,
 // 2 one TLS 1.2, 3 two (TLS 1.2 then typo), 4 one typo, 5 one TLS 1.3,
@@ -304,8 +338,13 @@ fn with_groups(case: Case, list: const u8[:], shape: i64) -> Case {
 // 9 one hybrid group. Names resolve ASCII case-insensitively against the
 // provider's implemented names, so "x25519" is the same entry and an alias such
 // as "P-256" resolves to its canonical group; markers, separators, NUL and empty
-// entries are refused at their index.
-fn cases_tls13() -> Case[43] {
+// entries are refused at their index. Cases 44-48 cover the cipher selection
+// preference: explicit client and server order over a two-suite list, the native
+// builder's rejection of an out-of-range code, an explicit preference with
+// omitted lists, and a preference combined with a two-suite list. On a TLS
+// 1.2-only provider the TLS 1.3 pair is outside the bounds, so cases 44 and 45
+// replay the cipher diagnostic there and case 48 states the order in TLS 1.2.
+fn cases_tls13() -> Case[48] {
     return [
         prepared(0, 0, 0, 1, 2),
         prepared(1, 0, 1, 1, 1),
@@ -349,11 +388,16 @@ fn cases_tls13() -> Case[43] {
         with_groups(refused_at(39, 0, 0, true, 4, 1), "X25519:secp256r1,ffdhe2048", 8),
         with_groups(prepared(40, 0, 0, 1, 2), "X25519:secp256r1", 3),
         with_groups(refused_at(41, 0, 0, true, 4, 0), "-X25519", 6),
-        with_groups(refused_at(42, 0, 0, true, 4, 0), "NOT-A-GROUP", 4)
+        with_groups(refused_at(42, 0, 0, true, 4, 0), "NOT-A-GROUP", 4),
+        with_preference(with13(prepared(44, 0, 0, 1, 2), TLS13_PAIR, 12), 1),
+        with_preference(with13(prepared(45, 0, 0, 1, 2), TLS13_PAIR, 12), 2),
+        with_raw_preference(refused(46, 0, 0, true, 5), 7),
+        with_preference(prepared(47, 0, 0, 1, 2), 1),
+        with_preference(with12(prepared(48, 0, 0, 1, 2), TLS12_PAIR, 11), 2)
     ];
 }
 
-fn cases_tls12() -> Case[43] {
+fn cases_tls12() -> Case[48] {
     return [
         prepared(0, 0, 0, 1, 1),
         prepared(1, 0, 1, 1, 1),
@@ -397,88 +441,11 @@ fn cases_tls12() -> Case[43] {
         with_groups(refused_at(39, 0, 0, true, 4, 1), "X25519:secp256r1,ffdhe2048", 8),
         with_groups(prepared(40, 0, 0, 1, 1), "X25519:secp256r1", 3),
         with_groups(refused_at(41, 0, 0, true, 4, 0), "-X25519", 6),
-        with_groups(refused_at(42, 0, 0, true, 4, 0), "NOT-A-GROUP", 4)
+        with_groups(refused_at(42, 0, 0, true, 4, 0), "NOT-A-GROUP", 4),
+        with_preference(with13(refused(44, 0, 0, true, 3), TLS13_PAIR, 12), 1),
+        with_preference(with13(refused(45, 0, 0, true, 3), TLS13_PAIR, 12), 2),
+        with_raw_preference(refused(46, 0, 0, true, 5), 7),
+        with_preference(prepared(47, 0, 0, 1, 1), 1),
+        with_preference(with12(prepared(48, 0, 0, 1, 1), TLS12_PAIR, 11), 2)
     ];
-}
-
-// Production outcome for one supplied group list: whether a context published,
-// and otherwise the diagnostic field code (4 for groups) and the index.
-fn prepare_groups(directory: const u8[:], groups: const u8[:]) -> i64, i64, i64 {
-    var policy = silly_tls::Policy {
-    };
-    policy.groups = groups;
-    policy.groups_supplied = true;
-    let context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
-        str(directory, "/server.key"), policy);
-    if context.handle == 0 {
-        let field = if error.field == silly_tls::PolicyField.Groups {
-            4
-        } else {
-            0
-        };
-        return 0, field, error.index;
-    }
-    silly_tls::free_context(context);
-    return 1, 0, -1;
-}
-
-// A rejected group list must not poison the next preparation in the same
-// process: a narrower list publishes afterwards with the requested bounds.
-fn assert_group_recovery(directory: const u8[:], provider_max: i64) {
-    let refused, field, index = prepare_groups(directory, "X25519:NOT-A-GROUP");
-    if refused != 0 || field != 4 || index != 1 {
-        print("production mismatch group recovery refusal published ", refused, " field ", field,
-            " index ", index);
-        assert(false);
-    }
-    var policy = silly_tls::Policy {
-    };
-    policy.groups = "X25519";
-    policy.groups_supplied = true;
-    let context, second = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
-        str(directory, "/server.key"), policy);
-    if context.handle == 0 {
-        print("production mismatch group recovery did not publish after a rejected list");
-        assert(false);
-    }
-    let minimum = silly_tls_context_min_version(context.handle);
-    let maximum = silly_tls_context_max_version(context.handle);
-    silly_tls::free_context(context);
-    if minimum != 1 || maximum != provider_max {
-        print("production mismatch group recovery bounds ", minimum, " ", maximum);
-        assert(false);
-    }
-    print("recovered after a rejected group list with bounds ", minimum, "-", maximum);
-}
-
-// The hybrid group is an optional provider capability. The same case id states
-// both outcomes, so a build whose library lacks the group replays the refusal
-// instead of skipping the model.
-fn hybrid_case(provider_max: i64, hybrid: bool) -> Case {
-    if hybrid {
-        return with_groups(prepared(43, 0, 0, 1, provider_max), "X25519MLKEM768", 9);
-    }
-    return with_groups(refused_at(43, 0, 0, true, 4, 0), "X25519MLKEM768", 9);
-}
-
-// An embedded NUL cannot travel through a fixture argv string, so the public API
-// is the only place the syntax stage can observe it: build the slice at runtime
-// and require the first entry index.
-fn assert_nul_rejected(directory: const u8[:]) {
-    var list: u8[>..] = str("AES128");
-    list.push(0);
-    list.push('G');
-    list.push('C');
-    list.push('M');
-    var policy = silly_tls::Policy {
-    };
-    policy.ciphers12 = list;
-    policy.ciphers12_supplied = true;
-    let context, error = silly_tls::prepare_with_policy(str(directory, "/server.pem"),
-        str(directory, "/server.key"), policy);
-    if context.handle != 0 || error.field != silly_tls::PolicyField.Ciphers || error.index != 0 {
-        print("production mismatch nul entry field ", error.index);
-        assert(false);
-    }
-    print("embedded nul reported Ciphers at index 0");
 }

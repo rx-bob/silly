@@ -33,11 +33,10 @@ static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outle
     }
     return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
-/* Startup-only policy builder. Later releases extend the same struct with
- * key-exchange groups and an ordering preference. The startup diagnostic layout
- * (tls_policy_error) and the entry points are declared once in
- * native/tls_provider.h. Cipher lists are owned copies, released with the
- * builder. */
+/* Startup-only policy builder. The startup diagnostic layout (tls_policy_error)
+ * and the entry points are declared once in native/tls_provider.h. Cipher and
+ * group lists are owned copies, released with the builder. The preference is a
+ * code, applied to the prepared context's option word. */
 typedef struct {
     int64_t minimum;
     int64_t maximum;
@@ -50,16 +49,18 @@ typedef struct {
     char *groups;
     int64_t groups_length;
     int64_t groups_supplied;
+    int64_t preference;
     int64_t internal;
 } tls_policy;
 
-/* Codes 0-5 stay stable for later policy dimensions; 6 reports a provider
+/* Codes 0-6 stay stable for later policy dimensions; 6 reports a provider
  * initialization failure that the caller cannot repair from its own input. */
 #define POLICY_FIELD_NONE 0
 #define POLICY_FIELD_CREDENTIAL 1
 #define POLICY_FIELD_VERSION 2
 #define POLICY_FIELD_CIPHERS 3
 #define POLICY_FIELD_GROUPS 4
+#define POLICY_FIELD_PREFERENCE 5
 #define POLICY_FIELD_INTERNAL 6
 
 /* Group resolution reports this sentinel when the provider probe itself fails,
@@ -135,6 +136,15 @@ void silly_tls_policy_groups(int64_t handle, tls_bytes groups, int64_t supplied)
     }
 }
 
+/* Cipher selection preference: 0 leaves the provider's own option word alone,
+ * 1 selects the client's order and 2 the server's order. The builder stores the
+ * raw code so the create-time check can report an out-of-range value. */
+void silly_tls_policy_preference(int64_t handle, int64_t preference) {
+    tls_policy *policy = (tls_policy *)(intptr_t)handle;
+    if (!policy) return;
+    policy->preference = preference;
+}
+
 /* The linked provider decides its own maximum; TLS 1.3 is the ceiling when
  * the headers expose it, otherwise TLS 1.2 is both floor and ceiling. */
 static int64_t provider_maximum(void) {
@@ -186,6 +196,12 @@ static int64_t maximum_code(const tls_policy *policy) {
     if (provider_maximum() >= (int64_t)TLS1_3_VERSION) return 2;
 #endif
     return 1;
+}
+
+/* A preference code outside 0-2 names no mode, so it is a policy error rather
+ * than an internal failure: the caller can fix its own input. */
+static int policy_preference_valid(const tls_policy *policy) {
+    return !policy || (policy->preference >= 0 && policy->preference <= 2);
 }
 
 /* A supplied group list must be a usable copy; it is one context-wide setting,
@@ -426,6 +442,19 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
             field = POLICY_FIELD_GROUPS;
             goto fail;
         }
+    }
+    /* The preference is the last policy dimension before the key pair: it names
+     * no list entry, so its index is always -1. An explicit mode sets or clears
+     * exactly the one provider option; an omitted or provider-default mode
+     * leaves the provider's own option word in place. */
+    if (!policy_preference_valid(policy)) {
+        field = POLICY_FIELD_PREFERENCE;
+        goto fail;
+    }
+    if (policy && policy->preference == 2) {
+        SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
+    } else if (policy && policy->preference == 1) {
+        SSL_CTX_clear_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
     }
     if (SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
