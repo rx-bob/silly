@@ -1,0 +1,445 @@
+{
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "python": "3.9.6 (default, Apr 30 2025, 02:07:17) \n[Clang 17.0.0 (clang-1700.0.13.5)]",
+  "cpu": "arm",
+  "revision": "cce34b1c0976d3d077803f1af34b3954a088460d",
+  "working_tree_dirty": false,
+  "quill_revision": "4e9b6283ccc600cfda791d9c4e9a92e539ccf91c",
+  "binary_sha256": "1571347503a3371b30e3df0ee2ca994e41d40ba7972ffd65537c76cafef25094",
+  "compiler": "goose v2026.5 (runtime e5a0f153665a)",
+  "build_command": "goose build tests/performance/quill_access_server.goose --offline -O2 -o /tmp/quill-access-macos-final",
+  "binary": "/tmp/quill-access-macos-final",
+  "parameters": {
+    "binary": "/tmp/quill-access-macos-final",
+    "build_command": "goose build tests/performance/quill_access_server.goose --offline -O2 -o /tmp/quill-access-macos-final",
+    "compiler_command": "goose --version",
+    "requests": 10000,
+    "warmup": 1000,
+    "concurrency": 8,
+    "workers": 4,
+    "repetitions": 3,
+    "stall_requests": 100000,
+    "timeout": 90.0
+  },
+  "healthy": [
+    {
+      "workers": 1,
+      "runs": [
+        {
+          "completed": 10000,
+          "seconds": 0.72797475,
+          "rps": 13736.740182265938,
+          "p99_ms": 1.952874999999965,
+          "mode": "off",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "59955",
+            "--workers",
+            "1",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.7176204590000002,
+          "rps": 13934.942732729416,
+          "p99_ms": 1.8357499999999138,
+          "mode": "info",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "59991",
+            "--workers",
+            "1",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.7246122500000003,
+          "rps": 13800.484327997485,
+          "p99_ms": 1.954749999999894,
+          "mode": "info",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60015",
+            "--workers",
+            "1",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 1.2111894579999998,
+          "rps": 8256.34663012399,
+          "p99_ms": 5.264791000000102,
+          "mode": "off",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60035",
+            "--workers",
+            "1",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.7187784580000001,
+          "rps": 13912.492630656996,
+          "p99_ms": 1.983000000000068,
+          "mode": "off",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60063",
+            "--workers",
+            "1",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.7384253750000003,
+          "rps": 13542.32985289813,
+          "p99_ms": 1.8862080000001669,
+          "mode": "info",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60087",
+            "--workers",
+            "1",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        }
+      ],
+      "off_rps": {
+        "min": 8256.34663012399,
+        "median": 13736.740182265938,
+        "max": 13912.492630656996
+      },
+      "info_rps": {
+        "min": 13542.32985289813,
+        "median": 13800.484327997485,
+        "max": 13934.942732729416
+      },
+      "off_p99_ms": {
+        "min": 1.952874999999965,
+        "median": 1.983000000000068,
+        "max": 5.264791000000102
+      },
+      "info_p99_ms": {
+        "min": 1.8357499999999138,
+        "median": 1.8862080000001669,
+        "max": 1.954749999999894
+      },
+      "ratios": {
+        "throughput": 1.0046404128552886,
+        "p99": 0.9511891074130621
+      },
+      "result": "pass"
+    },
+    {
+      "workers": 4,
+      "runs": [
+        {
+          "completed": 10000,
+          "seconds": 0.7334401249999996,
+          "rps": 13634.378130048457,
+          "p99_ms": 2.4170830000009857,
+          "mode": "off",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60173",
+            "--workers",
+            "4",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.7293319169999997,
+          "rps": 13711.178363252688,
+          "p99_ms": 2.106042000001196,
+          "mode": "info",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60196",
+            "--workers",
+            "4",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.7239524169999996,
+          "rps": 13813.062523417208,
+          "p99_ms": 1.9646669999993094,
+          "mode": "info",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60220",
+            "--workers",
+            "4",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.9109224160000018,
+          "rps": 10977.88332392951,
+          "p99_ms": 3.4139580000029923,
+          "mode": "off",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60244",
+            "--workers",
+            "4",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.9674872909999976,
+          "rps": 10336.053086200203,
+          "p99_ms": 5.715166999998189,
+          "mode": "off",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60267",
+            "--workers",
+            "4",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.7353938749999998,
+          "rps": 13598.155138292392,
+          "p99_ms": 2.0862500000013995,
+          "mode": "info",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-macos-final",
+            "--port",
+            "60289",
+            "--workers",
+            "4",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        }
+      ],
+      "off_rps": {
+        "min": 10336.053086200203,
+        "median": 10977.88332392951,
+        "max": 13634.378130048457
+      },
+      "info_rps": {
+        "min": 13598.155138292392,
+        "median": 13711.178363252688,
+        "max": 13813.062523417208
+      },
+      "off_p99_ms": {
+        "min": 2.4170830000009857,
+        "median": 3.4139580000029923,
+        "max": 5.715166999998189
+      },
+      "info_p99_ms": {
+        "min": 1.9646669999993094,
+        "median": 2.0862500000013995,
+        "max": 2.106042000001196
+      },
+      "ratios": {
+        "throughput": 1.2489819720861088,
+        "p99": 0.6110942196710009
+      },
+      "result": "pass"
+    }
+  ],
+  "stalled": [
+    {
+      "completed": 100000,
+      "seconds": 8.376370458,
+      "rps": 11938.34495518202,
+      "p99_ms": 3.171082999999797,
+      "command": [
+        "/tmp/quill-access-macos-final",
+        "--port",
+        "60110",
+        "--workers",
+        "1",
+        "--logging",
+        "info"
+      ],
+      "workers": 1,
+      "accepted_records": 8719,
+      "drop_notices": 1,
+      "dropped_records": 91297,
+      "progress_completed": 16,
+      "stderr_lines": 8721,
+      "passed": true
+    },
+    {
+      "completed": 100000,
+      "seconds": 8.451108708,
+      "rps": 11832.766972378176,
+      "p99_ms": 3.4291670000001773,
+      "command": [
+        "/tmp/quill-access-macos-final",
+        "--port",
+        "60313",
+        "--workers",
+        "4",
+        "--logging",
+        "info"
+      ],
+      "workers": 4,
+      "accepted_records": 8662,
+      "drop_notices": 1,
+      "dropped_records": 91354,
+      "progress_completed": 16,
+      "stderr_lines": 8664,
+      "passed": true
+    }
+  ],
+  "result": "pass"
+}

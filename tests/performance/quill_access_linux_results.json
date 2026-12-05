@@ -1,0 +1,445 @@
+{
+  "platform": "Linux-7.0.12-linuxkit-aarch64-with-glibc2.41",
+  "python": "3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]",
+  "cpu": "",
+  "revision": "cce34b1c0976d3d077803f1af34b3954a088460d",
+  "working_tree_dirty": false,
+  "quill_revision": "4e9b6283ccc600cfda791d9c4e9a92e539ccf91c",
+  "binary_sha256": "9d5189f0b8f1bca9d785b4c74d29f137f6b43bdd7ef19de5a76490cfea520700",
+  "compiler": "goose v2026.5 (runtime e5a0f153665a)",
+  "build_command": "goose build tests/performance/quill_access_server.goose --offline --standalone -O2 -o /tmp/quill-access-native",
+  "binary": "/tmp/quill-access-native",
+  "parameters": {
+    "binary": "/tmp/quill-access-native",
+    "build_command": "goose build tests/performance/quill_access_server.goose --offline --standalone -O2 -o /tmp/quill-access-native",
+    "compiler_command": "goose --version",
+    "requests": 10000,
+    "warmup": 1000,
+    "concurrency": 8,
+    "workers": 4,
+    "repetitions": 3,
+    "stall_requests": 100000,
+    "timeout": 90.0
+  },
+  "healthy": [
+    {
+      "workers": 1,
+      "runs": [
+        {
+          "completed": 10000,
+          "seconds": 0.9854195840016473,
+          "rps": 10147.961500208305,
+          "p99_ms": 2.5610419979784638,
+          "mode": "off",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "38805",
+            "--workers",
+            "1",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 1.0508204590005334,
+          "rps": 9516.373529224295,
+          "p99_ms": 2.758624992566183,
+          "mode": "info",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "34899",
+            "--workers",
+            "1",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 1.8463392090052366,
+          "rps": 5416.122861512409,
+          "p99_ms": 10.316833009710535,
+          "mode": "info",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "39125",
+            "--workers",
+            "1",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.9750751669926103,
+          "rps": 10255.61960606857,
+          "p99_ms": 2.4773750046733767,
+          "mode": "off",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "37657",
+            "--workers",
+            "1",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.9628639169968665,
+          "rps": 10385.683608530679,
+          "p99_ms": 2.573208010289818,
+          "mode": "off",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "37323",
+            "--workers",
+            "1",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 1.8671665849979036,
+          "rps": 5355.708526677189,
+          "p99_ms": 9.860958001809195,
+          "mode": "info",
+          "workers": 1,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "33775",
+            "--workers",
+            "1",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        }
+      ],
+      "off_rps": {
+        "min": 10147.961500208305,
+        "median": 10255.61960606857,
+        "max": 10385.683608530679
+      },
+      "info_rps": {
+        "min": 5355.708526677189,
+        "median": 5416.122861512409,
+        "max": 9516.373529224295
+      },
+      "off_p99_ms": {
+        "min": 2.4773750046733767,
+        "median": 2.5610419979784638,
+        "max": 2.573208010289818
+      },
+      "info_p99_ms": {
+        "min": 2.758624992566183,
+        "median": 9.860958001809195,
+        "max": 10.316833009710535
+      },
+      "ratios": {
+        "throughput": 0.5281126903641706,
+        "p99": 3.8503695017859356
+      },
+      "result": "miss"
+    },
+    {
+      "workers": 4,
+      "runs": [
+        {
+          "completed": 10000,
+          "seconds": 0.9758030009979848,
+          "rps": 10247.970122834919,
+          "p99_ms": 2.525624993722886,
+          "mode": "off",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "53585",
+            "--workers",
+            "4",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 1.5176583340216894,
+          "rps": 6589.09833381318,
+          "p99_ms": 6.691416987450793,
+          "mode": "info",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "57475",
+            "--workers",
+            "4",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 1.0684127509885002,
+          "rps": 9359.678636133794,
+          "p99_ms": 2.751541993347928,
+          "mode": "info",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "53093",
+            "--workers",
+            "4",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.9888588339963462,
+          "rps": 10112.666900680133,
+          "p99_ms": 2.5454999995417893,
+          "mode": "off",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "37827",
+            "--workers",
+            "4",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 0.9647740010113921,
+          "rps": 10365.121768949824,
+          "p99_ms": 2.550040982896462,
+          "mode": "off",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "52187",
+            "--workers",
+            "4",
+            "--logging",
+            "off"
+          ],
+          "warmup": 1000,
+          "access_records": 0,
+          "expected_access_records": 0,
+          "warmup_access_records": 0,
+          "measured_access_records": 0,
+          "route_mappings": 0,
+          "drop_notices": 0,
+          "stderr_lines": 0,
+          "records_ok": true
+        },
+        {
+          "completed": 10000,
+          "seconds": 1.8854557090089656,
+          "rps": 5303.7575755392345,
+          "p99_ms": 9.80637499014847,
+          "mode": "info",
+          "workers": 4,
+          "command": [
+            "/tmp/quill-access-native",
+            "--port",
+            "51501",
+            "--workers",
+            "4",
+            "--logging",
+            "info"
+          ],
+          "warmup": 1000,
+          "access_records": 11000,
+          "expected_access_records": 11000,
+          "warmup_access_records": 1000,
+          "measured_access_records": 10000,
+          "route_mappings": 1,
+          "drop_notices": 0,
+          "stderr_lines": 11001,
+          "records_ok": true
+        }
+      ],
+      "off_rps": {
+        "min": 10112.666900680133,
+        "median": 10247.970122834919,
+        "max": 10365.121768949824
+      },
+      "info_rps": {
+        "min": 5303.7575755392345,
+        "median": 6589.09833381318,
+        "max": 9359.678636133794
+      },
+      "off_p99_ms": {
+        "min": 2.525624993722886,
+        "median": 2.5454999995417893,
+        "max": 2.550040982896462
+      },
+      "info_p99_ms": {
+        "min": 2.751541993347928,
+        "median": 6.691416987450793,
+        "max": 9.80637499014847
+      },
+      "ratios": {
+        "throughput": 0.6429661928005722,
+        "p99": 2.628724018328542
+      },
+      "result": "miss"
+    }
+  ],
+  "stalled": [
+    {
+      "completed": 100000,
+      "seconds": 11.479956963012228,
+      "rps": 8710.834049482446,
+      "p99_ms": 5.51954098045826,
+      "command": [
+        "/tmp/quill-access-native",
+        "--port",
+        "54169",
+        "--workers",
+        "1",
+        "--logging",
+        "info"
+      ],
+      "workers": 1,
+      "accepted_records": 8719,
+      "drop_notices": 1,
+      "dropped_records": 91297,
+      "progress_completed": 16,
+      "stderr_lines": 8721,
+      "passed": true
+    },
+    {
+      "completed": 100000,
+      "seconds": 11.150426130014239,
+      "rps": 8968.26711678976,
+      "p99_ms": 4.3087500089313835,
+      "command": [
+        "/tmp/quill-access-native",
+        "--port",
+        "50391",
+        "--workers",
+        "4",
+        "--logging",
+        "info"
+      ],
+      "workers": 4,
+      "accepted_records": 8655,
+      "drop_notices": 1,
+      "dropped_records": 91361,
+      "progress_completed": 16,
+      "stderr_lines": 8657,
+      "passed": true
+    }
+  ],
+  "result": "miss"
+}
