@@ -1,6 +1,7 @@
 // Opt-in listener certificate collection for one TLS listener.
 namespace silly_tls;
 
+import silly from "..";
 import.provider;
 
 // One credential pair: a PEM certificate chain and its matching PEM private
@@ -18,8 +19,17 @@ struct Binding {
     certificate: i64 = 0,
 }
 
+// Optional TLS association from one listener/scope pair to an existing
+// certificate collection member. Route declarations remain TLS-agnostic.
+struct HostIdentity {
+    listener_id: i64 = -1,
+    scope: const u8[:] = "",
+    certificate: i64 = 0,
+}
+
 const EMPTY_CERTIFICATES: Certificate[0] = [];
 const EMPTY_BINDINGS: Binding[0] = [];
+const EMPTY_HOST_IDENTITIES: HostIdentity[0] = [];
 
 // A listener certificate collection. Every credential is prepared under the
 // listener's policy, so the configured TLS versions, ALPN and cipher, group and
@@ -114,8 +124,66 @@ fn populate_map(map: i64, builder: i64, certificates: Certificates) -> MapError 
 // registered before publication, so a failure publishes nothing a listener can
 // use and the caller can retry with corrected credentials. Diagnostics carry no
 // filesystem paths or key material.
-fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, MapError {
-    if certificates.credentials.len == 0 || certificates.bindings.len == 0
+fn populate_host_bindings(map: i64, declarations: const silly::HostDeclaration[:],
+    identities: const HostIdentity[:], listener_id: i64, credential_count: i64) -> MapError {
+    var binding_count: i64 = 0;
+    for index in declarations.len {
+        let declaration = declarations[index];
+        if declaration.listener_id != listener_id {
+            continue;
+        }
+        binding_count += 1;
+        var normalized: u8[255] = [0; 255];
+        let parsed = silly::parse_host_binding(declaration.authority, normalized);
+        if !parsed.valid || parsed.wildcard || parsed.ip_literal || parsed.port >= 0
+            || parsed.key_len == 0 {
+            return MapError {
+                field: PolicyField.Name,
+                index: index,
+                detail: -1,
+            };
+        }
+        var found = false;
+        var credential: i64 = -1;
+        for identity in identities {
+            if identity.listener_id == listener_id && identity.scope == declaration.scope {
+                found = true;
+                credential = identity.certificate;
+                break;
+            }
+        }
+        if !found || credential < 0 || credential >= credential_count {
+            return MapError {
+                field: PolicyField.Limit,
+                index: index,
+                detail: -1,
+            };
+        }
+        var error = NativeMapError {
+        };
+        if silly_tls_map_bind(map, credential, normalized[..parsed.key_len], error) == 0 {
+            return binding_error(error, index);
+        }
+    }
+    if binding_count == 0 {
+        return MapError {
+            field: PolicyField.Limit,
+            index: -1,
+            detail: -1,
+        };
+    }
+    return MapError {
+    };
+}
+
+// Shared allocation, policy setup, population and publication path for both
+// legacy explicit maps and declaration-projected maps.
+fn prepare_certificate_map(certificates: Certificates, policy: Policy,
+    declarations: const silly::HostDeclaration[:], identities: const HostIdentity[:],
+    listener_id: i64) -> Context, MapError {
+    if certificates.credentials.len == 0
+        || (listener_id < 0 && certificates.bindings.len == 0)
+        || (listener_id >= 0 && certificates.bindings.len != 0)
         || certificates.default >= certificates.credentials.len {
         let blamed = if certificates.default >= certificates.credentials.len {
             certificates.default
@@ -126,7 +194,7 @@ fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, 
         }, MapError {
             field: PolicyField.Limit,
             index: blamed,
-            detail: -1
+            detail: -1,
         };
     }
     let map = silly_tls_map_new();
@@ -138,7 +206,7 @@ fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, 
         }, MapError {
             field: PolicyField.Internal,
             index: -1,
-            detail: -1
+            detail: -1,
         };
     }
     let configured = configure_policy(builder, policy);
@@ -149,23 +217,39 @@ fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, 
         }, MapError {
             field: configured.field,
             index: configured.index,
-            detail: -1
+            detail: -1,
         };
     }
-    let populated = populate_map(map, builder, certificates);
+    let populated = if listener_id < 0 {
+        populate_map(map, builder, certificates)
+    } else {
+        populate_map(map, builder, Certificates {
+                credentials: certificates.credentials,
+                bindings: EMPTY_BINDINGS,
+                default: certificates.default,
+            })
+    };
     if populated.field != PolicyField.None {
         silly_tls_policy_free(builder);
         silly_tls_map_free(map);
         return Context {
         }, populated;
     }
+    if listener_id >= 0 {
+        let projected = populate_host_bindings(map, declarations, identities, listener_id,
+            certificates.credentials.len);
+        if projected.field != PolicyField.None {
+            silly_tls_policy_free(builder);
+            silly_tls_map_free(map);
+            return Context {
+            }, projected;
+        }
+    }
     var error = NativeMapError {
     };
     let published = silly_tls_map_seal(map, certificates.default, error);
     silly_tls_policy_free(builder);
-    // The published context owns its own map reference, so the caller's
-    // reference is released here whether or not seal published anything. A
-    // failed seal therefore frees every context this attempt prepared.
+    // Published context retains its map; release caller's map ref on every path.
     silly_tls_map_free(map);
     if published == 0 {
         return Context {
@@ -176,6 +260,28 @@ fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, 
     }, MapError {
         field: PolicyField.None,
         index: -1,
-        detail: -1
+        detail: -1,
     };
+}
+
+fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, MapError {
+    return prepare_certificate_map(certificates, policy, silly::EMPTY_HOST_DECLARATIONS,
+        EMPTY_HOST_IDENTITIES, -1);
+}
+
+// Project exact route declarations for one TLS listener into the existing
+// certificate-index map. The listener/scope association is supplied by the
+// optional TLS package, independently of the shared core declarations.
+fn prepare_host_certificates(certificates: Certificates,
+    declarations: const silly::HostDeclaration[:], identities: const HostIdentity[:],
+    listener_id: i64, policy: Policy) -> Context, MapError {
+    if listener_id < 0 || listener_id >= silly::HOST_LISTENERS_MAX {
+        return Context {
+        }, MapError {
+            field: PolicyField.Limit,
+            index: -1,
+            detail: -1,
+        };
+    }
+    return prepare_certificate_map(certificates, policy, declarations, identities, listener_id);
 }

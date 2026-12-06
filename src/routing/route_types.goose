@@ -141,6 +141,15 @@ struct HostContext {
     authority: const u8[:] = "",
     port: i64 = -1,
 }
+// Read-only startup declaration shared by route construction and optional TLS
+// preparation. TLS credential selection is associated separately by listener
+// and scope; this core record contains no TLS handles or credential paths.
+struct HostDeclaration {
+    listener_id: i64 = HOST_LISTENER_IMPLICIT,
+    scope: const u8[:] = "",
+    authority: const u8[:] = "",
+}
+const EMPTY_HOST_DECLARATIONS: HostDeclaration[0] = [];
 const EMPTY_HOST_SCOPES: HostScope[0] = [];
 const EMPTY_HOST_BINDINGS: HostBinding[0] = [];
 struct Router<R> {

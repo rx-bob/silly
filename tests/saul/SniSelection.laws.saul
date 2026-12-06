@@ -20,6 +20,28 @@ type CertEntry
   entry(listener: Nat, name: Nat, cred: Nat)
 end
 
+type HostDeclaration
+  declaration(listener: Nat, scope: Nat, name: Nat)
+end
+
+type HostIdentity
+  identity(listener: Nat, scope: Nat, cred: Nat)
+end
+
+def project_host(declaration: HostDeclaration, identity: HostIdentity, target_listener: Nat) : Option(CertEntry)
+  case declaration
+  when HostDeclaration.declaration(decl_listener, decl_scope, name) then
+    case identity
+    when HostIdentity.identity(identity_listener, identity_scope, cred) then
+      if decl_listener == target_listener and identity_listener == target_listener and decl_scope == identity_scope then
+        Option.some(CertEntry.entry(target_listener, name, cred))
+      else
+        Option.none
+      end
+    end
+  end
+end
+
 def no_cred() : Option(Nat)
   Option.none
 end
@@ -158,6 +180,18 @@ end
 law :sni_listener_isolation do |entries: List(CertEntry), other_listener: Nat, other_name: Nat, other_cred: Nat, req_listener: Nat, req_name: Nat|
   implies other_listener != req_listener,
     lookup_sni(List.cons(CertEntry.entry(other_listener, other_name, other_cred), entries), req_listener, req_name) == lookup_sni(entries, req_listener, req_name)
+end
+
+law :trace_one_exact_declaration_projects_scope_identity do
+  project_host(HostDeclaration.declaration(1, 7, 42), HostIdentity.identity(1, 7, 0), 1) == Option.some(CertEntry.entry(1, 42, 0))
+end
+
+law :trace_declaration_does_not_project_to_other_listener do
+  project_host(HostDeclaration.declaration(1, 7, 42), HostIdentity.identity(1, 7, 0), 2) == Option.none
+end
+
+law :trace_scope_identity_mismatch_does_not_project do
+  project_host(HostDeclaration.declaration(1, 7, 42), HostIdentity.identity(1, 8, 0), 1) == Option.none
 end
 
 # Concrete traces.

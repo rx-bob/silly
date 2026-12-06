@@ -10,6 +10,7 @@ import std;
 
 enum MixedRoute {
     ApiHealth,
+    ApiWorker,
     ApiUpload,
     ApiLane,
     WebHealth,
@@ -23,11 +24,59 @@ struct MixedConfig {
     http_port: i32,
     https_port: i32,
     tls_http_default: bool,
+    switched_alias: bool,
+}
+
+struct MixedHostTable {
+    rows: silly::HostDeclaration[3],
+}
+
+const MIXED_TLS_IDENTITIES: silly_tls::HostIdentity[2] = [
+    silly_tls::HostIdentity {
+        listener_id: 1,
+        scope: "api",
+        certificate: 0,
+    },
+    silly_tls::HostIdentity {
+        listener_id: 1,
+        scope: "web",
+        certificate: 1,
+    },
+];
+
+fn mixed_api_alias(switched_alias: bool) -> const u8[:] {
+    if switched_alias {
+        return "switched.silly.test";
+    }
+    return "ALT.SILLY.TEST.";
+}
+
+fn mixed_host_table(switched_alias: bool) -> MixedHostTable {
+    return MixedHostTable {
+        rows: [
+            silly::HostDeclaration {
+                listener_id: 1,
+                scope: "api",
+                authority: "api.silly.test",
+            },
+            silly::HostDeclaration {
+                listener_id: 1,
+                scope: "api",
+                authority: mixed_api_alias(switched_alias),
+            },
+            silly::HostDeclaration {
+                listener_id: 1,
+                scope: "web",
+                authority: "web.silly.test",
+            },
+        ],
+    };
 }
 
 struct MixedApp {
     config: MixedConfig,
     is_lane: bool,
+    owner: i64,
 }
 
 enum StreamRoute {
@@ -65,6 +114,7 @@ fn init_mixed_io(seed: MixedConfig, owner: silly::Owner) -> MixedApp {
     return MixedApp {
         config: seed,
         is_lane: false,
+        owner: owner.id,
     };
 }
 
@@ -72,6 +122,7 @@ fn init_mixed_lane(seed: MixedConfig, owner: silly::Owner) -> MixedApp {
     return MixedApp {
         config: seed,
         is_lane: true,
+        owner: owner.id,
     };
 }
 
@@ -98,6 +149,7 @@ fn define_mixed(router: silly::Router<MixedRoute>&, app: MixedApp&) {
             ..
         };
         api.get("/health", MixedRoute.ApiHealth);
+        api.get("/worker", MixedRoute.ApiWorker);
         api.post("/upload", MixedRoute.ApiUpload, silly::RouteOptions {
                 body_bytes_max: 8,
                 ..
@@ -118,9 +170,8 @@ fn define_mixed(router: silly::Router<MixedRoute>&, app: MixedApp&) {
     router.bind_host(0, "api", "api.silly.test");
     router.bind_host(0, "api", str("port.silly.test:", app.config.http_port));
     router.bind_host(0, "web", "web.silly.test");
-    router.bind_host(1, "api", "api.silly.test");
-    router.bind_host(1, "api", "alt.silly.test");
-    router.bind_host(1, "web", "web.silly.test");
+    let hosts = mixed_host_table(app.config.switched_alias);
+    router.apply_host_declarations(hosts.rows);
     if app.config.tls_http_default {
         router.bind_default_host(1, "web");
     }
@@ -132,6 +183,9 @@ fn handle_mixed(ctx: silly::Context<MixedApp, silly::NoStream> & , route: MixedR
     let body = match route {
         ApiHealth => {
             str("api-health|listener=", ctx.request.listener_id, "|scope=", ctx.request.host_selection.scope)
+        },
+        ApiWorker => {
+            str("api-worker|owner=", ctx.app.owner)
         },
         ApiUpload => {
             var n: i64 = -1;
@@ -188,7 +242,7 @@ thread_fn mixed_lane_worker(start: silly::LaneStart, seed: MixedConfig) {
 }
 
 fn build_sni_context(leaf0_cert: u8[:], leaf0_key: u8[:], leaf1_cert: u8[:],
-    leaf1_key: u8[:], fallback: i64) -> silly_tls::Context {
+    leaf1_key: u8[:], fallback: i64, switched_alias: bool) -> silly_tls::Context {
     var credentials: silly_tls::Certificate[2] = [
         silly_tls::Certificate {
             chain: leaf0_cert,
@@ -199,26 +253,13 @@ fn build_sni_context(leaf0_cert: u8[:], leaf0_key: u8[:], leaf1_cert: u8[:],
             key: leaf1_key,
         },
     ];
-    var bindings: silly_tls::Binding[3] = [
-        silly_tls::Binding {
-            name: "api.silly.test",
-            certificate: 0,
-        },
-        silly_tls::Binding {
-            name: "alt.silly.test",
-            certificate: 0,
-        },
-        silly_tls::Binding {
-            name: "web.silly.test",
-            certificate: 1,
-        },
-    ];
     let certs = silly_tls::Certificates {
         credentials: credentials,
-        bindings: bindings,
         default: fallback,
     };
-    let context, error = silly_tls::prepare_certificates(certs, silly_tls::Policy {
+    let hosts = mixed_host_table(switched_alias);
+    let context, error = silly_tls::prepare_host_certificates(certs, hosts.rows,
+        MIXED_TLS_IDENTITIES, 1, silly_tls::Policy {
         });
     assert(error.field == silly_tls::PolicyField.None);
     assert(context.handle != 0);
@@ -226,13 +267,14 @@ fn build_sni_context(leaf0_cert: u8[:], leaf0_key: u8[:], leaf1_cert: u8[:],
 }
 
 fn run_mixed_mode(argv: u8[:][:]) {
-    assert(argv.len == 11);
+    assert(argv.len == 12);
     let http_port = parse_i32(argv[2]);
     let https_port = parse_i32(argv[3]);
     let admin_port = parse_i32(argv[4]);
     let sni_default = parse_default(argv[9]);
     let tls_http_default = parse_i32(argv[10]) != 0;
-    let context = build_sni_context(argv[5], argv[6], argv[7], argv[8], sni_default);
+    let switched_alias = argv[11] == "switched.silly.test";
+    let context = build_sni_context(argv[5], argv[6], argv[7], argv[8], sni_default, switched_alias);
 
     var l_http = silly_transport::listen("0.0.0.0", http_port, 128);
     var l_https = silly_transport::listen("127.0.0.1", https_port, 128);
@@ -251,8 +293,8 @@ fn run_mixed_mode(argv: u8[:][:]) {
     let options = silly::RuntimeOptions {
         listener_tls_provider: [0, silly_tls::dispatch(), 0, 0],
         listener_tls_context: [0, context.handle, 0, 0],
-        workers: 1,
-        accept_queue_max: 8,
+        workers: 3,
+        accept_queue_max: 4,
         connections_max: 64,
         worker: silly::WorkerOptions {
             limits: silly::Limits {
@@ -283,6 +325,7 @@ fn run_mixed_mode(argv: u8[:][:]) {
         http_port: http_port,
         https_port: https_port,
         tls_http_default: tls_http_default,
+        switched_alias: switched_alias,
     };
     let result = silly::run_runtime_listeners_with_executor(options, listeners, wake.reader, seed,
         mixed_io_worker, mixed_lane_worker);
@@ -343,7 +386,7 @@ fn observe_stream(app: StreamApp&, event: silly::Lifecycle<StreamRoute>) -> sill
 fn run_stream_mode(argv: u8[:][:]) {
     assert(argv.len == 7);
     let port = parse_i32(argv[2]);
-    let context = build_sni_context(argv[3], argv[4], argv[5], argv[6], 1);
+    let context = build_sni_context(argv[3], argv[4], argv[5], argv[6], 1, false);
 
     var entries: silly::RouteEntry<StreamRoute>[>..] = [];
     var segments: silly::RouteSegment[>..] = [];

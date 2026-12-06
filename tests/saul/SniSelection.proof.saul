@@ -156,6 +156,9 @@ proof :sni_unknown_without_default_fails do |accepting_listener, first_cred| qed
 proof :sni_cross_listener_credential_rejected do |accepting_listener, other_listener, name, other_cred, first_cred| qed end
 proof :http_selection_cannot_mutate_sni_credential do |s, scope| qed end
 proof :sni_listener_isolation do |entries, other_listener, other_name, other_cred, req_listener, req_name| qed end
+proof :trace_one_exact_declaration_projects_scope_identity do qed end
+proof :trace_declaration_does_not_project_to_other_listener do qed end
+proof :trace_scope_identity_mismatch_does_not_project do qed end
 
 proof :trace_sni_known_selects_leaf do qed end
 proof :trace_sni_absent_with_default_selects_default do qed end

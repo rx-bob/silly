@@ -338,6 +338,17 @@ fn bind_host<R>(router: Router<R>&, scope_name: u8[:], pattern: u8[:]) {
     bind_host(router, router.current_listener, scope_name, pattern);
 }
 
+// Apply shared host declarations after their named scopes have been registered.
+// Each declaration is copied into the router's bounded startup-owned table.
+fn apply_host_declarations<R>(router: Router<R>&, declarations: const HostDeclaration[:]) {
+    for declaration in declarations {
+        bind_host(router, declaration.listener_id, declaration.scope, declaration.authority);
+        if router.issue.error != RouteError.None {
+            return;
+        }
+    }
+}
+
 fn set_listener_default<R>(router: Router<R>&, listener_id: i64, scope: i64) {
     if !host_ready(router) {
         return;

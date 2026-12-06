@@ -27,6 +27,37 @@ struct Config {
     has_tls: bool,
 }
 
+const TLS_HOSTS: silly::HostDeclaration[3] = [
+    silly::HostDeclaration {
+        listener_id: 1,
+        scope: "api",
+        authority: "api.silly.test",
+    },
+    silly::HostDeclaration {
+        listener_id: 1,
+        scope: "api",
+        authority: "ALT.SILLY.TEST.",
+    },
+    silly::HostDeclaration {
+        listener_id: 1,
+        scope: "web",
+        authority: "web.silly.test",
+    },
+];
+
+const TLS_IDENTITIES: silly_tls::HostIdentity[2] = [
+    silly_tls::HostIdentity {
+        listener_id: 1,
+        scope: "api",
+        certificate: 0,
+    },
+    silly_tls::HostIdentity {
+        listener_id: 1,
+        scope: "web",
+        certificate: 1,
+    },
+];
+
 struct App {
     config: Config,
 }
@@ -65,9 +96,7 @@ fn define_routes(router: silly::Router<Route>&, app: App&) {
 
     if app.config.has_tls {
         // Listener 1: public HTTPS on 0.0.0.0:8443; Listener 2: loopback-only admin on 127.0.0.1:8082.
-        router.bind_host(1, "api", "api.silly.test");
-        router.bind_host(1, "api", "alt.silly.test");
-        router.bind_host(1, "web", "web.silly.test");
+        router.apply_host_declarations(TLS_HOSTS);
         router.bind_host(2, "admin", "admin.silly.test");
         router.bind_default_host(2, "admin");
     } else {
@@ -145,26 +174,12 @@ fn build_sni_context(api_cert: u8[:], api_key: u8[:], web_cert: u8[:], web_key: 
             key: web_key,
         },
     ];
-    var bindings: silly_tls::Binding[3] = [
-        silly_tls::Binding {
-            name: "api.silly.test",
-            certificate: 0,
-        },
-        silly_tls::Binding {
-            name: "alt.silly.test",
-            certificate: 0,
-        },
-        silly_tls::Binding {
-            name: "web.silly.test",
-            certificate: 1,
-        },
-    ];
     let certs = silly_tls::Certificates {
         credentials: credentials,
-        bindings: bindings,
         default: default_index,
     };
-    let context, error = silly_tls::prepare_certificates(certs, silly_tls::Policy {
+    let context, error = silly_tls::prepare_host_certificates(certs, TLS_HOSTS, TLS_IDENTITIES,
+        1, silly_tls::Policy {
         });
     if error.field != silly_tls::PolicyField.None || context.handle == 0 {
         exit(1);

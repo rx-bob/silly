@@ -144,6 +144,7 @@ for marker in \
   "virtual host request replay passed" \
   "sni plan case passed: sni_valid_plan" \
   "sni selection case passed: sni_def_known_api cred=10" \
+  "sni selection case passed: sni_declared_alias_projects_to_api_leaf cred=10" \
   "sni selection case passed: sni_nodef_absent_fails cred=0" \
   "virtual host and sni replay passed"; do
   if ! grep -q "$marker" "$work/replay-result"; then
@@ -197,6 +198,28 @@ if ! grep -q 'production mismatch sni_nodef_absent_fails expected cred 0 actual 
   exit 1
 fi
 echo 'sni-fallback negative control rejected by peer-identity mismatch'
+
+# Production negative control: project a host onto the other scope's identity.
+# The declaration replay must observe the wrong peer leaf for the alias.
+cp -R "$work/subject" "$work/projection-subject"
+sed 's/identity.listener_id == listener_id \&\& identity.scope == declaration.scope/identity.listener_id == listener_id \&\& identity.scope != declaration.scope/' \
+  "$work/projection-subject/tls/certificates.goose" > "$work/certificates.goose"
+if cmp -s "$work/certificates.goose" "$work/projection-subject/tls/certificates.goose"; then
+  echo 'host-projection scope mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/certificates.goose" "$work/projection-subject/tls/certificates.goose"
+(cd "$work/projection-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-projection-broken")
+if (cd "$work/projection-subject" && "$work/vhost-projection-broken" "$work/certs") > "$work/projection-result" 2>&1; then
+  echo 'host-projection negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'production mismatch sni_declared_alias_projects_to_api_leaf expected cred 10 actual 20' "$work/projection-result"; then
+  cat "$work/projection-result" >&2
+  echo 'host-projection negative control did not report the wrong alias peer leaf' >&2
+  exit 1
+fi
+echo 'host-projection negative control rejected by alias peer-identity mismatch'
 
 # Production negative control 3: skipping terminal-dot normalization in http_host.goose
 # must fail exact_alias_8080_fwd.

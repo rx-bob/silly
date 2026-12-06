@@ -44,7 +44,7 @@ def make_ca_and_leaves(tmp):
         ).stdout
         return l_cert, l_key, hashlib.sha256(der).hexdigest()
 
-    leaf0 = make_leaf('api', 'api.silly.test', 'DNS:api.silly.test,DNS:alt.silly.test')
+    leaf0 = make_leaf('api', 'api.silly.test', 'DNS:api.silly.test,DNS:alt.silly.test,DNS:switched.silly.test')
     leaf1 = make_leaf('web', 'web.silly.test', 'DNS:web.silly.test')
     return ca_cert, leaf0, leaf1
 
@@ -177,7 +177,7 @@ def test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1):
     admin_port = alloc_port()
     app = subprocess.Popen([
         binary, 'mixed', str(http_port), str(https_port), str(admin_port),
-        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '1', '1',
+        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '1', '1', 'alt.silly.test',
     ])
     try:
         wait_port_ready(('127.0.0.1', http_port))
@@ -246,6 +246,19 @@ def test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1):
         assert fp == fp0 and st == 200 and body == 'api-health|listener=1|scope=1', (fp, st, body)
         fp, st, _, body = https_once(https_port, ca_cert, 'alt.silly.test', 'GET /health HTTP/1.1\r\nHost: alt.silly.test\r\nConnection: close\r\n\r\n')
         assert fp == fp0 and st == 200 and body == 'api-health|listener=1|scope=1', (fp, st, body)
+
+        # Each worker builds its own route plan from the shared declaration.
+        # The TLS map's temporary projected bindings are gone before these
+        # verified alias handshakes begin.
+        alias_workers = set()
+        for _ in range(12):
+            fp, st, _, body = https_once(https_port, ca_cert, 'alt.silly.test',
+                'GET /worker HTTP/1.1\r\nHost: alt.silly.test\r\nConnection: close\r\n\r\n')
+            assert fp == fp0 and st == 200, (fp, st, body)
+            assert body.startswith('api-worker|owner='), body
+            alias_workers.add(int(body.split('=', 1)[1]))
+        assert len(alias_workers) >= 2, alias_workers
+
         fp, st, _, body = https_once(https_port, ca_cert, 'web.silly.test', 'GET /health HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n')
         assert fp == fp1 and st == 200 and body == 'web-health|listener=1|scope=2', (fp, st, body)
 
@@ -293,7 +306,7 @@ def test_mixed_without_defaults(binary, ca_cert, leaf0, leaf1):
     admin_port = alloc_port()
     app = subprocess.Popen([
         binary, 'mixed', str(http_port), str(https_port), str(admin_port),
-        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '-1', '0',
+        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '-1', '0', 'alt.silly.test',
     ])
     try:
         wait_port_ready(('127.0.0.1', https_port))
@@ -310,6 +323,32 @@ def test_mixed_without_defaults(binary, ca_cert, leaf0, leaf1):
                 raise AssertionError(f'expected TLS handshake failure for SNI={bad_sni!r}')
             except ssl.SSLError:
                 pass
+    finally:
+        app.terminate()
+        app.wait(timeout=5)
+
+
+def test_changed_alias_declaration(binary, ca_cert, leaf0, leaf1):
+    http_port = alloc_port()
+    https_port = alloc_port()
+    admin_port = alloc_port()
+    switched_alias = 'switched.silly.test'
+    app = subprocess.Popen([
+        binary, 'mixed', str(http_port), str(https_port), str(admin_port),
+        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '1', '1', switched_alias,
+    ])
+    try:
+        wait_port_ready(('127.0.0.1', https_port))
+        # One changed declaration selects API identity and API HTTP scope.
+        fp, st, _, body = https_once(https_port, ca_cert, switched_alias,
+            f'GET /health HTTP/1.1\r\nHost: {switched_alias}\r\nConnection: close\r\n\r\n')
+        assert fp == leaf0[2] and st == 200 and body == 'api-health|listener=1|scope=1', (fp, st, body)
+
+        # Former alias no longer selects API identity or API scope.
+        fp, st, _, body = https_once(https_port, ca_cert, 'alt.silly.test',
+            'GET /health HTTP/1.1\r\nHost: alt.silly.test\r\nConnection: close\r\n\r\n',
+            check_hostname=False)
+        assert fp == leaf1[2] and st == 200 and body == 'web-health|listener=1|scope=2', (fp, st, body)
     finally:
         app.terminate()
         app.wait(timeout=5)
@@ -351,6 +390,7 @@ def main(binary):
         ca_cert, leaf0, leaf1 = make_ca_and_leaves(tmp)
         test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1)
         test_mixed_without_defaults(binary, ca_cert, leaf0, leaf1)
+        test_changed_alias_declaration(binary, ca_cert, leaf0, leaf1)
         test_https_streaming(binary, ca_cert, leaf0, leaf1)
         test_legacy_unscoped(binary)
     print('virtual hosts integration suite passed')

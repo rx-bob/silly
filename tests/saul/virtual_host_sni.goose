@@ -46,6 +46,31 @@ struct SniSelState {
     http_scope: i64 = 0,
 }
 
+// Test-model projection mirrors the single-member Saul declaration relation:
+// an exact host row resolves only through its listener/scope identity entry.
+fn model_project_host(declaration: silly::HostDeclaration,
+    identities: const silly_tls::HostIdentity[:], listener_id: i64) -> i64 {
+    if declaration.listener_id != listener_id {
+        return -1;
+    }
+    for identity in identities {
+        if identity.listener_id == listener_id && identity.scope == declaration.scope {
+            return identity.certificate;
+        }
+    }
+    return -1;
+}
+
+fn observed_credential_for_index(index: i64) -> i64 {
+    if index == 0 {
+        return 10;
+    }
+    if index == 1 {
+        return 20;
+    }
+    return -1;
+}
+
 fn sni_plan_state_json(configured: bool, flags: SniPlanFlags) -> u8[>..] {
     return str("{\"configured\":", virtual_host_replay::bool_text(configured),
         ",\"has_conflict\":", virtual_host_replay::bool_text(flags.conflict),
@@ -459,6 +484,63 @@ fn verify_sni_selections(bundle: i64, certs_dir: const u8[:]) {
     ];
     verify_sni_with_default(bundle, ca_pem, creds1, binds1);
     verify_sni_no_default(bundle, ca_pem, creds1, binds1);
+
+    let declared_hosts: silly::HostDeclaration[3] = [
+        silly::HostDeclaration {
+            listener_id: 1,
+            scope: "api",
+            authority: "api.example.com",
+        },
+        silly::HostDeclaration {
+            listener_id: 1,
+            scope: "api",
+            authority: "ALT.EXAMPLE.COM.",
+        },
+        silly::HostDeclaration {
+            listener_id: 1,
+            scope: "web",
+            authority: "web.example.com",
+        },
+    ];
+    let declared_identities: silly_tls::HostIdentity[2] = [
+        silly_tls::HostIdentity {
+            listener_id: 1,
+            scope: "api",
+            certificate: 0,
+        },
+        silly_tls::HostIdentity {
+            listener_id: 1,
+            scope: "web",
+            certificate: 1,
+        },
+    ];
+    let declared_ctx, declared_err = silly_tls::prepare_host_certificates(
+        silly_tls::Certificates {
+            credentials: creds1,
+            default: -1,
+        }, declared_hosts, declared_identities, 1, silly_tls::Policy {
+        });
+    assert(declared_err.field == silly_tls::PolicyField.None);
+    assert(declared_ctx.handle != 0);
+    defer silly_tls::free_context(declared_ctx);
+    // Compute Saul's expected SNI member from the same declaration and its
+    // (listener, scope) identity association before observing the peer leaf.
+    let projected_index = model_project_host(declared_hosts[1], declared_identities, 1);
+    let projected_cred = observed_credential_for_index(projected_index);
+    assert(projected_cred == 10);
+    probe_and_replay_sni(bundle, declared_ctx.handle, ca_pem, SniProbeCase {
+            label: "sni_declared_alias_projects_to_api_leaf",
+            accepting_listener: 1,
+            has_def: false,
+            def_cred: 0,
+            first_cred: 10,
+            sni_name: "alt.example.com",
+            action_name: "select_known_sni",
+            matched_listener: 1,
+            has_matched_cred: projected_cred >= 0,
+            matched_cred: projected_cred,
+            expected_cred: projected_cred,
+        });
 
     let creds2: silly_tls::Certificate[1] = [
         silly_tls::Certificate {
