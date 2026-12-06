@@ -1,15 +1,13 @@
-// Executable E10.S1 consumer fixture. Payloads and guards are deterministic examples.
-// No business stores, credentials, migrations or native database handles are opened.
-// Real native ownership remains demonstrated by examples/promptnook_contract/native_state.goose.
 namespace promptnook_reference;
 
-import adapters from "../examples/promptnook_contract";
+import examples from "../examples";
 import quill from "../vendors/quill";
 import silly from "..";
 
 import std;
 
-import adapters.routes;
+import examples.promptnook_contract.adapters;
+import examples.promptnook_contract.routes;
 
 type Route = promptnook_contract::Route;
 type AppState = promptnook_contract::App;
@@ -27,7 +25,7 @@ fn routes(router: silly::Router<Route>&, app: AppState&) {
             lane: "promptnook_native"
         });
     promptnook_contract::routes(router, app);
-    // Explicit health/OPTIONS declarations stay inline. Domain fixtures inherit serialization.
+
     for index in router.entries.len {
         let entry = router.entries[index];
         let path = router.bytes[entry.path_start..entry.path_start + entry.path_bytes];
@@ -52,7 +50,7 @@ fn lifecycle(app: AppState&, event: silly::Lifecycle<Route>) -> silly::HookResul
         Start start => {
             if start.owner.is_serialized("promptnook_native") {
                 assert(app.native_owner);
-                // Later port opens application native state here, including partial-start cleanup.
+
                 app.native_started = true;
             }
         },
@@ -75,8 +73,6 @@ thread_fn native_lane(start: silly::LaneStart, seed: i64) {
     silly::run_executor_lane<Route>(start, seed, initialize, routes, handle, lifecycle);
 }
 
-// Caller owns signal policy; runtime consumes listener and shutdown reader.
-// Incomplete results retain ownership in pending until resume_shutdown completes.
 fn run(listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
     signal_token: i64 = 0, logging: silly::ServerLog = silly::ServerLog.Configured) -> silly::ServerResult {
     let options = silly::RuntimeOptions {

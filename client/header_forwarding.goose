@@ -1,4 +1,3 @@
-// End-to-end headers are copied only after all Connection nominations have been collected.
 namespace silly_client;
 
 import silly from "..";
@@ -9,6 +8,7 @@ import.forward_tokens;
 import.request;
 import.response;
 import.types;
+import silly;
 
 enum ProxyAuthorization {
     None,

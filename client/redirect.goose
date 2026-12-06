@@ -1,5 +1,6 @@
-// Redirects never inherit headers or replay a body. Each target is an explicit application choice.
 namespace silly_client;
+
+import silly from "..";
 
 import.errors;
 import.native;
@@ -8,7 +9,6 @@ import.response;
 import.transport;
 import.types;
 
-// Resolve Location against the completed response URL without initiating a request.
 fn redirect_url(request: ClientRequest, output: u8[:]) -> ClientReadResult {
     return client_read_result(silly_client_redirect_url(request.epoch, request.token, output));
 }

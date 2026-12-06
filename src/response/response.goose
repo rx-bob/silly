@@ -1,4 +1,3 @@
-// Borrowed response builder. The driver separately owns fields, header bytes and output.
 namespace silly;
 
 import std;
@@ -33,8 +32,6 @@ enum ResponseError {
     Application,
 }
 
-// Fields are coordinator internals: application mutation goes through checked operations.
-// No retained source borrows handler-local bytes: append operations copy into these owners.
 struct Response {
     limits: Limits,
     header_fields: HeaderField[>..]&,
@@ -132,7 +129,6 @@ fn commit_response(response: Response&) -> ResponseError {
     return ResponseError.None;
 }
 
-// Returns false for repeated terminal calls; terminal cleanup belongs only to the true caller.
 fn complete_response(response: Response&) -> bool {
     if response.phase != ResponsePhase.Committed || response.sent_bytes != response.output.len {
         return false;

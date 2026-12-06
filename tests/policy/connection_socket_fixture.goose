@@ -1,7 +1,6 @@
-// Read one framed response without consuming bytes belonging to the next response.
 namespace connection_socket;
 
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

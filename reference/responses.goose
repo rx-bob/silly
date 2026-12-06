@@ -1,6 +1,3 @@
-// Runnable buffered response helpers: HTML, forms, redirects, bytes and terminal guards.
-// All callbacks below execute within the current endpoint.
-// See examples/web.goose for a runnable form, redirect and escaped HTML result.
 namespace response_reference;
 
 import quill from "../vendors/quill";
@@ -25,7 +22,6 @@ fn page(ctx: Context&) {
     };
 }
 
-// Values belong inside ordinary quoted attributes, never event-handler or URL contexts.
 fn input_field(ctx: Context&, value: u8[:]) {
     ctx.html(200) {
         out =>
@@ -42,23 +38,23 @@ fn submit_form<C>(ctx: C&) {
     if !name.present {
         ctx.reject_text(400, "Name is required");
     }
-    // Persist with application code here; redirect finishes only the response preparation.
+
     ctx.redirect(303, "/thanks");
 }
 
 fn unauthorized(ctx: Context&) {
-    // The caller chooses plain bytes and an absent Content-Type for the MCP contract.
+
     ctx.bytes(401, "Missing token or session", silly::BodyOptions {
         });
 }
 
 fn legacy_json(ctx: Context&, status: i32, payload: u8[:]) {
-    // Writes already serialized application JSON without changing its keys or error text.
+
     ctx.json_bytes(status, payload);
 }
 
 fn download(ctx: Context&, archive: u8[:]) {
-    // ZIP construction remains application-owned. Bytes are copied into owned buffered output.
+
     ctx.attachment(200, archive, silly::Attachment {
             filename: "workspace.zip",
             content_type: "application/zip",
@@ -70,7 +66,7 @@ fn reject_missing_token<C>(ctx: C&) {
     if !authorization.present {
         ctx.reject_text(401, "Missing Authorization header");
     }
-    // Successful extraction is not authentication; the application verifies token validity.
+
 }
 
 enum Route {

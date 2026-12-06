@@ -1,4 +1,3 @@
-// Body views always remove transfer framing; content decoding is an explicit request choice.
 namespace silly_client;
 
 fn response_name_equal(left: u8[:], right: u8[:]) -> bool {

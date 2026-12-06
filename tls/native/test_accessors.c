@@ -1,13 +1,11 @@
-/* Test-only read-only accessors. This file is linked beside server_tls.c by
- * fixture builds and by the Saul replay, never by the shipped tls package, so
- * fixture symbols and the TLS 1.3 fallbacks stay out of production. */
+
 #include <openssl/ssl.h>
 #include <stdint.h>
 #include <string.h>
 #include "session_internal.h"
 #include "test_accessors.h"
 
-/* Mirrors the provider's version code space: 0 omitted, 1 TLS 1.2, 2 TLS 1.3. */
+
 static int64_t version_code(int version) {
     if (version == TLS1_2_VERSION) return 1;
 #if defined(TLS1_3_VERSION)
@@ -16,7 +14,7 @@ static int64_t version_code(int version) {
     return 0;
 }
 
-/* Mirrors provider_maximum() in server_tls.c, in policy codes. */
+
 int64_t silly_tls_provider_max_version(void) {
 #if defined(TLS_MAX_VERSION)
     return version_code(TLS_MAX_VERSION);
@@ -29,27 +27,29 @@ int64_t silly_tls_provider_max_version(void) {
 
 int64_t silly_tls_context_min_version(int64_t handle) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
-    return ctx ? version_code(SSL_CTX_get_min_proto_version(ctx)) : 0;
+    if (!ctx) return 0;
+    return version_code(SSL_CTX_get_min_proto_version(ctx));
 }
 
 int64_t silly_tls_context_max_version(int64_t handle) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
-    return ctx ? version_code(SSL_CTX_get_max_proto_version(ctx)) : 0;
+    if (!ctx) return 0;
+    return version_code(SSL_CTX_get_max_proto_version(ctx));
 }
 
-/* Generation of a configured cipher, classified as the policy boundary does:
- * the provider's TLS 1.3 suites against every other entry. */
+
 static int64_t cipher_generation(const SSL_CIPHER *cipher) {
-    const char *version = cipher ? SSL_CIPHER_get_version(cipher) : NULL;
-    return version && strcmp(version, "TLSv1.3") == 0 ? 2 : 1;
+    if (!cipher) return 1;
+    const char *version=SSL_CIPHER_get_version(cipher);
+    if (version && strcmp(version,"TLSv1.3")==0) return 2;
+    return 1;
 }
 
-/* Test-only read-back of the suites a prepared context would negotiate in one
- * generation, in the context's own order. The replay compares this against the
- * requested list so a published context cannot quietly widen it. */
+
 int64_t silly_tls_context_cipher_count(int64_t handle, int64_t generation) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
-    STACK_OF(SSL_CIPHER) *stack = ctx ? SSL_CTX_get_ciphers(ctx) : NULL;
+    STACK_OF(SSL_CIPHER) *stack=NULL;
+    if (ctx) stack=SSL_CTX_get_ciphers(ctx);
     int64_t count = 0;
     for (int i = 0; stack && i < sk_SSL_CIPHER_num(stack); ++i) {
         if (cipher_generation(sk_SSL_CIPHER_value(stack, i)) == generation) count++;
@@ -59,7 +59,8 @@ int64_t silly_tls_context_cipher_count(int64_t handle, int64_t generation) {
 
 int64_t silly_tls_context_ciphers_match(int64_t handle, int64_t generation, tls_bytes requested) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
-    STACK_OF(SSL_CIPHER) *stack = ctx ? SSL_CTX_get_ciphers(ctx) : NULL;
+    STACK_OF(SSL_CIPHER) *stack=NULL;
+    if (ctx) stack=SSL_CTX_get_ciphers(ctx);
     int64_t start = 0;
     for (int i = 0; stack && i < sk_SSL_CIPHER_num(stack); ++i) {
         const SSL_CIPHER *cipher = sk_SSL_CIPHER_value(stack, i);
@@ -71,56 +72,52 @@ int64_t silly_tls_context_ciphers_match(int64_t handle, int64_t generation, tls_
         size_t length = strlen(name);
         if (end == start || (int64_t)length != end - start ||
             memcmp(requested.data + start, name, length) != 0) return 0;
-        start = end < requested.len ? end + 1 : end;
+        if (end<requested.len) start=end+1;
+        else start=end;
     }
-    return start == requested.len ? 1 : 0;
+    if (start==requested.len) return 1;
+    return 0;
 }
 
-/* The effective cipher selection preference of a prepared context. The policy
- * dimension is one provider option bit, so reading it back proves what the
- * builder applied without asserting anything about negotiation. */
+
 int64_t silly_tls_context_server_preference(int64_t handle) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
     if (!ctx) return 0;
-    return (SSL_CTX_get_options(ctx) & (uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE) != 0 ? 1 : 0;
+    if ((SSL_CTX_get_options(ctx)&(uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE)!=0) return 1;
+    return 0;
 }
 
-/* The same bit on a fresh server context: the provider's own default, which an
- * omitted preference must leave in place. */
+
 int64_t silly_tls_provider_server_preference(void) {
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx) return 0;
-    int64_t bit = (SSL_CTX_get_options(ctx) & (uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE) != 0 ? 1 : 0;
+    int64_t bit=0;
+    if ((SSL_CTX_get_options(ctx)&(uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE)!=0) bit=1;
     SSL_CTX_free(ctx);
     return bit;
 }
 
-/* The option word of a prepared context with the preference bit cleared. The
- * replay prepares all three modes and compares these words, so the only
- * difference an explicit preference may make is that one bit. */
+
 int64_t silly_tls_context_options_without_preference(int64_t handle) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)handle;
     if (!ctx) return 0;
     return (int64_t)(SSL_CTX_get_options(ctx) & ~(uint64_t)SSL_OP_CIPHER_SERVER_PREFERENCE);
 }
 
-/* Position of one exact suite name in the context's applied list, or -1. */
+
 static int cipher_position(SSL_CTX *ctx, const char *name) {
-    STACK_OF(SSL_CIPHER) *stack = ctx ? SSL_CTX_get_ciphers(ctx) : NULL;
+    STACK_OF(SSL_CIPHER) *stack=NULL;
+    if (ctx) stack=SSL_CTX_get_ciphers(ctx);
     for (int i = 0; stack && i < sk_SSL_CIPHER_num(stack); ++i) {
         const SSL_CIPHER *cipher = sk_SSL_CIPHER_value(stack, i);
-        const char *entry = cipher ? SSL_CIPHER_get_name(cipher) : NULL;
+        const char *entry=NULL;
+        if (cipher) entry=SSL_CIPHER_get_name(cipher);
         if (entry && strcmp(entry, name) == 0) return i;
     }
     return -1;
 }
 
-/* The provider's inherited preference order, measured: does the 256-bit suite of
- * each modeled generation precede its 128-bit sibling in a fresh default
- * context's applied list? The ordering model takes this as an input, because the
- * provider decides it and a different build may decide differently. A generation
- * the provider does not apply is ignored; with no modeled pair present the
- * provider cannot be called wide-first. */
+
 int64_t silly_tls_provider_default_wide_first(void) {
     static const char *const widths[2][2] = {
         { "ECDHE-RSA-AES256-GCM-SHA384", "ECDHE-RSA-AES128-GCM-SHA256" },
@@ -138,29 +135,36 @@ int64_t silly_tls_provider_default_wide_first(void) {
         if (narrow_at < wide_at) wide = 0;
     }
     SSL_CTX_free(ctx);
-    return decided ? wide : 0;
+    if (decided) return wide;
+    return 0;
 }
 
 static SSL *session_ssl(int64_t handle) {
     tls_session *session = (tls_session *)(intptr_t)handle;
-    return session ? (SSL *)(intptr_t)session->ssl : NULL;
+    if (!session) return NULL;
+    return (SSL *)(intptr_t)session->ssl;
 }
 
 const char *silly_tls_session_server_name(int64_t handle) {
     SSL *ssl = session_ssl(handle);
-    const char *name = ssl ? SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name) : NULL;
-    return name && *name ? name : NULL;
+    const char *name=NULL;
+    if (ssl) name=SSL_get_servername(ssl,TLSEXT_NAMETYPE_host_name);
+    if (name && *name) return name;
+    return NULL;
 }
 
 const char *silly_tls_session_version_name(int64_t handle) {
     SSL *ssl = session_ssl(handle);
-    return ssl ? SSL_get_version(ssl) : NULL;
+    if (!ssl) return NULL;
+    return SSL_get_version(ssl);
 }
 
 const char *silly_tls_session_cipher_name(int64_t handle) {
     SSL *ssl = session_ssl(handle);
-    const SSL_CIPHER *cipher = ssl ? SSL_get_current_cipher(ssl) : NULL;
-    return cipher ? SSL_CIPHER_get_name(cipher) : NULL;
+    const SSL_CIPHER *cipher=NULL;
+    if (ssl) cipher=SSL_get_current_cipher(ssl);
+    if (!cipher) return NULL;
+    return SSL_CIPHER_get_name(cipher);
 }
 
 const char *silly_tls_session_group_name(int64_t handle) {
@@ -168,7 +172,8 @@ const char *silly_tls_session_group_name(int64_t handle) {
 #if defined(SSL_get_negotiated_group)
     if (!ssl) return NULL;
     int group = SSL_get_negotiated_group(ssl);
-    return group > 0 ? SSL_group_to_name(ssl, group) : NULL;
+    if (group<=0) return NULL;
+    return SSL_group_to_name(ssl,group);
 #else
     (void)ssl;
     return NULL;
@@ -184,8 +189,7 @@ static int stack_has(SSL_CTX *ctx, const char *name) {
     return 0;
 }
 
-/* Whether the linked library can configure this exact name for a generation.
- * The fixture asks before asserting an optional suite such as an AEGIS name. */
+
 int64_t silly_tls_suite_supported(const char *name, int64_t generation) {
     if (!name || !*name) return 0;
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
@@ -200,11 +204,11 @@ int64_t silly_tls_suite_supported(const char *name, int64_t generation) {
     }
     int supported = configured && stack_has(ctx, name);
     SSL_CTX_free(ctx);
-    return supported ? 1 : 0;
+    if (supported) return 1;
+    return 0;
 }
 
-/* An entry the builder's fallback also refuses: a leading optional or
- * expression marker, a separator or an embedded NUL is not an exact name. */
+
 static int group_name_malformed(tls_bytes name) {
     switch (name.data[0]) {
         case '?': case '*': case '-': case '+': case '!': case '@': case '=': return 1;
@@ -217,11 +221,7 @@ static int group_name_malformed(tls_bytes name) {
     return 0;
 }
 
-/* Whether the linked library implements this exact group name, resolved the way
- * the policy builder does: ASCII case-insensitively against the provider's
- * implemented names, so a hybrid group is asserted only when it exists. Providers
- * without the implemented-group list answer through a scratch configuration,
- * which is the builder's own fallback. */
+
 int64_t silly_tls_group_supported(tls_bytes name) {
     if (!name.data || name.len <= 0 || name.len >= 128 || group_name_malformed(name)) return 0;
 #if defined(SSL_CTRL_GET0_IMPLEMENTED_GROUPS)
@@ -257,8 +257,7 @@ int64_t silly_tls_group_supported(tls_bytes name) {
 #endif
 }
 
-/* Slice form for the Goose replay, whose slices are not NUL-terminated. The
- * capability tables probe their second suite per generation through this. */
+
 int64_t silly_tls_suite_supported_slice(tls_bytes name, int64_t generation) {
     if (!name.data || name.len <= 0 || name.len >= 128) return 0;
     char buffer[128];

@@ -35,7 +35,7 @@ The dispatch proof checks static callbacks, typed route selection, and named end
 guard return. It is not an HTTP server, lifetime suite, or suspension proof.
 That was the original E1.S1 workspace validation; Linux was not exercised there.
 Goose v2026.4 compatibility was verified on Linux x86_64 with GCC 15.3.0
-(runtime `dce889723a23`): `scripts/check.goose --mode both --group all` passed 703
+(runtime `dce889723a23`): `support/goose_check/check.goose --mode both --group all` passed 703
 checks with no failures, including debug and optimized builds, package consumers,
 native integration, TLS and proxy fixtures. E1.S2 verification and compiler lifetime
 fixtures are documented in the core contracts.

@@ -1,7 +1,6 @@
-// Local socket helpers keep request/response work bounded and expose interim responses.
 namespace body_socket;
 
-import silly from "../../../";
+import silly from "../../..";
 
 import std;
 
@@ -129,7 +128,7 @@ fn rejected(port: i32, request: u8[:], status: i32) {
     send_bytes(client, request);
     let response = receive_closed(client);
     let expected = str("HTTP/1.1 ", status, " ");
-    // Unread rejected bytes may reset TCP; available error status bytes must agree.
+
     if response.len < expected.len {
         assert(starts_with(expected, response));
     } else {

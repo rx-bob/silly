@@ -1,5 +1,3 @@
-// Narrow global bridges preserve method syntax without storing runtime callbacks.
-
 import.context;
 import.endpoint;
 

@@ -1,8 +1,7 @@
-// Typed startup callbacks and stateful adapters compile without lifecycle scaffolding.
 namespace typed_state_test;
 
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

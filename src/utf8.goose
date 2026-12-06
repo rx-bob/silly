@@ -1,4 +1,3 @@
-// Shared scalar UTF-8 validation for structured text output and input.
 namespace silly;
 
 fn valid_utf8(bytes: u8[:]) -> bool {

@@ -1,4 +1,3 @@
-// CORS startup inputs compile into fixed owned policy and per-request decision records.
 namespace silly;
 
 struct CorsPolicy {

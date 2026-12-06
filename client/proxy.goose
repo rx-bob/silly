@@ -1,4 +1,3 @@
-// Proxy admission selects an application-approved target and copies policy inputs before return.
 namespace silly_client;
 
 import silly from "..";
@@ -10,6 +9,7 @@ import.proxy_types;
 import.request;
 import.transport;
 import.types;
+import silly;
 
 fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOptions) -> silly::ResponseError {
     if options.inspection_bytes_max < 0 || options.inspection_bytes_max > 32768

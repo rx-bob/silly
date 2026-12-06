@@ -1,9 +1,7 @@
-// Internal worker helpers; included after the descriptor walker and slot declarations.
 #ifndef SILLY_FILES_STATIC_H
 #define SILLY_FILES_STATIC_H
 
 static int files_gzip_fresh(const struct files_slot *original, const struct files_slot *gzip) {
-    // Compare bounded second differences first; avoid overflowing epoch-to-nanosecond conversion.
     if (gzip->modified_seconds > original->modified_seconds) return 1;
     uint64_t seconds = (uint64_t)original->modified_seconds - (uint64_t)gzip->modified_seconds;
     if (seconds > 86401) return 0;

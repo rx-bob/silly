@@ -1,4 +1,3 @@
-// Canonical synchronous native boundary; descriptors own OS resources, never Goose pointers.
 namespace silly_transport;
 
 let READ = 1;
@@ -54,17 +53,14 @@ extern fn silly_native_accept(listener: i32) -> i64;
 
 extern fn silly_native_close(fd: i32) -> i64;
 
-// Writable output is intentional; goosefmt G015 currently flags all mutable FFI slices.
 extern fn silly_native_read(fd: i32, output: u8[:]) -> i64;
 
 extern fn silly_native_write(fd: i32, head: const u8[:], body: const u8[:]) -> i64;
 
-// fds/interests are read-only; events is the synchronous result destination (G015 exception).
 extern fn silly_native_poll(fds: const i32[:], interests: const i32[:], events: i32[:], timeout: i32) -> i64;
 
 extern fn silly_native_clock() -> i64;
 
-// Descriptor pair is copied into caller-owned output during this call (G015 exception).
 extern fn silly_native_pair(output: i32[:], send_buffer: i32) -> i64;
 
 extern fn silly_native_port(fd: i32) -> i64;
@@ -73,7 +69,6 @@ fn listen(address: u8[:], port: i32, backlog: i32) -> OpenResult {
     return opened(silly_native_listen(address, port, backlog));
 }
 
-// WouldBlock still transfers ownership of a connecting descriptor to the caller.
 fn connect(address: u8[:], port: i32) -> OpenResult {
     let raw = silly_native_connect(address, port);
     if raw >= 4294967296 {
@@ -88,7 +83,6 @@ fn connect(address: u8[:], port: i32) -> OpenResult {
     return opened(raw);
 }
 
-// Call only after WRITE/ERROR/CLOSED readiness on the connecting descriptor.
 fn finish_connect(descriptor: Descriptor) -> IoResult {
     return decoded(silly_native_finish_connect(descriptor.fd));
 }
@@ -101,7 +95,6 @@ fn accept(listener: Descriptor) -> OpenResult {
     return opened(silly_native_accept(listener.fd));
 }
 
-// Invalidate before closing. Repeated closes never touch a reused numeric descriptor.
 fn close(descriptor: Descriptor&) -> IoResult {
     if descriptor.fd < 0 {
         return IoResult {
@@ -123,7 +116,6 @@ fn read(descriptor: Descriptor, output: u8[:]) -> IoResult {
     return decoded(raw);
 }
 
-// Exactly one sendmsg call. Caller owns slices and advances offsets only by returned count.
 fn write_parts(descriptor: Descriptor, head: u8[:], body: u8[:]) -> IoResult {
     return decoded(silly_native_write(descriptor.fd, head, body));
 }
@@ -159,7 +151,6 @@ fn notify(descriptor: Descriptor) -> IoResult {
     return write_parts(descriptor, "", "x");
 }
 
-// Bounded drain: more than 256 pending wake bytes remain readable for the next turn.
 fn drain_wake(descriptor: Descriptor) -> IoResult {
     var bytes: u8[256] = [0; 256];
     return read(descriptor, bytes);
@@ -201,7 +192,6 @@ fn decoded(raw: i64) -> IoResult {
     };
 }
 
-// Optional TLS provider operations; the provider owns its vtable and session.
 extern fn silly_native_tls_create(provider: i64, context: i64, fd: i32) -> i64;
 
 extern fn silly_native_tls_release(provider: i64, session: i64);

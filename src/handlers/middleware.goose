@@ -1,11 +1,9 @@
-// Static before-chain under one endpoint; entered layers finish outside its guard boundary.
 namespace silly;
 
 import.audit;
 import.context;
 import.endpoint;
 
-// Group/route selection stays in ordinary typed dispatch; callbacks are never runtime values.
 fn middleware<A, S, R, G, M, B, H>(ctx: Context<A, S> & , route: R) {
     let sink .= audit_sink(ctx);
     if sink.entered != 0 {
@@ -21,8 +19,6 @@ fn middleware<A, S, R, G, M, B, H>(ctx: Context<A, S> & , route: R) {
     H(ctx, route);
 }
 
-// Both handler and transfer completions unwind route, group, global in reverse entry order.
-// Hooks receive owned completion data and app state, never a writable response/context.
 fn middleware_complete<A, R, G, M, B>(app: A&, event: Lifecycle<R>) -> HookResult {
     let entered = match event {
         HandlerFinished done => {

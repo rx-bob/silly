@@ -1,7 +1,6 @@
-// Independent expected wire bytes and separately owned response payloads.
 namespace response_test;
 
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

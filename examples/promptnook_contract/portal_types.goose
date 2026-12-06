@@ -1,10 +1,10 @@
-// Inert caller-owned configuration replaces environment-variable and business-store access.
 namespace promptnook_portal;
 
 import client from "../../client";
-import silly from "../..";
 
+import client.client;
 import client.proxy;
+import silly;
 
 struct Environment {
     name: const u8[:],

@@ -1,0 +1,72 @@
+machine ChunkBody
+  # Stages: size, payload, separator, trailers, complete, bad framing, truncated.
+  field stage: Nat
+  field remaining: Nat
+  field wire_bytes: Nat
+  # Emitted payload octet for this action; 256 denotes no output.
+  field emitted: Nat
+  field decoded: Nat
+  init()
+  action size(length: Nat, width: Nat)
+  action data(octet: Nat(0..255))
+  action separator()
+  action trailer(width: Nat)
+  action blank()
+  action invalid(width: Nat)
+  action eof()
+
+  law :zero_opens_trailers do |s: ChunkBody, width: Nat|
+    case s.size(0, width)
+    when StepResult.accepted(n) then implies s.stage == 0, (n.stage == 3 and n.emitted == 256 and n.decoded == s.decoded and n.wire_bytes == s.wire_bytes + width)
+    when StepResult.rejected(_) then not (s.stage == 0)
+    end
+  end
+  law :blank_ends_trailers do |s: ChunkBody|
+    case s.blank()
+    when StepResult.accepted(n) then s.stage == 3 and (n.stage == 4 and n.emitted == 256 and n.decoded == s.decoded and n.wire_bytes == s.wire_bytes + 2)
+    when StepResult.rejected(_) then not (s.stage == 3)
+    end
+  end
+  law :payload_accounting do |s: ChunkBody, octet: Nat(0..255)|
+    case s.data(octet)
+    when StepResult.accepted(n) then implies s.stage == 1, (n.emitted == octet and n.wire_bytes == s.wire_bytes + 1 and n.decoded == s.decoded + 1 and n.remaining == s.remaining - 1)
+    when StepResult.rejected(_) then not (s.stage == 1)
+    end
+  end
+  law :positive_size_starts_payload do |s: ChunkBody, length: Nat, width: Nat|
+    case s.size(length, width)
+    when StepResult.accepted(n) then s.stage == 0 and (implies not (length == 0), (n.stage == 1 and n.remaining == length and n.emitted == 256 and n.decoded == s.decoded and n.wire_bytes == s.wire_bytes + width))
+    when StepResult.rejected(_) then not (s.stage == 0)
+    end
+  end
+  law :payload_requires_separator do |s: ChunkBody, octet: Nat(0..255)|
+    case s.data(octet)
+    when StepResult.accepted(n) then s.stage == 1 and ((implies s.remaining == 1, n.stage == 2) and (implies not (s.remaining == 1), n.stage == 1))
+    when StepResult.rejected(_) then not (s.stage == 1)
+    end
+  end
+  law :separator_starts_size do |s: ChunkBody|
+    case s.separator()
+    when StepResult.accepted(n) then s.stage == 2 and (n.stage == 0 and n.emitted == 256 and n.decoded == s.decoded and n.wire_bytes == s.wire_bytes + 2)
+    when StepResult.rejected(_) then not (s.stage == 2)
+    end
+  end
+  law :trailer_keeps_section_open do |s: ChunkBody, width: Nat|
+    case s.trailer(width)
+    when StepResult.accepted(n) then s.stage == 3 and (n.stage == 3 and n.emitted == 256 and n.decoded == s.decoded and n.wire_bytes == s.wire_bytes + width)
+    when StepResult.rejected(_) then not (s.stage == 3)
+    end
+  end
+  law :syntax_failure do |s: ChunkBody, width: Nat|
+    case s.invalid(width)
+    when StepResult.accepted(n) then n.emitted == 256 and n.decoded == s.decoded and (implies s.stage >= 4, (n.stage == s.stage and n.wire_bytes == s.wire_bytes)) and (implies not (s.stage >= 4), (n.stage == 5 and n.wire_bytes == s.wire_bytes + width))
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :early_eof do |s: ChunkBody|
+    case s.eof()
+    when StepResult.accepted(n) then n.emitted == 256 and n.decoded == s.decoded and (implies s.stage >= 4, (n.stage == s.stage and n.wire_bytes == s.wire_bytes)) and (implies not (s.stage >= 4), (n.stage == 6 and n.wire_bytes == s.wire_bytes))
+    when StepResult.rejected(_) then false
+    end
+  end
+end

@@ -1,4 +1,3 @@
-// Native keep-alive benchmark fixture. Build once; select logging at runtime.
 namespace quill_access_server;
 
 import quill from "../../vendors/quill";

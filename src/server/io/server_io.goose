@@ -1,0 +1,416 @@
+namespace silly;
+
+import std;
+
+import src.server.connection.connection;
+import src.server.core.server_observer;
+import src.server.core.server_options;
+import src.server.io.server_body;
+import src.server.io.server_buffers;
+import src.server.policy.server_policy;
+import src.server.policy.server_request_errors;
+
+struct AdmittedHead {
+    parsed: ParsedHead,
+    fields: const HeaderView[:],
+    admission: BodyAdmission,
+}
+
+fn read_connection<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, driver: D&) {
+    if connection.phase == ConnectionPhase.ReadingBody {
+        read_request_body(connection, buffers, options, driver, H, E, O);
+        return;
+    }
+    if !read_staging(connection, buffers, options, E) {
+        return;
+    }
+    consume_request_head(connection, buffers, options, driver, H, E, O);
+}
+
+fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) -> bool {
+    if connection.staged_read < connection.staged_bytes {
+        return true;
+    }
+    let result = connection_read(connection, buffers.staging);
+    if result.status == silly_transport::IoStatus.Ready {
+        connection.staged_read = 0;
+        connection.staged_bytes = result.count;
+        connection.received_bytes += result.count;
+        return true;
+    }
+    if result.status == silly_transport::IoStatus.Closed {
+        request_eof(connection, buffers, options, E);
+    } else if result.status != silly_transport::IoStatus.WouldBlock
+        && result.status != silly_transport::IoStatus.Interrupted {
+        connection.completion.system_error = result.error;
+        release_connection(connection);
+    }
+    return false;
+}
+
+fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, driver: D&) {
+    let space = buffers.input.len - connection.input_bytes;
+    let count = min(space, connection.staged_bytes - connection.staged_read);
+    copy_server_bytes(buffers.input[connection.input_bytes..],
+        buffers.staging[connection.staged_read..connection.staged_read + count]);
+    if count > 0 {
+        connection.completion_pending = true;
+    }
+    connection.input_bytes += count;
+    connection.staged_read += count;
+    let scanned = scan_head(connection.scan, buffers.input[..connection.input_bytes], options.limits);
+    snapshot_request(connection, buffers.input[..connection.input_bytes]);
+    if scanned == HeadResult.Complete {
+
+        connection.staged_read -= connection.input_bytes - connection.scan.head_bytes;
+        connection.input_bytes = connection.scan.head_bytes;
+        begin_request_body(connection, buffers, options, driver, H, E, O);
+        if connection.phase == ConnectionPhase.ReadingBody {
+            consume_request_body(connection, buffers, options, driver, H, E, O);
+        }
+    } else if scanned != HeadResult.NeedMore {
+        request_head_error(connection, buffers, options, scanned, E);
+    }
+}
+
+fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, driver: D&) {
+    var fields: HeaderView[>..] = [];
+    var index: HeaderIndexEntry[>..] = [];
+    let parsed = parse_head(buffers.input[..connection.scan.head_bytes], fields, index, options.limits);
+    if parsed.result != HeadResult.Complete {
+        request_head_error(connection, buffers, options, parsed.result, E);
+        return;
+    }
+    connection.http_minor = parsed.http_minor;
+    connection.close_after_reply = !request_persistent(fields, parsed.http_minor);
+
+    let host = effective_host_context(parsed, connection.listener_id, connection.tls_provider != 0);
+    var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
+    if !admission.streamed {
+        admission.cap = min(admission.cap, options.limits.body_bytes_max);
+    } else if !driver_streaming(driver) {
+        admission.status = 501;
+    }
+    connection.execution_lane = admission.execution_lane;
+    connection.completion.listener_id = connection.listener_id;
+    connection.completion.scope = admission.host.scope;
+    connection.completion.route_id = admission.route_id;
+    connection.completion.selection = admission.selection;
+    connection.host_selection = admission.host;
+    if admission.status == 421 || admission.status == 400 {
+
+        connection.response_policy = ResponsePolicyState {
+        };
+    } else {
+        connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
+        if finish_policy_request(connection, buffers, options, parsed, E) {
+            return;
+        }
+    }
+    continue_request_body(connection, buffers, options, AdmittedHead {
+            parsed: parsed,
+            fields: fields,
+            admission: admission,
+        }, driver, H, E, O);
+}
+
+fn continue_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, head: AdmittedHead, driver: D&) {
+    let parsed = head.parsed;
+    let admission = head.admission;
+    if admission.complete_response {
+
+        if parsed.framing == BodyFraming.Chunked || parsed.content_length > 0 {
+            connection.close_after_reply = true;
+        }
+        build_reply(connection, buffers, options, driver, H, E, O);
+        return;
+    }
+    let expectation = request_expectation(head.fields);
+    var status = admission.status;
+    if status == 0 && expectation == 417 {
+        status = 417;
+    }
+    var limits = options.body_limits;
+    limits.bytes_max = admission.cap;
+    connection.reader = new_body_reader(parsed.framing, parsed.content_length, limits);
+    if status == 0 && connection.reader.status != BodyStatus.NeedInput
+        && connection.reader.status != BodyStatus.Complete {
+        status = body_status_code(connection.reader.status);
+    }
+    if status != 0 {
+        if admission.status == 0 && expectation != 417 {
+            request_body_error(connection, buffers, options, connection.reader.status, E);
+        } else {
+            request_error(connection, buffers, options, ResponseFailure {
+                    kind: ResponseFailureKind.Admission,
+                    status: status,
+                    ..
+                }, E);
+        }
+        return;
+    }
+    connection.streamed_input = admission.streamed;
+    connection.stream_dispatch_pending = admission.streamed;
+    connection.phase = ConnectionPhase.ReadingBody;
+    if expectation == 100 && parsed.http_minor == 1 && connection.reader.status != BodyStatus.Complete {
+        var interim: u8[>..] = [];
+        const interim_fields: HeaderView[0] = [];
+        let error = write_informational_head(interim, 100, interim_fields, parsed.http_minor, buffers.head.len);
+        if error != ResponseError.None {
+            build_failure(connection, buffers.head, parsed.http_minor);
+            return;
+        }
+        copy_server_bytes(buffers.head, interim);
+        connection.head_bytes = interim.len;
+        connection.head_sent = 0;
+        connection.body_bytes = 0;
+        connection.phase = ConnectionPhase.Continue;
+    } else if admission.streamed {
+        connection.stream_dispatch_pending = false;
+        build_reply(connection, buffers, options, driver, H, E, O);
+    }
+}
+
+fn read_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, driver: D&) {
+    if connection.stream_dispatch_pending {
+        connection.stream_dispatch_pending = false;
+        build_reply(connection, buffers, options, driver, H, E, O);
+        return;
+    }
+    if read_staging(connection, buffers, options, E) {
+        consume_request_body(connection, buffers, options, driver, H, E, O);
+    }
+}
+
+fn consume_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, driver: D&) {
+    let input = buffers.staging[connection.staged_read..connection.staged_bytes];
+    let output = buffers.request[connection.request_bytes..];
+    let result = read_body(connection.reader, input, output, options.work_bytes_per_turn);
+    connection.staged_read += result.consumed;
+    connection.request_bytes += result.produced;
+    if result.status == BodyStatus.Complete {
+        build_reply(connection, buffers, options, driver, H, E, O);
+    } else if result.status != BodyStatus.NeedInput && result.status != BodyStatus.Progress {
+        request_body_error(connection, buffers, options, result.status, E);
+    }
+}
+
+fn write_connection(connection: Connection&, head: u8[:], body: u8[:], budget: i64) {
+    var driver = NoState {
+    };
+    var hooks = HookState {
+    };
+    write_connection_observed(connection, head, body, budget, driver, hooks, no_server_observer);
+}
+
+fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u8[:], budget: i64,
+    driver: D&, hooks: HookState&) {
+    var cursor = WireCursor {
+        prefix_sent: connection.head_sent,
+        payload_sent: connection.body_sent,
+        ..
+    };
+    let parts = WireParts {
+        prefix: head[..connection.head_bytes],
+        payload: body[..connection.body_bytes],
+        ..
+    };
+    let result = if connection.tls_session == 0 {
+        write_wire(connection.socket, cursor, parts, budget)
+    } else {
+        write_tls_wire(connection, cursor, parts, budget)
+    };
+    if result.count > 0 && connection.phase != ConnectionPhase.Continue {
+        connection.response_started = true;
+    }
+    connection.completion.wire_bytes += result.count;
+    connection.head_sent = cursor.prefix_sent;
+    connection.body_sent = cursor.payload_sent;
+    if result.status == WireStatus.Complete {
+        if connection.phase == ConnectionPhase.Continue {
+            connection.phase = ConnectionPhase.ReadingBody;
+            connection.head_bytes = 0;
+            connection.head_sent = 0;
+        } else {
+            finish_transfer(connection, driver, hooks, TransferOutcome.Delivered, O);
+            if connection.close_after_reply || connection.draining {
+                close_after_transfer(connection);
+            } else {
+                reset_connection(connection);
+            }
+        }
+    } else if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {
+        connection.completion.system_error = result.system_error;
+        finish_transfer(connection, driver, hooks, TransferOutcome.Cancelled, O);
+        release_connection(connection);
+    }
+}
+
+fn tls_result(connection: Connection&, raw: i64) -> silly_transport::IoResult {
+    connection.tls_ready = false;
+    if raw >= 0 {
+        connection.tls_want = 0;
+        return silly_transport::IoResult {
+            status: silly_transport::IoStatus.Ready,
+            count: raw,
+            ..
+        };
+    }
+    if raw == -1 || raw == -2 {
+        connection.tls_want = if raw == -1 {
+            silly_transport::READ
+        } else {
+            silly_transport::WRITE
+        };
+        return silly_transport::IoResult {
+            status: silly_transport::IoStatus.WouldBlock,
+            ..
+        };
+    }
+    connection.tls_want = 0;
+    return silly_transport::IoResult {
+        status: if raw == -3 {
+            silly_transport::IoStatus.Closed
+        } else {
+            silly_transport::IoStatus.SystemError
+        },
+        ..
+    };
+}
+
+fn connection_read(connection: Connection&, output: u8[:]) -> silly_transport::IoResult {
+    if connection.tls_session == 0 {
+        return silly_transport::read(connection.socket, output);
+    }
+    let raw = silly_transport::silly_native_tls_read(connection.tls_provider, connection.tls_session, output);
+    let result = tls_result(connection, raw);
+    connection.tls_operation = if result.status == silly_transport::IoStatus.WouldBlock {
+        1
+    } else {
+        0
+    };
+    return result;
+}
+
+fn write_tls_wire(connection: Connection&, cursor: WireCursor&, parts: WireParts, budget: i64) -> WireWrite {
+    if wire_terminal(cursor.status) {
+        return WireWrite {
+            status: cursor.status,
+            system_error: cursor.system_error,
+            ..
+        };
+    }
+    if budget < 0 || !valid_wire_cursor(cursor, parts) {
+        cursor.status = WireStatus.InvalidState;
+        return WireWrite {
+            status: WireStatus.InvalidState,
+            ..
+        };
+    }
+    if wire_complete(cursor, parts) {
+        return WireWrite {
+            status: WireStatus.Complete,
+            ..
+        };
+    }
+    if budget <= 0 {
+        return WireWrite {
+            status: WireStatus.Blocked,
+            ..
+        };
+    }
+    if connection.tls_operation == 2 && connection.tls_want != 0 && !connection.tls_ready {
+        return WireWrite {
+            status: WireStatus.Blocked,
+            ..
+        };
+    }
+    if !prepare_tls_write(connection, cursor, parts, budget) {
+        cursor.status = WireStatus.InvalidState;
+        return WireWrite {
+            status: cursor.status,
+            ..
+        };
+    }
+    let offer = wire_offer(cursor, parts, connection.tls_write_len);
+    let size = connection.tls_write_len;
+    let raw = silly_transport::silly_native_tls_write(connection.tls_provider, connection.tls_session,
+        offer.first[..size]);
+    let result = tls_result(connection, raw);
+    connection.tls_operation = if result.status == silly_transport::IoStatus.WouldBlock {
+        2
+    } else {
+        0
+    };
+    connection.tls_write_len = if result.status == silly_transport::IoStatus.WouldBlock {
+        size
+    } else {
+        0
+    };
+    return apply_wire_write(cursor, parts, result, size);
+}
+
+fn close_after_transfer(connection: Connection&) {
+    if connection.tls_session == 0 {
+        release_connection(connection);
+        return;
+    }
+    connection.phase = ConnectionPhase.Closing;
+    drive_tls_close(connection);
+}
+
+fn drive_tls_close(connection: Connection&) {
+    let raw = silly_transport::silly_native_tls_close(connection.tls_provider, connection.tls_session);
+    if raw == -1 || raw == -2 {
+        connection.tls_want = if raw == -1 {
+            silly_transport::READ
+        } else {
+            silly_transport::WRITE
+        };
+    } else {
+        release_connection(connection);
+    }
+}
+
+fn prepare_tls_write(connection: Connection&, cursor: WireCursor, parts: WireParts, budget: i64) -> bool {
+    if budget <= 0 || !valid_wire_cursor(cursor, parts) || wire_complete(cursor, parts) {
+        return false;
+    }
+    let offer = wire_offer(cursor, parts, if connection.tls_write_len > 0 {
+            connection.tls_write_len
+        } else {
+            budget
+        });
+    let size = if connection.tls_write_len > 0 {
+        connection.tls_write_len
+    } else {
+        offer.first.len
+    };
+    if size <= 0 || size > offer.first.len {
+        return false;
+    }
+    let identity = silly_transport::silly_native_tls_offer_identity(offer.first[..size]);
+    let start = cursor.prefix_sent + cursor.payload_sent + cursor.suffix_sent;
+    if connection.tls_write_len > 0 {
+        return identity == connection.tls_write_identity && start == connection.tls_write_start;
+    }
+    connection.tls_write_len = size;
+    connection.tls_write_frozen_len = size;
+    connection.tls_write_identity = identity;
+    connection.tls_write_start = start;
+    connection.tls_operation = 2;
+    return true;
+}
+
+fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
+    if connection.generation == generation && connection.phase != ConnectionPhase.Free
+        && connection.tls_want != 0 && (events & connection.tls_want) != 0 {
+        connection.tls_ready = true;
+    }
+}

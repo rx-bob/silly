@@ -1,4 +1,3 @@
-// Deterministic bounded payload sink; HTTP wire framing belongs to E2.S3.
 namespace silly;
 
 import std;

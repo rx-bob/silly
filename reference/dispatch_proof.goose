@@ -1,5 +1,3 @@
-// Proves startup registration and typed static dispatch in the installed Goose compiler.
-// Uses E3.S1 production preparation/matching plus the E1.S4 static endpoint guard proof.
 namespace dispatch_proof;
 
 import quill from "../vendors/quill";

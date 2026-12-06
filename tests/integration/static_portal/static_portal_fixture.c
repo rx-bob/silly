@@ -20,10 +20,13 @@ static int make_file(const char *name,const uint8_t *data,size_t size,long nanos
     char full[256]; path(full,sizeof full,name);
     int fd=open(full,O_CREAT|O_EXCL|O_WRONLY,0600);
     if(fd<0)return -1;
-    time_t seconds=strcmp(name,"asset.txt.gz")==0?784111778:784111777;
+    time_t seconds=784111777;
+    if (strcmp(name,"asset.txt.gz")==0) seconds=784111778;
     struct timespec times[2]={{seconds,nanoseconds},{seconds,nanoseconds}};
     int good=write(fd,data,size)==(ssize_t)size && futimens(fd,times)==0;
-    close(fd);return good?0:-1;
+    close(fd);
+    if (good) return 0;
+    return -1;
 }
 int64_t silly_portal_fixture_create(portal_bytes output) {
     strcpy(portal_root,"/tmp/silly-static-portal-XXXXXX");
@@ -32,9 +35,13 @@ int64_t silly_portal_fixture_create(portal_bytes output) {
     for(size_t i=0;i<sizeof dirs/sizeof *dirs;i++) { path(full,sizeof full,dirs[i]);if(mkdir(full,0700))return -1; }
     for(size_t i=0;i<sizeof files/sizeof *files;i++) {
         int gzip=strstr(files[i],".gz")!=NULL;
-        const uint8_t *data=gzip?compressed:(const uint8_t*)"hello portal\n";
-        size_t size=gzip?sizeof compressed:13;
-        long nano=i==3?491000000:i==5?489000000:i==15?490000000:500000000;
+        const uint8_t *data=(const uint8_t*)"hello portal\n";
+        size_t size=13;
+        if (gzip) { data=compressed; size=sizeof compressed; }
+        long nano=500000000;
+        if (i==3) nano=491000000;
+        else if (i==5) nano=489000000;
+        else if (i==15) nano=490000000;
         if(i==7||i==11){data=(const uint8_t*)"<h1>spa</h1>";size=12;}
         if(make_file(files[i],data,size,nano))return -1;
     }

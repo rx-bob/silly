@@ -1,0 +1,45 @@
+machine HeadScanner
+  # Structural delimiter scanner for an otherwise valid request line and fields.
+  # Status: scanning, complete, malformed, truncated.
+  field offset: Nat
+  field status: Nat
+  field first_line: Bool
+  field empty: Bool
+  field cr: Bool
+  init()
+  action byte(octet: Nat(0..255))
+  action eof()
+
+  law :terminal_offset_is_sticky do |s: HeadScanner, octet: Nat(0..255)|
+    case s.byte(octet)
+    when StepResult.accepted(n) then implies s.status > 0, (n.status == s.status and n.offset == s.offset)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :advance_one_octet do |s: HeadScanner, octet: Nat(0..255)|
+    case s.byte(octet)
+    when StepResult.accepted(n) then implies not (s.status > 0), n.offset == s.offset + 1
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :incomplete_eof do |s: HeadScanner|
+    case s.eof()
+    when StepResult.accepted(n) then n.offset == s.offset and (implies s.status == 0, n.status == 3) and (implies not (s.status == 0), n.status == s.status)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :exact_head_end do |s: HeadScanner|
+    case s.byte(10)
+    when StepResult.accepted(n) then if s.status > 0
+      n.status == s.status
+    else
+      if s.cr and s.empty and not s.first_line
+        n.status == 1 and n.offset == s.offset + 1
+      else
+        not (n.status == 1)
+      end
+    end
+    when StepResult.rejected(_) then false
+    end
+  end
+end

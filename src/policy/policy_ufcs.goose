@@ -1,5 +1,3 @@
-// Static policy registration methods preserve scoped public syntax.
-
 import.cors_types;
 import.response_policy;
 

@@ -104,9 +104,9 @@ Verification on 2026-10-27 with Goose runtime `4d3da949e563`:
 
 ## Fixed-length Saul conformance check
 
-Run `./scripts/verify-fixed-body.sh` with sibling checkouts of `saul.goose`
+Run `elide run scripts/verification/fixed-body.kts` with sibling checkouts of `saul.goose`
 and `libsaul`, Goose, Zig, and a C compiler. The runner compares the production
-reader with `tests/saul/FixedBody.laws.saul` after initialization, each read,
+reader with `laws/http/fixed-body/FixedBody.laws.saul` after initialization, each read,
 and EOF. It also checks the produced count and exact output bytes.
 
 The 1,024 traces cover declared lengths 0 through 7 and every partition of
@@ -118,7 +118,7 @@ this input and partition domain.
 
 ## Fixed-length boundary proof
 
-Run `./scripts/prove-fixed-body.sh`. The first stage uses the sibling libsaul
+Run `elide run scripts/proof/fixed-body.kts`. The first stage uses the sibling libsaul
 kernel to check `FixedBody.proof.saul` against the laws. Its induction proves
 that completion is equivalent to zero remaining bytes after initialization and
 every modeled read or EOF. The read laws quantify over natural-number lengths
@@ -137,7 +137,7 @@ output- or work-limited calls are outside this implementation proof.
 
 ## Chunked-body and partition verification
 
-Run `./scripts/verify-http-machines.sh` with the fixed-length proof prerequisites,
+Run `elide run scripts/verification/http-machines.kts` with the fixed-length proof prerequisites,
 Python 3 and Z3. The runner checks the named law failures for the six reviewed
 mutations of FixedBody, ChunkBody and RequestHead. Temporary mutants run only
 after the original bundle passes.
@@ -156,7 +156,7 @@ a deterministic, byte-at-a-time transition into deliveries preserves its state,
 including the cursor and emitted sequence. A terminal transition leaves the
 suffix untouched. This theorem assumes the same transition at every byte.
 
-For the compiled bulk APIs, `tests/saul/partitions.goose` checks every possible
+For the compiled bulk APIs, `tests/saul/suites/http-framing/partitions.goose` checks every possible
 last cut of every prefix. Starting from the canonical state and accumulated
 output at that cut must yield the complete one-shot state, cursor and bytes for
 the longer prefix. Induction on the number of cuts covers every partition of
@@ -168,7 +168,7 @@ and varying work limits, then resume the actual paused reader.
 
 ## Split independence under backpressure
 
-Run `python3 -B tests/saul/backpressure/prove.py` from the repository root.
+Run `python3 -B tests/saul/suites/backpressure/prove.py` from the repository root.
 The HTTP verification runner includes this proof. It requires Goose, Python 3,
 Z3 and CBMC (set `CBMC` to select the binary).
 

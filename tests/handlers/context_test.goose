@@ -1,8 +1,7 @@
-// Request borrows, response transitions and deterministic memory transport behavior.
 namespace context_test;
 
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

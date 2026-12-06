@@ -1,4 +1,3 @@
-// One invocation borrows request, response builders and execution-local application state.
 namespace silly;
 
 struct Context<A, S> {
@@ -28,7 +27,7 @@ fn start_stream<A, S>(ctx: Context<A, S> & , status: i32, state: S) -> ResponseE
     if result != ResponseError.None {
         return result;
     }
-    // default<S> enforces fixed-size S even when callers explicitly initialized the sink.
+
     var owned: S = default<S>();
     owned = state;
     pending.state = owned;
@@ -92,8 +91,6 @@ fn handler_outcome(response: Response, selection: RouteSelection) -> HandlerOutc
     return HandlerOutcome.MissingResponse;
 }
 
-// Static application error conversion runs only on a fresh response owned by the coordinator.
-// The coordinator must end failed-builder borrows and discard its buffers before this call.
 fn convert_error<A, S, E, F>(ctx: Context<A, S> & , error: E) -> HandlerOutcome {
     if ctx.response.phase == ResponsePhase.Committed {
         cancel_response(ctx.response, ResponseError.Application);

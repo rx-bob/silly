@@ -1,1 +1,0 @@
-c_sources = ["virtual_host_sni_helper.c", "virtual_host_rpk_mixed_helper.c", "../../tls/native/test_accessors.c"];

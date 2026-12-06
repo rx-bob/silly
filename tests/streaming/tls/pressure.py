@@ -57,7 +57,7 @@ def run(span, action):
                             if action == "disconnect":
                                 slow.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
                                 slow.close()
-                                # The owner reports /snapshot after the peer reset is delivered.
+
                                 request(probe, "/snapshot").read()
                             elif action == "wake":
                                 writer.sendall(b"s")

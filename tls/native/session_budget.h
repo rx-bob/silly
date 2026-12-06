@@ -1,7 +1,4 @@
-/* OpenSSL's allocator hooks are installed once before provider initialization.
- * Each allocation retains its originating account, even if a different thread
- * releases it after SSL_free. Unscoped library calls use the same allocator.
- */
+
 #include <openssl/crypto.h>
 #include <pthread.h>
 #include <stdalign.h>
@@ -32,9 +29,7 @@ static void tls_drop_budget(struct tls_budget *budget) {
     if (budget && atomic_fetch_sub(&budget->refs, 1) == 1) free(budget);
 }
 
-/* A provider cache can retain blocks after SSL_free. Reuse its original
- * account on the next admission instead of refunding those bytes. The pool
- * owns one reference per idle account, and grows only at peak concurrency. */
+
 static pthread_mutex_t tls_accounts_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct tls_budget *tls_idle_accounts;
 
@@ -63,9 +58,7 @@ static void tls_return_account(struct tls_budget *budget) {
     pthread_mutex_unlock(&tls_accounts_lock);
 }
 
-/* Prior runs can leave cached provider objects alive. Vacant accounts cost
- * nothing after trimming. Each remaining idle account needs one slot in
- * the next owner's reservation and can be reused by an incoming session. */
+
 static int tls_inventory_fits(int64_t slots) {
     pthread_mutex_lock(&tls_accounts_lock);
     struct tls_budget **entry = &tls_idle_accounts;
@@ -136,10 +129,14 @@ static void *tls_realloc(void *p, size_t size, const char *file, int line) {
     }
     union tls_block *old = (union tls_block *)p - 1;
     size_t previous = old->allocation.bytes - sizeof(*old);
-    /* Both blocks are live during the copy. Charge both before allocating. */
-    void *next = tls_alloc_for(old->allocation.owner ? old->allocation.owner : tls_current_budget, size);
+
+    struct tls_budget *owner=tls_current_budget;
+    if (old->allocation.owner) owner=old->allocation.owner;
+    void *next=tls_alloc_for(owner,size);
     if (next) {
-        memcpy(next, p, size < previous ? size : previous);
+        size_t copied=size;
+        if (previous<copied) copied=previous;
+        memcpy(next,p,copied);
         tls_free(p, file, line);
     }
     return next;

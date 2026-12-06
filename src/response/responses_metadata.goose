@@ -1,4 +1,3 @@
-// Metadata composition is bounded before allocation and rejects control-byte injection.
 namespace silly;
 
 import std;
@@ -72,7 +71,7 @@ fn attachment_disposition(response: Response&, name: u8[:], output: u8[>..]&) ->
         return fail_response(response, ResponseError.InvalidHeader);
     }
     let available = response.limits.header_bytes_max - response.header_bytes.len;
-    // Header name plus attachment; filename="..." with the closing quote.
+
     if available < 42 || name.len > available - 42 {
         return fail_response(response, ResponseError.HeaderBytesLimit);
     }

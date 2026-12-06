@@ -1,9 +1,8 @@
-// Runnable form workflow shared by the example listener and its socket regression.
 namespace form_example;
 
-import silly from "..";
-
 import std;
+
+import silly;
 
 struct App {
     name: u8[64] = [0; 64],

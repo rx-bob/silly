@@ -1,14 +1,9 @@
-// Directory HTML escaping and output limits preserve untrusted file names as data.
 namespace directory_html_test;
 
-import files from "../../src/files";
 import quill from "../../vendors/quill";
-import response from "../../src/response";
-import silly from "../../";
+import silly from "../..";
 
 import std;
-
-import files.directory_html;
 
 fn record(out: u8[>..]&, name: u8[:], directory: bool = false) {
     out.push(if directory {

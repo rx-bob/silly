@@ -1,0 +1,90 @@
+import src.routing.router.router;
+import src.routing.types.route_types;
+
+fn get<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::get(router, path, action, options);
+}
+
+fn post<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::post(router, path, action, options);
+}
+
+fn put<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::put(router, path, action, options);
+}
+
+fn patch<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::patch(router, path, action, options);
+}
+
+fn delete<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::delete(router, path, action, options);
+}
+
+fn head<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::head(router, path, action, options);
+}
+
+fn options<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::options(router, path, action, options);
+}
+
+fn any<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::any(router, path, action, options);
+}
+
+fn scope<R, F>(router: silly::Router<R>&, prefix: u8[:]) {
+    silly::scope(router, prefix, F);
+}
+
+fn host<R, F>(router: silly::Router<R>&, name: u8[:]) {
+    silly::host(router, name, F);
+}
+
+fn alias<R>(router: silly::Router<R>&, name: u8[:]) {
+    silly::alias(router, name);
+}
+
+fn listener<R, F>(router: silly::Router<R>&, listener_id: i64) {
+    silly::listener(router, listener_id, F);
+}
+
+fn bind_host<R>(router: silly::Router<R>&, listener_id: i64, scope_name: u8[:], pattern: u8[:]) {
+    silly::bind_host(router, listener_id, scope_name, pattern);
+}
+
+fn bind_host<R>(router: silly::Router<R>&, scope_name: u8[:], pattern: u8[:]) {
+    silly::bind_host(router, scope_name, pattern);
+}
+
+fn default_host<R>(router: silly::Router<R>&) {
+    silly::default_host(router);
+}
+
+fn default_host<R>(router: silly::Router<R>&, scope_name: u8[:]) {
+    silly::default_host(router, scope_name);
+}
+
+fn bind_default_host<R>(router: silly::Router<R>&, listener_id: i64, scope_name: u8[:]) {
+    silly::bind_default_host(router, listener_id, scope_name);
+}
+
+fn execution<R>(router: silly::Router<R>&, policy: silly::ExecutionClass) {
+    silly::execution(router, policy);
+}

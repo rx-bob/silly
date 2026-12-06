@@ -1,4 +1,3 @@
-// Canonical disposable native-state contract ABI; linked only by fixture build sidecars.
 namespace promptnook_native_example;
 
 extern fn promptnook_contract_open() -> i32;

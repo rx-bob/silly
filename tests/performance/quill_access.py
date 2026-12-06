@@ -197,7 +197,7 @@ def stalled(args, workers):
     result.update(command=cmd, workers=workers, accepted_records=capture.access,
                   drop_notices=capture.drops, dropped_records=capture.dropped_records,
                   progress_completed=progress['completed'], stderr_lines=capture.lines)
-    # A drop notice demonstrates bounded queue saturation, not merely a full pipe.
+
     result['passed'] = (result['completed'] == args.stall_requests and capture.drops > 0
                         and progress['completed'] == args.concurrency * 2 and capture.access > 0
                         and capture.dropped_records > progress['completed']

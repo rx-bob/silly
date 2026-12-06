@@ -1,4 +1,3 @@
-// CORS policy owns its response fields; generated method errors retain canonical Allow.
 namespace silly;
 
 import.cors;

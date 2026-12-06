@@ -1,0 +1,44 @@
+require "LAWS"
+
+implement RequestHead
+  def init() : StepResult(RequestHead)
+    StepResult.accepted(RequestHead.new(decision: 0, length: 0))
+  end
+  on parse(http11: Bool, hosts: Nat, fixed: Bool, length: Nat, chunked: Bool) do
+    if hosts > 1
+      self.with(decision: 3, length: 0)
+    else
+      if (fixed and chunked) or (http11 and hosts == 0) or (not http11 and chunked)
+        self.with(decision: 3, length: 0)
+      else
+        if chunked
+          self.with(decision: 2, length: 0)
+        else
+          if fixed
+            self.with(decision: 1, length: length)
+          else
+            self.with(decision: 0, length: 0)
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :mixed_framing_fails do |s, version, hosts, length|
+  qed
+end
+proof :http11_requires_host do |s, fixed, length, chunked|
+  qed
+end
+proof :fixed_preserves_length do |s, length|
+  qed
+end
+
+proof :chunked_selected do |s|
+  qed
+end
+
+proof :duplicate_host_fails do |s, version, hosts, fixed, length, chunked|
+  qed
+end

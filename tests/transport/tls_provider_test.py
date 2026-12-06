@@ -229,8 +229,8 @@ def accepted_by_c(minimum, maximum, arguments=()):
     lines = result.stdout.strip().splitlines()
     assert result.returncode == 0 and lines, (result.returncode, result.stdout, result.stderr)
     observed = lines[0].split()
-    # The client offers its default range, so the negotiated version follows the
-    # provider: a TLS 1.2-only build can never answer TLSv1.3.
+
+
     expected_version = 'TLSv1.3' if provider_max == 2 else 'TLSv1.2'
     assert observed[0] == 'ok' and observed[1] == expected_version, lines
     assert len(observed) == 4 and observed[3] != 'none', lines
@@ -312,7 +312,7 @@ def accepted_suite13(ciphers13, client_suite, minimum='1.3', maximum='1.3'):
     lines = result.stdout.strip().splitlines()
     assert result.returncode == 0 and lines, (result.returncode, result.stdout, result.stderr)
     observed = lines[0].split()
-    # Every caller gates this on a TLS 1.3 provider, and the client asks for 1.3.
+
     assert observed[0] == 'ok' and observed[1] == 'TLSv1.3', lines
     assert observed[2] == client_suite, lines
     assert alpn == 0, alpn
@@ -448,8 +448,8 @@ def python_preference12(ciphers12, preference, client_ciphers):
 def policy_error(minimum, maximum, expected, certfile=cert, keyfile=key, lists=None):
     policy = (minimum, maximum) if lists is None else (minimum, maximum, *lists)
     with Fixture(certfile, keyfile, policy) as run:
-        # Compare the first line before draining: a fixture that publishes must
-        # fail here with the line mismatch, not after a read timeout.
+
+
         line = run.line()
         assert line == expected, (line, expected)
         lines = run.rest()
@@ -463,8 +463,8 @@ for offer in (['http/1.1'], ['h2', 'http/1.1'], ['http/1.1', 'h2']):
     check(offer, 'http/1.1')
 for offer in (['h2'], ['unknown']):
     check(offer, 'failure')
-# LibreSSL's Python binding may label alert 120 as "unknown error". Inspect the
-# wire alert with the OpenSSL command-line client instead.
+
+
 with Fixture() as run:
     port = run.line()
     s_client = subprocess.run(['openssl', 's_client', '-connect', '127.0.0.1:' + port,
@@ -486,10 +486,10 @@ for certfile, keyfile in ((cert + '.missing', key), (cert, os.path.join(director
         code = run.process.returncode
     assert line == 'context-error' and code == 3 and lines == [], (line, code, lines)
 
-# Minimum-only, maximum-only, equal bounds and the omitted default are all
-# accepted with inclusive endpoints. The restricted client proves the bound.
-# Every case that needs a TLS 1.3 floor, ceiling or suite is gated on the linked
-# provider: a TLS 1.2-only build must report the version field instead.
+
+
+
+
 accepted('1.2', 'omit', 'TLSv1.2', ssl.TLSVersion.TLSv1_2)
 accepted('omit', '1.2', 'TLSv1.2', ssl.TLSVersion.TLSv1_2)
 accepted('1.2', 'omit', 'TLSv1.2', ssl.TLSVersion.TLSv1_2, offer=['http/1.1'])
@@ -504,33 +504,33 @@ if provider_max == 2:
 else:
     policy_error('1.3', 'omit', 'policy-error 2 -1')
     policy_error('1.3', '1.3', 'policy-error 2 -1')
-# Reversed bounds fail before the fixture binds; the version field is named and
-# version bounds are not list entries.
+
+
 policy_error('1.3', '1.2', 'policy-error 2 -1')
-# Raw codes reach the provider's own range validation, and unrecognised fixture
-# arguments are reported separately so they cannot be mistaken for a rejection.
+
+
 policy_error('code:3', 'omit', 'policy-error 2 -1')
 policy_error('omit', 'code:9', 'policy-error 2 -1')
 policy_error('banana', 'omit', 'fixture-argument')
 policy_error('1.1', 'omit', 'fixture-argument')
-# A mismatched key is a credential diagnostic that reveals no path or key text.
-# The path and key-material assertions are belt-and-braces: the fixture formats
-# the diagnostic from two integers, so they can only fail if a path leaks.
+
+
+
 diagnostic = policy_error('omit', 'omit', 'policy-error 1 -1', cert, os.path.join(directory, 'ca.key'))
 assert cert not in diagnostic and key not in diagnostic and ca not in diagnostic, diagnostic
 with open(key, 'rb') as material:
     assert b'PRIVATE KEY' not in diagnostic.encode(), diagnostic
-# The key pair is checked last, after every supplied list and the preference. An
-# empty chain slice is its own credential diagnostic, and it cannot mask a list:
-# the same unusable chain still reports the list's field, its index for a typo
-# after a known name, and -1 for a list the provider refuses wholesale.
+
+
+
+
 policy_error('omit', 'omit', 'policy-error 1 -1', '')
 policy_error('omit', 'omit', 'policy-error 3 1', '', lists=('ECDHE-RSA-AES128-GCM-SHA256:NOT-A-CIPHER',))
 policy_error('omit', 'omit', 'policy-error 3 -1', '', lists=('NOT-A-CIPHER',))
 
-# Configured suites are exact per generation: a client pinned to the configured
-# suite negotiates it, and a client pinned to another supported suite of the
-# same generation does not.
+
+
+
 SUITE12 = 'ECDHE-RSA-AES128-GCM-SHA256'
 SUITE12_OTHER = 'ECDHE-RSA-AES256-GCM-SHA384'
 SUITE13 = 'TLS_AES_128_GCM_SHA256'
@@ -542,9 +542,9 @@ if provider_max == 2:
     accepted_suite13(SUITE13, SUITE13)
     accepted_suite13(f'{SUITE13}:{SUITE13_OTHER}', SUITE13_OTHER)
     rejected_suite13(SUITE13, SUITE13_OTHER)
-# Startup diagnostics: the first invalid entry is named by index; a list that
-# names no suite of its generation, an expression, an explicit empty list, a
-# selector and a list excluded by the bounds each fail preparation.
+
+
+
 policy_error('omit', 'omit', 'policy-error 3 1', lists=(f'{SUITE12}:NOT-A-CIPHER', 'omit'))
 policy_error('omit', 'omit', 'policy-error 3 0', lists=(f'NOT-A-CIPHER:{SUITE12}', 'omit'))
 policy_error('omit', 'omit', 'policy-error 3 -1', lists=(SUITE13, 'omit'))
@@ -553,9 +553,9 @@ policy_error('omit', 'omit', 'policy-error 3 -1', lists=('-AES128-SHA', 'omit'))
 policy_error('omit', 'omit', 'policy-error 3 -1', lists=('', 'omit'))
 policy_error('omit', 'omit', 'policy-error 3 -1', lists=('omit', ''))
 policy_error('omit', 'omit', 'policy-error 3 0', lists=('HIGH', 'omit'))
-# A separator inside an entry is a syntax failure at that entry; the native
-# setter treats both bytes as separators and the membership scan then names the
-# whole entry, so the direct path agrees with the Goose stage.
+
+
+
 policy_error('omit', 'omit', 'policy-error 3 0', lists=('AES128,AES256', 'omit'))
 policy_error('omit', 'omit', 'policy-error 3 1', lists=(f'{SUITE12}:AES128 SHA256', 'omit'))
 if provider_max == 2:
@@ -563,9 +563,9 @@ if provider_max == 2:
 else:
     policy_error('1.3', 'omit', 'policy-error 2 -1', lists=(SUITE12, 'omit'))
 policy_error('omit', '1.2', 'policy-error 3 -1', lists=('omit', SUITE13))
-# An optional provider-specific suite is asserted only when the linked library
-# really configures it and offers TLS 1.3 at all; otherwise the same name must
-# be refused, not accepted.
+
+
+
 optional = None
 if provider_max == 2:
     optional = next((name for name in ('TLS_AEGIS_256_SHA512', 'TLS_AEGIS_128L_SHA256')
@@ -576,10 +576,10 @@ if optional is None:
 else:
     accepted_suite13(optional, optional)
     print(f'optional suite {optional} negotiated')
-# Groups are one ordered, context-wide setting with exact provider names. The
-# independent client offers exactly one group, so a configured list that omits
-# it cannot complete a handshake however the list is ordered, and a list that
-# contains it negotiates it.
+
+
+
+
 assert group_supported('X25519') and group_supported('secp256r1'), 'linked provider lost a required group'
 accepted_group('X25519', 'X25519', 'x25519')
 accepted_group('X25519:secp256r1', 'secp256r1', 'secp256r1')
@@ -588,36 +588,36 @@ accepted_group('P-256', 'P-256', 'secp256r1')
 rejected_group('X25519', 'secp256r1')
 rejected_group('X25519', 'P-256')
 rejected_group('secp256r1', 'X25519')
-# Between two groups both sides accept, the peer's order decides: the provider
-# reports the first group the client offered that the context configures, so a
-# configured order alone cannot force a group.
+
+
+
 accepted_group('X25519:secp256r1', 'secp256r1:X25519', 'secp256r1')
 accepted_group('X25519:secp256r1', 'X25519:secp256r1', 'x25519')
 accepted_group('secp256r1:X25519', 'X25519:secp256r1', 'x25519')
-# Group startup diagnostics: the first name the linked provider does not
-# implement is named by index, and an explicit empty list carries no index.
+
+
 policy_error('omit', 'omit', 'policy-error 4 1', lists=('omit', 'omit', 'X25519:NOT-A-GROUP'))
 policy_error('omit', 'omit', 'policy-error 4 0', lists=('omit', 'omit', 'NOT-A-GROUP:X25519'))
 policy_error('omit', 'omit', 'policy-error 4 1', lists=('omit', 'omit', 'X25519:secp256r1,ffdhe2048'))
 policy_error('omit', 'omit', 'policy-error 4 -1', lists=('omit', 'omit', ''))
-# Expression prefixes are rejected by the Goose syntax stage at index 0 before
-# native assembly. The native builder resolves the prefixed bytes as a name and
-# reports the same index, so the direct path agrees on the index while only the
-# Goose stage refuses the class itself; an accepted prefix would leave the whole
-# list applied.
+
+
+
+
+
 for prefix in ('?', '*', '-', '+', '!', '@', '='):
     policy_error('omit', 'omit', 'policy-error 4 0', lists=('omit', 'omit', f'{prefix}X25519'))
-# A hybrid group is an optional capability: assert it only when the linked
-# library exposes it, and require the diagnostic otherwise. Resolution asks the
-# provider, so a TLS 1.2-only build still prepares the name; only a TLS 1.3
-# provider can negotiate it.
+
+
+
+
 if not group_supported('X25519MLKEM768'):
     policy_error('omit', 'omit', 'policy-error 4 0', lists=('omit', 'omit', 'X25519MLKEM768'))
     print('optional hybrid group absent from the linked provider and refused')
 elif provider_max == 2:
     accepted_group('X25519MLKEM768', 'X25519MLKEM768', 'X25519MLKEM768')
     accepted_group('X25519:X25519MLKEM768', 'X25519MLKEM768', 'X25519MLKEM768')
-    # The peer-order rule covers the hybrid group too.
+
     accepted_group('X25519MLKEM768:secp256r1', 'secp256r1:X25519MLKEM768', 'secp256r1')
     accepted_group('secp256r1:X25519MLKEM768', 'X25519MLKEM768:secp256r1', 'X25519MLKEM768')
     print('optional hybrid group X25519MLKEM768 negotiated')
@@ -627,11 +627,11 @@ else:
         assert port.isdigit(), port
     print('optional hybrid group X25519MLKEM768 prepared but not negotiable below TLS 1.3')
 
-# Cipher selection preference. Each mode is exercised with two mutually supported
-# suites of one generation and one authentication type, offered in opposite
-# orders, so certificate selection cannot explain which suite is negotiated.
-# Python's LibreSSL binding cannot order its offers, so the independent C client
-# supplies both orders.
+
+
+
+
+
 SERVER12 = f'{SUITE12}:{SUITE12_OTHER}'
 CLIENT12 = f'{SUITE12_OTHER}:{SUITE12}'
 SERVER13 = f'{SUITE13}:{SUITE13_OTHER}'
@@ -642,9 +642,9 @@ CLIENT13_ARGS = ('--suites', CLIENT13, '--min', '1.3', '--max', '1.3')
 probe = subprocess.run([fixture, '--provider-preference'], capture_output=True, text=True, timeout=10)
 assert probe.returncode == 0 and probe.stdout.strip() in ('0', '1'), (probe.returncode, probe.stdout)
 provider_bit = int(probe.stdout.strip())
-# A server preference selects the server's first compatible suite, a client
-# preference the client's first, and the provider default follows the client's
-# order on this provider, so an omitted preference matches an explicit one.
+
+
+
 version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'server', CLIENT12_ARGS)
 assert (version, suite, bit) == ('TLSv1.2', SUITE12, 1), (version, suite, bit)
 version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'client', CLIENT12_ARGS)
@@ -653,15 +653,15 @@ version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'provider
 assert (suite, bit) == (SUITE12_OTHER, provider_bit), (suite, bit, provider_bit)
 version, suite, bit = preference_offer('1.2', '1.2', SERVER12, 'omit', 'omit', CLIENT12_ARGS)
 assert (suite, bit) == (SUITE12_OTHER, provider_bit), (suite, bit, provider_bit)
-# The same two modes through the Python client, which orders its TLS 1.2 offers
-# with set_ciphers: the server's list decides under a server preference and the
-# client's under a client preference.
+
+
+
 selected, bit = python_preference12(SERVER12, 'server', CLIENT12)
 assert (selected, bit) == (SUITE12, 1), (selected, bit)
 selected, bit = python_preference12(SERVER12, 'client', CLIENT12)
 assert (selected, bit) == (SUITE12_OTHER, 0), (selected, bit)
-# Reversing the server's own order moves the server-preference result with it,
-# which proves the configured order is what decides and not the suite names.
+
+
 version, suite, bit = preference_offer('1.2', '1.2', CLIENT12, 'omit', 'server', CLIENT12_ARGS)
 assert (suite, bit) == (SUITE12_OTHER, 1), (suite, bit)
 version, suite, bit = preference_offer('1.2', '1.2', CLIENT12, 'omit', 'client', SERVER12_ARGS)
@@ -675,8 +675,8 @@ if provider_max == 2:
     assert (suite, bit) == (SUITE13_OTHER, provider_bit), (suite, bit, provider_bit)
     version, suite, bit = preference_offer('1.3', '1.3', 'omit', CLIENT13, 'server', CLIENT13_ARGS)
     assert (suite, bit) == (SUITE13_OTHER, 1), (suite, bit)
-# An omitted preference produces the same outcome as the legacy context for the
-# same offer and the same (inherited) suite configuration.
+
+
 with Fixture() as run:
     port = run.line()
     assert port.isdigit(), port
@@ -684,8 +684,8 @@ with Fixture() as run:
                             capture_output=True, text=True, timeout=10)
     legacy_lines = run.rest()
     legacy_code = run.process.returncode
-# The legacy two-argument context prints no negotiated line, so it reports the
-# status and the inherited bounds only.
+
+
 assert legacy_code == 0 and len(legacy_lines) == 2, (legacy_code, legacy_lines)
 legacy_status, legacy_alpn = map(int, legacy_lines[0].split())
 assert legacy_status == 1 and legacy_alpn == 0, legacy_lines
@@ -697,11 +697,11 @@ assert legacy_observed[0] == 'ok' and len(legacy_observed) == 4, legacy_observed
 version, suite, bit = preference_offer('omit', 'omit', 'omit', 'omit', 'omit', ())
 assert (version, suite) == (legacy_observed[1], legacy_observed[2]), (version, suite, legacy_observed)
 assert bit == provider_bit, bit
-# An explicit server preference still publishes with inherited suite lists.
+
 version, suite, bit = preference_offer('omit', 'omit', 'omit', 'omit', 'server', ())
 assert bit == 1 and suite != 'none', (version, suite, bit)
-# Startup diagnostics: a preference code outside 0-2 is its own field with no
-# list index, and version, cipher and group diagnostics still take precedence.
+
+
 policy_error('omit', 'omit', 'policy-error 5 -1', lists=('omit', 'omit', 'omit', 'code:7'))
 policy_error('omit', 'omit', 'policy-error 5 -1', lists=('omit', 'omit', 'omit', 'code:3'))
 policy_error('omit', 'omit', 'policy-error 5 -1', lists=('omit', 'omit', 'omit', 'code:-1'))
@@ -807,7 +807,7 @@ with tempfile.TemporaryDirectory() as tmp:
         capture_output=True, timeout=10,
     )
     if not os.path.exists(alt_cert):
-        # Fallback to self-signed if ca.key is not in directory.
+
         subprocess.run(
             ['openssl', 'x509', '-req', '-in', alt_csr, '-signkey', alt_key,
              '-out', alt_cert, '-days', '1', '-extfile', alt_ext],
@@ -816,9 +816,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
     default_policy = ('omit', 'omit', 'omit', 'omit', 'omit', 'omit')
 
-    # Duplicate exact and normalized names report field 8 and the earlier binding.
-    # When binding index 1 targets certificate 0, a duplicate at binding index 2
-    # must report detail=1 (the earlier binding index), not 0 (the certificate).
+
+
+
     map_error(default_policy, 'omit',
               ['add', cert, key, 'bind', '0', 'api.example.com', 'bind', '0', 'api.example.com'],
               'map-error 8 -1 0')
@@ -828,14 +828,14 @@ with tempfile.TemporaryDirectory() as tmp:
                'bind', '1', 'api.example.com'],
               'map-error 8 -1 1')
 
-    # Unusable SNI keys (empty, dot, wildcard, numeric TLD, hyphen edges, non-ASCII).
+
     for bad_name in ('', '.', '*.example.com', '127.0.0.1', 'example.123',
                      '-bad.example.com', 'bad-.example.com', 'ex\u00e4mple.com'):
         map_error(default_policy, 'omit',
                   ['add', cert, key, 'bind', '0', bad_name],
                   'map-error 7 -1 -1')
 
-    # Absent certificate file and mismatched key in the second pair identify index 1.
+
     map_error(default_policy, 'omit',
               ['add', cert, key, 'add', os.path.join(tmp, 'missing.pem'), key,
                'bind', '0', 'localhost', 'bind', '1', 'api.example.com'],
@@ -845,7 +845,7 @@ with tempfile.TemporaryDirectory() as tmp:
                'bind', '0', 'localhost', 'bind', '1', 'api.example.com'],
               'map-error 1 1 -1')
 
-    # Unbound certificate, out-of-range binding target, and out-of-range default at seal.
+
     map_error(default_policy, 'omit',
               ['add', cert, key, 'add', alt_cert, alt_key, 'bind', '0', 'localhost'],
               'map-error 9 1 -1')
@@ -856,8 +856,8 @@ with tempfile.TemporaryDirectory() as tmp:
               ['add', cert, key, 'bind', '0', 'localhost'],
               'map-error 9 1 -1')
 
-    # Retry after partial/failed setup with valid credentials succeeds and retains
-    # configured TLS versions, suites, preference, and ALPN across credential changes.
+
+
     policy_12 = ('1.2', '1.2', SERVER12, 'omit', 'omit', 'server')
     header, lines, results = map_serve(
         policy_12, '1',
@@ -884,7 +884,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert obs[0] == 'TLSv1.2' and obs[1] == SUITE12, obs
     assert results[1][1][2] == 'http/1.1', results[1]
 
-    # Without an explicit default, missing or unknown SNI fails the TLS handshake.
+
     header, lines, results = map_serve(
         default_policy, 'omit',
         ['add', cert, key, 'add', cert, key,
@@ -903,8 +903,8 @@ with tempfile.TemporaryDirectory() as tmp:
     ], lines
     assert results[2][0] == 'py-fail' and results[3][0] == 'py-fail', results
 
-    # Peer-visible certificate selection with a temporary test CA and two
-    # distinct leaf certificates on one socket address.
+
+
     tmp_ca_key = os.path.join(tmp, 'tmp_ca.key')
     tmp_ca_cert = os.path.join(tmp, 'tmp_ca.pem')
     subprocess.run(
@@ -993,9 +993,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert results[0][1][3] == fp0 and results[1][1][3] == fp1, results[:2]
     assert results[2][0] == 'py-fail' and results[3][0] == 'py-fail', results[2:]
 
-    # One explicit SNI set carries independent RSA and EC slots. Each chain
-    # has its own intermediate; clients trust only the root and constrain TLS
-    # 1.2 to the matching authentication family.
+
+
+
     def make_intermediate_chain(stem, algorithm, cn, sans):
         issuer_key = os.path.join(tmp, f'{stem}-issuer.key')
         issuer_csr = os.path.join(tmp, f'{stem}-issuer.csr')
@@ -1095,8 +1095,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert results[1][1] == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), results[1]
     assert lines == ['session 1 1 0', 'session 1 1 0'], lines
 
-    # Outer map limits remain unchanged: all eight set slots and sixteen name
-    # slots work, while the next insertion reports the overflowing index.
+
+
     max_map_verbs = []
     for index in range(8):
         max_map_verbs.extend(['add', rsa_chain, rsa_key])
@@ -1158,7 +1158,7 @@ with tempfile.TemporaryDirectory() as tmp:
             'session 1 1 0 TLSv1.2 ECDHE-ECDSA-AES128-GCM-SHA256 secp256r1',
         ], lines
 
-    # Reverse credential order preserves both family slots and their chains.
+
     header, lines, results = map_serve(
         dual_policy, 'omit',
         ['member', ec_chain, ec_key, 'alternate', '0', rsa_chain, rsa_key,
@@ -1170,7 +1170,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert results[1][1] == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), results[1]
     assert lines == ['session 1 1 0', 'session 1 1 0'], lines
 
-    # Partial setup failure followed by a valid retry in the same process.
+
     with Fixture(cert, key, ['map-retry', other_key]) as run:
         first_line = run.line()
         assert first_line == 'retry-first 0 1 1 -1', first_line
@@ -1187,8 +1187,8 @@ with tempfile.TemporaryDirectory() as tmp:
             'session 1 0 1',
         ], lines
 
-    # Teardown with shared credentials: release original published handle while
-    # a retained reference stays alive, serve connections, then release the last.
+
+
     with Fixture(cert, key, ['map-shared']) as run:
         header = run.line()
         port = run.line()

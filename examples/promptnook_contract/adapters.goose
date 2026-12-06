@@ -1,11 +1,9 @@
-// Consumer-local adapters. Legacy domain functions return metadata/body, never raw response wire.
 namespace promptnook_adapters;
-
-import silly from "../..";
 
 import std;
 
 import.snapshot;
+import silly;
 
 fn payload(response: silly::Response&, status: i32, body: u8[:],
     content_type: u8[:] = "application/json") -> silly::ResponseError {
@@ -56,7 +54,6 @@ fn admin_payload(response: silly::Response&, status: i32, body: u8[:],
     return silly::prepare_response(response);
 }
 
-// Static callbacks retain the current two- and three-value return conventions.
 fn invoke_status<F>(response: silly::Response&, input: u8[:]) -> silly::ResponseError {
     let status, body = F(input);
     return payload(response, status, body);
@@ -68,7 +65,6 @@ fn invoke_handled<F>(response: silly::Response&, raw: u8[:], method: u8[:],
     return handled_payload(response, handled, status, body, content_type);
 }
 
-// Matches admin::dispatch's existing six-argument out-parameter boundary.
 fn invoke_admin<F>(response: silly::Response&, request: silly::Request) -> silly::ResponseError {
     let owned = snapshot(request);
     if owned.error != SnapshotError.None {
@@ -89,7 +85,6 @@ fn invoke_admin<F>(response: silly::Response&, request: silly::Request) -> silly
     return admin_payload(response, status, body, request_id);
 }
 
-// ZIP assembly remains an application dependency; only owned archive bytes cross this boundary.
 fn archive<A, S>(ctx: silly::Context<A, S> & , filename: u8[:], bytes: u8[:]) -> silly::ResponseError {
     return silly::respond_attachment(ctx, 200, bytes, silly::Attachment {
             filename: filename,

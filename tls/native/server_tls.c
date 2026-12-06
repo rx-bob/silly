@@ -10,7 +10,7 @@
 #include <sys/socket.h>
 #include "../../native/tls_provider.h"
 
-/* Handles are owner-confined native pointers, never descriptors. */
+
 static char *path_copy(tls_bytes s) {
     if (!s.data || s.len <= 0 || (uint64_t)s.len >= SIZE_MAX || memchr(s.data, 0, (size_t)s.len)) return NULL;
     char *p = malloc((size_t)s.len + 1);
@@ -41,10 +41,7 @@ static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outle
     }
     return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
-/* Startup-only policy builder. The startup diagnostic layout (tls_policy_error)
- * and the entry points are declared once in native/tls_provider.h. Cipher and
- * group lists are owned copies, released with the builder. The preference is a
- * code, applied to the prepared context's option word. */
+
 typedef struct {
     int64_t minimum;
     int64_t maximum;
@@ -61,8 +58,7 @@ typedef struct {
     int64_t internal;
 } tls_policy;
 
-/* Codes 0-6 stay stable for later policy dimensions; 6 reports a provider
- * initialization failure that the caller cannot repair from its own input. */
+
 #define POLICY_FIELD_NONE 0
 #define POLICY_FIELD_CREDENTIAL 1
 #define POLICY_FIELD_VERSION 2
@@ -71,11 +67,10 @@ typedef struct {
 #define POLICY_FIELD_PREFERENCE 5
 #define POLICY_FIELD_INTERNAL 6
 
-/* Group resolution reports this sentinel when the provider probe itself fails,
- * so a valid entry is never blamed for an internal failure. */
+
 #define GROUP_RESOLVE_INTERNAL (-2)
 
-/* Codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3. */
+
 int64_t silly_tls_policy_new(void) {
     return (int64_t)(intptr_t)calloc(1, sizeof(tls_policy));
 }
@@ -94,8 +89,7 @@ void silly_tls_policy_versions(int64_t handle, int64_t minimum, int64_t maximum)
     policy->maximum = maximum;
 }
 
-/* Own a bounded copy of a caller-supplied list. 1 when copied, 0 when the slice
- * is not a usable C string, -1 when allocation failed. */
+
 static int list_copy(tls_bytes source, char **copy, int64_t *length) {
     *copy = NULL;
     *length = 0;
@@ -135,8 +129,7 @@ void silly_tls_policy_groups(int64_t handle, tls_bytes groups, int64_t supplied)
     policy->groups = NULL;
     policy->groups_length = 0;
     policy->groups_supplied = supplied != 0;
-    /* A copy failure leaves a supplied list empty, so the create-time check
-     * reports it as a groups failure rather than an internal one. */
+
     if (policy->groups_supplied &&
         list_copy(groups, &policy->groups, &policy->groups_length) < 0) {
         policy->groups = NULL;
@@ -144,17 +137,14 @@ void silly_tls_policy_groups(int64_t handle, tls_bytes groups, int64_t supplied)
     }
 }
 
-/* Cipher selection preference: 0 leaves the provider's own option word alone,
- * 1 selects the client's order and 2 the server's order. The builder stores the
- * raw code so the create-time check can report an out-of-range value. */
+
 void silly_tls_policy_preference(int64_t handle, int64_t preference) {
     tls_policy *policy = (tls_policy *)(intptr_t)handle;
     if (!policy) return;
     policy->preference = preference;
 }
 
-/* The linked provider decides its own maximum; TLS 1.3 is the ceiling when
- * the headers expose it, otherwise TLS 1.2 is both floor and ceiling. */
+
 static int64_t provider_maximum(void) {
 #if defined(TLS_MAX_VERSION)
     return (int64_t)TLS_MAX_VERSION;
@@ -173,7 +163,7 @@ static int policy_codes_valid(const tls_policy *policy) {
     return policy->minimum != 2 && policy->maximum != 2;
 #endif
 }
-/* An omitted minimum keeps the TLS 1.2 floor. */
+
 static int64_t policy_minimum(const tls_policy *policy) {
 #if defined(TLS1_3_VERSION)
     if (policy && policy->minimum == 2) return (int64_t)TLS1_3_VERSION;
@@ -182,7 +172,7 @@ static int64_t policy_minimum(const tls_policy *policy) {
 #endif
     return (int64_t)TLS1_2_VERSION;
 }
-/* An omitted maximum resolves to the provider maximum. */
+
 static int64_t policy_maximum(const tls_policy *policy) {
     if (policy) {
         if (policy->maximum == 1) return (int64_t)TLS1_2_VERSION;
@@ -193,10 +183,10 @@ static int64_t policy_maximum(const tls_policy *policy) {
     return provider_maximum();
 }
 
-/* The resolved range in policy codes. policy_codes_valid already rejected a 1.3
- * bound the linked provider cannot honour, so these answer 1 or 2. */
+
 static int64_t minimum_code(const tls_policy *policy) {
-    return policy && policy->minimum == 2 ? 2 : 1;
+    if (policy && policy->minimum==2) return 2;
+    return 1;
 }
 static int64_t maximum_code(const tls_policy *policy) {
     if (policy && policy->maximum == 1) return 1;
@@ -206,23 +196,18 @@ static int64_t maximum_code(const tls_policy *policy) {
     return 1;
 }
 
-/* A preference code outside 0-2 names no mode, so it is a policy error rather
- * than an internal failure: the caller can fix its own input. */
+
 static int policy_preference_valid(const tls_policy *policy) {
     return !policy || (policy->preference >= 0 && policy->preference <= 2);
 }
 
-/* A supplied group list must be a usable copy; it is one context-wide setting,
- * so the resolved bounds never exclude it. Omitted lists inherit the provider
- * defaults. */
+
 static int policy_groups_valid(const tls_policy *policy) {
     if (!policy || !policy->groups_supplied) return 1;
     return policy->groups && policy->groups_length > 0;
 }
 
-/* A supplied list must be a usable copy and belong to a generation the resolved
- * bounds enable: a TLS 1.2 list needs a floor at or below 1.2, a TLS 1.3 list a
- * ceiling at or above 1.3. Omitted lists inherit the provider defaults. */
+
 static int policy_lists_valid(const tls_policy *policy) {
     if (!policy) return 1;
     if (policy->ciphers12_supplied) {
@@ -236,9 +221,7 @@ static int policy_lists_valid(const tls_policy *policy) {
     return 1;
 }
 
-/* The first requested name that did not survive into the context for this
- * generation, or -1 when every entry is present. Comparing names catches suites
- * the provider silently dropped and selector keywords it expanded. */
+
 static int64_t missing_cipher(SSL_CTX *ctx, const char *list, int64_t length, int generation) {
     STACK_OF(SSL_CIPHER) *available = SSL_CTX_get_ciphers(ctx);
     if (!available) return 0;
@@ -265,8 +248,7 @@ static int64_t missing_cipher(SSL_CTX *ctx, const char *list, int64_t length, in
 }
 
 #if defined(SSL_CTRL_GET0_IMPLEMENTED_GROUPS)
-/* ASCII-only case folding: provider group names are ASCII and OpenSSL resolves
- * them case-insensitively (a requested "X25519" appears as "x25519"). */
+
 static int group_name_equal(const char *name, const char *entry, int64_t length) {
     if (!name || (int64_t)strlen(name) != length) return 0;
     for (int64_t i = 0; i < length; ++i) {
@@ -278,15 +260,9 @@ static int group_name_equal(const char *name, const char *entry, int64_t length)
     return 1;
 }
 
-/* The first requested group name the linked provider does not implement, or -1
- * when every entry is an exact provider name. Resolution is case-insensitive and
- * covers classic, finite-field and hybrid groups alike, so a newly supported
- * hybrid can be requested by name while an unknown name, an optional marker or
- * another list expression is named at its index. */
+
 static int64_t missing_group(SSL_CTX *ctx, const char *list, int64_t length) {
-    /* Ask the linked provider, not the configured range: the provider reports a
-     * hybrid group only while its own protocol ceiling allows it, while the name
-     * stays valid for a context whose bounds merely never negotiate it. */
+
     SSL_CTX *probe = SSL_CTX_new(TLS_server_method());
     STACK_OF(OPENSSL_CSTRING) *names = sk_OPENSSL_CSTRING_new_null();
     int64_t missing = -1, index = 0, start = 0;
@@ -316,10 +292,7 @@ done:
     return missing;
 }
 #else
-/* List syntax the Go stage rejects, refused here too so both resolution paths
- * enforce one rule: an optional or expression marker, a separator or an embedded
- * NUL cannot be part of an exact group name. Only this arm needs it, because the
- * setter alone expands markers instead of refusing them. */
+
 static int group_entry_malformed(const char *entry, int64_t length) {
     if (!entry || length <= 0) return 1;
     switch (entry[0]) {
@@ -333,8 +306,7 @@ static int group_entry_malformed(const char *entry, int64_t length) {
     return 0;
 }
 
-/* Same contract without an implemented-group list: accept a name when a scratch
- * provider accepts the list, which is the same rule minus alias reporting. */
+
 static int64_t missing_group(SSL_CTX *ctx, const char *list, int64_t length) {
     SSL_CTX *probe = SSL_CTX_new(TLS_server_method());
     int64_t missing = -1, index = 0, start = 0;
@@ -362,9 +334,7 @@ static int64_t missing_group(SSL_CTX *ctx, const char *list, int64_t length) {
 }
 #endif
 
-/* A zero handle always carries a diagnostic: the policy dimension that failed
- * (version, credential, or internal provider initialization). Messages are
- * deliberately generic and contain no paths or key material. */
+
 static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tls_bytes key,
     int raw_public_key, tls_policy_error *error) {
     const tls_policy *policy = (const tls_policy *)(intptr_t)handle;
@@ -374,16 +344,13 @@ static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tl
     int64_t field = POLICY_FIELD_NONE;
     SSL_CTX *ctx = NULL;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; }
-    /* Reject an unsatisfiable or unsupported range before any context work. */
+
     if (!policy_codes_valid(policy) || minimum > maximum ||
         minimum > maximum_provider || maximum > maximum_provider) {
         if (error) error->field = POLICY_FIELD_VERSION;
         return 0;
     }
-    /* Every supplied list and the preference are checked before the key pair: a
-     * supplied list for a generation the bounds exclude, or one the builder
-     * could not copy, is a list diagnostic regardless of the key pair, and an
-     * unusable slice or a mismatched key never masks one. */
+
     if (policy && policy->internal) { field = POLICY_FIELD_INTERNAL; goto fail; }
     if (raw_public_key && !silly_tls_rpk_supported()) {
         field = SILLY_TLS_FIELD_UNSUPPORTED;
@@ -400,8 +367,7 @@ static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tl
         field = POLICY_FIELD_VERSION;
         goto fail;
     }
-    /* Apply each explicit list to its own setter, then prove every entry kept
-     * its exact name: the setters ignore unknown names and expand selectors. */
+
     if (policy && policy->ciphers12_supplied &&
         SSL_CTX_set_cipher_list(ctx, policy->ciphers12) != 1) {
         field = POLICY_FIELD_CIPHERS;
@@ -432,10 +398,7 @@ static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tl
         }
     }
 #endif
-    /* Groups are one context-wide setting, so the provider applies this list to
-     * every enabled protocol, TLS 1.2 included. Apply it once, then resolve every
-     * requested name against the provider's implemented names: the setter expands
-     * aliases and accepts optional markers, so only the resolution decides. */
+
     if (policy && policy->groups_supplied) {
         int applied = SSL_CTX_set1_groups_list(ctx, policy->groups) == 1;
         int64_t group_missing = missing_group(ctx, policy->groups, policy->groups_length);
@@ -453,10 +416,7 @@ static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tl
             goto fail;
         }
     }
-    /* The preference is the last policy dimension before the key pair: it names
-     * no list entry, so its index is always -1. An explicit mode sets or clears
-     * exactly the one provider option; an omitted or provider-default mode
-     * leaves the provider's own option word in place. */
+
     if (!policy_preference_valid(policy)) {
         field = POLICY_FIELD_PREFERENCE;
         goto fail;
@@ -466,16 +426,15 @@ static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tl
     } else if (policy && policy->preference == 1) {
         SSL_CTX_clear_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
     }
-    /* The key pair is checked last, after every supplied list and the
-     * preference: an unusable slice or a mismatched key reports the credential
-     * field only when no earlier dimension failed. */
+
     if (raw_public_key) {
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
         char *k = path_copy(key);
         if (!k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
         BIO *bio = BIO_new_file(k, "r");
         free(k);
-        EVP_PKEY *pkey = bio ? PEM_read_bio_PrivateKey(bio, NULL, reject_password, NULL) : NULL;
+        EVP_PKEY *pkey=NULL;
+        if (bio) pkey=PEM_read_bio_PrivateKey(bio,NULL,reject_password,NULL);
         if (bio) BIO_free(bio);
         const unsigned char rpk_type = TLSEXT_cert_type_rpk;
         if (!pkey || SSL_CTX_use_PrivateKey(ctx, pkey) != 1 ||
@@ -515,7 +474,7 @@ int64_t silly_tls_rpk_supported(void) {
 int64_t silly_tls_context_create_rpk(int64_t handle, tls_bytes key, tls_policy_error *error) {
     return tls_context_create_credential(handle, (tls_bytes){NULL, 0}, key, 1, error);
 }
-/* The two-argument entry point keeps its signature and applies the defaults. */
+
 int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
     tls_policy_error ignored;
     return silly_tls_context_create_policy(0, chain, key, &ignored);
@@ -523,31 +482,14 @@ int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
 
 void silly_tls_context_free(int64_t handle) { SSL_CTX_free((SSL_CTX *)(intptr_t)handle); }
 
-/* Listener certificate map. One map owns every context of a listener's
- * certificate collection. Each credential is prepared by the same function a
- * single-certificate listener uses, so it inherits the caller's policy
- * (versions, suites, groups, preference) exactly. The name table is fixed
- * storage inside the map and is never written after seal, which makes it the
- * immutable native-owned callback data a per-handshake selection reads; a
- * binding stores a certificate index, never a pointer, so the table stays
- * valid across contexts. Ownership: the caller holds one reference from
- * silly_tls_map_new. Seal publishes one of the map's contexts as the
- * listener handle and attaches the map to it through an ex_data slot, taking
- * a second reference. The caller's reference must be dropped with
- * silly_tls_map_free after seal whether or not seal succeeded. The published
- * context can be retained (SSL_CTX_up_ref) and released by any owner, and the
- * ex_data destructor drops the map's reference when the last context reference
- * frees the SSL_CTX, so a map outlives every session and every retained copy
- * and is freed exactly once. */
+
 typedef struct {
     int64_t certificate;
     int64_t length;
     char name[254];
 } tls_name_binding;
 
-/* A host identity set accepts exactly one RSA and one EC signing credential.
- * Family is recorded only for the new member API; legacy single credentials
- * retain the old provider acceptance rules. */
+
 typedef struct {
     int64_t family_mask;
     int64_t members;
@@ -571,15 +513,17 @@ typedef struct {
 #define TLS_FAMILY_RSA 1
 #define TLS_FAMILY_EC 2
 
-/* Return the signing family represented by a prepared leaf. Unsupported
- * algorithms are not alternate identities in this API. */
+
 static int tls_context_family(SSL_CTX *ctx) {
-    X509 *leaf = ctx ? SSL_CTX_get0_certificate(ctx) : NULL;
-    EVP_PKEY *key = leaf ? X509_get_pubkey(leaf) : NULL;
+    X509 *leaf=NULL;
+    if (ctx) leaf=SSL_CTX_get0_certificate(ctx);
+    EVP_PKEY *key=NULL;
+    if (leaf) key=X509_get_pubkey(leaf);
     if (!key) return 0;
     int key_type = EVP_PKEY_base_id(key);
-    int family = key_type == EVP_PKEY_RSA || key_type == EVP_PKEY_RSA_PSS ? TLS_FAMILY_RSA :
-        key_type == EVP_PKEY_EC ? TLS_FAMILY_EC : 0;
+    int family=0;
+    if (key_type==EVP_PKEY_RSA || key_type==EVP_PKEY_RSA_PSS) family=TLS_FAMILY_RSA;
+    else if (key_type==EVP_PKEY_EC) family=TLS_FAMILY_EC;
     EVP_PKEY_free(key);
     return family;
 }
@@ -591,10 +535,7 @@ static void tls_identity_set_fail(tls_identity_set *set, int64_t field, int64_t 
     set->failure_member = member;
 }
 
-/* Release the published context's map reference. This runs from inside the
- * SSL_CTX_free that destroys the published context, so that context is
- * already being freed and must not be freed again; every other context the map
- * prepared is still whole and is released here. */
+
 static void tls_map_detach(void *parent, void *item, CRYPTO_EX_DATA *ad, int index, long argl, void *argp) {
     (void)ad; (void)index; (void)argl; (void)argp;
     tls_cert_map *map = (tls_cert_map *)item;
@@ -604,28 +545,23 @@ static void tls_map_detach(void *parent, void *item, CRYPTO_EX_DATA *ad, int ind
     free(map);
 }
 
-/* The ex_data slot is created once per process. It is created at seal time,
- * after the credentials are prepared: tls_budget_init installs the provider
- * allocators during the first context preparation, and a libcrypto call made
- * before that install would make it fail. */
+
 static int tls_map_slot(int create) {
     static int index = -1;
     if (index < 0 && create) index = SSL_CTX_get_ex_new_index(0, NULL, NULL, NULL, tls_map_detach);
     return index;
 }
 
-/* Reading the slot never creates it, so inspecting a legacy single-certificate
- * context makes no libcrypto call and answers no map. */
+
 static tls_cert_map *tls_map_of(int64_t context) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)context;
-    int index = ctx ? tls_map_slot(0) : -1;
-    return index >= 0 ? (tls_cert_map *)SSL_CTX_get_ex_data(ctx, index) : NULL;
+    int index=-1;
+    if (ctx) index=tls_map_slot(0);
+    if (index<0) return NULL;
+    return (tls_cert_map *)SSL_CTX_get_ex_data(ctx,index);
 }
 
-/* Drop the caller's reference. A map that was never sealed, or whose seal
- * failed, still owns every context it prepared, so this frees them; a sealed
- * map keeps one reference for its published context, which is released when
- * that context is destroyed, after the caller has freed it. */
+
 static void tls_map_release(tls_cert_map *map) {
     if (!map || --map->refs > 0) return;
     for (int64_t i = 0; i < map->count; ++i) SSL_CTX_free(map->contexts[i]);
@@ -635,7 +571,7 @@ static void tls_map_release(tls_cert_map *map) {
 void silly_tls_map_free(int64_t handle) { tls_map_release((tls_cert_map *)(intptr_t)handle); }
 
 int64_t silly_tls_map_new(void) {
-    /* No libcrypto call here: see tls_map_slot. */
+
     tls_cert_map *map = calloc(1, sizeof(*map));
     if (!map) return 0;
     map->refs = 1;
@@ -643,8 +579,7 @@ int64_t silly_tls_map_new(void) {
     return (int64_t)(intptr_t)map;
 }
 
-/* Fold ASCII case and strip one terminal dot, so one canonical spelling of a
- * name lives in the table however the client wrote it. */
+
 int64_t silly_tls_normalize_name(tls_bytes input, tls_bytes output) {
     if (!input.data || !output.data || input.len <= 0 || input.len > 254) return -1;
     int64_t length = input.len;
@@ -656,7 +591,7 @@ int64_t silly_tls_normalize_name(tls_bytes input, tls_bytes output) {
         unsigned char byte = input.data[i];
         if (byte >= 'A' && byte <= 'Z') byte = (unsigned char)(byte - 'A' + 'a');
         if (byte == '.') {
-            /* A separator ends a label: it must be nonempty and not end in a hyphen. */
+
             if (label == 0 || label > 63 || output.data[i - 1] == '-') return -1;
             label = 0;
             label_non_digit = 0;
@@ -680,9 +615,7 @@ static int64_t tls_map_find(const tls_cert_map *map, const char *name, int64_t l
     return -1;
 }
 
-/* Resolve one host-name value against the immutable table. The same bounded
- * normalizer is used by ClientHello and servername callbacks so early format
- * selection and later SNI acknowledgement cannot choose different sets. */
+
 static int64_t tls_map_choose(const tls_cert_map *map, const uint8_t *name,
     size_t name_length) {
     int64_t chosen = map->fallback;
@@ -714,8 +647,12 @@ static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map,
     }
     if (set_live_cert_type) {
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
-        const unsigned char type = SSL_CTX_get0_certificate(target) ?
-            TLSEXT_cert_type_x509 : TLSEXT_cert_type_rpk;
+        unsigned char type;
+        if (SSL_CTX_get0_certificate(target)) {
+            type = TLSEXT_cert_type_x509;
+        } else {
+            type = TLSEXT_cert_type_rpk;
+        }
         if (SSL_set1_server_cert_type(ssl, &type, sizeof(type)) != 1) {
             if (alert) *alert = SSL_AD_INTERNAL_ERROR;
             return 0;
@@ -730,11 +667,7 @@ static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map,
     return 1;
 }
 
-/* Certificate-type extensions are negotiated while processing ClientHello.
- * Switching in the later servername callback is too late when the carrier and
- * selected identity use different credential formats. Parse just the bounded
- * SNI name-list framing here, select the set, and leave acknowledgment and
- * standard hostname access to the regular servername callback below. */
+
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
 static int select_sni_client_hello(SSL *ssl, int *alert, void *arg) {
     const tls_cert_map *map = (const tls_cert_map *)arg;
@@ -778,10 +711,7 @@ malformed:
 }
 #endif
 
-/* Resolve the peer-offered SNI against this listener's immutable map before
- * OpenSSL selects a certificate. Missing or unrecognized SNI uses the explicit
- * default when one is configured, or aborts the handshake with unrecognized_name
- * so no fallback certificate is leaked. */
+
 static int select_sni(SSL *ssl, int *al, void *arg) {
     const tls_cert_map *map = (const tls_cert_map *)arg;
     if (!map) {
@@ -789,15 +719,16 @@ static int select_sni(SSL *ssl, int *al, void *arg) {
         return SSL_TLSEXT_ERR_ALERT_FATAL;
     }
     const char *name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+    size_t name_length=0;
+    if (name) name_length=strlen(name);
     if (!tls_map_apply_choice(ssl, map, (const uint8_t *)name,
-        name ? strlen(name) : 0, al, 0)) {
+        name_length, al, 0)) {
         return SSL_TLSEXT_ERR_ALERT_FATAL;
     }
     return SSL_TLSEXT_ERR_OK;
 }
 
-/* Bind one exact name (or alias) to a certificate index. A duplicate of an
- * already-bound normalized name is refused and names the earlier binding. */
+
 int64_t silly_tls_map_bind(int64_t handle, int64_t certificate, tls_bytes name, tls_map_error *error) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
@@ -828,21 +759,19 @@ int64_t silly_tls_map_bind(int64_t handle, int64_t certificate, tls_bytes name, 
     return 1;
 }
 
-/* Prepare the next credential under the listener's policy. The index it
- * reports is the certificate being prepared, and a prepared-but-unpublished
- * context stays owned by the map until the map is freed. */
+
 static int64_t tls_map_add_credential(int64_t handle, int64_t policy, tls_bytes chain,
     tls_bytes key, tls_map_error *error, int identity_member) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
     if (!map || map->sealed || map->count >= SILLY_TLS_CERTIFICATES_MAX) {
-        if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = map ? map->count : -1; }
+        if (error) { error->field=SILLY_TLS_FIELD_LIMIT; error->index=-1; if (map) error->index=map->count; }
         return 0;
     }
     tls_policy_error prepared = {POLICY_FIELD_NONE, -1};
     int64_t context = silly_tls_context_create_policy(policy, chain, key, &prepared);
     if (!context) {
-        if (error) { error->field = prepared.field; error->index = map->count; error->detail = identity_member ? 0 : -1; }
+        if (error) { error->field=prepared.field; error->index=map->count; error->detail=-1; if (identity_member) error->detail=0; }
         return 0;
     }
     if (identity_member) {
@@ -870,10 +799,7 @@ int64_t silly_tls_map_add_member(int64_t handle, int64_t policy, tls_bytes chain
     return tls_map_add_credential(handle, policy, chain, key, error, 1);
 }
 
-/* Validate the alternate in an isolated context first. Only after its chain,
- * key match and supported family are known do we install it into the matching
- * OpenSSL certificate slot on the set context. Thus a bad second member cannot
- * disturb the primary slot or publish a partial set. */
+
 int64_t silly_tls_map_add_alternate(int64_t handle, int64_t policy, int64_t certificate,
     tls_bytes chain, tls_bytes key, tls_map_error *error) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
@@ -892,12 +818,13 @@ int64_t silly_tls_map_add_alternate(int64_t handle, int64_t policy, int64_t cert
         return 0;
     }
     if (set->members == 0 || set->members >= SILLY_TLS_CREDENTIAL_MEMBERS_MAX) {
-        int64_t member = set->members == 0 ? 1 : set->members;
+        int64_t member=set->members;
+        if (set->members==0) member=1;
         tls_identity_set_fail(set, SILLY_TLS_FIELD_LIMIT, member);
         if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = certificate; error->detail = member; }
         return 0;
     }
-    (void)policy; /* Policy belongs to the destination context, configured once. */
+    (void)policy;
     if (!tls_budget_init()) {
         tls_identity_set_fail(set, POLICY_FIELD_INTERNAL, set->members);
         if (error) { error->field = POLICY_FIELD_INTERNAL; error->index = certificate; error->detail = set->members; }
@@ -964,12 +891,7 @@ int64_t silly_tls_map_add_rpk(int64_t handle, int64_t policy, tls_bytes key,
     return map->count;
 }
 
-/* Publish. Every certificate must be prepared and bound, and an explicit
- * default must name a prepared certificate. With no default, the first
- * certificate is published as the carrier context and select_sni aborts
- * handshakes that offer no SNI or an unrecognized name. A member-set failure
- * is sticky: only freeing the unsealed map and retrying a fresh map can restore
- * publishability after an alternate credential attempt fails. */
+
 int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_error *error) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
@@ -1015,8 +937,10 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
         if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = default_certificate; }
         return 0;
     }
-    map->fallback = default_certificate < 0 ? -1 : default_certificate;
-    SSL_CTX *published = map->contexts[map->fallback < 0 ? 0 : map->fallback];
+    map->fallback=default_certificate;
+    int64_t published_index=map->fallback;
+    if (published_index<0) published_index=0;
+    SSL_CTX *published=map->contexts[published_index];
     int slot = tls_map_slot(1);
     if (slot < 0 || SSL_CTX_set_ex_data(published, slot, map) != 1) {
         map->fallback = -1;
@@ -1043,8 +967,7 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
             return 0;
         }
     }
-    /* The map owns the contexts it prepared, so the published context is not
-     * freed by the caller; the map reference is dropped after seal. */
+
     map->sealed = 1;
     map->refs++;
     return (int64_t)(intptr_t)published;
@@ -1052,22 +975,23 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
 
 int64_t silly_tls_map_certificate_count(int64_t context) {
     tls_cert_map *map = tls_map_of(context);
-    return map ? map->count : -1;
+    if (!map) return -1;
+    return map->count;
 }
 
 int64_t silly_tls_map_binding_count(int64_t context) {
     tls_cert_map *map = tls_map_of(context);
-    return map ? map->bindings : -1;
+    if (!map) return -1;
+    return map->bindings;
 }
 
 int64_t silly_tls_map_default(int64_t context) {
     tls_cert_map *map = tls_map_of(context);
-    return map ? map->fallback : -2;
+    if (!map) return -2;
+    return map->fallback;
 }
 
-/* The certificate an SNI name selects, the default index for an unrecognized
- * name, or -1 when the map has no default. -2 names a handle without a map and
- * -3 a name that cannot be a key. */
+
 int64_t silly_tls_map_lookup(int64_t context, tls_bytes name) {
     tls_cert_map *map = tls_map_of(context);
     if (!map) return -2;
@@ -1076,7 +1000,8 @@ int64_t silly_tls_map_lookup(int64_t context, tls_bytes name) {
     int64_t length = silly_tls_normalize_name(name, (tls_bytes){(uint8_t *)normalized, sizeof(normalized)});
     if (length < 0) return -3;
     int64_t found = tls_map_find(map, normalized, length);
-    return found >= 0 ? map->table[found].certificate : map->fallback;
+    if (found>=0) return map->table[found].certificate;
+    return map->fallback;
 }
 
 static int bio_create(BIO *b) { BIO_set_init(b, 1); BIO_set_data(b, NULL); return 1; }
@@ -1099,7 +1024,8 @@ static int bio_write_socket(BIO *b, const char *in, int len) {
 }
 static long bio_control(BIO *b, int command, long number, void *ptr) {
     (void)b; (void)number; (void)ptr;
-    return command == BIO_CTRL_FLUSH ? 1 : 0;
+    if (command==BIO_CTRL_FLUSH) return 1;
+    return 0;
 }
 static int64_t create_ssl(int64_t context, int32_t fd) {
     if (!context || fd < 0) return 0;
@@ -1117,7 +1043,7 @@ static int64_t create_ssl(int64_t context, int32_t fd) {
     if (!bio) { BIO_meth_free(method); SSL_free(s); return 0; }
     BIO_set_data(bio, (void *)(intptr_t)fd);
     SSL_set_bio(s, bio, bio);
-    /* Method outlives BIO: freed alongside session below. */
+
     if (!SSL_set_app_data(s, method)) {
         SSL_free(s);
         BIO_meth_free(method);
@@ -1174,10 +1100,11 @@ void silly_tls_session_free(int64_t h) {
 
 static int64_t session_ssl(int64_t h) {
     tls_session *session = (tls_session *)(intptr_t)h;
-    return session ? session->ssl : 0;
+    if (!session) return 0;
+    return session->ssl;
 }
 
-/* Positive = bytes or operation complete, -1/-2 = want read/write, -3 = close_notify, -4 = fatal. */
+
 static int64_t outcome(SSL *s, int result) {
     if (result > 0) return result;
     switch (SSL_get_error(s, result)) {
@@ -1199,7 +1126,7 @@ static int64_t perform_write(int64_t h, tls_bytes b) {
 static int64_t perform_close(int64_t h) {
     SSL *s = (SSL *)(intptr_t)h; if (!s) return -4;
     ERR_clear_error(); int r = SSL_shutdown(s);
-    /* Zero means our close_notify was sent; waiting for the peer is not required. */
+
     if (r == 0) return 1;
     return outcome(s, r);
 }
@@ -1231,25 +1158,33 @@ int64_t silly_tls_close(int64_t h) {
     tls_current_budget = NULL;
     return result;
 }
-int64_t silly_tls_pending(int64_t h) { return h ? SSL_pending((SSL *)(intptr_t)session_ssl(h)) : 0; }
+int64_t silly_tls_pending(int64_t h) {
+    if (!h) return 0;
+    return SSL_pending((SSL *)(intptr_t)session_ssl(h));
+}
 int64_t silly_tls_alpn(int64_t h) {
     if (!h) return -1;
     const unsigned char *p = NULL; unsigned int n = 0;
     SSL_get0_alpn_selected((SSL *)(intptr_t)session_ssl(h), &p, &n);
-    return n == 8 && memcmp(p, "http/1.1", 8) == 0 ? 1 : 0;
+    if (n==8 && memcmp(p,"http/1.1",8)==0) return 1;
+    return 0;
 }
 
-/* Core dispatches through this table without linking OpenSSL itself. */
+
 static int64_t table_read(int64_t h, uint8_t *p, int64_t n) {
     return silly_tls_read(h, (tls_bytes){p, n});
 }
 static int64_t table_write(int64_t h, const uint8_t *p, int64_t n) {
     return silly_tls_write(h, (tls_bytes){(uint8_t *)p, n});
 }
-static int64_t table_protocol(int64_t h) { return silly_tls_alpn(h) == 1 ? 2 : 1; }
+static int64_t table_protocol(int64_t h) {
+    if (silly_tls_alpn(h)==1) return 2;
+    return 1;
+}
 static int64_t context_retain(int64_t context) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)context;
-    return ctx && SSL_CTX_up_ref(ctx) == 1 ? context : 0;
+    if (!ctx || SSL_CTX_up_ref(ctx)!=1) return 0;
+    return context;
 }
 int64_t silly_tls_dispatch(void) {
     static const struct silly_tls_dispatch table = { silly_tls_session_create, silly_tls_session_free,

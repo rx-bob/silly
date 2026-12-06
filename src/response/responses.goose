@@ -1,4 +1,3 @@
-// Buffered response helpers copy application bytes and prepare exactly one response.
 namespace silly;
 
 import.response;

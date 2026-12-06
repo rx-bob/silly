@@ -1,0 +1,67 @@
+require "LAWS"
+
+implement FixedBody
+  def init(length: Nat) : StepResult(FixedBody)
+    StepResult.accepted(FixedBody.new(declared: length, fresh: true, remaining: length, consumed: 0, complete: length == 0, truncated: false))
+  end
+
+  on read(available: Nat) do
+    if self.truncated
+      self.with(fresh: false, consumed: 0)
+    else
+      if available >= self.remaining
+        self.with(fresh: false, consumed: self.remaining, remaining: 0, complete: true)
+      else
+        self.with(fresh: false, consumed: available, remaining: self.remaining - available, complete: (self.remaining - available) == 0)
+      end
+    end
+  end
+
+  on eof() do
+    self.with(fresh: false, consumed: 0, truncated: not self.complete)
+  end
+end
+
+proof :read_reaches_boundary do |body, available|
+  qed
+end
+
+proof :read_before_boundary do |body, available|
+  qed
+end
+
+proof :truncated_read_consumes_nothing do |body, available|
+  qed
+end
+
+proof :completion_at_zero do
+  init do |length|
+    qed
+  end
+  step do |body, act, ih|
+    case act
+    when FixedBodyAction.read(available)
+      qed
+    when FixedBodyAction.eof
+      qed
+    end
+  end
+end
+
+proof :initial_length do
+  init do |length|
+    qed
+  end
+  step do |s, act, ih|
+    case act
+    when FixedBodyAction.read(available)
+      qed
+    when FixedBodyAction.eof
+      qed
+    end
+  end
+end
+
+proof :eof_preserves_boundary do |s|
+  qed
+end

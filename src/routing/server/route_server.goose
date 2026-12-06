@@ -1,0 +1,211 @@
+namespace silly;
+
+import quill from "../../../vendors/quill";
+
+import std;
+
+import src.routing.router.router;
+import src.routing.server.route_policy;
+import src.routing.server.route_state_server;
+import src.routing.types.route_captures;
+import src.routing.types.route_match;
+import src.routing.types.route_plan;
+import src.routing.types.route_types;
+
+fn serve<R, D, H>(options: ServerOptions) -> ServerResult {
+    return serve_with_errors<R>(options, D, H, default_response_error);
+}
+
+fn serve_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
+    var resolved = options;
+    let outer = !resolved.log_resolved;
+    let owned = resolve_server_log(resolved);
+    let result = serve_resolved_with_errors<R>(resolved, D, H, E);
+    finish_server_log(resolved, result, outer, owned);
+    return result;
+}
+
+fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
+    if !valid_server_options(options) {
+        return ServerResult {
+            ok: false,
+            error: ServerError.InvalidOptions,
+            message: "invalid server options",
+            ..
+        };
+    }
+    var entries: RouteEntry<R>[>..] = [];
+    var segments: RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = Router<R> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        limits: options.route_limits,
+        ..
+    };
+    D(router);
+    let plan = prepare(router);
+    if plan.issue.error != RouteError.None {
+        return route_failure(plan.issue);
+    }
+    return serve_prepared_with_errors(options, plan, H, E);
+}
+
+fn route_failure(issue: RouteIssue) -> ServerResult {
+    return ServerResult {
+        ok: false,
+        error: ServerError.Routes,
+        message: "invalid route declarations; see route_issue",
+        route_issue: issue,
+        ..
+    };
+}
+
+fn serve_prepared<R, H>(options: ServerOptions, plan: RoutePlan<R>) -> ServerResult {
+    return serve_prepared_with_errors(options, plan, H, default_response_error);
+}
+
+fn serve_prepared_with_errors<R, H, E>(options: ServerOptions, plan: RoutePlan<R>) -> ServerResult {
+    var resolved = options;
+    let outer = !resolved.log_resolved;
+    let owned = resolve_server_log(resolved);
+    var app = NoState {
+    };
+    let result = serve_prepared_with_cleanup_and_errors(resolved, plan, app, H, endpoint_cleanup, E);
+    finish_server_log(resolved, result, outer, owned);
+    return result;
+}
+
+fn run_prepared_server<R, H>(options: ServerOptions, listener: silly_transport::Descriptor,
+    wake: silly_transport::Descriptor, plan: RoutePlan<R>) -> ServerResult {
+    return run_prepared_server_with_errors(options, listener, wake, plan, H, default_response_error);
+}
+
+fn run_prepared_server_with_errors<R, H, E>(options: ServerOptions, listener: silly_transport::Descriptor,
+    wake: silly_transport::Descriptor, plan: RoutePlan<R>) -> ServerResult {
+    var app = NoState {
+    };
+    return run_prepared_server_with_cleanup_and_errors(options, listener, wake, plan, app,
+        H, endpoint_cleanup, E);
+}
+
+fn dispatch_route<R, A, S, H>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
+    dispatch_route_with_cleanup(plan, ctx, H, endpoint_cleanup);
+}
+
+fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) -> RouteMatch {
+    if ctx.request.route_id >= 0 && ctx.request.route_id < plan.entries.len
+        && plan.issue.error == RouteError.None {
+        return RouteMatch {
+            result: RouteMatchResult.Matched,
+            route_id: ctx.request.route_id,
+            scope: plan.entries[ctx.request.route_id].scope,
+        };
+    }
+    let audit = ctx.audit;
+    if ctx.request.host_selection.status != HostSelectStatus.Unmatched
+        && ctx.request.host_selection.scope >= 0 {
+        if audit && audit.selection == CompletionSelection.Generated {
+            return RouteMatch {
+                result: if ctx.request.method == "OPTIONS" {
+                    RouteMatchResult.GeneratedOptions
+                } else {
+                    RouteMatchResult.MethodNotAllowed
+                },
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        if audit && audit.selection == CompletionSelection.NotFound {
+            return RouteMatch {
+                result: RouteMatchResult.NotFound,
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        if audit {
+            return RouteMatch {
+                result: RouteMatchResult.InvalidMethod,
+                route_id: -1,
+                scope: ctx.request.host_selection.scope,
+            };
+        }
+        return match_scoped_route(plan, ctx.request.host_selection.scope,
+            ctx.request.method, ctx.request.target);
+    }
+
+    let host = HostContext {
+        listener_id: ctx.request.listener_id,
+        authority: request_authority(ctx.request.target, ctx.request.headers),
+    };
+    return match_host_route(plan, host, ctx.request.method, ctx.request.target);
+}
+
+fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
+    let selected = resolve_dispatched_match(plan, ctx);
+    let audit = ctx.audit;
+    if audit {
+        audit.route_id = selected.route_id;
+        audit.selection = if selected.result == RouteMatchResult.Matched {
+            CompletionSelection.Matched
+        } else if selected.result == RouteMatchResult.NotFound {
+            CompletionSelection.NotFound
+        } else if selected.result == RouteMatchResult.GeneratedOptions
+            || selected.result == RouteMatchResult.MethodNotAllowed {
+            CompletionSelection.Generated
+        } else {
+            CompletionSelection.Unavailable
+        };
+    }
+    if selected.result == RouteMatchResult.Matched {
+        var routed = Context<A, S> {
+            request: ctx.request,
+            response: ctx.response,
+            app: ctx.app,
+            stream_start: ctx.stream_start,
+            audit: ctx.audit,
+            logger: ctx.logger,
+            route_captures: route_captures(plan, selected.route_id, ctx.request.target),
+            ..
+        };
+        coordinate_endpoint(routed, plan.entries[selected.route_id].action, H, C);
+    } else if selected.result == RouteMatchResult.GeneratedOptions
+        || selected.result == RouteMatchResult.MethodNotAllowed {
+        route_method_reply(plan, ctx, selected);
+    } else if selected.result == RouteMatchResult.NotFound {
+        route_empty_reply(ctx, 404);
+    } else if selected.result == RouteMatchResult.PathLimit {
+        route_empty_reply(ctx, 414);
+    } else {
+        route_empty_reply(ctx, 400);
+    }
+}
+
+fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , selected: RouteMatch) {
+    var allow: u8[>..] = [];
+    let error = route_allow_scoped(allow, plan, selected.scope, ctx.request.target,
+        ctx.response.limits.header_bytes_max);
+    if error != ResponseError.None {
+        fail_response(ctx.response, error);
+        return;
+    }
+    let status: i32 = if selected.result == RouteMatchResult.GeneratedOptions {
+        204
+    } else {
+        405
+    };
+    if begin_response(ctx.response, status) != ResponseError.None {
+        return;
+    }
+    if add_header(ctx.response, "Allow", allow) != ResponseError.None {
+        return;
+    }
+    prepare_response(ctx.response);
+}
+
+fn route_empty_reply<A, S>(ctx: Context<A, S> & , status: i32) {
+    if begin_response(ctx.response, status) == ResponseError.None {
+        prepare_response(ctx.response);
+    }
+}

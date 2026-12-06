@@ -1,4 +1,3 @@
-// Source-audited endpoint shapes; only deterministic contract handlers run.
 namespace promptnook_contract;
 
 import.route_contract_types;

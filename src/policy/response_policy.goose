@@ -1,4 +1,3 @@
-// Immutable policy snapshots preserve known-route declarations and classify scoped misses.
 namespace silly;
 
 import.cors;
@@ -89,7 +88,6 @@ fn response_policy_prefix(prefix: u8[:], path: u8[:]) -> bool {
         && (path.len == prefix.len || path[prefix.len] == '/');
 }
 
-// Unknown paths choose the longest configured literal prefix in the same scope; latest declaration wins ties.
 fn scoped_response_policy<R>(plan: RoutePlan<R>, scope: i64, path: u8[:]) -> i64 {
     var selected: i64 = -1;
     var length: i64 = -1;

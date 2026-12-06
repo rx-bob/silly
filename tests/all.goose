@@ -1,6 +1,4 @@
-// Alternate verification entrypoint; each fixture remains an isolated executable.
-
-import runner from "../scripts";
+import runner from "../support/goose_check";
 
 fn::main() {
     silly_check::execute_runner();

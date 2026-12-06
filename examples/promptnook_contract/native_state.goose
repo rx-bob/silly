@@ -1,12 +1,9 @@
-// Executable ownership contract, not a production Turso/ZIP binding or PromptNook business port.
-// The integration fixture supplies these adapters only in tests/native_state_test.build.
 namespace promptnook_native_example;
-
-import silly from "../..";
 
 import std;
 
 import.native_bindings;
+import silly;
 
 enum Route {
     Health,
@@ -51,7 +48,7 @@ fn handle(ctx: silly::Context<App, silly::NoStream> & , route: Route) {
     }
     assert(ctx.app.owns_native);
     assert(ctx.app.opened);
-    // Keep each complete sequence inside this one lane invocation.
+
     if route == Route.DatabaseFirst || route == Route.DatabaseSecond {
         let value: i64 = if route == Route.DatabaseFirst {
             11
@@ -104,7 +101,6 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     return silly::HookResult.Ok;
 }
 
-// Copy startup configuration into owners; never pass native global handles between threads.
 fn options(timeout_ms: i64 = 10000) -> silly::RuntimeOptions {
     return silly::RuntimeOptions {
         workers: 2,

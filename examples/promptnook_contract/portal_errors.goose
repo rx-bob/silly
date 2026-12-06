@@ -1,13 +1,13 @@
-// Application diagnostics are stable text; transport classes remain typed and credentials stay excluded.
 namespace promptnook_portal;
 
 import client from "../../client";
-import silly from "../..";
 
 import std;
 
 import.portal_types;
+import client.client;
 import client.proxy;
+import silly;
 
 struct ErrorEnvelope {
     error: const u8[:],
@@ -35,7 +35,7 @@ fn error_response(status: i32, error: u8[:], message: u8[:]) -> silly_client::Pr
     } else {
         response.body.append(body);
     }
-    // Legacy proxy error responses intentionally omit Content-Type.
+
     return response;
 }
 

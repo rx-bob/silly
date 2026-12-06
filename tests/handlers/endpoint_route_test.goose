@@ -1,8 +1,7 @@
-// A routed child context cannot overwrite the parent's mount/capture view on guard exit.
 namespace endpoint_route_test;
 
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
 
@@ -80,7 +79,7 @@ fn check(plan: silly::RoutePlan<Route>, path: u8[:], status: i32) {
     };
     var app = App {
     };
-    // Parent carries a different retained capture view, proving it survives child dispatch.
+
     let parent = silly::route_captures(plan, 0, "/mounted/parent/ok/original");
     var ctx = Context {
         request: request,

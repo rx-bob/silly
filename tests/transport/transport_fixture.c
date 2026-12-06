@@ -1,4 +1,4 @@
-// Deterministic interrupted readiness call. Test-only signal installation is restored.
+
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif

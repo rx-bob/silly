@@ -1,11 +1,10 @@
-// Run, then open http://127.0.0.1:8083/ for the HTML form and escaped result.
-
 import quill from "../vendors/quill";
 import silly from "..";
 
 import std;
 
 import.web_routes;
+import silly;
 
 fn::main() {
     var app = web_example::App {

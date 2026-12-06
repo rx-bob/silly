@@ -1,12 +1,13 @@
-// A stopped TCP reader exhausts finite transport capacity and pauses the real producer.
 namespace pressure;
 
 import quill from "../../../vendors/quill";
-import silly from "../../../";
+import silly from "../../..";
 import tls from "../../../tls";
 
 import os;
 import std;
+
+import tls.tls;
 
 extern fn pressure_provider(provider: i64) -> i64;
 

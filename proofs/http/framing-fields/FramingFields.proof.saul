@@ -1,0 +1,74 @@
+require "LAWS"
+
+implement FramingFields
+  def init() : StepResult(FramingFields)
+    StepResult.accepted(FramingFields.new(decision: 0, value: 0, digits: false, seen_length: false, length: 0, chunked: false, other_coding: false, bad: false))
+  end
+  on digit(d: Nat) do
+    if self.bad or d > 9 or self.value > 922337203685477580 or (self.value == 922337203685477580 and d > 7)
+      self.with(bad: true)
+    else
+      self.with(value: self.value * 10 + d, digits: true)
+    end
+  end
+  on end_length() do
+    if not self.digits or (self.seen_length and not (self.value == self.length))
+      self.with(bad: true)
+    else
+      self.with(value: 0, digits: false, seen_length: true, length: self.value)
+    end
+  end
+  on coding(is_chunked: Bool) do
+    if self.chunked
+      self.with(bad: true)
+    else
+      if is_chunked
+        self.with(chunked: true)
+      else
+        self.with(other_coding: true)
+      end
+    end
+  end
+  on malformed() do
+    self.with(bad: true)
+  end
+  on finish(http11: Bool) do
+    if (self.other_coding or self.chunked) and (self.seen_length or not http11 or not self.chunked)
+      self.with(bad: true, decision: 3)
+    else
+      if self.bad
+        self.with(decision: 3)
+      else
+        if self.other_coding
+          self.with(decision: 4)
+        else
+          if self.chunked
+            self.with(decision: 2)
+          else
+            if self.seen_length
+              self.with(decision: 1)
+            else
+              self.with(decision: 0)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :decimal_digit_result do |s, d|
+  qed
+end
+
+proof :length_agreement do |s|
+  qed
+end
+
+proof :final_chunked_only do |s, is_chunked|
+  qed
+end
+
+proof :coding_requires_final_chunked do |s, http11|
+  qed
+end

@@ -1,4 +1,3 @@
-// Precommit response failures are rendered into fresh bounded owners, without transport access.
 namespace silly;
 
 import.response;
@@ -52,7 +51,7 @@ fn response_failure(response: Response&, allow_stream: bool = false) -> Response
             response.error
         };
     } else if response.mode != ResponseBodyMode.Buffered && !allow_stream {
-        // Only an owner with producer scheduling may accept a selected stream.
+
         failure.kind = ResponseFailureKind.Serialization;
         failure.error = ResponseError.InvalidState;
     }

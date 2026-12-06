@@ -1,4 +1,3 @@
-// Source: http_posix.c:210. Application URL normalization strips userinfo and fragments.
 namespace promptnook_mcp;
 
 import std;

@@ -1,4 +1,3 @@
-// Canonical policy-owned CORS fields replace application conflicts before wire commitment.
 namespace silly;
 
 import std;

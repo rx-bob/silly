@@ -1,4 +1,3 @@
-// Deferred metadata uses the shared server writer; bounded inspection is an explicit application choice.
 namespace silly_client;
 
 import silly from "..";
@@ -13,6 +12,7 @@ import.request;
 import.response;
 import.transport;
 import.types;
+import silly;
 
 fn proxy_prepare<F, I>(state: ProxyTransfer&, out: silly::ChunkWriter&,
     status: ClientSnapshot) -> silly::StreamStep {

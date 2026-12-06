@@ -575,7 +575,7 @@ comparison confirmed all text outside those blocks unchanged, preserving story I
 requirements, order and original design metadata. Historical "proposed" prose in
 that frozen plan is not the status of the shipped implementation.
 
-The [Goose verification runner](../scripts/check.goose) and
+The [Goose verification runner](../support/goose_check/check.goose) and
 [suite entry point](../tests/all.goose) implement group/mode selection, per-check
 logs and failure exit status. Reference checks include consumers copied outside the
 checkout; compiler checks include negative lifetime/static dispatch fixtures and

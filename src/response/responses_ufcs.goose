@@ -1,5 +1,3 @@
-// Public method syntax delegates synchronously without retaining callbacks or input bytes.
-
 import.response;
 import.responses;
 import.responses_types;

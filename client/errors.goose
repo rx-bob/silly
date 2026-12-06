@@ -1,4 +1,3 @@
-// Boundary error numbers are stable and distinct from retained libcurl diagnostic codes.
 namespace silly_client;
 
 import.types;

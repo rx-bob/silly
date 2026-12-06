@@ -1,12 +1,12 @@
-// Consumer-local diagnostics retain source messages without exposing native errors or credentials.
 namespace promptnook_mcp;
 
 import client from "../../client";
-import silly from "../..";
 
 import std;
 
 import.mcp_client;
+import client.client;
+import silly;
 
 struct CheckResponse {
     status: i32 = 502,

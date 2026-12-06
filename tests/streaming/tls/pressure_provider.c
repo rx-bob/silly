@@ -41,11 +41,14 @@ int64_t pressure_provider(int64_t provider) {
     counted.write = write_bytes;
     return (int64_t)(intptr_t)&counted;
 }
-int64_t pressure_blocked(void) { return paused ? -1 : blocked; }
+int64_t pressure_blocked(void) {
+    if (paused) return -1;
+    return blocked;
+}
 
-/* Exercise several record writes in one 4096-byte application offer. On
- * Linux a writable socket can otherwise accept the entire offer each time
- * and simply stop signalling POLLOUT before OpenSSL observes EAGAIN. */
+
+
+
 int32_t pressure_fragment_records(int64_t context) {
     return SSL_CTX_set_max_send_fragment((SSL_CTX *)(intptr_t)context, 512) == 1;
 }

@@ -1,7 +1,7 @@
-/* Independent TLS client for provider policy fixtures. Test-only: it verifies
- * the fixture CA and hostname and reports the negotiated parameters so a
- * client restricted to one generation can demonstrate acceptance or rejection.
- * Python's LibreSSL binding cannot negotiate TLS 1.3, so this client covers it. */
+
+
+
+
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <openssl/err.h>
@@ -17,7 +17,8 @@
 static const char *last_error(void) {
     static char text[256];
     unsigned long code = ERR_get_error();
-    const char *reason = code ? ERR_reason_error_string(code) : NULL;
+    const char *reason=NULL;
+    if (code) reason=ERR_reason_error_string(code);
     if (!reason) return "handshake";
     size_t length = strlen(reason);
     if (length >= sizeof(text)) length = sizeof(text) - 1;
@@ -27,7 +28,9 @@ static const char *last_error(void) {
     return text;
 }
 static void fail(const char *reason) {
-    printf("fail %s\n", reason ? reason : "unknown");
+    const char *message="unknown";
+    if (reason) message=reason;
+    printf("fail %s\n",message);
     fflush(stdout);
     exit(1);
 }
@@ -43,12 +46,14 @@ static int version_constant(const char *text, int *value) {
 static const char *negotiated_group(SSL *ssl) {
 #if defined(SSL_get_negotiated_group)
     int group = SSL_get_negotiated_group(ssl);
-    const char *name = group > 0 ? SSL_group_to_name(ssl, group) : NULL;
-    return name ? name : "none";
+    const char *name=NULL;
+    if (group>0) name=SSL_group_to_name(ssl,group);
+    if (name) return name;
+    return "none";
 #else
     (void)ssl;
-    /* The fixture reports "none" when the capability is absent, so both sides of
-     * the comparison use the same sentinel on any provider. */
+
+
     return "none";
 #endif
 }
@@ -70,8 +75,8 @@ static void send_all(SSL *ssl, const char *bytes, size_t length) {
         sent += (size_t)written;
     }
 }
-/* Print the status line and the response body so a fixture route can be checked
- * through the same verified session that negotiated the policy. */
+
+
 static void request(SSL *ssl, const char *host, const char *path) {
     char head[512];
     int length = snprintf(head, sizeof(head), "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host);
@@ -93,7 +98,8 @@ static void request(SSL *ssl, const char *host, const char *path) {
         return;
     }
     char *body = strstr(response, "\r\n\r\n");
-    body = body ? body + 4 : response + used;
+    if (body) body+=4;
+    else body=response+used;
     printf("status %d\n", status);
     if (body < response + used) fwrite(body, 1, (size_t)(response + used - body), stdout);
     if (used == 0 || response[used - 1] != '\n') putchar('\n');
@@ -140,8 +146,9 @@ int main(int argc, char **argv) {
     SSL_set_fd(ssl, fd);
     if (SSL_connect(ssl) != 1) fail(last_error());
     const SSL_CIPHER *cipher = SSL_get_current_cipher(ssl);
-    printf("ok %s %s %s\n", SSL_get_version(ssl), cipher ? SSL_CIPHER_get_name(cipher) : "none",
-        negotiated_group(ssl));
+    const char *cipher_name="none";
+    if (cipher) cipher_name=SSL_CIPHER_get_name(cipher);
+    printf("ok %s %s %s\n",SSL_get_version(ssl),cipher_name,negotiated_group(ssl));
     fflush(stdout);
     if (path) request(ssl, name, path);
     SSL_shutdown(ssl);

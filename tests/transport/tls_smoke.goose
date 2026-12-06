@@ -1,8 +1,12 @@
 namespace tls_smoke;
 
+import quill from "../../vendors/quill";
+import silly from "../..";
 import tls from "../../tls";
 
 import os;
+
+import tls.tls;
 
 fn check_map_paths(cert_path: const u8[:], key_path: const u8[:]) {
     let policy = silly_tls::Policy {

@@ -1,4 +1,3 @@
-// Flat identity carried across suspension and owner queues; never a reusable-slot pointer.
 namespace silly;
 
 struct TransferKey {

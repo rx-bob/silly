@@ -46,7 +46,7 @@ goose check tests/lifetimes/request_clear_rejected.goose --offline -O2
 ```
 
 The last two commands must fail with the table's lifetime diagnostic. The
-positive fixture must succeed in both modes. See `scripts/check.goose` for the
+positive fixture must succeed in both modes. See `support/goose-check/check.goose` for the
 full deterministic compiler and functional suite.
 
 The compiler tracks last use, so reset after a view's final use may be accepted

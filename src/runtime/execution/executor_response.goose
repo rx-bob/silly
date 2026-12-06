@@ -1,0 +1,146 @@
+namespace silly;
+
+import std;
+
+import src.runtime.execution.executor_types;
+import src.runtime.lifecycle.lifecycle_driver;
+import src.runtime.worker.worker_options;
+
+struct LaneReply {
+    key: TransferKey,
+    outcome: ExecutionOutcome = ExecutionOutcome.Completed,
+    head: u8[..16384] = [],
+    body: u8[..65536] = [],
+    completion: CompletionData = CompletionData {
+    },
+    close_after_reply: bool = true,
+}
+
+fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
+    driver: LifecycleDriver<R, A> & , hooks: HookState&) -> LaneReply {
+    if !lane_work_matches(start, work, driver.plan) {
+        return LaneReply {
+            key: work.key,
+            outcome: ExecutionOutcome.Unavailable,
+            completion: work.completion,
+            ..
+        };
+    }
+    var options = worker_server_options(start.server);
+    options.limits.head_bytes_max = start.options.head_bytes_max;
+    options.limits.body_bytes_max = start.options.body_bytes_max;
+    options.limits.output_bytes_max = start.options.response_body_bytes_max;
+    options.response_head_bytes_max = start.options.response_head_bytes_max;
+    var head: u8[16384] = [0; 16384];
+    var body: u8[65536] = [0; 65536];
+    var staging: u8[1] = [0];
+    var connection = Connection {
+        listener_id: work.listener_id,
+        request_bytes: work.body.len,
+        close_after_reply: work.close_after_reply,
+        completion: work.completion,
+        host_selection: work.host_selection,
+        response_policy: work.response_policy,
+        ..
+    };
+    connection.completion.execution = ExecutionOutcome.Completed;
+    scan_head(connection.scan, work.head, options.limits);
+    var input = work.head;
+    var request = work.body;
+    let buffers = ConnectionBuffers {
+        input: input,
+        head: head[..start.options.response_head_bytes_max],
+        body: body[..start.options.response_body_bytes_max],
+        request: request,
+        staging: staging,
+        hooks: hooks,
+    };
+    fn dispatch(state: LifecycleDriver<R, A> & , ctx: BufferedContext&) {
+        dispatch_lifecycle_route(state, ctx, H);
+        if ctx.response.error == ResponseError.OutputLimit || ctx.response.error == ResponseError.HeaderBytesLimit {
+            let audit = ctx.audit;
+            if audit {
+                audit.execution = ExecutionOutcome.OutputLimit;
+            }
+        }
+    }
+
+    fn observe(state: LifecycleDriver<R, A> & , event: ServerEvent) -> HookResult {
+        return observe_lifecycle(state, event, L);
+    }
+    let outcome = build_lane_response(connection, buffers, options, driver, dispatch, observe, E);
+    return LaneReply {
+        key: work.key,
+        outcome: outcome,
+        head: head[..connection.head_bytes],
+        body: body[..connection.body_bytes],
+        completion: connection.completion,
+        close_after_reply: connection.close_after_reply,
+    };
+}
+
+fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, driver: D&) -> ExecutionOutcome {
+    var fields: HeaderView[>..] = [];
+    var index: HeaderIndexEntry[>..] = [];
+    let parsed = parse_head(buffers.input, fields, index, options.limits);
+    if parsed.result != HeadResult.Complete {
+        return ExecutionOutcome.InputLimit;
+    }
+    connection.http_minor = parsed.http_minor;
+    let request = Request {
+        listener_id: connection.listener_id,
+        host: driver_selected_host(driver, connection.host_selection),
+        host_selection: connection.host_selection,
+        route_id: connection.completion.route_id,
+        method: parsed.method,
+        target: parsed.target,
+        headers: fields,
+        header_index: index,
+        body_framing: parsed.framing,
+        body_state: RequestBody.Buffered {
+            bytes: buffers.request
+        },
+        ..
+    };
+    let wire = ResponseWireOptions {
+        http_minor: parsed.http_minor,
+        request_method: parsed.method,
+        close: connection.close_after_reply,
+        ..
+    };
+    let failure = application_reply(connection, buffers, options, request, wire, driver, H, O);
+    if buffers.hooks.failure != HookResult.Ok {
+        return ExecutionOutcome.Unavailable;
+    }
+    if failure.error != ResponseError.None {
+        render_reply(connection, buffers, options, wire, failure, E);
+    }
+    return if failure.error == ResponseError.OutputLimit || failure.error == ResponseError.HeaderBytesLimit
+        || failure.error == ResponseError.HeaderCountLimit {
+        ExecutionOutcome.OutputLimit
+    } else {
+        ExecutionOutcome.Completed
+    };
+}
+
+fn lane_work_matches<R>(start: LaneStart, work: ExecWork, plan: RoutePlan<R>) -> bool {
+    if plan.issue.error != RouteError.None
+        || work.completion.selection != CompletionSelection.Matched
+        || work.completion.route_id < 0 || work.completion.route_id >= plan.entries.len
+        || work.host_selection.status == HostSelectStatus.Unmatched
+        || work.host_selection.scope < 0 || work.host_selection.scope >= plan.host_scopes.len {
+        return false;
+    }
+    let entry = plan.entries[work.completion.route_id];
+    if entry.scope != work.host_selection.scope {
+        return false;
+    }
+    return match entry.options.execution {
+        Inherit => false,
+        Inline => false,
+        Lane lane => lane.index == start.lane && work.lane == start.lane,
+        Serialized selected => start.lane == 0 && work.lane == 0
+            && selected.lane == start.options.serialized_name && valid_serialized_name(selected.lane),
+    };
+}

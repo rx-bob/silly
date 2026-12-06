@@ -1,9 +1,7 @@
-// Opt-in listener certificate collection for one TLS listener.
 namespace silly_tls;
 
 import.provider;
 
-// One additional X.509 chain and its matching private key.
 struct CredentialPair {
     chain: const u8[:] = "",
     key: const u8[:] = "",
@@ -14,28 +12,20 @@ enum CredentialFormat {
     RawPublicKey
 }
 
-// One X.509 pair or one explicitly requested RFC 7250 signing key. Raw-key
-// mode uses `raw_key`; the legacy `chain` and `key` fields keep their meaning.
 struct Certificate {
     chain: const u8[:] = "",
     key: const u8[:] = "",
     format: CredentialFormat = CredentialFormat.X509,
     raw_key: const u8[:] = "",
-    // At most one additional X.509 pair. Together with the primary pair this
-    // lets one identity set carry one RSA and one ECDSA chain.
+
     alternate_pairs: const CredentialPair[:] = EMPTY_CREDENTIAL_PAIRS,
 }
 
-// One exact DNS name or alias bound to a certificate by its zero-based index in
-// the collection. The name is an exact SNI name: no wildcard is interpreted, so
-// certificate name coverage stays independent of application wildcard routing.
 struct Binding {
     name: const u8[:] = "",
     certificate: i64 = 0,
 }
 
-// Optional TLS association from one listener/scope pair to an existing
-// certificate collection member. Route declarations remain TLS-agnostic.
 struct HostIdentity {
     listener_id: i64 = -1,
     scope: const u8[:] = "",
@@ -46,38 +36,24 @@ const EMPTY_CERTIFICATES: Certificate[0] = [];
 const EMPTY_BINDINGS: Binding[0] = [];
 const EMPTY_CREDENTIAL_PAIRS: CredentialPair[0] = [];
 
-// A listener certificate collection. Every credential is prepared under the
-// listener's policy, so the configured TLS versions, ALPN and cipher, group and
-// preference settings are the same for each certificate. `default` is the index
-// of the certificate presented when a client sends no SNI or an unrecognized
-// name; -1 configures no default, and such a handshake then fails.
 struct Certificates {
     credentials: const Certificate[:] = EMPTY_CERTIFICATES,
     bindings: const Binding[:] = EMPTY_BINDINGS,
     default: i64 = -1,
 }
 
-// Startup diagnostic for a rejected collection, in the policy field vocabulary.
-// `index` identifies the certificate whose credential failed, the binding whose
-// name was refused, or the certificate a seal limit names; -1 when the failure
-// is no single entry. `detail` is the earlier binding a duplicate name
-// collides with, the failing member position (0, 1 or 2), or -1.
 struct MapError {
     field: PolicyField = PolicyField.None,
     index: i64 = -1,
     detail: i64 = -1,
 }
 
-// Native mirror of MapError, as with the policy diagnostic.
 struct NativeMapError {
     field: i64 = 0,
     index: i64 = -1,
     detail: i64 = -1,
 }
 
-// Native map entry points. A map owns one prepared context per certificate and
-// the immutable name table a handshake reads; ownership is documented in
-// server_tls.c alongside the implementation.
 extern fn silly_tls_map_new() -> i64;
 
 extern fn silly_tls_map_bind(map: i64, certificate: i64, name: const u8[:],
@@ -91,6 +67,7 @@ extern fn silly_tls_map_add_member(map: i64, policy: i64, chain: const u8[:],
 
 extern fn silly_tls_map_add_alternate(map: i64, policy: i64, certificate: i64,
     chain: const u8[:], key: const u8[:], error: NativeMapError&) -> i64;
+
 extern fn silly_tls_map_add_rpk(map: i64, policy: i64, key: const u8[:],
     error: NativeMapError&) -> i64;
 
@@ -98,7 +75,6 @@ extern fn silly_tls_map_seal(map: i64, default_certificate: i64, error: NativeMa
 
 extern fn silly_tls_map_free(map: i64);
 
-// Translate one native diagnostic, keeping the index the native stage named.
 fn map_error(error: NativeMapError) -> MapError {
     return MapError {
         field: policy_field(error.field),
@@ -107,8 +83,6 @@ fn map_error(error: NativeMapError) -> MapError {
     };
 }
 
-// Same translation for a refused binding: the native stage reports no binding
-// position, so the collection position the caller is registering names it.
 fn binding_error(error: NativeMapError, binding: i64) -> MapError {
     return MapError {
         field: policy_field(error.field),
@@ -117,8 +91,6 @@ fn binding_error(error: NativeMapError, binding: i64) -> MapError {
     };
 }
 
-// Add every credential under `builder` and bind every exact SNI name before
-// sealing. On failure the caller frees both `builder` and `map`.
 fn populate_map(map: i64, builder: i64, certificates: Certificates) -> MapError {
     for index in certificates.credentials.len {
         let credential = certificates.credentials[index];
@@ -169,15 +141,12 @@ fn populate_map(map: i64, builder: i64, certificates: Certificates) -> MapError 
     };
 }
 
-// Shared allocation, policy setup, population and publication path for every
-// certificate collection, including host-table projections compiled by the
-// opt-in tls/hosts adapter.
 fn prepare_certificate_map(certificates: Certificates, policy: Policy) -> Context, MapError {
     if certificates.credentials.len == 0
         || certificates.bindings.len == 0
-        || certificates.default < -1
+        || certificates.default < - 1
         || certificates.default >= certificates.credentials.len {
-        let blamed = if certificates.default < -1 || certificates.default >= certificates.credentials.len {
+        let blamed = if certificates.default < - 1 || certificates.default >= certificates.credentials.len {
             certificates.default
         } else {
             -1
@@ -223,7 +192,7 @@ fn prepare_certificate_map(certificates: Certificates, policy: Policy) -> Contex
     };
     let published = silly_tls_map_seal(map, certificates.default, error);
     silly_tls_policy_free(builder);
-    // Published context retains its map; release caller's map ref on every path.
+
     silly_tls_map_free(map);
     if published == 0 {
         return Context {

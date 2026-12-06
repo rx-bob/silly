@@ -1,12 +1,12 @@
-// Owned audit facts contain no headers, tokens or raw bodies. Applications choose lookup keys.
 namespace promptnook_portal;
 
 import client from "../../client";
-import silly from "../..";
 
 import std;
 
+import client.client;
 import client.proxy;
+import silly;
 
 struct AuditText {
     bytes: u8[..1024] = [],
@@ -147,7 +147,6 @@ fn audit_mutation(out: PortalAudit&, body: u8[:]) {
     }
 }
 
-// Call from the application's bounded inspection hook; ordinary streaming need not inspect bodies.
 fn audit_response(out: PortalAudit&, info: silly_client::ProxyInspection, body: u8[:]) {
     out.status = info.status_code;
     out.tag = info.tag;

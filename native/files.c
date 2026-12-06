@@ -1,4 +1,3 @@
-// Bounded filesystem executor. Native workers alone open/read/close transfer descriptors.
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -49,7 +48,7 @@ static void files_close(int fd) {
 #ifdef SILLY_FILES_TEST
     silly_files_test_before_close(fd);
 #endif
-    close(fd); // Never retry: close may already have released the descriptor on EINTR.
+    close(fd);
 }
 
 static int files_hex(unsigned char byte) {
@@ -59,7 +58,6 @@ static int files_hex(unsigned char byte) {
     return -1;
 }
 
-// Relative URL path, decoded exactly once. Separators must be literal, unambiguous '/'.
 static int files_decode(const char *input, char *output) {
     size_t used = 0, component = 0;
     for (size_t at = 0; input[at]; ++at) {
@@ -103,7 +101,6 @@ static void files_snapshot(struct files_slot *slot, const struct stat *metadata)
     slot->directory = S_ISDIR(metadata->st_mode);
 }
 
-// Every descendant is opened without following links. The supplied root is consumed.
 static int files_walk(int root, const char *encoded, int64_t *size, int *error, struct files_slot *slot) {
     char path[FILES_PATH + 1], input[FILES_PATH + 1];
     size_t length = strlen(encoded);
@@ -236,7 +233,7 @@ int64_t silly_files_root_open(files_bytes path) {
     char name[FILES_PATH + 1];
     memcpy(name, path.data, (size_t)path.len);
     int64_t length = path.len;
-    // A trailing slash would make the kernel follow a final symlink before O_NOFOLLOW applies.
+
     while (length > 1 && name[length - 1] == '/') --length;
     name[length] = 0;
     int fd = open(name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -394,7 +391,6 @@ int64_t silly_files_pending(int64_t epoch) {
     return result;
 }
 
-// No active filesystem work is joined. A stopped pool retains its identity until every worker exits.
 int64_t silly_files_finish(int64_t epoch) {
     pthread_mutex_lock(&files_lock);
     int64_t result = epoch <= 0 || epoch != files_epoch ? -ESTALE : files_joining ? -EBUSY
@@ -428,7 +424,6 @@ int64_t silly_files_metadata(int64_t epoch, int64_t token, files_ints output) {
     return -error;
 }
 
-// Bounded OS entropy for multipart boundaries; no process-global pseudo-random state.
 int64_t silly_files_random(files_bytes output) {
     if (!output.data || output.len != 16) return -EINVAL;
 #ifdef __linux__
@@ -445,7 +440,6 @@ int64_t silly_files_random(files_bytes output) {
     return 0;
 }
 
-// Published flags are read only after the open job releases its slot under files_lock.
 int64_t silly_files_static_info(int64_t epoch, int64_t token) {
     pthread_mutex_lock(&files_lock);
     struct files_slot *slot = files_find(epoch, token);

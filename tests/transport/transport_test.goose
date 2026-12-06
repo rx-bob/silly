@@ -1,8 +1,7 @@
-// Actual nonblocking sockets: byte-exact partial writes, pressure, disconnect and wakeups.
 namespace transport_test;
 
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
 
@@ -30,7 +29,7 @@ fn wake_and_close() {
     assert(silly_transport::close(pair.reader).status == silly_transport::IoStatus.Ready);
     assert(pair.reader.fd == -1);
     assert(silly_transport::close(pair.reader).status == silly_transport::IoStatus.Closed);
-    // sendmsg must report EPIPE/ECONNRESET without delivering SIGPIPE to the process.
+
     assert(silly_transport::notify(pair.writer).status == silly_transport::IoStatus.Closed);
     assert(silly_transport::close(pair.writer).status == silly_transport::IoStatus.Ready);
     var replacement = silly_transport::wake_pair();
@@ -111,7 +110,7 @@ fn pressure() {
     let sent = fill_pressure(pair.writer, head, body);
     resume_pressure(pair, head, body, sent);
     close_pair(pair);
-    // Also force the partial write inside the first vector, then cross into the second.
+
     var second = silly_transport::wake_pair(4096);
     assert(second.status == silly_transport::IoStatus.Ready);
     let header_sent = fill_pressure(second.writer, body, "tail");

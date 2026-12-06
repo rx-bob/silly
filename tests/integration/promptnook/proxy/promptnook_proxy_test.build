@@ -1,0 +1,1 @@
+c_sources = ["promptnook_proxy_fixture.c", "../fixtures/client_fixture.c"];

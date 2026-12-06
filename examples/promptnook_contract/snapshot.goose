@@ -1,11 +1,8 @@
-// Application-owned compatibility copy for synchronous contiguous-request consumers.
-// This is decoded-body HTTP/1.1, not the original wire image: framing headers are replaced.
-// Header spelling, order, duplicate fields and wire whitespace survive; trailers do not.
 namespace promptnook_adapters;
 
-import silly from "../..";
-
 import std;
+
+import silly;
 
 enum SnapshotError {
     None,
@@ -80,8 +77,6 @@ fn snapshot_body(out: Snapshot&, request: silly::Request, body: u8[:], limit: i6
     snapshot_append(out, body, limit);
 }
 
-// One extra bounded copy, owned until the legacy call returns. Never retain its borrowed slices.
-// The input must be a validated request with Host and a fully collected decoded body.
 fn snapshot(request: silly::Request, limit: i64 = SNAPSHOT_BYTES_MAX) -> Snapshot {
     var out = Snapshot {
     };

@@ -1,15 +1,15 @@
-// Portal policy is an ordinary consumer of Silly request, query and optional proxy APIs.
 namespace promptnook_portal;
 
 import client from "../../client";
-import silly from "../..";
 
 import std;
 
 import.portal_errors;
 import.portal_query;
 import.portal_types;
+import client.client;
 import client.proxy;
+import silly;
 
 fn prepare(request: silly::Request, config: Config) -> Prepared {
     var out = Prepared {

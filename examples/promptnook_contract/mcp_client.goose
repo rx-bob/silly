@@ -1,5 +1,3 @@
-// Source contract: mcp_settings/integration_routes.goose:289 and http_posix.c:242.
-// Applications own configuration and scheduling; each poll drains at most 4096 bytes.
 namespace promptnook_mcp;
 
 import client from "../../client";
@@ -8,6 +6,7 @@ import std;
 
 import.mcp_render;
 import.mcp_url;
+import client.client;
 
 struct Check {
     request: silly_client::ClientRequest = silly_client::ClientRequest {

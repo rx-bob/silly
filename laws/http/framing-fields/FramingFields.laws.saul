@@ -1,0 +1,70 @@
+machine FramingFields
+  # One digit per decimal octet; end_length commits one list item or field.
+  # Final decision: none, fixed, chunked, malformed, unsupported.
+  field decision: Nat
+  field value: Nat
+  field digits: Bool
+  field seen_length: Bool
+  field length: Nat
+  field chunked: Bool
+  field other_coding: Bool
+  field bad: Bool
+  init()
+  action digit(d: Nat)
+  action end_length()
+  action coding(is_chunked: Bool)
+  action malformed()
+  action finish(http11: Bool)
+  law :decimal_digit_result do |s: FramingFields, d: Nat|
+    case s.digit(d)
+    when StepResult.accepted(n) then if s.bad or d > 9 or s.value > 922337203685477580 or (s.value == 922337203685477580 and d > 7)
+      n.bad and n.value == s.value
+    else
+      n.value == s.value * 10 + d and n.digits and n.bad == s.bad
+    end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :length_agreement do |s: FramingFields|
+    case s.end_length()
+    when StepResult.accepted(n) then if not s.digits or (s.seen_length and not (s.value == s.length))
+      n.bad
+    else
+      n.length == s.value and n.seen_length and n.bad == s.bad
+    end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :final_chunked_only do |s: FramingFields, is_chunked: Bool|
+    case s.coding(is_chunked)
+    when StepResult.accepted(n) then implies s.chunked, n.bad
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :coding_requires_final_chunked do |s: FramingFields, http11: Bool|
+    case s.finish(http11)
+    when StepResult.accepted(n) then if (s.other_coding or s.chunked) and (s.seen_length or not http11 or not s.chunked)
+      n.bad and n.decision == 3
+    else
+      if s.bad
+        n.decision == 3
+      else
+        if s.other_coding
+          n.decision == 4 and not n.bad
+        else
+          if s.chunked
+            n.decision == 2 and not n.bad
+          else
+            if s.seen_length
+              n.decision == 1 and n.length == s.length and not n.bad
+            else
+              n.decision == 0 and not n.bad
+            end
+          end
+        end
+      end
+    end
+    when StepResult.rejected(_) then false
+    end
+  end
+end

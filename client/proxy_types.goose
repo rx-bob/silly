@@ -1,4 +1,3 @@
-// Proxy state owns only bounded metadata, one upload residual and optional explicitly capped inspection.
 namespace silly_client;
 
 import silly from "..";
@@ -7,6 +6,7 @@ import.header_forwarding;
 import.request;
 import.response;
 import.types;
+import silly;
 
 const EMPTY_PROXY_HEADERS: RequestHeader[0] = [];
 

@@ -1,9 +1,8 @@
-// Finite SSE source. Replay and history remain application policy, not a framework service.
 namespace events_example;
 
-import silly from "..";
-
 import std;
+
+import silly;
 
 struct State {
     logger: quill::Logger = silly::DISABLED_LOGGER,
@@ -38,7 +37,7 @@ fn handle(ctx: Context&, route: Route) {
         }
         state.last_event_id.append(previous.value);
     }
-    // Headers are copied; no request view survives the handler. This example does not replay.
+
     let result = ctx.events(state, silly::SseOptions {
             pending_bytes_max: 512,
             cache_control: "no-cache",

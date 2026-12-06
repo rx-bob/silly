@@ -1,16 +1,16 @@
-// Executable Portal static listener. Create ./public, build, then request localhost:8082/.
-// /portal-api selects an inert axiom environment at port 8083, with source-derived query/auth policy.
 namespace portal_reference;
 
-import adapters from "../examples/promptnook_contract";
 import client from "../client";
+import examples from "../examples";
 import quill from "../vendors/quill";
 import silly from "..";
 
 import std;
 
-import adapters.portal_proxy;
+import client.client;
 import client.proxy;
+import examples.promptnook_contract.adapters;
+import examples.promptnook_contract.portal_proxy;
 
 struct AppState {
     executor: silly::FileExecutor,
@@ -129,8 +129,6 @@ fn proxy_response(ctx: Context&) -> silly::ResponseError {
     return result;
 }
 
-// Called after asynchronous lookup. Explicitly keeps Portal's root-listing fallback.
-// Applications can return ServePath with /index.html for an intentional SPA/index policy.
 fn policy(event: silly::StaticLookupEvent) -> silly::StaticAction {
     return silly::default_static_policy(event);
 }

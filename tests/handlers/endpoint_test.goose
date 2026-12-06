@@ -1,8 +1,7 @@
-// Nested endpoint guards unwind once; cleanup runs after every handler outcome.
 namespace endpoint_test;
 
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

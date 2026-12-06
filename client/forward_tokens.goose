@@ -1,5 +1,6 @@
-// Connection-token parsing has independent byte and token budgets on both proxy legs.
 namespace silly_client;
+
+import silly from "..";
 
 import std;
 

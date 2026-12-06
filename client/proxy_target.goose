@@ -1,4 +1,3 @@
-// Applications select the base/path/query; repeated query bytes are never reparsed or reordered.
 namespace silly_client;
 
 import std;

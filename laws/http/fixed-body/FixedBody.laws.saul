@@ -1,0 +1,46 @@
+machine FixedBody
+  field declared: Nat
+  field fresh: Bool
+  field remaining: Nat
+  field consumed: Nat
+  field complete: Bool
+  field truncated: Bool
+  init(length: Nat)
+  action read(available: Nat)
+  action eof()
+
+  invariant :completion_at_zero do |body: FixedBody|
+    body.complete == (body.remaining == 0)
+  end
+
+  law :read_reaches_boundary do |body: FixedBody, available: Nat|
+    case body.read(available)
+    when StepResult.accepted(next) then implies not body.truncated, implies (available >= body.remaining), (next.consumed == body.remaining and next.remaining == 0 and next.complete and not next.truncated)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :read_before_boundary do |body: FixedBody, available: Nat|
+    case body.read(available)
+    when StepResult.accepted(next) then implies not body.truncated, implies (not (available >= body.remaining)), (next.consumed == available and next.remaining == body.remaining - available and not next.truncated)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :truncated_read_consumes_nothing do |body: FixedBody, available: Nat|
+    case body.read(available)
+    when StepResult.accepted(next) then implies (body.truncated), (next.consumed == 0 and next.truncated and next.remaining == body.remaining)
+    when StepResult.rejected(_) then false
+    end
+  end
+  invariant :initial_length do |s: FixedBody|
+    implies s.fresh, (s.remaining == s.declared and s.consumed == 0 and not s.truncated)
+  end
+
+  law :eof_preserves_boundary do |s: FixedBody|
+    case s.eof()
+    when StepResult.accepted(n) then n.remaining == s.remaining and n.complete == s.complete and n.truncated == (not s.complete) and n.consumed == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end

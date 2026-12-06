@@ -1,7 +1,6 @@
-// In-memory form demonstration: production persistence remains application-owned.
 namespace web_example;
 
-import silly from "..";
+import silly;
 
 struct App {
     name: u8[128] = [0; 128],

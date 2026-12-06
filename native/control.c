@@ -1,4 +1,3 @@
-// Process-local runtime identity and optional shutdown signals. No app descriptors live here.
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <limits.h>
@@ -14,8 +13,6 @@ static int64_t next_epoch, active_epoch, revision, pending_submissions;
 static int stage, claimed;
 static pthread_t claimant;
 
-/* Like the shutdown ticket, inventories belong to the currently leased epoch.
- * Each worker registers once at startup. No request path takes this lock. */
 struct inventory_bytes { const uint8_t *data; int64_t len; };
 static struct inventory_bytes inventories[4];
 
@@ -73,7 +70,6 @@ int32_t silly_control_admit(int64_t epoch) {
     return silly_control_stage(epoch) == 0;
 }
 
-// Submission permits extend the admission linearization through the actual queue publication.
 int32_t silly_control_submit_begin(int64_t epoch) {
     if (!epoch) return 1;
     pthread_mutex_lock(&control_lock);
@@ -151,7 +147,7 @@ void silly_control_finish(int64_t epoch, int32_t poison) {
         claimed = 0;
         if (poison || stage == 3) {
             stage = 3;
-            // Invalidate every outstanding handle ticket, retaining the poisoned epoch.
+
             if (revision < INT64_MAX) revision++;
         } else {
             active_epoch = 0;
@@ -174,7 +170,6 @@ static _Atomic(sig_atomic_t) shutdown_requested;
 static int64_t next_signal_token, signal_token;
 static struct sigaction previous_int, previous_term;
 
-// Async-signal-safe: no mutex, allocation, native resource, callback or wake descriptor access.
 static void request_shutdown(int signal_number) {
     (void)signal_number;
     atomic_store_explicit(&shutdown_requested, 1, memory_order_relaxed);

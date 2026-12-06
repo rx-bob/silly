@@ -1,7 +1,6 @@
-// Shared driver-owned route storage for pure preparation and dispatch fixtures.
 namespace route_test;
 
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

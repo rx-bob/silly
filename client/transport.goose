@@ -1,10 +1,10 @@
-// Nonblocking admission, snapshots and consumption; callers poll the borrowed wake descriptor.
 namespace silly_client;
 
 import quill from "../vendors/quill";
 
 import.errors;
 import.native;
+import.request;
 import.types;
 
 fn start_client(options: ClientOptions = ClientOptions {
@@ -128,12 +128,10 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
     };
 }
 
-// Zero bytes means no buffered bytes now; inspect snapshot to distinguish pending from terminal.
 fn read(request: ClientRequest, output: u8[:]) -> ClientReadResult {
     return client_read_result(silly_client_read(request.epoch, request.token, output));
 }
 
-// Copies the retained raw header block atomically; a short destination returns Limit.
 fn headers(request: ClientRequest, output: u8[:]) -> ClientReadResult {
     return client_read_result(silly_client_headers(request.epoch, request.token, output));
 }
@@ -158,7 +156,6 @@ fn cancel(request: ClientRequest) -> ClientOperation {
     return client_operation(silly_client_cancel(request.epoch, request.token));
 }
 
-// Release only terminal requests. Unread buffered bytes are discarded by explicit release.
 fn release(request: ClientRequest&) -> ClientOperation {
     var code = silly_client_release(request.epoch, request.token);
     if code == -16 {
@@ -177,7 +174,6 @@ fn release(request: ClientRequest&) -> ClientOperation {
     return result;
 }
 
-// Borrowed descriptor: register in an existing runtime poll set; never close it directly.
 fn wake_descriptor(client: Client) -> i32 {
     let result = silly_client_wake_fd(client.epoch);
     return if result >= 0 {
@@ -195,7 +191,6 @@ fn stop_client(client: Client) -> ClientOperation {
     return client_operation(silly_client_stop(client.epoch));
 }
 
-// Incomplete retains the handle and all owners. Retry after the native worker exits.
 fn finish_client(client: Client&) -> ClientFinishResult {
     let ready = silly_client_finished_worker(client.epoch);
     if ready == 1 {
@@ -232,7 +227,6 @@ fn client_operation(result: i64) -> ClientOperation {
     };
 }
 
-// Relinquish a request without waiting for cancellation; native cleanup retains active owners.
 fn abandon(request: ClientRequest&) -> ClientOperation {
     if request.token == 0 {
         return ClientOperation {

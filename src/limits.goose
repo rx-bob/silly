@@ -1,4 +1,3 @@
-// Resource caps for request views and buffered response preparation.
 namespace silly;
 
 struct Limits {

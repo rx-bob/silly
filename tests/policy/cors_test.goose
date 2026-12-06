@@ -1,13 +1,9 @@
-// Explicit CORS decisions and canonical response metadata remain bounded and injection-safe.
 namespace cors_test;
 
-import policy from "../../src/policy";
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
-
-import policy.cors;
 
 fn policy() -> silly::CorsConfig {
     return silly::compile_cors(silly::CorsPolicy {

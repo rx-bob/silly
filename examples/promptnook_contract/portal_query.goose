@@ -1,9 +1,7 @@
-// Source compatibility: decoded keys group by first occurrence, retaining each repeated value.
 namespace promptnook_portal;
 
-import silly from "../..";
-
 import.portal_types;
+import silly;
 
 fn select_environment(out: Prepared&, raw: u8[:]) {
     var scratch: u8[>..] = [];
@@ -23,7 +21,7 @@ fn select_environment(out: Prepared&, raw: u8[:]) {
         return;
     }
     out.environment.append(selected.value);
-    // Legacy has() uses the raw key while value() decodes it; preserve that observable distinction.
+
     if !present.present {
         out.environment.append("axiom");
     }

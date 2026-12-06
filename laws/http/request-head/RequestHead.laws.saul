@@ -1,0 +1,38 @@
+machine RequestHead
+  # Decision: 0 = no body, 1 = fixed, 2 = chunked, 3 = bad request.
+  field decision: Nat
+  field length: Nat
+  init()
+  action parse(http11: Bool, hosts: Nat, fixed: Bool, length: Nat, chunked: Bool)
+
+  law :mixed_framing_fails do |s: RequestHead, version: Bool, hosts: Nat, length: Nat|
+    case s.parse(version, hosts, true, length, true)
+    when StepResult.accepted(n) then n.decision == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :http11_requires_host do |s: RequestHead, fixed: Bool, length: Nat, chunked: Bool|
+    case s.parse(true, 0, fixed, length, chunked)
+    when StepResult.accepted(n) then n.decision == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :fixed_preserves_length do |s: RequestHead, length: Nat|
+    case s.parse(true, 1, true, length, false)
+    when StepResult.accepted(n) then n.decision == 1 and n.length == length
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :chunked_selected do |s: RequestHead|
+    case s.parse(true, 1, false, 0, true)
+    when StepResult.accepted(n) then n.decision == 2 and n.length == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :duplicate_host_fails do |s: RequestHead, version: Bool, hosts: Nat, fixed: Bool, length: Nat, chunked: Bool|
+    case s.parse(version, hosts, fixed, length, chunked)
+    when StepResult.accepted(n) then implies hosts > 1, n.decision == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+end

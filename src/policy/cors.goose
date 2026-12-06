@@ -1,4 +1,3 @@
-// Per-request CORS decisions depend only on a validated head and fixed startup policy.
 namespace silly;
 
 import.cors_config;
@@ -49,7 +48,6 @@ fn cors_requested_headers(allowed: u8[:], requested: u8[:]) -> bool {
     return true;
 }
 
-// Request list OWS includes TAB; only trimmed field-name tokens are compared or accepted.
 fn cors_request_list_valid(value: u8[:]) -> bool {
     if value.len == 0 {
         return true;

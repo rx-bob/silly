@@ -1,4 +1,3 @@
-// Audit captures are explicit bounded copies; no request/response borrow enters completion.
 namespace silly;
 
 import std;
@@ -25,7 +24,6 @@ fn audit_request_id<A, S>(ctx: Context<A, S> & , value: u8[:]) {
     sink.audit.request_id.append(value);
 }
 
-// Application-selected metadata; its format and meaning remain application-owned.
 fn audit_data<A, S>(ctx: Context<A, S> & , value: u8[:]) {
     let sink .= audit_sink(ctx);
     if value.len > sink.audit.data.cap {
@@ -55,7 +53,6 @@ fn audit_request_payload<A, S>(ctx: Context<A, S> & , cap: i64) {
     }
 }
 
-// Captures only currently buffered bytes; never consumes or buffers a stream.
 fn audit_response_payload<A, S>(ctx: Context<A, S> & , cap: i64) {
     let sink .= audit_sink(ctx);
     if cap < 0 || cap > sink.audit.response_payload.cap {

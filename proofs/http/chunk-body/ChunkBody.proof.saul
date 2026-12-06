@@ -1,0 +1,83 @@
+require "LAWS"
+
+implement ChunkBody
+  def init() : StepResult(ChunkBody)
+    StepResult.accepted(ChunkBody.new(stage: 0, remaining: 0, decoded: 0, wire_bytes: 0, emitted: 256))
+  end
+  on size(length: Nat, width: Nat) do
+    guard self.stage == 0, :wrong_stage
+    if length == 0
+      self.with(emitted: 256, stage: 3, wire_bytes: self.wire_bytes + width)
+    else
+      self.with(emitted: 256, stage: 1, remaining: length, wire_bytes: self.wire_bytes + width)
+    end
+  end
+  on data(octet: Nat(0..255)) do
+    guard self.stage == 1, :wrong_stage
+    if self.remaining == 1
+      self.with(emitted: octet, stage: 2, remaining: self.remaining - 1, decoded: self.decoded + 1, wire_bytes: self.wire_bytes + 1)
+    else
+      self.with(emitted: octet, remaining: self.remaining - 1, decoded: self.decoded + 1, wire_bytes: self.wire_bytes + 1)
+    end
+  end
+  on separator() do
+    guard self.stage == 2, :wrong_stage
+    self.with(emitted: 256, stage: 0, wire_bytes: self.wire_bytes + 2)
+  end
+  on trailer(width: Nat) do
+    guard self.stage == 3, :wrong_stage
+    self.with(emitted: 256, wire_bytes: self.wire_bytes + width)
+  end
+  on blank() do
+    guard self.stage == 3, :wrong_stage
+    self.with(emitted: 256, stage: 4, wire_bytes: self.wire_bytes + 2)
+  end
+  on invalid(width: Nat) do
+    if self.stage >= 4
+      self.with(emitted: 256)
+    else
+      self.with(emitted: 256, stage: 5, wire_bytes: self.wire_bytes + width)
+    end
+  end
+  on eof() do
+    if self.stage >= 4
+      self.with(emitted: 256)
+    else
+      self.with(emitted: 256, stage: 6)
+    end
+  end
+end
+
+proof :zero_opens_trailers do |s, width|
+  qed
+end
+proof :blank_ends_trailers do |s|
+  qed
+end
+proof :payload_accounting do |s, octet|
+  qed
+end
+
+proof :positive_size_starts_payload do |s, length, width|
+  qed
+end
+
+proof :payload_requires_separator do |s, octet|
+  qed
+end
+
+proof :separator_starts_size do |s|
+  qed
+end
+
+proof :trailer_keeps_section_open do |s, width|
+  qed
+end
+
+proof :syntax_failure do |s, width|
+  qed
+end
+
+proof :early_eof do |s|
+  qed
+end

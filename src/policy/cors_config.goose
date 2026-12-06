@@ -1,4 +1,3 @@
-// Startup CORS validation owns its bounded strings and rejects ambiguous wildcard policy.
 namespace silly;
 
 import std;

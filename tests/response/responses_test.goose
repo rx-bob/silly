@@ -1,8 +1,7 @@
-// Ordinary response helpers share one lifecycle, exact bytes and bounded metadata.
 namespace responses_test;
 
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

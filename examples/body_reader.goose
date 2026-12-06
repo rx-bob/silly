@@ -1,10 +1,11 @@
-// Bounded pull decoding: output chunks are consumed before the next read.
 namespace body_reader_example;
 
 import quill from "../vendors/quill";
 import silly from "..";
 
 import std;
+
+import silly;
 
 fn::main() {
     let wire = "3\r\na\x00b\r\n0\r\nX-Checksum: ok\r\n\r\nnext request";

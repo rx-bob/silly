@@ -1,4 +1,3 @@
-// Epoch/token handles name native-owned resources; copies never transfer or duplicate ownership.
 namespace silly_client;
 
 import quill from "../vendors/quill";

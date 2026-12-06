@@ -1,6 +1,3 @@
-// Incremental upload/download with independent decoded-input and pending-output limits.
-// No complete request or response body is materialized.
-// The owner invokes step only when requested input/output capacity exists.
 namespace request_stream_reference;
 
 import quill from "../vendors/quill";

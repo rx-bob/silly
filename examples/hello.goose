@@ -1,10 +1,11 @@
-// E1.S3 low-level real HTTP consumer; typed startup routing is introduced in E3.
 namespace hello;
 
 import quill from "../vendors/quill";
 import silly from "..";
 
 import std;
+
+import silly;
 
 type Context = silly::Context<silly::NoState, silly::NoStream>;
 

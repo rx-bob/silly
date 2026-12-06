@@ -1,4 +1,3 @@
-// Request inputs are borrowed only during admission, then copied into bounded native storage.
 namespace silly_client;
 
 import quill from "../vendors/quill";
@@ -110,7 +109,6 @@ fn request_headers(out: u8[>..]&, options: RequestOptions) -> ClientError {
         if options.headers.len == 128 {
             return ClientError.Limit;
         }
-        // No space marks an internal suppression directive; explicit empty values retain a space.
         out.append("Accept:\r\n");
     }
     for header in options.headers {
@@ -222,7 +220,6 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
     return submitted;
 }
 
-// Partial acceptance is normal; zero means the bounded upload stage is currently full.
 fn write_upload(request: ClientRequest, bytes: u8[:]) -> ClientReadResult {
     return client_read_result(silly_client_upload(request.epoch, request.token, bytes));
 }

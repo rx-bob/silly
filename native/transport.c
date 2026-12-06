@@ -1,4 +1,3 @@
-// Synchronous POSIX boundary. No borrowed Goose address survives a call.
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -19,7 +18,6 @@
 typedef struct { uint8_t *data; int64_t len; } silly_bytes;
 typedef struct { int32_t *data; int64_t len; } silly_ints;
 
-// Low byte is the portable status, upper bytes preserve the native errno.
 static int64_t silly_failure(int error) {
     int kind = 5;
     if (error == EAGAIN || error == EWOULDBLOCK) kind = 1;
@@ -42,7 +40,7 @@ static int silly_configure(int fd) {
 }
 
 static int64_t silly_discard(int fd, int error) {
-    close(fd); // Never retry close: a descriptor can already have been released on EINTR.
+    close(fd);
     return silly_failure(error);
 }
 
@@ -85,7 +83,6 @@ int64_t silly_native_listen(silly_bytes address, int32_t port, int32_t backlog) 
     return fd;
 }
 
-// The high word distinguishes an owned connecting fd from an already connected fd.
 int64_t silly_native_connect(silly_bytes address, int32_t port) {
     struct sockaddr_storage storage;
     socklen_t length;
@@ -203,7 +200,6 @@ int64_t silly_native_port(int32_t fd) {
     return silly_failure(EINVAL);
 }
 
-/* Optional provider ABI. Core never refers to provider or OpenSSL symbols. */
 #include "tls_provider.h"
 static const struct silly_tls_dispatch *tls_provider(int64_t value) {
     return (const struct silly_tls_dispatch *)(intptr_t)value;

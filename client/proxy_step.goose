@@ -1,4 +1,3 @@
-// Input and output make independent bounded progress; pending server output never blocks upload callbacks.
 namespace silly_client;
 
 import silly from "..";
@@ -7,10 +6,10 @@ import std;
 
 import.proxy_metadata;
 import.proxy_types;
-import.request;
 import.response;
 import.transport;
 import.types;
+import silly;
 
 fn proxy_step(state: ProxyTransfer&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> silly::StreamStep {
     return proxy_step_with_policy(state, event, out, default_proxy_error, default_proxy_inspect);
@@ -40,7 +39,6 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
         state.failure.error = upload;
         return proxy_failure(state, out, F);
     }
-    // The first retained bytes are emitted before checking later upstream failures.
     if state.published && state.body_sent < state.body.len && out.bytes.len > 0 {
         return proxy_emit_owned(state, out);
     }

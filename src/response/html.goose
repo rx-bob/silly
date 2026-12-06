@@ -1,4 +1,3 @@
-// Endpoint-scoped HTML output writes directly into the bounded response owner.
 namespace silly;
 
 import.response;
@@ -7,7 +6,6 @@ struct HtmlScope {
     active: bool = true,
 }
 
-// scope pins the writer to the immediate html callback, even if response lives longer.
 struct HtmlWriter<R> {
     response: R&,
     scope: HtmlScope&,
@@ -39,7 +37,6 @@ fn html<A, S, F>(ctx: Context<A, S> & , status: i32) {
     }
 }
 
-// Literal markup must be trusted by the caller; no escaping or UTF-8 normalization occurs.
 fn append<R>(out: HtmlWriter<R>&, trusted_markup: u8[:]) {
     if !out.scope.active {
         fail_response(out.response, ResponseError.InvalidState);
@@ -52,13 +49,10 @@ fn append<R>(out: HtmlWriter<R>&, trusted_markup: u8[:]) {
     }
 }
 
-// HTML data/RCDATA text only. Not script, style, URL or attribute context.
 fn html_text<R>(out: HtmlWriter<R>&, text: u8[:]) {
     html_escape(out, text, false);
 }
 
-// Ordinary single- or double-quoted attribute values only. Caller writes the quotes.
-// Escaping does not validate URLs, event-handler JavaScript, CSS or attribute names.
 fn html_attribute<R>(out: HtmlWriter<R>&, text: u8[:]) {
     html_escape(out, text, true);
 }
@@ -80,7 +74,6 @@ fn html_escape<R>(out: HtmlWriter<R>&, text: u8[:], attribute: bool) {
     append(out, text[start..]);
 }
 
-// Reject malformed UTF-8 and disallowed controls; tab, LF and CR remain text characters.
 fn html_valid_text(text: u8[:]) -> bool {
     if !valid_utf8(text) {
         return false;

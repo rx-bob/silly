@@ -1,7 +1,6 @@
-// Inert source-derived fixture state; no business store or identity implementation.
 namespace promptnook_contract;
 
-import silly from "../..";
+import silly;
 
 enum Route {
     Main,

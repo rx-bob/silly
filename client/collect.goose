@@ -1,4 +1,3 @@
-// Collection is an optional bounded consumer, never a mandatory payload envelope.
 namespace silly_client;
 
 import std;
@@ -17,7 +16,6 @@ struct ClientCollectResult {
     count: i64 = 0,
 }
 
-// Each call does at most work_bytes of copying. Call again on readiness or retained pending data.
 fn collect(request: ClientRequest, out: u8[>..]&, limit: i64,
     work_bytes: i64 = 16384) -> ClientCollectResult {
     if limit < 0 || work_bytes < 1 || work_bytes > 16384 {

@@ -1,13 +1,11 @@
-// Executable consumer routing contract; domain behavior and native dependencies remain in PromptNook.
 namespace promptnook_contract;
-
-import silly from "../..";
 
 import std;
 
 import.route_contract_types;
 import.route_handlers;
 import.route_inventory;
+import silly;
 
 fn routes(router: silly::Router<Route>&, app: App&) {
     declare_inventory(router, "api");
@@ -28,7 +26,7 @@ fn declare_inventory(router: silly::Router<Route>&, listener: u8[:]) {
 }
 
 fn handle<C>(ctx: C&, route: Route) {
-    // The source API handles OPTIONS before any database or authorization checks.
+
     if ctx.request.method == "OPTIONS" && route != Route.PortalProxy && route != Route.PortalStatic {
         ctx.app.handled += 1;
         ctx.app.last_route = route;

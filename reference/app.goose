@@ -1,5 +1,3 @@
-// Executable minimal application with typed JSON input and output.
-// Registration, method policy, endpoint guards and JSON are implemented through E4.S3.
 namespace basic_app;
 
 import quill from "../vendors/quill";
@@ -22,7 +20,6 @@ struct WorkspaceReply {
     name: const u8[:],
 }
 
-// Runs once during preparation, before the listener accepts requests.
 fn routes(router: silly::Router<Route>&) {
     router.get("/healthz", Route.Health);
     router.scope("/api/workspaces") {
@@ -36,7 +33,6 @@ fn routes(router: silly::Router<Route>&) {
     };
 }
 
-// Runs only after the prepared router has selected one route value.
 fn handle(ctx: Context&, route: Route) {
     match route {
         Health => {

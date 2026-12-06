@@ -1,5 +1,6 @@
-// Optional outbound transport. Importing the core server never imports or links this package.
 namespace silly_client;
+
+import silly from "..";
 
 import.collect;
 import.redirect;

@@ -90,7 +90,7 @@ handler use; see [indexed header access](request_headers.md).
 
 ## Request-head verification
 
-Run `./scripts/verify-http-machines.sh` with sibling saul.goose and libsaul
+Run `elide run scripts/verification/http-machines.kts` with sibling saul.goose and libsaul
 checkouts, Goose, Zig, Python 3, Z3 and CBMC. RequestHead verifies Host
 cardinality and framing selection. FramingFields processes individual decimal
 digits, commits length items across fields or comma lists, and accumulates

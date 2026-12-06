@@ -1,4 +1,3 @@
-// Named handler boundary catches terminal guards before coordinator cleanup runs.
 namespace silly;
 
 import.context;
@@ -7,7 +6,6 @@ fn endpoint<A, S, R, H>(ctx: Context<A, S> & , route: R) {
     H(ctx, route);
 }
 
-// Cleanup is handler completion, not transport delivery; it runs outside the guard boundary.
 fn coordinate_endpoint<A, S, R, H, C>(ctx: Context<A, S> & , route: R) -> HandlerOutcome {
     endpoint(ctx, route, H);
     let outcome = handler_outcome(ctx.response, RouteSelection.Matched);
@@ -18,7 +16,6 @@ fn coordinate_endpoint<A, S, R, H, C>(ctx: Context<A, S> & , route: R) -> Handle
 fn endpoint_cleanup<A>(app: A&, outcome: HandlerOutcome) {
 }
 
-// Local helpers return errors normally, so they remain legal outside an endpoint.
 fn respond_text<A, S>(ctx: Context<A, S> & , status: i32, payload: u8[:]) -> ResponseError {
     let error = begin_response(ctx.response, status);
     if error != ResponseError.None {
@@ -43,7 +40,6 @@ fn respond_empty<A, S>(ctx: Context<A, S> & , status: i32) -> ResponseError {
     return prepare_response(ctx.response);
 }
 
-// Retain an application's already prepared response, including its exact error envelope.
 fn reject<A, S>(ctx: Context<A, S> & ) {
     if ctx.response.phase != ResponsePhase.Prepared
         && ctx.response.phase != ResponsePhase.Failed && ctx.response.phase != ResponsePhase.Cancelled {

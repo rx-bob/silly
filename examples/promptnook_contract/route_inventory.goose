@@ -1,4 +1,3 @@
-// Collect startup-only route inventory for fixtures and documentation.
 namespace promptnook_contract;
 
 import std;

@@ -1,5 +1,6 @@
-// Final response metadata owns bounded bytes and preserves ordered duplicate fields.
 namespace silly_client;
+
+import silly from "..";
 
 import std;
 
@@ -63,7 +64,6 @@ fn response(request: ClientRequest) -> ClientResponse {
                 ..
             };
         }
-        // Completion may have raced the first metadata snapshot. Recheck once after terminal status.
         let refreshed = silly_client_response(request.epoch, request.token, facts);
         if refreshed < 0 {
             return response_error(client_error(-refreshed));

@@ -1,0 +1,1 @@
+c_sources = ["../fixtures/lifecycle_fixture.c"];

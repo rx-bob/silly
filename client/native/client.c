@@ -1,4 +1,3 @@
-// One audited boundary. The native worker owns every curl handle and callback buffer.
 #define _POSIX_C_SOURCE 200809L
 #include <curl/curl.h>
 #include <errno.h>
@@ -70,7 +69,6 @@ static int64_t client_epoch_counter, client_token_counter;
 static struct client_receipt *client_receipts;
 static size_t client_receipt_count;
 
-/* Caller holds client_lock. Outstanding receipts are capped across epochs. */
 static void client_receipt_free(struct client_receipt *receipt) {
     if (receipt) { --client_receipt_count; free(receipt); }
 }
@@ -123,8 +121,9 @@ int64_t silly_client_log_claim(int64_t epoch, int64_t token, int64_t cancel, cli
     }
     int live=slot->status==C_QUEUED || slot->status==C_ACTIVE;
     if (live && cancel) { slot->cancelled=1; client_wakeup(); }
-    fields.data[0]=live ? C_FAILED : slot->status;
-    fields.data[1]=live ? C_CANCELLED : slot->error;
+    fields.data[0]=slot->status;
+    fields.data[1]=slot->error;
+    if (live) { fields.data[0]=C_FAILED; fields.data[1]=C_CANCELLED; }
     fields.data[2]=slot->phase;
     fields.data[3]=slot->http_status;
     fields.data[4]=slot->log_hops;
@@ -152,8 +151,9 @@ int64_t silly_client_log_discard(int64_t epoch, int64_t token, int64_t cancel) {
 }
 int64_t silly_client_finished_worker(int64_t epoch) {
     pthread_mutex_lock(&client_lock);
-    int64_t result=!epoch || epoch!=client_pool.epoch ? -C_STALE
-        : (client_pool.stopping && client_pool.exited ? 1 : 0);
+    int64_t result=0;
+    if (!epoch || epoch!=client_pool.epoch) result=-C_STALE;
+    else if (client_pool.stopping && client_pool.exited) result=1;
     pthread_mutex_unlock(&client_lock); return result;
 }
 static int client_curl_error(CURLcode code) {
@@ -177,7 +177,6 @@ static void client_global_init(void) {
     client_global_error = curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK;
 }
 
-// The decoder consumes transfer-decoded bytes, validates EOF and retains only two fixed stages.
 static void client_decode_pump(struct client_slot *slot) {
     if (slot->error || !slot->encoding || slot->pending!=slot->taken) return;
     if (slot->encoding>2) { slot->error=C_DECODING; return; }
@@ -188,7 +187,9 @@ static void client_decode_pump(struct client_slot *slot) {
         slot->decode_end=0;
     }
     if (!slot->inflater_started) {
-        int result=inflateInit2(&slot->inflater,slot->encoding==1 ? 31 : 15);
+        int window_bits=15;
+        if (slot->encoding==1) window_bits=31;
+        int result=inflateInit2(&slot->inflater,window_bits);
         if (result!=Z_OK) { slot->error=C_INTERNAL; return; }
         slot->inflater_started=1;
     }
@@ -196,7 +197,9 @@ static void client_decode_pump(struct client_slot *slot) {
     slot->inflater.avail_in=(uInt)input;
     slot->inflater.next_out=slot->body;
     slot->inflater.avail_out=(uInt)sizeof slot->body;
-    int result=inflate(&slot->inflater,slot->network_done && !input ? Z_FINISH : Z_NO_FLUSH);
+    int flush=Z_NO_FLUSH;
+    if (slot->network_done && !input) flush=Z_FINISH;
+    int result=inflate(&slot->inflater,flush);
     slot->encoded_taken+=input-slot->inflater.avail_in;
     size_t produced=sizeof slot->body-slot->inflater.avail_out;
     if ((int64_t)produced>client_pool.options[3]-slot->total) { slot->error=C_LIMIT; return; }
@@ -209,7 +212,6 @@ static void client_decode_pump(struct client_slot *slot) {
     else if (slot->network_done && slot->encoded_taken==slot->encoded_count && !produced) slot->error=C_DECODING;
 }
 
-// Callbacks retain only native slots. No libcurl call occurs while an API reader owns the mutex.
 static size_t client_body(char *bytes, size_t size, size_t count, void *opaque) {
     struct client_slot *slot = opaque;
     if (size && count > SIZE_MAX / size) return 0;
@@ -227,7 +229,9 @@ static size_t client_body(char *bytes, size_t size, size_t count, void *opaque) 
             slot->encoded_count=length; slot->encoded_taken=0; slot->activity_ms=client_now();
             client_decode_pump(slot);
         }
-        int error=slot->error; pthread_mutex_unlock(&client_lock); return error ? 0 : length;
+        int error=slot->error; pthread_mutex_unlock(&client_lock);
+        if (error) return 0;
+        return length;
     }
     if (slot->pending != slot->taken) {
         slot->paused = 1; ++slot->pauses;
@@ -303,7 +307,8 @@ static size_t client_header(char *bytes, size_t size, size_t count, void *opaque
     slot->activity_ms=client_now();
     int error=slot->error;
     client_notify(); pthread_mutex_unlock(&client_lock);
-    return error ? 0 : length;
+    if (error) return 0;
+    return length;
 }
 static size_t client_upload_read(char *out, size_t size, size_t count, void *opaque) {
     struct client_slot *slot=opaque;
@@ -315,7 +320,8 @@ static size_t client_upload_read(char *out, size_t size, size_t count, void *opa
     if (!available && !slot->upload_eof) {
         slot->send_paused=1; client_notify(); pthread_mutex_unlock(&client_lock); return CURL_READFUNC_PAUSE;
     }
-    size_t amount=available<capacity ? available : capacity;
+    size_t amount=available;
+    if (capacity<amount) amount=capacity;
     if (amount) {
         memcpy(out,slot->upload+slot->upload_taken,amount); slot->upload_taken+=amount;
         slot->upload_sent+=(int64_t)amount; slot->activity_ms=client_now();
@@ -331,11 +337,13 @@ static int client_prereq(void *opaque, char *primary, char *local, int port, int
     (void)primary; (void)local; (void)port; (void)local_port;
     struct client_slot *slot = opaque;
     pthread_mutex_lock(&client_lock);
-    slot->phase = slot->body_mode && !slot->upload_done ? P_UPLOAD : P_RESPONSE;
+    slot->phase=P_RESPONSE;
+    if (slot->body_mode && !slot->upload_done) slot->phase=P_UPLOAD;
     slot->phase_ms = slot->activity_ms = client_now();
     int cancelled = slot->cancelled;
     pthread_mutex_unlock(&client_lock);
-    return cancelled ? CURL_PREREQFUNC_ABORT : CURL_PREREQFUNC_OK;
+    if (cancelled) return CURL_PREREQFUNC_ABORT;
+    return CURL_PREREQFUNC_OK;
 }
 static CURLcode client_configure(struct client_slot *slot) {
     CURL *easy = slot->easy;
@@ -369,7 +377,6 @@ static CURLcode client_configure(struct client_slot *slot) {
         CLIENT_SET(CURLOPT_READFUNCTION, client_upload_read);
         CLIENT_SET(CURLOPT_READDATA, slot);
         CLIENT_SET(CURLOPT_INFILESIZE_LARGE, (curl_off_t)slot->upload_length);
-        // Streaming admission must not wait for a server's optional 100 response.
         slot->custom_headers=curl_slist_append(NULL,"Expect:");
         if (!slot->custom_headers) return CURLE_OUT_OF_MEMORY;
     }
@@ -378,7 +385,9 @@ static CURLcode client_configure(struct client_slot *slot) {
         const char *end=strstr(start,"\r\n");
         size_t length=(size_t)(end-start);
         char line[CLIENT_HEADERS+1]; memcpy(line,start,length); line[length]=0;
-        char *colon=strchr(line,':'), *value=colon ? colon+1 : NULL;
+        char *colon=strchr(line,':');
+        char *value=NULL;
+        if (colon) value=colon+1;
         while (value && (*value==' ' || *value=='\t')) ++value;
         if (value && colon[1] && !*value) { *colon=';'; colon[1]=0; }
         struct curl_slist *next=curl_slist_append(slot->custom_headers,line);
@@ -405,7 +414,8 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
     if (slot->cancelled) error = C_CANCELLED;
     if (slot->error && error != C_CANCELLED) error = slot->error;
     slot->error = error; slot->native_code = code;
-    slot->status = error ? C_FAILED : C_COMPLETED;
+    slot->status=C_COMPLETED;
+    if (error) slot->status=C_FAILED;
     if (!error) slot->phase = P_COMPLETE;
     slot->http_status = status; slot->connects = connects;
     if (error) slot->pending = slot->taken = 0;
@@ -421,7 +431,6 @@ static int client_expired(struct client_slot *slot, int64_t now) {
     return now - slot->activity_ms >= o[7];
 }
 static void client_admit_queued(void) {
-    // Token order is admission order; slot reuse cannot starve older queued work.
     for (int turn=0; turn<client_pool.capacity; ++turn) {
         pthread_mutex_lock(&client_lock);
         struct client_slot *next=NULL;
@@ -438,11 +447,19 @@ static void client_admit_queued(void) {
             next->phase_ms=next->activity_ms=client_now(); ++client_pool.active;
         }
         pthread_mutex_unlock(&client_lock);
-        if (cancel || expired) { client_complete(next,cancel ? C_CANCELLED : C_TIMEOUT,CURLE_OK); continue; }
+        if (cancel || expired) {
+            int error=C_TIMEOUT;
+            if (cancel) error=C_CANCELLED;
+            client_complete(next,error,CURLE_OK); continue;
+        }
         next->easy=curl_easy_init();
-        CURLcode code=next->easy ? client_configure(next) : CURLE_OUT_OF_MEMORY;
-        if (code!=CURLE_OK || curl_multi_add_handle(client_pool.multi,next->easy)!=CURLM_OK)
-            client_complete(next,client_curl_error(code) ? client_curl_error(code) : C_INTERNAL,code);
+        CURLcode code=CURLE_OUT_OF_MEMORY;
+        if (next->easy) code=client_configure(next);
+        if (code!=CURLE_OK || curl_multi_add_handle(client_pool.multi,next->easy)!=CURLM_OK) {
+            int error=client_curl_error(code);
+            if (!error) error=C_INTERNAL;
+            client_complete(next,error,code);
+        }
     }
 }
 static void client_turn_slots(void) {
@@ -465,10 +482,20 @@ static void client_turn_slots(void) {
             if (recv_resume) slot->paused=0;
             if (send_resume) slot->send_paused=0;
         }
-        int mask=(slot->paused ? CURLPAUSE_RECV : 0) | (slot->send_paused ? CURLPAUSE_SEND : 0);
+        int mask=0;
+        if (slot->paused) mask|=CURLPAUSE_RECV;
+        if (slot->send_paused) mask|=CURLPAUSE_SEND;
         pthread_mutex_unlock(&client_lock);
-        if (cancel || expired) { client_complete(slot,cancel ? C_CANCELLED : C_TIMEOUT,CURLE_OK); continue; }
-        if (decode_error || decoded_done) { client_complete(slot,decode_error ? C_DECODING : 0,CURLE_OK); continue; }
+        if (cancel || expired) {
+            int error=C_TIMEOUT;
+            if (cancel) error=C_CANCELLED;
+            client_complete(slot,error,CURLE_OK); continue;
+        }
+        if (decode_error || decoded_done) {
+            int error=0;
+            if (decode_error) error=C_DECODING;
+            client_complete(slot,error,CURLE_OK); continue;
+        }
         if (resume) {
             CURLcode code=curl_easy_pause(slot->easy,mask);
             if (code!=CURLE_OK) client_complete(slot,client_curl_error(code),code);
@@ -510,7 +537,8 @@ static int client_poll_timeout(void) {
             if (remaining<timeout) timeout=remaining;
         }
     }
-    return timeout<0 ? 0 : (int)timeout;
+    if (timeout<0) return 0;
+    return (int)timeout;
 }
 static void client_break_pool(void) {
     for (int i=0; i<client_pool.capacity; ++i) {
@@ -551,7 +579,7 @@ static void *client_worker(void *unused) {
 
 
 static int client_copy_string(char *target, client_bytes value, int empty) {
-    if (value.len < (empty ? 0 : 1) || value.len > CLIENT_URL || (!value.data && value.len)) return 0;
+    if ((!empty && value.len<1) || value.len>CLIENT_URL || (!value.data && value.len)) return 0;
     for (int64_t i=0; i<value.len; ++i) if (value.data[i] < 32 || value.data[i] == 127) return 0;
     if (value.len) memcpy(target, value.data, (size_t)value.len);
     target[value.len] = 0;
@@ -676,10 +704,9 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     if (index==client_pool.capacity) { pthread_mutex_unlock(&client_lock); return -C_CAPACITY; }
     if (client_token_counter==INT64_MAX) { pthread_mutex_unlock(&client_lock); return -C_LIMIT; }
     struct client_slot *slot=&client_pool.slots[index];
-    /* A diagnostic cannot change request admission. If storage is unavailable,
-       a terminal event can still be claimed while this slot remains live. */
-    struct client_receipt *receipt=options.data[4]==2 && client_receipt_count<CLIENT_RECEIPTS
-        ? calloc(1,sizeof *receipt) : NULL;
+    struct client_receipt *receipt=NULL;
+    if (options.data[4]==2 && client_receipt_count<CLIENT_RECEIPTS)
+        receipt=calloc(1,sizeof *receipt);
     if (receipt) ++client_receipt_count;
     memset(slot,0,sizeof *slot);
     slot->status=C_QUEUED; slot->phase=P_QUEUE; slot->token=++client_token_counter;
@@ -691,7 +718,9 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     memcpy(slot->url,copied,strlen(copied)+1); memcpy(slot->method,method.data,(size_t)method.len);
     if (headers.len) memcpy(slot->request_headers,headers.data,(size_t)headers.len);
     slot->body_mode=mode; slot->decode=decode;
-    slot->upload_length=mode==1 ? body.len : mode==2 ? options.data[1] : 0;
+    slot->upload_length=0;
+    if (mode==1) slot->upload_length=body.len;
+    else if (mode==2) slot->upload_length=options.data[1];
     slot->upload_eof=mode!=2 || options.data[1]==0; slot->upload_done=slot->upload_length==0;
     if (body.len) memcpy(slot->upload,body.data,(size_t)body.len);
     slot->upload_count=(size_t)body.len; slot->upload_total=body.len;
@@ -707,8 +736,10 @@ int64_t silly_client_upload(int64_t epoch, int64_t token, client_bytes bytes) {
     if (bytes.len<0 || (!bytes.data && bytes.len)) return -C_INVALID;
     pthread_mutex_lock(&client_lock);
     struct client_slot *slot=client_find(epoch,token);
-    int error=!slot ? C_STALE : slot->status==C_FAILED ? slot->error
-        : slot->body_mode!=2 || slot->upload_eof || slot->status==C_COMPLETED ? C_INVALID : 0;
+    int error=0;
+    if (!slot) error=C_STALE;
+    else if (slot->status==C_FAILED) error=slot->error;
+    else if (slot->body_mode!=2 || slot->upload_eof || slot->status==C_COMPLETED) error=C_INVALID;
     if (!error && bytes.len>client_pool.options[11]-slot->upload_total) error=C_LIMIT;
     if (!error && slot->upload_length>=0 && bytes.len>slot->upload_length-slot->upload_total) error=C_INVALID;
     if (error) { pthread_mutex_unlock(&client_lock); return -error; }
@@ -726,7 +757,10 @@ int64_t silly_client_upload(int64_t epoch, int64_t token, client_bytes bytes) {
 int64_t silly_client_upload_end(int64_t epoch, int64_t token) {
     pthread_mutex_lock(&client_lock);
     struct client_slot *slot=client_find(epoch,token);
-    int error=!slot ? C_STALE : slot->status==C_FAILED ? slot->error : slot->body_mode!=2 ? C_INVALID : 0;
+    int error=0;
+    if (!slot) error=C_STALE;
+    else if (slot->status==C_FAILED) error=slot->error;
+    else if (slot->body_mode!=2) error=C_INVALID;
     if (!error && slot->upload_length>=0 && slot->upload_total!=slot->upload_length) error=C_INVALID;
     if (!error && !slot->upload_eof) { slot->upload_eof=1; slot->activity_ms=client_now(); client_wakeup(); }
     pthread_mutex_unlock(&client_lock); return -error;
@@ -745,9 +779,11 @@ int64_t silly_client_redirect_url(int64_t epoch, int64_t token, client_bytes out
     char base[CLIENT_URL+1], location[CLIENT_URL+1];
     pthread_mutex_lock(&client_lock);
     struct client_slot *slot=client_find(epoch,token);
-    int error=!slot ? C_STALE : slot->location_error ? slot->location_error
-        : !slot->final_ready || slot->http_status<300 || slot->http_status>399
-        || !slot->location[0] ? C_INVALID : 0;
+    int error=0;
+    if (!slot) error=C_STALE;
+    else if (slot->location_error) error=slot->location_error;
+    else if (!slot->final_ready || slot->http_status<300 || slot->http_status>399
+        || !slot->location[0]) error=C_INVALID;
     if (!error) { memcpy(base,slot->url,sizeof base); memcpy(location,slot->location,sizeof location); }
     pthread_mutex_unlock(&client_lock);
     if (error) return -error;
@@ -759,11 +795,13 @@ int64_t silly_client_redirect_url(int64_t epoch, int64_t token, client_bytes out
     if (!code && strcmp(scheme,"http") && strcmp(scheme,"https")) error=C_INVALID;
     if (!code && !error) code=curl_url_get(url,CURLUPART_URL,&resolved,0);
     if (code) error=C_INVALID;
-    int64_t length=resolved ? (int64_t)strlen(resolved) : 0;
+    int64_t length=0;
+    if (resolved) length=(int64_t)strlen(resolved);
     if (!error && (length>CLIENT_URL || length>output.len)) error=C_LIMIT;
     if (!error && length) memcpy(output.data,resolved,(size_t)length);
     curl_free(scheme); curl_free(resolved); curl_url_cleanup(url);
-    return error ? -error : length;
+    if (error) return -error;
+    return length;
 }
 int64_t silly_client_poll(int64_t epoch, int64_t token, client_ints fields) {
     if (!fields.data || fields.len<9) return -C_INVALID;
@@ -798,7 +836,8 @@ int64_t silly_client_headers(int64_t epoch, int64_t token, client_bytes output) 
     pthread_mutex_lock(&client_lock);
     struct client_slot *slot=client_find(epoch,token);
     if (!slot) { pthread_mutex_unlock(&client_lock); return -C_STALE; }
-    size_t count=slot->final_ready ? slot->header_count : 0;
+    size_t count=0;
+    if (slot->final_ready) count=slot->header_count;
     if ((uint64_t)output.len<count) { pthread_mutex_unlock(&client_lock); return -C_LIMIT; }
     if (count) memcpy(output.data,slot->headers,count);
     pthread_mutex_unlock(&client_lock);
@@ -812,7 +851,6 @@ int64_t silly_client_cancel(int64_t epoch, int64_t token) {
     pthread_mutex_unlock(&client_lock);
     return 0;
 }
-// Relinquish the caller's handle now; only the worker destroys active curl/decoder owners.
 int64_t silly_client_abandon(int64_t epoch, int64_t token) {
     pthread_mutex_lock(&client_lock);
     struct client_slot *slot=client_find(epoch,token);
@@ -839,7 +877,8 @@ int64_t silly_client_release(int64_t epoch, int64_t token) {
 }
 int64_t silly_client_wake_fd(int64_t epoch) {
     pthread_mutex_lock(&client_lock);
-    int64_t result=epoch && epoch==client_pool.epoch ? client_pool.notification[0] : -C_STALE;
+    int64_t result=-C_STALE;
+    if (epoch && epoch==client_pool.epoch) result=client_pool.notification[0];
     pthread_mutex_unlock(&client_lock);
     return result;
 }

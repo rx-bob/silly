@@ -93,7 +93,7 @@ socket buffers are outside this per-session allocation limit.
 
 ### TLS retry verification
 
-Run `scripts/verify-tls-retry.sh` with sibling checkouts of `libsaul` and
+Run `elide run scripts/verification/tls-retry.kts` with sibling checkouts of `libsaul` and
 `saul.goose`, or set `SAUL_DIR` and `SAUL_GOOSE_DIR` to their paths. It builds
 and runs the kernel proof, a broken-model control, the compiled Goose replay,
 and a disposable cursor mutation that must produce a mismatch. The replay
@@ -197,7 +197,7 @@ fn serve_pinned<H>() -> silly::ServerResult {
 }
 ```
 
-The block above is the compiled shape: `scripts/verify-tls-policy.sh` extracts
+The block above is the compiled shape: `elide run scripts/verification/tls-policy.kts` extracts
 `pinned()` from this page and from the reference fixture, normalises both and
 fails on any difference, and it instantiates `serve_pinned` with a concrete
 handler and builds it, so a documented body that no longer type-checks fails the
@@ -292,9 +292,9 @@ entry point. From the repository root, generate disposable certificates and run
 the verified HTTPS fixture in debug and optimized modes with:
 
 ```sh
-goose build scripts/check.goose --offline -o /tmp/silly-check
+goose build support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group external --mode both
-SAUL_DIR=/path/to/libsaul SAUL_GOOSE_DIR=/path/to/saul.goose scripts/verify-tls-retry.sh
+SAUL_DIR=/path/to/libsaul SAUL_GOOSE_DIR=/path/to/saul.goose elide run scripts/verification/tls-retry.kts
 ```
 
 Each provider configuration needs its own `GOOSE_HOME`. `CPATH` and `LIBRARY_PATH`
@@ -648,15 +648,15 @@ Maintainers can verify the formal laws, compiled replay, negative controls, and 
 multi-host integration tests with:
 
 ```sh
-./scripts/verify-virtual-hosts.sh
-goose build scripts/check.goose --offline -o /tmp/silly-check
+elide run scripts/verification/virtual-hosts.kts
+goose build support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group external --mode both
 ```
 
-The Saul specifications live in `tests/saul/VirtualHost.laws.saul`
+The Saul specifications live in `laws/routing/virtual-host/VirtualHost.laws.saul`
 (`exact_and_longest_suffix_precedence`, `port_tie_breaking`, `listener_isolation`,
 `default_only_on_miss`, `order_independence_of_winning_scope`,
-`order_independence_wildcard_depth`) and `tests/saul/SniSelection.laws.saul`
+`order_independence_wildcard_depth`) and `laws/tls/sni-selection/SniSelection.laws.saul`
 (`sni_known_selects_matching_credential`, `sni_explicit_default_on_absent_or_unknown`,
 `sni_unknown_without_default_fails`, `sni_listener_isolation`,
 `http_selection_cannot_mutate_sni_credential`).
@@ -667,7 +667,7 @@ The Saul specifications live in `tests/saul/VirtualHost.laws.saul`
   admissibility (rejecting conflicts, multiple defaults, malformed patterns, and
   unknown scopes), explicit-default vs. no-default SNI selection, keep-alive reset,
   and separation between TLS SNI credentials and HTTP host scopes.
-- **Replay-sampled properties** (`tests/saul/virtual_host_test.goose`): concrete
+- **Replay-sampled properties** (`tests/saul/suites/virtual-host/replay.goose`): concrete
   HTTP head/Host/IPv6 byte parsing and DNS normalization, `silly::prepare`,
   `silly::host_select`, `silly::body_admission` and request-local per-host body
   limits (`200` within cap vs. `413` above cap), `silly::dispatch_route`,

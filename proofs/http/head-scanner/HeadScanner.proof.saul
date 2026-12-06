@@ -1,0 +1,61 @@
+require "LAWS"
+
+implement HeadScanner
+  def init() : StepResult(HeadScanner)
+    StepResult.accepted(HeadScanner.new(offset: 0, status: 0, first_line: true, empty: true, cr: false))
+  end
+  on byte(octet: Nat(0..255)) do
+    if self.status > 0
+      self
+    else
+      if self.cr and self.empty and not self.first_line
+        if octet == 10
+          self.with(status: 1, cr: false, offset: self.offset + 1)
+        else
+          self.with(status: 2, cr: false, offset: self.offset + 1)
+        end
+      else
+        if self.cr
+          if octet == 10 and not self.empty
+            self.with(status: 0, first_line: false, empty: true, cr: false, offset: self.offset + 1)
+          else
+            self.with(status: 2, cr: false, offset: self.offset + 1)
+          end
+        else
+          if octet == 13
+            self.with(cr: true, offset: self.offset + 1)
+          else
+            if (octet < 32 and not (octet == 9)) or octet == 127
+              self.with(status: 2, offset: self.offset + 1)
+            else
+              self.with(empty: false, offset: self.offset + 1)
+            end
+          end
+        end
+      end
+    end
+  end
+  on eof() do
+    if self.status == 0
+      self.with(status: 3)
+    else
+      self
+    end
+  end
+end
+
+proof :terminal_offset_is_sticky do |s, octet|
+  qed
+end
+
+proof :advance_one_octet do |s, octet|
+  qed
+end
+
+proof :incomplete_eof do |s|
+  qed
+end
+
+proof :exact_head_end do |s|
+  qed
+end

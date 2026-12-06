@@ -1,8 +1,7 @@
-// Real sockets preserve CORS and consumer-specific envelopes across every response path.
 namespace cors_server_test;
 
 import quill from "../../vendors/quill";
-import silly from "../../";
+import silly from "../..";
 
 import std;
 

@@ -1,4 +1,3 @@
-// Scoped declarations retain offsets and fixed owned policy; request decisions borrow nothing.
 namespace silly;
 
 import.cors_types;

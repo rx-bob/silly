@@ -1,11 +1,9 @@
-// Deterministic response and guard probes, not application business handlers.
 namespace promptnook_contract;
-
-import silly from "../..";
 
 import std;
 
 import.route_contract_types;
+import silly;
 
 fn global_before<C>(ctx: C&, route: Route) {
     ctx.app.guarded += 1;
