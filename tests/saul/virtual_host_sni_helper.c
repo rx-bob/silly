@@ -5,9 +5,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/err.h>
+#include <openssl/pem.h>
 #include <openssl/ssl.h>
+#include <openssl/opensslv.h>
 #include <openssl/x509.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -15,6 +18,29 @@
 extern int64_t silly_tls_session_create(int64_t context, int32_t fd);
 extern void silly_tls_session_free(int64_t session);
 extern int64_t silly_tls_handshake(int64_t session);
+extern int64_t silly_tls_read(int64_t session, uint8_t *output, int64_t length);
+extern int64_t silly_tls_write(int64_t session, const uint8_t *input, int64_t length);
+
+typedef struct {
+    int64_t handshake_complete;
+    int64_t peer_rpk;
+    int64_t peer_key_match;
+    int64_t verify_ok;
+    int64_t app_data;
+    int64_t negotiated_type;
+    int64_t failure_class;
+    int64_t negotiated_tls13;
+    int64_t negotiated_tls12;
+    int64_t client_ssl_error;
+    int64_t server_result;
+    int64_t client_provider_error;
+    int64_t server_provider_error;
+    int64_t client_alert_received;
+    int64_t client_alert_level;
+    int64_t client_alert_description;
+    int64_t failure_side;
+    int64_t requested_tls12;
+} vh_rpk_observation;
 
 typedef struct {
     const uint8_t *data;
@@ -39,13 +65,35 @@ static void copy_cstr(vh_bytes src, char *dst, size_t cap) {
     dst[n] = 0;
 }
 
+static int contains_bytes(const uint8_t *haystack, size_t haystack_len,
+    const char *needle, size_t needle_len) {
+    if (haystack_len < needle_len) return 0;
+    for (size_t i = 0; i <= haystack_len - needle_len; ++i)
+        if (memcmp(haystack + i, needle, needle_len) == 0) return 1;
+    return 0;
+}
+
+void vh_print_linked_openssl_version(void) {
+    printf("linked OpenSSL: %s (%s)\n", OpenSSL_version(OPENSSL_VERSION), OPENSSL_VERSION_TEXT);
+}
+
+static void observe_client_alert(const SSL *ssl, int where, int ret) {
+    if (!(where & SSL_CB_ALERT)) return;
+    vh_rpk_observation *observation = SSL_get_app_data(ssl);
+    if (!observation) return;
+    observation->client_alert_received = (where & SSL_CB_READ) != 0;
+    observation->client_alert_level = (ret >> 8) & 0xff;
+    observation->client_alert_description = ret & 0xff;
+}
+
 /* Performs a real TLS handshake against a prepared Silly TLS context.
  * Returns:
  *   > 0: handshake succeeded; credential code for the observed leaf CN
  *        (10 = api.example.com, 20 = web.example.com, 30 = admin.internal, 99 = other).
  *     0: handshake failed or aborted (e.g. unrecognized_name alert).
  *    <0: local setup error. */
-int64_t vh_tls_probe_sni(int64_t context_handle, vh_bytes ca_path, vh_bytes sni_name) {
+static int64_t vh_tls_probe_sni_version(int64_t context_handle, vh_bytes ca_path,
+    vh_bytes sni_name, int protocol) {
     if (!context_handle || !ca_path.data || ca_path.len <= 0) return -1;
 
     char ca_buf[512];
@@ -93,6 +141,15 @@ int64_t vh_tls_probe_sni(int64_t context_handle, vh_bytes ca_path, vh_bytes sni_
         return -1;
     }
     SSL_set_fd(client, fds[1]);
+    if (protocol && (SSL_set_min_proto_version(client, protocol) != 1 ||
+        SSL_set_max_proto_version(client, protocol) != 1)) {
+        SSL_free(client);
+        SSL_CTX_free(client_ctx);
+        silly_tls_session_free(server_session);
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
     if (sni_buf[0] != 0) {
         SSL_set_tlsext_host_name(client, sni_buf);
     }
@@ -103,6 +160,7 @@ int64_t vh_tls_probe_sni(int64_t context_handle, vh_bytes ca_path, vh_bytes sni_
 
     for (int turn = 0; turn < 128 && (!server_done || !client_done) && !failed; ++turn) {
         if (!client_done) {
+            ERR_clear_error();
             int cr = SSL_connect(client);
             if (cr == 1) {
                 client_done = 1;
@@ -114,6 +172,7 @@ int64_t vh_tls_probe_sni(int64_t context_handle, vh_bytes ca_path, vh_bytes sni_
             }
         }
         if (!server_done && !failed) {
+            ERR_clear_error();
             int64_t sr = silly_tls_handshake(server_session);
             if (sr > 0) {
                 server_done = 1;
@@ -146,4 +205,201 @@ int64_t vh_tls_probe_sni(int64_t context_handle, vh_bytes ca_path, vh_bytes sni_
     close(fds[0]);
     close(fds[1]);
     return result;
+}
+
+int64_t vh_tls_probe_sni(int64_t context_handle, vh_bytes ca_path, vh_bytes sni_name) {
+    return vh_tls_probe_sni_version(context_handle, ca_path, sni_name, 0);
+}
+
+int64_t vh_tls_probe_sni_tls12(int64_t context_handle, vh_bytes ca_path, vh_bytes sni_name) {
+    return vh_tls_probe_sni_version(context_handle, ca_path, sni_name, TLS1_2_VERSION);
+}
+
+/* RFC 7250 conformance probe. `offer` is 0 for RPK and 1 for X.509-only.
+ * Returns 1 after the expected SPKI authenticates and an HTTP exchange works,
+ * 2 when the offered format/pin is rejected, or a negative local setup code. */
+int64_t vh_tls_probe_rpk(int64_t context_handle, vh_bytes expected_key_path,
+    vh_bytes offer, vh_bytes request, int64_t version, vh_rpk_observation *observation) {
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
+    if (!observation) return -1;
+    memset(observation, 0, sizeof(*observation));
+    observation->requested_tls12 = version == 12;
+    if (!context_handle || !expected_key_path.data || expected_key_path.len <= 0) return -1;
+    char key_path[512];
+    copy_cstr(expected_key_path, key_path, sizeof(key_path));
+    BIO *bio = BIO_new_file(key_path, "r");
+    EVP_PKEY *expected = bio ? PEM_read_bio_PUBKEY(bio, NULL, NULL, NULL) : NULL;
+    if (bio) BIO_free(bio);
+    if (!expected) return -2;
+
+    int fds[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) { EVP_PKEY_free(expected); return -3; }
+    if (!set_nonblocking(fds[0]) || !set_nonblocking(fds[1])) {
+        close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return -4;
+    }
+    int64_t server_session = silly_tls_session_create(context_handle, fds[0]);
+    SSL_CTX *client_ctx = SSL_CTX_new(TLS_client_method());
+    SSL *client = client_ctx ? SSL_new(client_ctx) : NULL;
+    if (!server_session || !client) {
+        if (client) SSL_free(client);
+        if (client_ctx) SSL_CTX_free(client_ctx);
+        if (server_session) silly_tls_session_free(server_session);
+        close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return server_session ? -7 : -5;
+    }
+    if (SSL_CTX_dane_enable(client_ctx) != 1) {
+        SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+        close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return -12;
+    }
+    SSL_set_verify(client, SSL_VERIFY_PEER, NULL);
+    if (SSL_dane_enable(client, "rpk.example.com") != 1) {
+        SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+        close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return -11;
+    }
+    if (SSL_add_expected_rpk(client, expected) != 1) {
+        SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+        close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return -8;
+    }
+    if (SSL_set_fd(client, fds[1]) != 1) {
+        SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+        close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return -10;
+    }
+    SSL_set_app_data(client, observation);
+    SSL_CTX_set_info_callback(client_ctx, observe_client_alert);
+    const unsigned char rpk = TLSEXT_cert_type_rpk;
+    const unsigned char x509 = TLSEXT_cert_type_x509;
+    const int64_t offer_code = offer.len > 0 && offer.data[0] == '1';
+    const int64_t fault_code = offer.len > 0 && offer.data[0] == '2';
+    const unsigned char *type = offer_code ? &x509 : &rpk;
+    int protocol = version == 12 ? TLS1_2_VERSION : TLS1_3_VERSION;
+    if (SSL_set_min_proto_version(client, protocol) != 1 ||
+        SSL_set_max_proto_version(client, protocol) != 1 ||
+        SSL_set1_server_cert_type(client, type, 1) != 1) {
+        SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+        close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return -9;
+    }
+
+    if (fault_code) {
+        static const uint8_t unrelated[] = "not a TLS record";
+        if (send(fds[1], unrelated, sizeof(unrelated) - 1, 0) < 0) {
+            SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+            close(fds[0]); close(fds[1]); EVP_PKEY_free(expected); return -13;
+        }
+    }
+
+    int server_done = 0, client_done = 0, failed = 0, timed_out = 1;
+    int server_fatal = 0;
+    for (int turn = 0; turn < 256 && (!server_done || !client_done) && !failed; ++turn) {
+        if (!client_done) {
+            int cr = SSL_connect(client);
+            if (cr == 1) client_done = 1;
+            else {
+                int err = SSL_get_error(client, cr);
+                if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) {
+                    failed = 1; timed_out = 0;
+                    observation->client_ssl_error = err;
+                    observation->failure_side = 1;
+                    observation->client_provider_error = (int64_t)ERR_peek_last_error();
+                }
+            }
+        }
+        if (!server_done && !failed) {
+            int64_t sr = silly_tls_handshake(server_session);
+            if (sr > 0) server_done = 1;
+            else if (sr != -1 && sr != -2) {
+                failed = 1; timed_out = 0; server_fatal = 1;
+                observation->server_result = sr;
+                observation->failure_side = 2;
+                observation->server_provider_error = (int64_t)ERR_peek_last_error();
+            }
+        }
+    }
+    if (server_fatal && !observation->client_alert_received) {
+        ERR_clear_error();
+        int cr = SSL_connect(client);
+        if (cr != 1 && observation->client_ssl_error == 0)
+            observation->client_ssl_error = SSL_get_error(client, cr);
+        if (observation->client_alert_received) observation->failure_side = 2;
+    }
+    if (!failed && (!client_done || !server_done)) observation->failure_side = 3;
+
+    observation->handshake_complete = client_done && server_done;
+    observation->negotiated_tls13 = observation->handshake_complete && SSL_version(client) == TLS1_3_VERSION;
+    observation->negotiated_tls12 = observation->handshake_complete && SSL_version(client) == TLS1_2_VERSION;
+    observation->negotiated_type = SSL_get_negotiated_server_cert_type(client);
+    observation->verify_ok = SSL_get_verify_result(client) == X509_V_OK;
+    EVP_PKEY *peer = SSL_get0_peer_rpk(client);
+    observation->peer_rpk = peer != NULL;
+    observation->peer_key_match = peer && EVP_PKEY_eq(peer, expected) == 1;
+    int64_t result = 6;
+    if (failed || !client_done || !server_done) {
+        if (observation->peer_rpk && !observation->verify_ok && !observation->peer_key_match)
+            result = 2; /* Client observed and rejected a different pinned key. */
+        else if (offer_code && server_fatal && observation->client_alert_received &&
+            (observation->client_alert_description == SSL_AD_HANDSHAKE_FAILURE ||
+             observation->client_alert_description == SSL_AD_UNSUPPORTED_CERTIFICATE))
+            result = 3; /* Server rejected the no-overlap certificate-type offer. */
+        else if (version == 12 && !observation->peer_rpk && server_fatal &&
+            observation->client_alert_received &&
+            observation->client_alert_description == SSL_AD_UNSUPPORTED_CERTIFICATE)
+            result = 4; /* This provider rejected RPK in TLS 1.2. */
+        else if (timed_out)
+            result = 5;
+    } else if (offer_code) {
+        /* An X.509-only offer must not be reported as a successful negative
+         * control if this provider unexpectedly accepts an X.509 peer. */
+        result = observation->verify_ok ? 6 : 3;
+    } else if (observation->negotiated_type != TLSEXT_cert_type_rpk || !peer) {
+        result = 6;
+    } else if (!observation->peer_key_match) {
+        result = observation->verify_ok ? 6 : 2;
+    } else if (!observation->verify_ok) {
+        result = 6;
+    } else {
+        observation->handshake_complete = 1;
+        observation->failure_class = 0;
+        result = 1;
+        if (observation->peer_key_match) {
+            uint8_t incoming[256];
+            char response[256];
+            int64_t wrote = SSL_write(client, request.data, (int)request.len);
+            int64_t read_request = -1;
+            for (int i = 0; i < 32 && read_request < 0; ++i) {
+                read_request = silly_tls_read(server_session, incoming, sizeof(incoming));
+                if (read_request == -1 || read_request == -2) read_request = -1;
+            }
+            static const uint8_t http_response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+            int64_t sent = -1;
+            for (int i = 0; i < 32 && sent < 0; ++i) {
+                sent = silly_tls_write(server_session, http_response, sizeof(http_response) - 1);
+                if (sent == -1 || sent == -2) sent = -1;
+            }
+            int got_response = 0;
+            for (int i = 0; i < 32 && !got_response; ++i) {
+                int n = SSL_read(client, response, sizeof(response));
+                if (n > 0) got_response = contains_bytes((uint8_t *)response, (size_t)n, "200 OK", 6);
+                else {
+                    int err = SSL_get_error(client, n);
+                    if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) break;
+                }
+            }
+            if (wrote == (int64_t)request.len && read_request == (int64_t)request.len &&
+                memcmp(incoming, request.data, (size_t)request.len) == 0 &&
+                sent == (int64_t)(sizeof(http_response) - 1) && got_response) result = 1;
+            else { result = 7; observation->failure_side = 4; }
+        }
+    }
+    observation->app_data = result == 1;
+    observation->failure_class = (observation->handshake_complete && !offer_code &&
+        observation->peer_rpk && observation->peer_key_match && observation->verify_ok &&
+        observation->negotiated_type == TLSEXT_cert_type_rpk &&
+        (observation->negotiated_tls12 || observation->negotiated_tls13)) ? 0 :
+        (result == 1 ? 0 : result);
+    SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+    close(fds[0]); close(fds[1]); EVP_PKEY_free(expected);
+    return result;
+#else
+    (void)context_handle; (void)expected_key_path; (void)offer; (void)request; (void)version;
+    if (observation) memset(observation, 0, sizeof(*observation));
+    return -4;
+#endif
 }

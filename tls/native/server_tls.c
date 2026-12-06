@@ -365,8 +365,8 @@ static int64_t missing_group(SSL_CTX *ctx, const char *list, int64_t length) {
 /* A zero handle always carries a diagnostic: the policy dimension that failed
  * (version, credential, or internal provider initialization). Messages are
  * deliberately generic and contain no paths or key material. */
-int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_bytes key,
-    tls_policy_error *error) {
+static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tls_bytes key,
+    int raw_public_key, tls_policy_error *error) {
     const tls_policy *policy = (const tls_policy *)(intptr_t)handle;
     int64_t maximum_provider = provider_maximum();
     int64_t minimum = policy_minimum(policy);
@@ -385,6 +385,10 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
      * could not copy, is a list diagnostic regardless of the key pair, and an
      * unusable slice or a mismatched key never masks one. */
     if (policy && policy->internal) { field = POLICY_FIELD_INTERNAL; goto fail; }
+    if (raw_public_key && !silly_tls_rpk_supported()) {
+        field = SILLY_TLS_FIELD_UNSUPPORTED;
+        goto fail;
+    }
     if (!policy_lists_valid(policy)) { field = POLICY_FIELD_CIPHERS; goto fail; }
     if (!policy_groups_valid(policy)) { field = POLICY_FIELD_GROUPS; goto fail; }
     if (!tls_budget_init()) { field = POLICY_FIELD_INTERNAL; goto fail; }
@@ -465,7 +469,27 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
     /* The key pair is checked last, after every supplied list and the
      * preference: an unusable slice or a mismatched key reports the credential
      * field only when no earlier dimension failed. */
-    if (!load_credentials(ctx, chain, key)) {
+    if (raw_public_key) {
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
+        char *k = path_copy(key);
+        if (!k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
+        BIO *bio = BIO_new_file(k, "r");
+        free(k);
+        EVP_PKEY *pkey = bio ? PEM_read_bio_PrivateKey(bio, NULL, reject_password, NULL) : NULL;
+        if (bio) BIO_free(bio);
+        const unsigned char rpk_type = TLSEXT_cert_type_rpk;
+        if (!pkey || SSL_CTX_use_PrivateKey(ctx, pkey) != 1 ||
+            SSL_CTX_set1_server_cert_type(ctx, &rpk_type, sizeof(rpk_type)) != 1) {
+            EVP_PKEY_free(pkey);
+            field = POLICY_FIELD_CREDENTIAL;
+            goto fail;
+        }
+        EVP_PKEY_free(pkey);
+#else
+        field = SILLY_TLS_FIELD_UNSUPPORTED;
+        goto fail;
+#endif
+    } else if (!load_credentials(ctx, chain, key)) {
         field = POLICY_FIELD_CREDENTIAL;
         goto fail;
     }
@@ -476,6 +500,20 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
 fail:
     if (error) error->field = field;
     SSL_CTX_free(ctx); return 0;
+}
+int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_bytes key,
+    tls_policy_error *error) {
+    return tls_context_create_credential(handle, chain, key, 0, error);
+}
+int64_t silly_tls_rpk_supported(void) {
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
+    return 1;
+#else
+    return 0;
+#endif
+}
+int64_t silly_tls_context_create_rpk(int64_t handle, tls_bytes key, tls_policy_error *error) {
+    return tls_context_create_credential(handle, (tls_bytes){NULL, 0}, key, 1, error);
 }
 /* The two-argument entry point keeps its signature and applies the defaults. */
 int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
@@ -826,6 +864,24 @@ int64_t silly_tls_map_add_alternate(int64_t handle, int64_t policy, int64_t cert
     set->members++;
     SSL_CTX_free(temporary);
     return set->members;
+}
+
+int64_t silly_tls_map_add_rpk(int64_t handle, int64_t policy, tls_bytes key,
+    tls_map_error *error) {
+    tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
+    if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
+    if (!map || map->sealed || map->count >= SILLY_TLS_CERTIFICATES_MAX) {
+        if (error) error->field = SILLY_TLS_FIELD_LIMIT;
+        return 0;
+    }
+    tls_policy_error prepared = {POLICY_FIELD_NONE, -1};
+    int64_t context = silly_tls_context_create_rpk(policy, key, &prepared);
+    if (!context) {
+        if (error) { error->field = prepared.field; error->index = map->count; }
+        return 0;
+    }
+    map->contexts[map->count++] = (SSL_CTX *)(intptr_t)context;
+    return map->count;
 }
 
 /* Publish. Every certificate must be prepared and bound, and an explicit

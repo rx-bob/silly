@@ -1,0 +1,90 @@
+require "LAWS"
+
+implement TlsRawPublicKey
+  def init(provider_capable: Bool) : StepResult(TlsRawPublicKey)
+    StepResult.accepted(TlsRawPublicKey.new(provider_capable: provider_capable,
+      configured: false, requested_rpk: false, preparation_succeeded: false,
+      published: false, preparation_failed: false, handshake_complete: false,
+      offer_rpk: false, peer_rpk: false, pin_matches: false, verify_ok: false,
+      tls13: false, tls12: false, authenticated: false, app_data: false,
+      failure_class: class_none()))
+  end
+
+  on configure(requested_rpk: Bool) do
+    self.with(configured: true, requested_rpk: requested_rpk,
+      preparation_succeeded: false, published: false, preparation_failed: false,
+      handshake_complete: false, authenticated: false, app_data: false,
+      failure_class: class_none())
+  end
+
+  on prepare() do
+    guard self.provider_capable and self.configured and self.requested_rpk, :invalid_rpk_prepare
+    self.with(preparation_succeeded: true, published: true, preparation_failed: false,
+      handshake_complete: false, authenticated: false, app_data: false,
+      failure_class: class_none())
+  end
+
+  on reject_preparation() do
+    guard not (self.provider_capable and self.configured and self.requested_rpk), :valid_rpk_prepare
+    self.with(preparation_succeeded: false, published: false, preparation_failed: true,
+      handshake_complete: false, authenticated: false, app_data: false,
+      failure_class: class_none())
+  end
+
+  on handshake_evidence(offer_rpk: Bool, peer_rpk: Bool, pin_matches: Bool, verify_ok: Bool, tls13: Bool, tls12: Bool, handshake_complete: Bool, negotiated_rpk: Bool, requested_tls12: Bool, observed_failure_class: Int, failure_side: Int, client_ssl_error: Int, server_result: Int, client_alert_received: Bool, client_alert_level: Int, client_alert_description: Int, client_provider_error: Int, server_provider_error: Int) do
+    guard self.published, :not_published
+    guard observed_failure_class == rpk_failure_class(offer_rpk, peer_rpk, pin_matches, verify_ok, tls13, tls12, handshake_complete, negotiated_rpk, requested_tls12, failure_side, server_result, client_alert_received, client_alert_description), :native_outcome_mismatch
+    self.with(handshake_complete: handshake_complete, offer_rpk: offer_rpk,
+      peer_rpk: peer_rpk, pin_matches: pin_matches, verify_ok: verify_ok,
+      tls13: tls13, tls12: tls12,
+      authenticated: rpk_failure_class(offer_rpk, peer_rpk, pin_matches, verify_ok, tls13, tls12, handshake_complete, negotiated_rpk, requested_tls12, failure_side, server_result, client_alert_received, client_alert_description) == class_none() and self.provider_capable and self.configured and self.requested_rpk and self.preparation_succeeded and self.published and offer_rpk and peer_rpk and verify_ok and pin_matches and (tls12 or tls13) and handshake_complete,
+      app_data: false, failure_class: rpk_failure_class(offer_rpk, peer_rpk, pin_matches, verify_ok, tls13, tls12, handshake_complete, negotiated_rpk, requested_tls12, failure_side, server_result, client_alert_received, client_alert_description))
+  end
+
+  on evaluate_application_data() do
+    guard self.published and self.provider_capable and self.configured and self.requested_rpk and self.preparation_succeeded and self.offer_rpk and self.peer_rpk and self.verify_ok and self.pin_matches and (self.tls12 or self.tls13) and self.handshake_complete and self.failure_class == class_none(), :unauthenticated_application_data
+    self.with(authenticated: true, app_data: true)
+  end
+
+  on reject_application_data() do
+    guard not (self.published and self.provider_capable and self.configured and self.requested_rpk and self.preparation_succeeded and self.offer_rpk and self.peer_rpk and self.verify_ok and self.pin_matches and (self.tls12 or self.tls13) and self.handshake_complete and self.failure_class == class_none()), :authenticated_application_data
+    self.with(authenticated: false, app_data: false)
+  end
+end
+
+proof :published_requires_successful_capable_rpk_preparation do
+  init do |provider_capable| qed end
+  step do |s, act, ih|
+    case act
+    when TlsRawPublicKeyAction.configure(requested_rpk) then qed
+    when TlsRawPublicKeyAction.prepare then qed
+    when TlsRawPublicKeyAction.reject_preparation then qed
+    when TlsRawPublicKeyAction.handshake_evidence(offer_rpk, peer_rpk, pin_matches, verify_ok, tls13, tls12, handshake_complete, negotiated_rpk, requested_tls12, observed_failure_class, failure_side, client_ssl_error, server_result, client_alert_received, client_alert_level, client_alert_description, client_provider_error, server_provider_error) then qed
+    when TlsRawPublicKeyAction.evaluate_application_data then
+      qed
+    when TlsRawPublicKeyAction.reject_application_data then qed
+    end
+  end
+end
+
+proof :accepted_data_requires_authenticated_published_rpk do
+  init do |provider_capable| qed end
+  step do |s, act, ih|
+    case act
+    when TlsRawPublicKeyAction.configure(requested_rpk) then qed
+    when TlsRawPublicKeyAction.prepare then qed
+    when TlsRawPublicKeyAction.reject_preparation then qed
+    when TlsRawPublicKeyAction.handshake_evidence(offer_rpk, peer_rpk, pin_matches, verify_ok, tls13, tls12, handshake_complete, negotiated_rpk, requested_tls12, observed_failure_class, failure_side, client_ssl_error, server_result, client_alert_received, client_alert_level, client_alert_description, client_provider_error, server_provider_error) then qed
+    when TlsRawPublicKeyAction.evaluate_application_data then qed
+    when TlsRawPublicKeyAction.reject_application_data then qed
+    end
+  end
+end
+
+proof :unsupported_request_cannot_publish do qed end
+proof :preparation_requires_capability_and_rpk_configuration do qed end
+proof :rpk_offer_with_matching_pin_authenticates_tls13 do qed end
+proof :rpk_offer_with_matching_pin_authenticates_tls12 do qed end
+proof :wrong_pin_cannot_accept_data do qed end
+proof :x509_only_offer_cannot_accept_data do qed end
+proof :native_failure_class_must_match_wrong_pin_evidence do qed end

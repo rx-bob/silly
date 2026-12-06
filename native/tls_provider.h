@@ -31,11 +31,15 @@ typedef struct tls_policy_error {
 } tls_policy_error;
 
 /* Policy fields: 0 none, 1 credential, 2 version, 3 ciphers, 4 groups,
- * 5 preference, 6 internal. Version codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3.
+ * 5 preference, 6 internal, 10 unsupported capability (RFC 7250 RPK).
+ * Version codes: 0 omitted, 1 TLS 1.2, 2 TLS 1.3.
  * `index` is the rejected list entry, or -1 when the field is not a list. */
 int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key);
 int64_t silly_tls_context_create_policy(int64_t policy, tls_bytes chain, tls_bytes key,
     tls_policy_error *error);
+/* RFC 7250 key-only credential. Unsupported providers return field 10. */
+int64_t silly_tls_context_create_rpk(int64_t policy, tls_bytes key, tls_policy_error *error);
+int64_t silly_tls_rpk_supported(void);
 int64_t silly_tls_policy_new(void);
 void silly_tls_policy_free(int64_t policy);
 void silly_tls_policy_versions(int64_t policy, int64_t minimum, int64_t maximum);
@@ -58,10 +62,12 @@ void silly_tls_policy_preference(int64_t policy, int64_t preference);
  * Field codes reuse the policy codes for a credential that failed preparation and
  * add 7 (unusable name), 8 (duplicate normalized name, `detail` is the earlier
  * binding) and 9 (a count or index outside the map's bounds). `index` is the
- * zero-based certificate or alias the diagnostic identifies, or -1. */
+ * zero-based certificate or alias the diagnostic identifies, or -1. An
+ * explicitly requested RPK mode on an unsupported provider reports code 10. */
 #define SILLY_TLS_FIELD_NAME 7
 #define SILLY_TLS_FIELD_DUPLICATE 8
 #define SILLY_TLS_FIELD_LIMIT 9
+#define SILLY_TLS_FIELD_UNSUPPORTED 10
 #define SILLY_TLS_CERTIFICATES_MAX 8
 #define SILLY_TLS_BINDINGS_MAX 16
 #define SILLY_TLS_CREDENTIAL_MEMBERS_MAX 2
@@ -95,6 +101,8 @@ int64_t silly_tls_map_add_member(int64_t map, int64_t policy, tls_bytes chain,
  * map after correcting the credential. */
 int64_t silly_tls_map_add_alternate(int64_t map, int64_t policy, int64_t certificate,
     tls_bytes chain, tls_bytes key, tls_map_error *error);
+int64_t silly_tls_map_add_rpk(int64_t map, int64_t policy, tls_bytes key,
+    tls_map_error *error);
 /* Publishes: every certificate must have a context and at least one binding.
  * The default index is -1 or a certificate index; it becomes the published
  * context when supplied, otherwise the first certificate does. The published

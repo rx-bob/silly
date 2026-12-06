@@ -4,17 +4,24 @@ namespace silly_tls;
 import silly from "..";
 import.provider;
 
-// One credential pair: a PEM certificate chain and its matching PEM private
-// key, prepared exactly like the single-certificate listener's pair.
 // One additional X.509 chain and its matching private key.
 struct CredentialPair {
     chain: const u8[:] = "",
     key: const u8[:] = "",
 }
 
+enum CredentialFormat {
+    X509,
+    RawPublicKey
+}
+
+// One X.509 pair or one explicitly requested RFC 7250 signing key. Raw-key
+// mode uses `raw_key`; the legacy `chain` and `key` fields keep their meaning.
 struct Certificate {
     chain: const u8[:] = "",
     key: const u8[:] = "",
+    format: CredentialFormat = CredentialFormat.X509,
+    raw_key: const u8[:] = "",
     // At most one additional X.509 pair. Together with the primary pair this
     // lets one identity set carry one RSA and one ECDSA chain.
     alternate_pairs: const CredentialPair[:] = EMPTY_CREDENTIAL_PAIRS,
@@ -86,6 +93,8 @@ extern fn silly_tls_map_add_member(map: i64, policy: i64, chain: const u8[:],
 
 extern fn silly_tls_map_add_alternate(map: i64, policy: i64, certificate: i64,
     chain: const u8[:], key: const u8[:], error: NativeMapError&) -> i64;
+extern fn silly_tls_map_add_rpk(map: i64, policy: i64, key: const u8[:],
+    error: NativeMapError&) -> i64;
 
 extern fn silly_tls_map_seal(map: i64, default_certificate: i64, error: NativeMapError&) -> i64;
 
@@ -115,9 +124,27 @@ fn binding_error(error: NativeMapError, binding: i64) -> MapError {
 fn populate_map(map: i64, builder: i64, certificates: Certificates) -> MapError {
     for index in certificates.credentials.len {
         let credential = certificates.credentials[index];
+        if credential.format == CredentialFormat.RawPublicKey {
+            if credential.chain.len != 0 || credential.key.len != 0 || credential.raw_key.len == 0
+                || credential.alternate_pairs.len != 0 {
+                return MapError {
+                    field: PolicyField.Credential,
+                    index: index,
+                    detail: -1
+                };
+            }
+        } else if credential.raw_key.len != 0 {
+            return MapError {
+                field: PolicyField.Credential,
+                index: index,
+                detail: -1
+            };
+        }
         var error = NativeMapError {
         };
-        let added = if credential.alternate_pairs.len > 0 {
+        let added = if credential.format == CredentialFormat.RawPublicKey {
+            silly_tls_map_add_rpk(map, builder, credential.raw_key, error)
+        } else if credential.alternate_pairs.len > 0 {
             silly_tls_map_add_member(map, builder, credential.chain, credential.key, error)
         } else {
             silly_tls_map_add(map, builder, credential.chain, credential.key, error)

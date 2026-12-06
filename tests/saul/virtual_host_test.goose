@@ -24,6 +24,7 @@ import.virtual_host_replay;
 import.virtual_host_requests;
 import.virtual_host_sni;
 import.virtual_host_identity_set;
+import.virtual_host_rpk;
 
 fn::main() {
     let argv = args();
@@ -102,5 +103,26 @@ fn::main() {
     }
     defer saul::bundle_free(identity_bundle);
     virtual_host_identity_set::verify_identity_sets(identity_bundle, certs_dir);
+
+    var rpk_laws: u8[>..] = [];
+    var rpk_proof: u8[>..] = [];
+    assert(read_file("tests/saul/TlsRawPublicKey.laws.saul", rpk_laws));
+    assert(read_file("tests/saul/TlsRawPublicKey.proof.saul", rpk_proof));
+    reply.clear();
+    var rpk_cfg = saul::Configuration {
+        machine: "TlsRawPublicKey",
+        laws_name: "TlsRawPublicKey.laws.saul",
+        laws: rpk_laws,
+        has_proof: true,
+        proof_name: "TlsRawPublicKey.proof.saul",
+        proof: rpk_proof,
+    };
+    let rpk_bundle, rpk_code = saul::open(rpk_cfg, reply);
+    if rpk_code != 0 {
+        print("failed to open TlsRawPublicKey bundle: ", reply);
+        assert(false);
+    }
+    defer saul::bundle_free(rpk_bundle);
+    virtual_host_rpk::verify_rpk(rpk_bundle, certs_dir);
     print("virtual host, sni and tls identity replay passed");
 }

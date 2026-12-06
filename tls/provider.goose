@@ -43,12 +43,12 @@ enum Preference {
     ServerOrder
 }
 
-// Startup policy fields. This release consumes `Credential` (code 1), `Version`
-// (2), `Ciphers` (3), `Groups` (4) and `Preference` (5). `Internal` (code 6)
-// reports a provider initialization failure that no caller input can repair, such
-// as an allocation failing before any policy check. The certificate map adds
-// `Name` (7) for an unusable SNI key, `Duplicate` (8) for a normalized name
-// already bound, and `Limit` (9) for a collection count or index outside bounds.
+// Startup policy fields. `Credential` (1), `Version` (2), `Ciphers` (3),
+// `Groups` (4) and `Preference` (5) describe caller policy. `Internal` (6)
+// reports provider initialization failure, while `Unsupported` (10) rejects an
+// explicit credential format the provider cannot serve. The certificate map adds
+// `Name` (7), `Duplicate` (8) and `Limit` (9) for invalid names, normalized-name
+// conflicts, and collection counts or indices outside bounds.
 enum PolicyField {
     None,
     Credential,
@@ -59,7 +59,8 @@ enum PolicyField {
     Internal,
     Name,
     Duplicate,
-    Limit
+    Limit,
+    Unsupported
 }
 
 // Startup diagnostic for a rejected policy. `field` names the policy dimension
@@ -171,6 +172,11 @@ extern fn silly_tls_policy_preference(policy: i64, preference: i64);
 extern fn silly_tls_context_create_policy(policy: i64, chain: const u8[:], key: const u8[:],
     error: NativePolicyError&) -> i64;
 
+extern fn silly_tls_context_create_rpk(policy: i64, key: const u8[:],
+    error: NativePolicyError&) -> i64;
+
+extern fn silly_tls_rpk_supported() -> i64;
+
 // One mapping for both bounds: Inherit 0, TLS 1.2 1, TLS 1.3 2.
 fn bound_code(bound: VersionBound) -> i64 {
     return if bound == VersionBound.Tls13 {
@@ -201,6 +207,8 @@ fn policy_field(code: i64) -> PolicyField {
         PolicyField.Duplicate
     } else if code == 9 {
         PolicyField.Limit
+    } else if code == 10 {
+        PolicyField.Unsupported
     } else {
         PolicyField.None
     };

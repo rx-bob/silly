@@ -11,10 +11,13 @@ sni_laws=tests/saul/SniSelection.laws.saul
 sni_proof=tests/saul/SniSelection.proof.saul
 identity_laws=tests/saul/TlsIdentitySet.laws.saul
 identity_proof=tests/saul/TlsIdentitySet.proof.saul
+rpk_laws=tests/saul/TlsRawPublicKey.laws.saul
+rpk_proof=tests/saul/TlsRawPublicKey.proof.saul
 
 "$saul" check "$vhost_laws" "$vhost_proof"
 "$saul" check "$sni_laws" "$sni_proof"
 "$saul" check "$identity_laws" "$identity_proof"
+"$saul" check "$rpk_laws" "$rpk_proof"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
@@ -83,6 +86,7 @@ if [ -n "$openssl_prefix" ]; then
   export LIBRARY_PATH="$openssl_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
   export PKG_CONFIG_PATH="$openssl_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
+echo "testing capable OpenSSL provider: prefix=${openssl_prefix:-system}"
 if [ -n "${OPENSSL:-}" ]; then
   openssl_bin=$OPENSSL
 elif [ -n "$openssl_prefix" ] && [ -x "$openssl_prefix/bin/openssl" ]; then
@@ -124,6 +128,10 @@ make_cert() {
 make_cert api api.example.com
 make_cert web web.example.com
 make_cert admin admin.internal
+run_openssl "$openssl_bin" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/certs/rpk.key"
+run_openssl "$openssl_bin" pkey -in "$work/certs/rpk.key" -pubout -out "$work/certs/rpk.pub"
+run_openssl "$openssl_bin" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/certs/wrong.key"
+run_openssl "$openssl_bin" pkey -in "$work/certs/wrong.key" -pubout -out "$work/certs/wrong.pub"
 
 make_identity_chain() {
   name=$1
@@ -161,14 +169,21 @@ ln -s "$(cd "$saul_dir" && pwd)" "$work/libsaul"
 cp -R src native tls silly.goose silly.build vendors "$work/subject/"
 cp tests/saul/virtual_host* tests/saul/VirtualHost*.saul tests/saul/SniSelection*.saul \
   tests/saul/TlsIdentitySet*.saul \
+  tests/saul/TlsRawPublicKey*.saul \
   "$work/subject/tests/saul/"
 
 (cd "$work/subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/virtual-host-test")
+echo "running capable replay binary=$work/virtual-host-test provider_prefix=${openssl_prefix:-system}"
 if ! (cd "$work/subject" && "$work/virtual-host-test" "$work/certs") > "$work/replay-result" 2>&1; then
   cat "$work/replay-result" >&2
   exit 1
 fi
 cat "$work/replay-result"
+if ! grep -q '^linked OpenSSL: OpenSSL ' "$work/replay-result"; then
+  cat "$work/replay-result" >&2
+  echo 'capable replay did not report its linked OpenSSL_version' >&2
+  exit 1
+fi
 
 for marker in \
   "plan case passed: valid_plan" \
@@ -185,6 +200,12 @@ for marker in \
   "sni selection case passed: sni_def_known_api cred=10" \
   "sni selection case passed: sni_declared_alias_projects_to_api_leaf cred=10" \
   "sni selection case passed: sni_nodef_absent_fails cred=0" \
+  "rpk pinned application-data exchange passed for TLS 1.2 and TLS 1.3" \
+  "mixed map X.509 neighbor served TLS 1.2: raw_first=true" \
+  "mixed map X.509 neighbor served TLS 1.2: raw_first=false" \
+  "rpk incompatible-offer rejection observed:" \
+  "rpk unrelated TLS failure classified separately: failure_class=6" \
+  "rpk pinned handshake and negative cases passed" \
   "virtual host, sni and tls identity replay passed"; do
   if ! grep -q "$marker" "$work/replay-result"; then
     cat "$work/replay-result" >&2
@@ -303,3 +324,58 @@ if ! grep -Eq '(model mismatch|production mismatch) (exact_portless_beats_wildca
   exit 1
 fi
 echo 'port-precedence negative control rejected on exact_portless_beats_wildcard/ineligible_port_falls_to_broad_wildcard'
+
+# Production negative control 5: alter only the native RPK failure class while
+# preserving the wire evidence. The checked Saul transition must reject it.
+cp -R "$work/subject" "$work/rpk-class-subject"
+sed 's/(result == 1 ? 0 : result);/(result == 1 ? 0 : (result == 2 ? 3 : result));/' \
+  "$work/rpk-class-subject/tests/saul/virtual_host_sni_helper.c" > "$work/rpk-helper.c"
+if cmp -s "$work/rpk-helper.c" "$work/rpk-class-subject/tests/saul/virtual_host_sni_helper.c"; then
+  echo 'RPK failure-class mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/rpk-helper.c" "$work/rpk-class-subject/tests/saul/virtual_host_sni_helper.c"
+(cd "$work/rpk-class-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-rpk-class-broken")
+if (cd "$work/rpk-class-subject" && "$work/vhost-rpk-class-broken" "$work/certs") > "$work/rpk-class-result" 2>&1; then
+  echo 'RPK failure-class negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'rpk_wrong_pin_rejected_handshake_evidence' "$work/rpk-class-result" || \
+    ! grep -q 'status_mismatch' "$work/rpk-class-result" || \
+    ! grep -q 'expected":"rejected","actual":"accepted"' "$work/rpk-class-result"; then
+  cat "$work/rpk-class-result" >&2
+  echo 'RPK failure-class negative control was not rejected by the model evidence guard' >&2
+  exit 1
+fi
+echo 'RPK failure-class negative control rejected by the handshake_evidence guard'
+
+# API-absent provider build must preserve X.509 support and reject explicit RPK
+# setup at preparation. The prefix is supplied by the verifier environment.
+if [ -n "${RPK_UNSUPPORTED_OPENSSL_PREFIX:-}" ]; then
+  echo "testing API-absent OpenSSL provider: prefix=$RPK_UNSUPPORTED_OPENSSL_PREFIX"
+  cp -R "$work/subject" "$work/unsupported-subject"
+  export CPATH="$RPK_UNSUPPORTED_OPENSSL_PREFIX/include"
+  export LIBRARY_PATH="$RPK_UNSUPPORTED_OPENSSL_PREFIX/lib:$lib"
+  export PKG_CONFIG_PATH="$RPK_UNSUPPORTED_OPENSSL_PREFIX/lib/pkgconfig"
+  export LD_LIBRARY_PATH="$lib:$RPK_UNSUPPORTED_OPENSSL_PREFIX/lib"
+  export DYLD_LIBRARY_PATH="$lib:$RPK_UNSUPPORTED_OPENSSL_PREFIX/lib"
+  (cd "$work/unsupported-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-rpk-unsupported")
+  echo "running API-absent replay binary=$work/vhost-rpk-unsupported provider_prefix=$RPK_UNSUPPORTED_OPENSSL_PREFIX"
+  if ! (cd "$work/unsupported-subject" && "$work/vhost-rpk-unsupported" "$work/certs") > "$work/unsupported-result" 2>&1; then
+    cat "$work/unsupported-result" >&2
+    exit 1
+  fi
+  cat "$work/unsupported-result"
+  if ! grep -q 'rpk unsupported provider rejected explicit configuration' "$work/unsupported-result" || \
+      ! grep -q 'virtual host, sni and tls identity replay passed' "$work/unsupported-result"; then
+    cat "$work/unsupported-result" >&2
+    echo 'API-absent provider did not reject RPK while retaining X.509 replay' >&2
+    exit 1
+  fi
+  if ! grep -q '^linked OpenSSL: OpenSSL ' "$work/unsupported-result"; then
+    cat "$work/unsupported-result" >&2
+    echo 'API-absent replay did not report its linked OpenSSL_version' >&2
+    exit 1
+  fi
+  echo 'API-absent OpenSSL build rejected RPK and retained X.509 behavior'
+fi

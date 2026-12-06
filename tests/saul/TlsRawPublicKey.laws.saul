@@ -1,0 +1,145 @@
+# RFC 7250 RPK preparation and authentication model. Provider capability,
+# requested format, preparation result and peer-handshake evidence are separate.
+def class_none() : Int
+  -1 + 1
+end
+
+def class_pin_mismatch() : Int
+  -1 + 3
+end
+
+def class_offer_mismatch() : Int
+  -1 + 4
+end
+
+def class_tls12_unsupported() : Int
+  -1 + 5
+end
+
+def class_handshake_timeout() : Int
+  -1 + 6
+end
+
+def class_unexpected() : Int
+  -1 + 7
+end
+
+def server_result_fatal() : Int
+  -4 + 0
+end
+
+def failure_side_server() : Int
+  -1 + 3
+end
+
+def failure_side_timeout() : Int
+  -1 + 4
+end
+
+def alert_handshake_failure() : Int
+  -1 + 41
+end
+
+def alert_unsupported_certificate() : Int
+  -1 + 44
+end
+
+def rpk_failure_class(offer_rpk: Bool, peer_rpk: Bool, pin_matches: Bool, verify_ok: Bool, tls13: Bool, tls12: Bool, handshake_complete: Bool, negotiated_rpk: Bool, requested_tls12: Bool, failure_side: Int, server_result: Int, client_alert_received: Bool, client_alert_description: Int) : Int
+  if peer_rpk and not pin_matches and not verify_ok then
+    class_pin_mismatch()
+  elsif not offer_rpk and not peer_rpk and failure_side == failure_side_server() and server_result < class_none() and client_alert_received and (client_alert_description == alert_handshake_failure() or client_alert_description == alert_unsupported_certificate()) then
+    class_offer_mismatch()
+  elsif requested_tls12 and not peer_rpk and failure_side == failure_side_server() and server_result < class_none() and client_alert_received and client_alert_description == alert_unsupported_certificate() then
+    class_tls12_unsupported()
+  elsif failure_side == failure_side_timeout() then
+    class_handshake_timeout()
+  elsif offer_rpk and peer_rpk and negotiated_rpk and pin_matches and verify_ok and (tls12 or tls13) and handshake_complete then
+    class_none()
+  else
+    class_unexpected()
+  end
+end
+
+machine TlsRawPublicKey
+  field provider_capable: Bool
+  field configured: Bool
+  field requested_rpk: Bool
+  field preparation_succeeded: Bool
+  field published: Bool
+  field preparation_failed: Bool
+  field handshake_complete: Bool
+  field offer_rpk: Bool
+  field peer_rpk: Bool
+  field pin_matches: Bool
+  field verify_ok: Bool
+  field tls13: Bool
+  field tls12: Bool
+  field authenticated: Bool
+  field app_data: Bool
+  field failure_class: Int
+
+  init(provider_capable: Bool)
+  action configure(requested_rpk: Bool)
+  action prepare()
+  action reject_preparation()
+  action handshake_evidence(offer_rpk: Bool, peer_rpk: Bool, pin_matches: Bool, verify_ok: Bool, tls13: Bool, tls12: Bool, handshake_complete: Bool, negotiated_rpk: Bool, requested_tls12: Bool, observed_failure_class: Int, failure_side: Int, client_ssl_error: Int, server_result: Int, client_alert_received: Bool, client_alert_level: Int, client_alert_description: Int, client_provider_error: Int, server_provider_error: Int)
+  action evaluate_application_data()
+  action reject_application_data()
+
+  invariant :published_requires_successful_capable_rpk_preparation do |s: TlsRawPublicKey|
+    implies s.published, (s.provider_capable and s.configured and s.requested_rpk and s.preparation_succeeded)
+  end
+
+  invariant :accepted_data_requires_authenticated_published_rpk do |s: TlsRawPublicKey|
+    implies s.app_data, (s.published and s.provider_capable and s.configured and s.requested_rpk and s.preparation_succeeded and s.offer_rpk and s.peer_rpk and s.verify_ok and s.pin_matches and (s.tls12 or s.tls13) and s.handshake_complete and s.failure_class == class_none())
+  end
+
+  law :unsupported_request_cannot_publish do
+    case TlsRawPublicKey.new(provider_capable: false, configured: true, requested_rpk: true, preparation_succeeded: false, published: false, preparation_failed: false, handshake_complete: false, offer_rpk: false, peer_rpk: false, pin_matches: false, verify_ok: false, tls13: false, tls12: false, authenticated: false, app_data: false, failure_class: class_none()).reject_preparation()
+    when StepResult.accepted(n) then not n.published and n.preparation_failed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :preparation_requires_capability_and_rpk_configuration do
+    case TlsRawPublicKey.new(provider_capable: true, configured: true, requested_rpk: true, preparation_succeeded: false, published: false, preparation_failed: false, handshake_complete: false, offer_rpk: false, peer_rpk: false, pin_matches: false, verify_ok: false, tls13: false, tls12: false, authenticated: false, app_data: false, failure_class: class_none()).prepare()
+    when StepResult.accepted(n) then n.published and n.preparation_succeeded and not n.preparation_failed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :rpk_offer_with_matching_pin_authenticates_tls13 do
+    case TlsRawPublicKey.new(provider_capable: true, configured: true, requested_rpk: true, preparation_succeeded: true, published: true, preparation_failed: false, handshake_complete: true, offer_rpk: true, peer_rpk: true, pin_matches: true, verify_ok: true, tls13: true, tls12: false, authenticated: false, app_data: false, failure_class: class_none()).evaluate_application_data()
+    when StepResult.accepted(n) then n.authenticated and n.app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :rpk_offer_with_matching_pin_authenticates_tls12 do
+    case TlsRawPublicKey.new(provider_capable: true, configured: true, requested_rpk: true, preparation_succeeded: true, published: true, preparation_failed: false, handshake_complete: true, offer_rpk: true, peer_rpk: true, pin_matches: true, verify_ok: true, tls13: false, tls12: true, authenticated: false, app_data: false, failure_class: class_none()).evaluate_application_data()
+    when StepResult.accepted(n) then n.authenticated and n.app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :wrong_pin_cannot_accept_data do
+    case TlsRawPublicKey.new(provider_capable: true, configured: true, requested_rpk: true, preparation_succeeded: true, published: true, preparation_failed: false, handshake_complete: false, offer_rpk: true, peer_rpk: true, pin_matches: false, verify_ok: false, tls13: true, tls12: false, authenticated: false, app_data: false, failure_class: class_pin_mismatch()).reject_application_data()
+    when StepResult.accepted(n) then not n.app_data and not n.authenticated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :x509_only_offer_cannot_accept_data do
+    case TlsRawPublicKey.new(provider_capable: true, configured: true, requested_rpk: true, preparation_succeeded: true, published: true, preparation_failed: false, handshake_complete: false, offer_rpk: false, peer_rpk: false, pin_matches: false, verify_ok: false, tls13: false, tls12: false, authenticated: false, app_data: false, failure_class: class_offer_mismatch()).reject_application_data()
+    when StepResult.accepted(n) then not n.app_data and not n.authenticated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :native_failure_class_must_match_wrong_pin_evidence do
+    case TlsRawPublicKey.new(provider_capable: true, configured: true, requested_rpk: true, preparation_succeeded: true, published: true, preparation_failed: false, handshake_complete: false, offer_rpk: false, peer_rpk: false, pin_matches: false, verify_ok: false, tls13: false, tls12: false, authenticated: false, app_data: false, failure_class: class_none()).handshake_evidence(true, true, false, false, true, false, false, true, false, class_offer_mismatch(), failure_side_server(), class_none(), server_result_fatal(), true, class_none(), alert_unsupported_certificate(), class_none(), class_none())
+    when StepResult.rejected(_) then true
+    when StepResult.accepted(_) then false
+    end
+  end
+end
