@@ -6,6 +6,10 @@
 //   CPATH=/opt/homebrew/opt/openssl@3.6/include LIBRARY_PATH=/opt/homebrew/opt/openssl@3.6/lib \
 //     goose build examples/virtual_hosts.goose --offline -O2 -o /tmp/silly-vhosts
 //   /tmp/silly-vhosts api.pem api.key web.pem web.key
+// Mixed RPK API + X.509 web identity (OpenSSL 3.2+ with RPK enabled):
+//   /tmp/silly-vhosts mixed rpk.key web.pem web.key 0
+// The RPK client must pin the API SPKI independently; the web client verifies
+// web.pem through its configured CA and hostname.
 namespace virtual_hosts;
 
 import quill from "../vendors/quill";
@@ -206,9 +210,36 @@ fn build_dual_sni_context(api_rsa_cert: u8[:], api_rsa_key: u8[:], api_ec_cert: 
             key: web_key,
         },
     ];
-    let context, error = silly_tls_hosts::prepare_host_certificates(
-        silly_tls::Certificates { credentials: credentials, default: default_index },
-        TLS_HOSTS, TLS_IDENTITIES, registry, 1, 8443, silly_tls::Policy { });
+    let certs = silly_tls::Certificates {
+        credentials: credentials,
+        default: default_index,
+    };
+    let context, error = silly_tls_hosts::prepare_host_certificates(certs, TLS_HOSTS,
+        TLS_IDENTITIES, registry, 1, 8443, silly_tls::Policy {});
+    if error.field != silly_tls::PolicyField.None || context.handle == 0 {
+        exit(1);
+    }
+    return context;
+}
+
+fn build_mixed_context(raw_key: u8[:], web_cert: u8[:], web_key: u8[:],
+    default_index: i64, registry: silly::HostScopeRegistry) -> silly_tls::Context {
+    var credentials: silly_tls::Certificate[2] = [
+        silly_tls::Certificate {
+            format: silly_tls::CredentialFormat.RawPublicKey,
+            raw_key: raw_key,
+        },
+        silly_tls::Certificate {
+            chain: web_cert,
+            key: web_key,
+        },
+    ];
+    let certs = silly_tls::Certificates {
+        credentials: credentials,
+        default: default_index,
+    };
+    let context, error = silly_tls_hosts::prepare_host_certificates(certs, TLS_HOSTS,
+        TLS_IDENTITIES, registry, 1, 8443, silly_tls::Policy {});
     if error.field != silly_tls::PolicyField.None || context.handle == 0 {
         exit(1);
     }
@@ -265,6 +296,10 @@ fn serve_with_tls(argv: u8[:][:]) {
     }
     let registry = silly::host_scope_registry(plan);
     var context = build_sni_context(argv[1], argv[2], argv[3], argv[4], default_index, registry);
+    serve_tls_context(context);
+}
+
+fn serve_tls_context(context: silly_tls::Context) {
     var l_http = silly_transport::listen("0.0.0.0", 8080, 128);
     var l_https = silly_transport::listen("0.0.0.0", 8443, 128);
     var l_admin = silly_transport::listen("127.0.0.1", 8082, 128);
@@ -308,38 +343,34 @@ fn serve_dual(argv: u8[:][:]) {
         bytes: bytes,
         ..
     };
-    var app = App {
-        config: Config { has_tls: true },
-    };
+    var app = App { config: Config { has_tls: true } };
     define_routes(router, app);
     let plan = silly::prepare(router);
-    if plan.issue.error != silly::RouteError.None {
-        exit(1);
-    }
+    if plan.issue.error != silly::RouteError.None { exit(1); }
     let registry = silly::host_scope_registry(plan);
-    var context = build_dual_sni_context(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7],
+    let context = build_dual_sni_context(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7],
         default_index, registry);
-    var l_http = silly_transport::listen("0.0.0.0", 8080, 128);
-    var l_https = silly_transport::listen("0.0.0.0", 8443, 128);
-    var l_admin = silly_transport::listen("127.0.0.1", 8082, 128);
-    var wake = silly_transport::wake_pair();
-    if l_http.status != silly_transport::IoStatus.Ready
-        || l_https.status != silly_transport::IoStatus.Ready
-        || l_admin.status != silly_transport::IoStatus.Ready
-        || wake.status != silly_transport::IoStatus.Ready {
-        silly_tls::free_context(context);
-        exit(1);
-    }
-    var listeners: silly_transport::Descriptor[3] = [l_http.descriptor, l_https.descriptor, l_admin.descriptor];
-    let result = silly::run_runtime_listeners(silly::RuntimeOptions {
-        listener_tls_provider: [0, silly_tls::dispatch(), 0, 0],
-        listener_tls_context: [0, context.handle, 0, 0],
-        workers: 1,
+    serve_tls_context(context);
+}
+
+fn serve_mixed_with_tls(argv: u8[:][:]) {
+    let default_index = if argv.len == 6 { parse_default_index(argv[5]) } else { -1 };
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
         ..
-    }, listeners, wake.reader, Config { has_tls: true }, io_worker);
-    silly_transport::close(wake.writer);
-    silly_tls::free_context(context);
-    if !result.ok { exit(1); }
+    };
+    var app = App { config: Config { has_tls: true } };
+    define_routes(router, app);
+    let plan = silly::prepare(router);
+    if plan.issue.error != silly::RouteError.None { exit(1); }
+    let registry = silly::host_scope_registry(plan);
+    let context = build_mixed_context(argv[2], argv[3], argv[4], default_index, registry);
+    serve_tls_context(context);
 }
 
 fn::main() {
@@ -349,6 +380,10 @@ fn::main() {
         return;
     }
     if argv.len == 5 || argv.len == 6 {
+        if argv[1] == "mixed" {
+            virtual_hosts::serve_mixed_with_tls(argv);
+            return;
+        }
         virtual_hosts::serve_with_tls(argv);
         return;
     }

@@ -680,6 +680,104 @@ static int64_t tls_map_find(const tls_cert_map *map, const char *name, int64_t l
     return -1;
 }
 
+/* Resolve one host-name value against the immutable table. The same bounded
+ * normalizer is used by ClientHello and servername callbacks so early format
+ * selection and later SNI acknowledgement cannot choose different sets. */
+static int64_t tls_map_choose(const tls_cert_map *map, const uint8_t *name,
+    size_t name_length) {
+    int64_t chosen = map->fallback;
+    if (name && name_length > 0 && name_length <= 254) {
+        char normalized[254];
+        int64_t length = silly_tls_normalize_name(
+            (tls_bytes){(uint8_t *)name, (int64_t)name_length},
+            (tls_bytes){(uint8_t *)normalized, sizeof(normalized)});
+        if (length >= 0) {
+            int64_t found = tls_map_find(map, normalized, length);
+            if (found >= 0) chosen = map->table[found].certificate;
+        }
+    }
+    return chosen;
+}
+
+static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map,
+    const uint8_t *name, size_t name_length, int *alert, int set_live_cert_type) {
+    int64_t chosen = tls_map_choose(map, name, name_length);
+    if (chosen < 0 || chosen >= map->count) {
+        if (alert) *alert = SSL_AD_UNRECOGNIZED_NAME;
+        return 0;
+    }
+    SSL_CTX *target = map->contexts[chosen];
+    const int context_changed = target != SSL_get_SSL_CTX(ssl);
+    if (context_changed && !SSL_set_SSL_CTX(ssl, target)) {
+        if (alert) *alert = SSL_AD_INTERNAL_ERROR;
+        return 0;
+    }
+    if (set_live_cert_type) {
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
+        const unsigned char type = SSL_CTX_get0_certificate(target) ?
+            TLSEXT_cert_type_x509 : TLSEXT_cert_type_rpk;
+        if (SSL_set1_server_cert_type(ssl, &type, sizeof(type)) != 1) {
+            if (alert) *alert = SSL_AD_INTERNAL_ERROR;
+            return 0;
+        }
+#else
+        if (!SSL_CTX_get0_certificate(target)) {
+            if (alert) *alert = SSL_AD_INTERNAL_ERROR;
+            return 0;
+        }
+#endif
+    }
+    return 1;
+}
+
+/* Certificate-type extensions are negotiated while processing ClientHello.
+ * Switching in the later servername callback is too late when the carrier and
+ * selected identity use different credential formats. Parse just the bounded
+ * SNI name-list framing here, select the set, and leave acknowledgment and
+ * standard hostname access to the regular servername callback below. */
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
+static int select_sni_client_hello(SSL *ssl, int *alert, void *arg) {
+    const tls_cert_map *map = (const tls_cert_map *)arg;
+    if (!map) {
+        if (alert) *alert = SSL_AD_INTERNAL_ERROR;
+        return SSL_CLIENT_HELLO_ERROR;
+    }
+    const unsigned char *extension = NULL;
+    size_t extension_length = 0;
+    int present = SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_server_name,
+        &extension, &extension_length);
+    if (!present) {
+        return tls_map_apply_choice(ssl, map, NULL, 0, alert, 1) ?
+            SSL_CLIENT_HELLO_SUCCESS : SSL_CLIENT_HELLO_ERROR;
+    }
+    if (!extension || extension_length < 2) goto malformed;
+    size_t list_length = ((size_t)extension[0] << 8) | extension[1];
+    if (list_length == 0 || list_length != extension_length - 2) goto malformed;
+    const unsigned char *hostname = NULL;
+    size_t hostname_length = 0;
+    size_t cursor = 2;
+    while (cursor < extension_length) {
+        if (extension_length - cursor < 3) goto malformed;
+        unsigned char name_type = extension[cursor++];
+        size_t name_length = ((size_t)extension[cursor] << 8) | extension[cursor + 1];
+        cursor += 2;
+        if (name_length == 0 || name_length > extension_length - cursor) goto malformed;
+        if (name_type == TLSEXT_NAMETYPE_host_name) {
+            if (hostname) goto malformed;
+            hostname = extension + cursor;
+            hostname_length = name_length;
+        }
+        cursor += name_length;
+    }
+    return tls_map_apply_choice(ssl, map, hostname, hostname_length, alert, 1) ?
+        SSL_CLIENT_HELLO_SUCCESS : SSL_CLIENT_HELLO_ERROR;
+
+malformed:
+    if (alert) *alert = SSL_AD_DECODE_ERROR;
+    return SSL_CLIENT_HELLO_ERROR;
+}
+#endif
+
 /* Resolve the peer-offered SNI against this listener's immutable map before
  * OpenSSL selects a certificate. Missing or unrecognized SNI uses the explicit
  * default when one is configured, or aborts the handshake with unrecognized_name
@@ -691,26 +789,8 @@ static int select_sni(SSL *ssl, int *al, void *arg) {
         return SSL_TLSEXT_ERR_ALERT_FATAL;
     }
     const char *name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
-    int64_t chosen = map->fallback;
-    if (name && name[0] != 0) {
-        char normalized[254];
-        size_t raw_len = strlen(name);
-        if (raw_len <= 254) {
-            int64_t length = silly_tls_normalize_name((tls_bytes){(uint8_t *)name, (int64_t)raw_len},
-                (tls_bytes){(uint8_t *)normalized, sizeof(normalized)});
-            if (length >= 0) {
-                int64_t found = tls_map_find(map, normalized, length);
-                if (found >= 0) chosen = map->table[found].certificate;
-            }
-        }
-    }
-    if (chosen < 0 || chosen >= map->count) {
-        if (al) *al = SSL_AD_UNRECOGNIZED_NAME;
-        return SSL_TLSEXT_ERR_ALERT_FATAL;
-    }
-    SSL_CTX *target = map->contexts[chosen];
-    if (target != SSL_get_SSL_CTX(ssl) && !SSL_set_SSL_CTX(ssl, target)) {
-        if (al) *al = SSL_AD_INTERNAL_ERROR;
+    if (!tls_map_apply_choice(ssl, map, (const uint8_t *)name,
+        name ? strlen(name) : 0, al, 0)) {
         return SSL_TLSEXT_ERR_ALERT_FATAL;
     }
     return SSL_TLSEXT_ERR_OK;
@@ -943,12 +1023,25 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
         if (error) error->field = POLICY_FIELD_INTERNAL;
         return 0;
     }
-    if (SSL_CTX_set_tlsext_servername_callback(published, select_sni) != 1 ||
-        SSL_CTX_set_tlsext_servername_arg(published, map) != 1) {
-        SSL_CTX_set_ex_data(published, slot, NULL);
-        map->fallback = -1;
-        if (error) error->field = POLICY_FIELD_INTERNAL;
-        return 0;
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
+    int has_rpk = 0;
+    for (int64_t i = 0; i < map->count; ++i) {
+        SSL_CTX *ctx = map->contexts[i];
+        if (!SSL_CTX_get0_certificate(ctx)) has_rpk = 1;
+    }
+#endif
+    for (int64_t i = 0; i < map->count; ++i) {
+        SSL_CTX *ctx = map->contexts[i];
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_RPK)
+        if (has_rpk) SSL_CTX_set_client_hello_cb(ctx, select_sni_client_hello, map);
+#endif
+        if (SSL_CTX_set_tlsext_servername_callback(ctx, select_sni) != 1 ||
+            SSL_CTX_set_tlsext_servername_arg(ctx, map) != 1) {
+            SSL_CTX_set_ex_data(published, slot, NULL);
+            map->fallback = -1;
+            if (error) error->field = POLICY_FIELD_INTERNAL;
+            return 0;
+        }
     }
     /* The map owns the contexts it prepared, so the published context is not
      * freed by the caller; the map reference is dropped after seal. */

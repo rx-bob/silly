@@ -1,0 +1,40 @@
+require "LAWS"
+
+implement TlsMixedRpk
+  def init() : StepResult(TlsMixedRpk)
+    StepResult.accepted(TlsMixedRpk.new(accepting_listener: 1, raw_set: 10,
+      x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0,
+      session_a_offer: 0, session_a_result: 5, session_a_app_data: false,
+      session_b_selected: 0, session_b_set: 0, session_b_peer: 0,
+      session_b_offer: 0, session_b_result: 5, session_b_app_data: false))
+  end
+
+  on observe_a(listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool, observed_result: Nat) do
+    guard observed_result == mixed_result(mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set), peer_format, offered_format, handshake, verified, pin_matches, app_data), :mixed_a_native_observation_mismatch
+    guard not app_data or (mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) > 0 and peer_format == mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) and offered_format == mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) and verified and (mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) != 1 or pin_matches)), :mixed_a_unauthenticated_application_data
+    self.with(session_a_selected: mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set), session_a_set: mixed_selected_set(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set), session_a_peer: peer_format, session_a_offer: offered_format, session_a_result: observed_result, session_a_app_data: app_data)
+  end
+
+  on observe_b(listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool, observed_result: Nat) do
+    guard observed_result == mixed_result(mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set), peer_format, offered_format, handshake, verified, pin_matches, app_data), :mixed_b_native_observation_mismatch
+    guard not app_data or (mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) > 0 and peer_format == mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) and offered_format == mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) and verified and (mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set) != 1 or pin_matches)), :mixed_b_unauthenticated_application_data
+    self.with(session_b_selected: mixed_selected(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set), session_b_set: mixed_selected_set(listener_id, self.accepting_listener, sni_kind, default_set, self.raw_set, self.x509_set), session_b_peer: peer_format, session_b_offer: offered_format, session_b_result: observed_result, session_b_app_data: app_data)
+  end
+end
+
+proof :rpk_sni_selects_a_member_of_the_accepting_listener do qed end
+proof :other_listener_cannot_select_or_publish_identity do qed end
+proof :explicit_default_selects_absent_raw_set do qed end
+proof :explicit_default_selects_unknown_x509_set do qed end
+proof :wrong_pin_is_not_authenticated_as_rpk_data do qed end
+proof :wrong_pin_evidence_is_classified_without_data do qed end
+proof :no_default_absent_sni_rejects_before_data do qed end
+proof :no_default_unknown_sni_rejects_before_data do qed end
+proof :x509_session_does_not_mutate_interleaved_rpk_session do qed end
+proof :rpk_session_does_not_mutate_interleaved_x509_session do qed end
+proof :accepted_none_selection_has_no_identity_set do |s, listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data| qed end
+proof :accepted_rpk_selection_uses_listener_raw_set do |s, listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data| qed end
+proof :accepted_x509_selection_uses_listener_x509_set do |s, listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data| qed end
+proof :wrong_pin_transition_never_accepts_data_for_any_state do |s, listener_id, sni_kind, default_set, handshake| qed end
+proof :observe_b_preserves_session_a_selection_for_all_states do |s, listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data| qed end
+proof :observe_a_preserves_session_b_selection_for_all_states do |s, listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data| qed end

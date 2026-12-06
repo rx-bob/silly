@@ -13,11 +13,14 @@ identity_laws=tests/saul/TlsIdentitySet.laws.saul
 identity_proof=tests/saul/TlsIdentitySet.proof.saul
 rpk_laws=tests/saul/TlsRawPublicKey.laws.saul
 rpk_proof=tests/saul/TlsRawPublicKey.proof.saul
+mixed_laws=tests/saul/TlsMixedRpk.laws.saul
+mixed_proof=tests/saul/TlsMixedRpk.proof.saul
 
 "$saul" check "$vhost_laws" "$vhost_proof"
 "$saul" check "$sni_laws" "$sni_proof"
 "$saul" check "$identity_laws" "$identity_proof"
 "$saul" check "$rpk_laws" "$rpk_proof"
+"$saul" check "$mixed_laws" "$mixed_proof"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
@@ -103,6 +106,26 @@ if ! grep -q 'ec_choice_only_from_ec_intersection' "$work/identity-choice-result
   exit 1
 fi
 echo 'identity-set negative control rejected by ec_choice_only_from_ec_intersection'
+
+# Formal negative control: mutate the mixed-session gate so a raw-key peer
+# with a wrong pin can accept application data. The named law must catch it.
+sed -e 's/guard not app_data or (.*), :mixed_a_unauthenticated_application_data/guard true, :mixed_a_unauthenticated_application_data/' \
+    -e 's/guard not app_data or (.*), :mixed_b_unauthenticated_application_data/guard true, :mixed_b_unauthenticated_application_data/' \
+    "$mixed_proof" > "$work/broken_mixed_pin.saul"
+if cmp -s "$mixed_proof" "$work/broken_mixed_pin.saul"; then
+  echo 'mixed wrong-pin model mutation did not apply' >&2
+  exit 1
+fi
+if "$saul" check "$mixed_laws" "$work/broken_mixed_pin.saul" > "$work/mixed-pin-model-result" 2>&1; then
+  echo 'mixed wrong-pin model negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'wrong_pin_is_not_authenticated_as_rpk_data' "$work/mixed-pin-model-result"; then
+  cat "$work/mixed-pin-model-result" >&2
+  echo 'mixed wrong-pin model mutation did not fail its named law' >&2
+  exit 1
+fi
+echo 'mixed wrong-pin model negative control rejected by wrong_pin_is_not_authenticated_as_rpk_data'
 
 # Resolve one OpenSSL prefix so the replay links and runs against the same provider.
 resolve_openssl_prefix() {
@@ -249,6 +272,7 @@ cp -R src native tls silly.goose silly.build vendors "$work/subject/"
 cp tests/saul/virtual_host* tests/saul/VirtualHost*.saul tests/saul/SniSelection*.saul \
   tests/saul/TlsIdentitySet*.saul \
   tests/saul/TlsRawPublicKey*.saul \
+  tests/saul/TlsMixedRpk*.saul \
   "$work/subject/tests/saul/"
 
 (cd "$work/subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/virtual-host-test")
@@ -263,6 +287,12 @@ if ! grep -q '^linked OpenSSL: OpenSSL ' "$work/replay-result"; then
   echo 'capable replay did not report its linked OpenSSL_version' >&2
   exit 1
 fi
+
+# Routed production proof: one real listener serves the pinned RPK API host and
+# the CA-verified X.509 web host, with Host routing independent of SNI.
+goose build tests/integration/general_web/virtual_hosts_fixture.goose --offline --debug -o "$work/virtual-host-rpk-fixture"
+python3 tests/integration/general_web/virtual_hosts_rpk_test.py \
+  "$work/virtual-host-rpk-fixture" "$work/certs" "$openssl_bin"
 
 for marker in \
   "plan case passed: valid_plan" \
@@ -286,6 +316,9 @@ for marker in \
   "rpk pinned application-data exchange passed for TLS 1.2 and TLS 1.3" \
   "mixed map X.509 neighbor served TLS 1.2: raw_first=true" \
   "mixed map X.509 neighbor served TLS 1.2: raw_first=false" \
+  "mixed RPK default passed: missing/unknown SNI and wrong-pin rejection" \
+  "mixed X.509 default passed: unknown/absent SNI and RPK-offer rejection" \
+  "mixed no-default missing SNI rejected with unrecognized_name" \
   "rpk incompatible-offer rejection observed:" \
   "rpk unrelated TLS failure classified separately: failure_class=6" \
   "rpk pinned handshake and negative cases passed" \
@@ -320,6 +353,10 @@ if ! grep -q 'production mismatch web_rsa_baseline' "$work/web-default-result"; 
   exit 1
 fi
 echo 'web-default substitution rejected on web_rsa_baseline peer identity'
+
+# Verify the public example using the configured RPK-capable provider.
+python3 tests/integration/general_web/public_virtual_hosts_rpk_test.py \
+  . "$openssl_bin"
 
 # Production negative control 1: broken listener filter in route_match.goose
 # must fail listener1_admin with a scope/binding mismatch.
@@ -477,10 +514,37 @@ if ! grep -q 'rpk_wrong_pin_rejected_handshake_evidence' "$work/rpk-class-result
 fi
 echo 'RPK failure-class negative control rejected by the handshake_evidence guard'
 
+# Production negative control 6: change the early selected-context format on
+# a switched RPK identity. The X.509-carrier mixed replay must reject it.
+cp -R "$work/subject" "$work/mixed-format-subject"
+sed 's/const unsigned char type = SSL_CTX_get0_certificate(target) ?/const unsigned char type = (context_changed || SSL_CTX_get0_certificate(target)) ?/' \
+  "$work/mixed-format-subject/tls/native/server_tls.c" > "$work/server_tls.c"
+if cmp -s "$work/server_tls.c" "$work/mixed-format-subject/tls/native/server_tls.c"; then
+  echo 'mixed selected-format mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/server_tls.c" "$work/mixed-format-subject/tls/native/server_tls.c"
+(cd "$work/mixed-format-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-mixed-format-broken")
+if (cd "$work/mixed-format-subject" && "$work/vhost-mixed-format-broken" "$work/certs") > "$work/mixed-format-result" 2>&1; then
+  echo 'mixed selected-format negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'model mismatch mixed_interleaved_raw_first_false_tls_12_observe_rpk' "$work/mixed-format-result" || \
+    ! grep -q 'status_mismatch' "$work/mixed-format-result" || \
+    ! grep -q 'expected":"rejected","actual":"accepted"' "$work/mixed-format-result"; then
+  cat "$work/mixed-format-result" >&2
+  echo 'mixed selected-format negative control did not fail the X.509-carrier RPK replay' >&2
+  exit 1
+fi
+echo 'mixed selected-format negative control rejected for RPK in the switched context'
+
 # API-absent provider build must preserve X.509 support and reject explicit RPK
 # setup at preparation. The prefix is supplied by the verifier environment.
 if [ -n "${RPK_UNSUPPORTED_OPENSSL_PREFIX:-}" ]; then
   echo "testing API-absent OpenSSL provider: prefix=$RPK_UNSUPPORTED_OPENSSL_PREFIX"
+  cc -std=c11 -Wall -Wextra -Werror \
+    -I"$RPK_UNSUPPORTED_OPENSSL_PREFIX/include" -fsyntax-only tls/native/server_tls.c
+  echo 'API-absent OpenSSL 3.0.18 strict native compile passed'
   cp -R "$work/subject" "$work/unsupported-subject"
   export CPATH="$RPK_UNSUPPORTED_OPENSSL_PREFIX/include"
   export LIBRARY_PATH="$RPK_UNSUPPORTED_OPENSSL_PREFIX/lib:$lib"

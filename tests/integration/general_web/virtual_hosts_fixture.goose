@@ -9,6 +9,8 @@ import tls_hosts from "../../../tls/hosts";
 import os;
 import std;
 
+extern fn silly_tls_rpk_supported() -> i64;
+
 enum MixedRoute {
     ApiHealth,
     ApiWorker,
@@ -27,6 +29,7 @@ struct MixedConfig {
     https2_port: i32,
     tls_http_default: bool,
     switched_alias: bool,
+    rpk_example_names: bool,
 }
 
 struct MixedHostTable {
@@ -51,30 +54,33 @@ const MIXED_TLS_IDENTITIES: silly_tls::HostIdentity[3] = [
     },
 ];
 
-fn mixed_api_alias(switched_alias: bool) -> const u8[:] {
+fn mixed_api_alias(switched_alias: bool, rpk_example_names: bool) -> const u8[:] {
+    if rpk_example_names {
+        return "ALT.EXAMPLE.COM.";
+    }
     if switched_alias {
         return "switched.silly.test";
     }
     return "ALT.SILLY.TEST.";
 }
 
-fn mixed_host_table(switched_alias: bool) -> MixedHostTable {
+fn mixed_host_table(switched_alias: bool, rpk_example_names: bool) -> MixedHostTable {
     return MixedHostTable {
         rows: [
             silly::HostDeclaration {
                 listener_id: 1,
                 scope: "api",
-                authority: "api.silly.test",
+                authority: if rpk_example_names { "api.example.com" } else { "api.silly.test" },
             },
             silly::HostDeclaration {
                 listener_id: 1,
                 scope: "api",
-                authority: mixed_api_alias(switched_alias),
+                authority: mixed_api_alias(switched_alias, rpk_example_names),
             },
             silly::HostDeclaration {
                 listener_id: 1,
                 scope: "web",
-                authority: "web.silly.test",
+                authority: if rpk_example_names { "web.example.com" } else { "web.silly.test" },
             },
             silly::HostDeclaration {
                 listener_id: 1,
@@ -187,7 +193,7 @@ fn define_mixed(router: silly::Router<MixedRoute>&, app: MixedApp&) {
     router.bind_host(0, "api", "api.silly.test");
     router.bind_host(0, "api", str("port.silly.test:", app.config.http_port));
     router.bind_host(0, "web", "web.silly.test");
-    let hosts = mixed_host_table(app.config.switched_alias);
+    let hosts = mixed_host_table(app.config.switched_alias, app.config.rpk_example_names);
     router.apply_host_declarations(hosts.rows);
     if app.config.tls_http_default {
         router.bind_default_host(1, "web");
@@ -281,7 +287,7 @@ fn build_sni_context(leaf0_cert: u8[:], leaf0_key: u8[:], leaf1_cert: u8[:],
         credentials: credentials,
         default: fallback,
     };
-    let hosts = mixed_host_table(switched_alias);
+    let hosts = mixed_host_table(switched_alias, false);
     let context, error = silly_tls_hosts::prepare_host_certificates(certs, hosts.rows,
         MIXED_TLS_IDENTITIES, registry, listener_id, local_port, silly_tls::Policy {
         });
@@ -312,10 +318,28 @@ fn build_dual_sni_context(api_rsa_cert: u8[:], api_rsa_key: u8[:], api_ec_cert: 
         credentials: credentials,
         default: fallback,
     };
-    let hosts = mixed_host_table(switched_alias);
+    let hosts = mixed_host_table(switched_alias, false);
     let context, error = silly_tls_hosts::prepare_host_certificates(certs, hosts.rows,
         MIXED_TLS_IDENTITIES, registry, 1, local_port, silly_tls::Policy {
         });
+    assert(error.field == silly_tls::PolicyField.None);
+    assert(context.handle != 0);
+    return context;
+}
+
+fn build_rpk_context(raw_key: u8[:], web_cert: u8[:], web_key: u8[:],
+    fallback: i64, registry: silly::HostScopeRegistry, local_port: i64) -> silly_tls::Context {
+    var credentials: silly_tls::Certificate[2] = [
+        silly_tls::Certificate {
+            format: silly_tls::CredentialFormat.RawPublicKey,
+            raw_key: raw_key,
+        },
+        silly_tls::Certificate { chain: web_cert, key: web_key },
+    ];
+    let certs = silly_tls::Certificates { credentials: credentials, default: fallback };
+    let hosts = mixed_host_table(false, true);
+    let context, error = silly_tls_hosts::prepare_host_certificates(certs, hosts.rows,
+        MIXED_TLS_IDENTITIES, registry, 1, local_port, silly_tls::Policy {});
     assert(error.field == silly_tls::PolicyField.None);
     assert(context.handle != 0);
     return context;
@@ -348,6 +372,7 @@ fn run_mixed_mode(argv: u8[:][:]) {
             https2_port: https2_port,
             tls_http_default: tls_http_default,
             switched_alias: switched_alias,
+            rpk_example_names: false,
         },
         is_lane: false,
         owner: 0,
@@ -425,12 +450,102 @@ fn run_mixed_mode(argv: u8[:][:]) {
         https2_port: https2_port,
         tls_http_default: tls_http_default,
         switched_alias: switched_alias,
+        rpk_example_names: false,
     };
     let result = silly::run_runtime_listeners_with_executor(options, listeners, wake.reader, seed,
         mixed_io_worker, mixed_lane_worker);
     silly_transport::close(wake.writer);
     silly_tls::free_context(context);
     silly_tls::free_context(context2);
+    assert(result.ok);
+}
+
+fn run_rpk_mode(argv: u8[:][:]) {
+    assert(argv.len == 8 || argv.len == 9);
+    if silly_tls_rpk_supported() == 0 {
+        exit(77);
+    }
+    let http_port = parse_i32(argv[2]);
+    let https_port = parse_i32(argv[3]);
+    let admin_port = parse_i32(argv[4]);
+    let fallback = if argv.len == 9 { parse_default(argv[8]) } else { -1 };
+    var scope_entries: silly::RouteEntry<MixedRoute>[>..] = [];
+    var scope_segments: silly::RouteSegment[>..] = [];
+    var scope_bytes: u8[>..] = [];
+    var scope_router = silly::Router<MixedRoute> {
+        entries: scope_entries,
+        segments: scope_segments,
+        bytes: scope_bytes,
+        ..
+    };
+    var scope_app = MixedApp {
+        config: MixedConfig {
+            http_port: http_port,
+            https_port: https_port,
+            https2_port: 0,
+            tls_http_default: true,
+            switched_alias: false,
+            rpk_example_names: true,
+        },
+        is_lane: false,
+        owner: 0,
+    };
+    define_mixed(scope_router, scope_app);
+    let scope_plan = silly::prepare(scope_router);
+    assert(scope_plan.issue.error == silly::RouteError.None);
+    let registry = silly::host_scope_registry(scope_plan);
+    let context = build_rpk_context(argv[5], argv[6], argv[7], fallback, registry, https_port);
+    var l_http = silly_transport::listen("0.0.0.0", http_port, 128);
+    var l_https = silly_transport::listen("127.0.0.1", https_port, 128);
+    // define_mixed publishes admin routes on listener 3, so keep the runtime
+    // listener table aligned even though this fixture does not serve listener 2.
+    var l_reserved = silly_transport::listen("127.0.0.1", 0, 128);
+    var l_admin = silly_transport::listen("127.0.0.1", admin_port, 128);
+    var wake = silly_transport::wake_pair();
+    assert(l_http.status == silly_transport::IoStatus.Ready);
+    assert(l_https.status == silly_transport::IoStatus.Ready);
+    assert(l_reserved.status == silly_transport::IoStatus.Ready);
+    assert(l_admin.status == silly_transport::IoStatus.Ready);
+    assert(wake.status == silly_transport::IoStatus.Ready);
+    var listeners: silly_transport::Descriptor[4] = [
+        l_http.descriptor,
+        l_https.descriptor,
+        l_reserved.descriptor,
+        l_admin.descriptor,
+    ];
+    let options = silly::RuntimeOptions {
+        listener_tls_provider: [0, silly_tls::dispatch(), 0, 0],
+        listener_tls_context: [0, context.handle, 0, 0],
+        workers: 3,
+        accept_queue_max: 4,
+        connections_max: 64,
+        worker: silly::WorkerOptions {
+            limits: silly::Limits { body_bytes_max: 64, output_bytes_max: 256, .. },
+            connections_max: 16,
+            handshakes_max: 8,
+            handshake_timeout_ms: 2000,
+            poll_timeout_ms: 10,
+            ..
+        },
+        executor: silly::ExecutorOptions {
+            lanes: 1,
+            queue_max: 16,
+            outstanding_per_owner: 16,
+            head_bytes_max: 2048,
+            body_bytes_max: 64,
+            response_head_bytes_max: 512,
+            response_body_bytes_max: 512,
+            task_timeout_ms: 5000,
+            ..
+        },
+        ..
+    };
+    let seed = MixedConfig { http_port: http_port, https_port: https_port, https2_port: 0,
+        tls_http_default: true, switched_alias: false, rpk_example_names: true };
+    let result = silly::run_runtime_listeners_with_executor(options, listeners,
+        wake.reader, seed, mixed_io_worker, mixed_lane_worker);
+    silly_transport::close(wake.writer);
+    silly_tls::free_context(context);
     assert(result.ok);
 }
 
@@ -563,6 +678,8 @@ fn::main() {
     assert(argv.len >= 2);
     if argv[1] == "mixed" || argv[1] == "dual" {
         virtual_hosts_fixture::run_mixed_mode(argv);
+    } else if argv[1] == "rpk" {
+        virtual_hosts_fixture::run_rpk_mode(argv);
     } else if argv[1] == "stream" {
         virtual_hosts_fixture::run_stream_mode(argv);
     } else if argv[1] == "legacy" {

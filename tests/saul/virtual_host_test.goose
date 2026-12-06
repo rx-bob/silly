@@ -122,8 +122,6 @@ fn::main() {
         assert(false);
     }
     defer saul::bundle_free(rpk_bundle);
-    virtual_host_rpk::verify_rpk(rpk_bundle, certs_dir);
-
     var choice_cfg = saul::Configuration {
         machine: "TlsIdentityChoice",
         laws_name: "TlsIdentitySet.laws.saul",
@@ -139,5 +137,26 @@ fn::main() {
     }
     defer saul::bundle_free(choice_bundle);
     virtual_host_identity_set::verify_identity_sets(identity_bundle, choice_bundle, certs_dir);
+
+    var mixed_laws: u8[>..] = [];
+    var mixed_proof: u8[>..] = [];
+    assert(read_file("tests/saul/TlsMixedRpk.laws.saul", mixed_laws));
+    assert(read_file("tests/saul/TlsMixedRpk.proof.saul", mixed_proof));
+    reply.clear();
+    var mixed_cfg = saul::Configuration {
+        machine: "TlsMixedRpk",
+        laws_name: "TlsMixedRpk.laws.saul",
+        laws: mixed_laws,
+        has_proof: true,
+        proof_name: "TlsMixedRpk.proof.saul",
+        proof: mixed_proof,
+    };
+    let mixed_bundle, mixed_code = saul::open(mixed_cfg, reply);
+    if mixed_code != 0 {
+        print("failed to open TlsMixedRpk bundle: ", reply);
+        assert(false);
+    }
+    defer saul::bundle_free(mixed_bundle);
+    virtual_host_rpk::verify_rpk(rpk_bundle, mixed_bundle, certs_dir);
     print("virtual host, sni and tls identity replay passed");
 }

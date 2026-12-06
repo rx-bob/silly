@@ -430,7 +430,9 @@ same explicit TLS binding map. Keep credential associations in a separate
 `silly_tls::HostIdentity` table keyed by `(listener_id, scope)`:
 
 ```goose
-const HOSTS: silly::HostDeclaration[3] = [
+const HOSTS: silly::HostDeclaration[5] = [
+    silly::HostDeclaration { listener_id: 0, scope: "api", authority: "api.silly.test" },
+    silly::HostDeclaration { listener_id: 0, scope: "web", authority: "web.silly.test" },
     silly::HostDeclaration { listener_id: 1, scope: "api", authority: "api.silly.test" },
     silly::HostDeclaration { listener_id: 1, scope: "api", authority: "ALT.SILLY.TEST." },
     silly::HostDeclaration { listener_id: 1, scope: "web", authority: "web.silly.test" },
@@ -535,11 +537,17 @@ The integration fixture also checks the alias on the normal routed listener and 
 that changing HTTP `Host` after TLS setup changes the route without changing the peer
 certificate.
 
-To allow plain `http://localhost:8080/...` or `https://localhost:8443/...` without
-`--resolve`, bind `"localhost"` to the chosen scope (`router.bind_host(0, "web", "localhost")`,
-`router.bind_host(1, "web", "localhost")`), add `silly_tls::Binding { name: "localhost", certificate: 1 }`,
-and include `DNS:localhost` in `web.ext`'s `subjectAltName` so TLS hostname verification
-still passes.
+To allow plain `http://localhost:8080/...` and `https://localhost:8443/...` without
+`--resolve`, add these rows to the shared host declaration table:
+
+```goose
+silly::HostDeclaration { listener_id: 0, scope: "web", authority: "localhost" },
+silly::HostDeclaration { listener_id: 1, scope: "web", authority: "localhost" },
+```
+
+The TLS identity remains associated with `(1, "web")`, so the HTTPS row projects to
+that certificate automatically. Include `DNS:localhost` in the web certificate's
+`subjectAltName` so hostname verification passes. Do not add a separate TLS binding.
 
 ### HTTP wildcard depth vs certificate SAN coverage
 
@@ -557,6 +565,57 @@ HTTP host matching and TLS certificate matching are independent layers:
   (`api.silly.test`, not `v1.api.silly.test`). Changing HTTP host-scope wildcards never
   changes which certificate an SNI handshake selects, and switching `Host` on a
   keep-alive HTTPS connection never changes the negotiated TLS credential.
+
+### Mixed raw-key and X.509 TLS hosts
+
+The optional TLS host adapter can publish an RPK-only host and an X.509 host on
+one listener. The host identity index selects the credential format from SNI
+before OpenSSL negotiates the peer's certificate-type offer:
+
+```goose
+var credentials: silly_tls::Certificate[2] = [
+    silly_tls::Certificate {
+        format: silly_tls::CredentialFormat.RawPublicKey,
+        raw_key: "rpk.key",
+    },
+    silly_tls::Certificate { chain: "web.pem", key: "web.key" },
+];
+let certs = silly_tls::Certificates { credentials: credentials, default: 0 };
+```
+
+Bind the RPK member to the API host and the X.509 member to the web host in the
+listener's `HostIdentity` rows. `default: 0` explicitly makes the RPK host the
+fallback for absent or unknown SNI. Use `default: -1` to reject either case.
+Clients still authenticate each form independently: the RPK client pins the
+API SPKI out of band, while the web client verifies the chain and hostname.
+The HTTP `Host` header remains independent of the SNI identity.
+
+The public example accepts this form with an explicit `mixed` invocation:
+
+```sh
+/tmp/silly-vhosts mixed rpk.key web.pem web.key 0
+```
+
+For OpenSSL 3.2 or newer with RPK enabled, compute the API SPKI pin and send a
+request with a raw-key offer:
+
+```sh
+# On the server, export and distribute this public key through a trusted channel.
+openssl pkey -in rpk.key -pubout -out rpk.pub
+# On the client, compute the pin from that trusted public key.
+pin=$(openssl pkey -pubin -in rpk.pub -outform DER | shasum -a 256 | cut -d ' ' -f 1)
+printf 'GET /health HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n' |
+  openssl s_client -connect 127.0.0.1:8443 -enable_server_rpk \
+    -dane_tlsa_domain api.silly.test -dane_tlsa_rrdata "3 1 1 $pin" \
+    -verify_return_error -quiet
+```
+
+The HTTP request can route to `web.silly.test` while TLS selects the pinned API
+identity. The verifier exercises both carrier orders, TLS 1.2 and 1.3, missing
+and unknown SNI defaults, wrong pins, incompatible offers, and interleaved
+sessions. Wire evidence covers OpenSSL 3.6.4 and 4.1.0 with RPK enabled for TLS
+1.2 and 1.3. The API-absent OpenSSL 3.0.18 build rejects explicit RPK
+configuration and retains X.509 service.
 
 ### Diagnostic examples (400, 404, 421, failed TLS handshake)
 

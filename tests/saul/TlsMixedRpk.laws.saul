@@ -1,0 +1,181 @@
+# Selection and per-session outcomes for a mixed RPK/X.509 listener.
+# Formats: 0 none, 1 RPK, 2 X.509. Sets: 0 none, 10 RPK, 20 X.509.
+# SNI: 1 raw, 2 X.509, 3 unknown, 4 absent. Outcomes: 0 pinned RPK data,
+# 1 verified X.509 data, 2 wrong pin, 3 incompatible offer, 4 no default, 5 other.
+
+def mixed_set(sni_kind: Nat, default_set: Nat, raw_set: Nat, x509_set: Nat) : Nat
+  if sni_kind == 1 then raw_set
+  elsif sni_kind == 2 then x509_set
+  elsif sni_kind == 3 or sni_kind == 4 then default_set
+  else 0
+  end
+end
+
+def mixed_selected_set(listener_id: Nat, accepting_listener: Nat, sni_kind: Nat, default_set: Nat, raw_set: Nat, x509_set: Nat) : Nat
+  if listener_id != accepting_listener then 0
+  elsif sni_kind == 1 then raw_set
+  elsif sni_kind == 2 then x509_set
+  elsif (sni_kind == 3 or sni_kind == 4) and default_set == raw_set then raw_set
+  elsif (sni_kind == 3 or sni_kind == 4) and default_set == x509_set then x509_set
+  else 0
+  end
+end
+
+def mixed_selected(listener_id: Nat, accepting_listener: Nat, sni_kind: Nat, default_set: Nat, raw_set: Nat, x509_set: Nat) : Nat
+  if listener_id != accepting_listener then 0
+  elsif sni_kind == 1 then 1
+  elsif sni_kind == 2 then 2
+  elsif (sni_kind == 3 or sni_kind == 4) and default_set == raw_set then 1
+  elsif (sni_kind == 3 or sni_kind == 4) and default_set == x509_set then 2
+  else 0
+  end
+end
+
+def mixed_result(selected: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool) : Nat
+  if selected == 0 and peer_format == 0 and not handshake and not app_data then 4
+  elsif selected == 1 and peer_format == 1 and offered_format == 1 and handshake and verified and pin_matches and app_data then 0
+  elsif selected == 2 and peer_format == 2 and offered_format == 2 and handshake and verified and app_data then 1
+  elsif selected == 1 and peer_format == 1 and offered_format == 1 and not verified and not pin_matches and not app_data then 2
+  elsif selected > 0 and offered_format > 0 and offered_format != selected and peer_format == 0 and not handshake and not app_data then 3
+  else 5
+  end
+end
+
+machine TlsMixedRpk
+  field accepting_listener: Nat
+  field raw_set: Nat
+  field x509_set: Nat
+  field session_a_selected: Nat
+  field session_a_set: Nat
+  field session_a_peer: Nat
+  field session_a_offer: Nat
+  field session_a_result: Nat
+  field session_a_app_data: Bool
+  field session_b_selected: Nat
+  field session_b_set: Nat
+  field session_b_peer: Nat
+  field session_b_offer: Nat
+  field session_b_result: Nat
+  field session_b_app_data: Bool
+
+  init()
+  action observe_a(listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool, observed_result: Nat)
+  action observe_b(listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool, observed_result: Nat)
+
+  law :rpk_sni_selects_a_member_of_the_accepting_listener do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(1, 1, 20, 1, 1, true, true, true, true, 0)
+    when StepResult.accepted(n) then n.session_a_selected == 1 and n.session_a_set == 10 and n.session_a_peer == 1 and n.session_b_peer == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :other_listener_cannot_select_or_publish_identity do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(2, 1, 10, 0, 1, false, false, false, false, 4)
+    when StepResult.accepted(n) then n.session_a_selected == 0 and n.session_a_set == 0 and n.session_a_peer == 0 and not n.session_a_app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :explicit_default_selects_absent_raw_set do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(1, 4, 10, 1, 1, true, true, true, true, 0)
+    when StepResult.accepted(n) then n.session_a_selected == 1 and n.session_a_set == 10 and n.session_a_peer == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :explicit_default_selects_unknown_x509_set do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(1, 3, 20, 2, 2, true, true, false, true, 1)
+    when StepResult.accepted(n) then n.session_a_selected == 2 and n.session_a_set == 20 and n.session_a_peer == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :wrong_pin_is_not_authenticated_as_rpk_data do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(1, 4, 10, 1, 1, true, false, false, true, 5)
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :wrong_pin_evidence_is_classified_without_data do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 1, session_a_set: 10, session_a_peer: 1, session_a_offer: 1, session_a_result: 2, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(1, 4, 10, 1, 1, false, false, false, false, 2)
+    when StepResult.accepted(n) then n.session_a_result == 2 and not n.session_a_app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :no_default_absent_sni_rejects_before_data do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(1, 4, 0, 0, 1, false, false, false, false, 4)
+    when StepResult.accepted(n) then n.session_a_selected == 0 and n.session_a_set == 0 and n.session_a_result == 4 and not n.session_a_app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :no_default_unknown_sni_rejects_before_data do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_a(1, 3, 0, 0, 1, false, false, false, false, 4)
+    when StepResult.accepted(n) then n.session_a_selected == 0 and n.session_a_set == 0 and n.session_a_result == 4 and not n.session_a_app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :x509_session_does_not_mutate_interleaved_rpk_session do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 1, session_a_set: 10, session_a_peer: 1, session_a_offer: 1, session_a_result: 0, session_a_app_data: true, session_b_selected: 0, session_b_set: 0, session_b_peer: 0, session_b_offer: 0, session_b_result: 5, session_b_app_data: false).observe_b(1, 2, 10, 2, 2, true, true, false, true, 1)
+    when StepResult.accepted(n) then n.session_b_peer == 2 and n.session_b_set == 20 and n.session_a_selected == 1 and n.session_a_peer == 1 and n.session_a_app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :rpk_session_does_not_mutate_interleaved_x509_session do
+    case TlsMixedRpk.new(accepting_listener: 1, raw_set: 10, x509_set: 20, session_a_selected: 0, session_a_set: 0, session_a_peer: 0, session_a_offer: 0, session_a_result: 5, session_a_app_data: false, session_b_selected: 2, session_b_set: 20, session_b_peer: 2, session_b_offer: 2, session_b_result: 1, session_b_app_data: true).observe_a(1, 1, 20, 1, 1, true, true, true, true, 0)
+    when StepResult.accepted(n) then n.session_a_peer == 1 and n.session_a_set == 10 and n.session_b_selected == 2 and n.session_b_peer == 2 and n.session_b_app_data
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :accepted_none_selection_has_no_identity_set do |s: TlsMixedRpk, listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool|
+    implies (s.raw_set == 10 and s.x509_set == 20 and listener_id == s.accepting_listener and (sni_kind == 1 or sni_kind == 2 or sni_kind == 3 or sni_kind == 4) and (default_set == 0 or default_set == s.raw_set or default_set == s.x509_set)),
+    (case s.observe_a(listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data, mixed_result(mixed_selected(listener_id, s.accepting_listener, sni_kind, default_set, s.raw_set, s.x509_set), peer_format, offered_format, handshake, verified, pin_matches, app_data))
+    when StepResult.accepted(n) then n.session_a_selected != 0 or n.session_a_set == 0
+    when StepResult.rejected(_) then true
+    end)
+  end
+
+  law :accepted_rpk_selection_uses_listener_raw_set do |s: TlsMixedRpk, listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool|
+    implies (s.raw_set == 10 and s.x509_set == 20 and listener_id == s.accepting_listener and (sni_kind == 1 or sni_kind == 2 or sni_kind == 3 or sni_kind == 4) and (default_set == 0 or default_set == s.raw_set or default_set == s.x509_set)),
+    (case s.observe_a(listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data, mixed_result(mixed_selected(listener_id, s.accepting_listener, sni_kind, default_set, s.raw_set, s.x509_set), peer_format, offered_format, handshake, verified, pin_matches, app_data))
+    when StepResult.accepted(n) then n.session_a_selected != 1 or n.session_a_set == s.raw_set
+    when StepResult.rejected(_) then true
+    end)
+  end
+
+  law :accepted_x509_selection_uses_listener_x509_set do |s: TlsMixedRpk, listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool|
+    implies (s.raw_set == 10 and s.x509_set == 20 and listener_id == s.accepting_listener and (sni_kind == 1 or sni_kind == 2 or sni_kind == 3 or sni_kind == 4) and (default_set == 0 or default_set == s.raw_set or default_set == s.x509_set)),
+    (case s.observe_a(listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data, mixed_result(mixed_selected(listener_id, s.accepting_listener, sni_kind, default_set, s.raw_set, s.x509_set), peer_format, offered_format, handshake, verified, pin_matches, app_data))
+    when StepResult.accepted(n) then n.session_a_selected != 2 or n.session_a_set == s.x509_set
+    when StepResult.rejected(_) then true
+    end)
+  end
+
+  law :wrong_pin_transition_never_accepts_data_for_any_state do |s: TlsMixedRpk, listener_id: Nat, sni_kind: Nat, default_set: Nat, handshake: Bool|
+    case s.observe_a(listener_id, sni_kind, default_set, 1, 1, handshake, false, false, true, mixed_result(mixed_selected(listener_id, s.accepting_listener, sni_kind, default_set, s.raw_set, s.x509_set), 1, 1, handshake, false, false, true))
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :observe_b_preserves_session_a_selection_for_all_states do |s: TlsMixedRpk, listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool|
+    implies (s.raw_set == 10 and s.x509_set == 20 and s.raw_set != s.x509_set),
+    (case s.observe_b(listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data, mixed_result(mixed_selected(listener_id, s.accepting_listener, sni_kind, default_set, s.raw_set, s.x509_set), peer_format, offered_format, handshake, verified, pin_matches, app_data))
+    when StepResult.accepted(n) then n.session_a_selected == s.session_a_selected and n.session_a_set == s.session_a_set and n.session_a_peer == s.session_a_peer and n.session_a_offer == s.session_a_offer and n.session_a_result == s.session_a_result and n.session_a_app_data == s.session_a_app_data
+    when StepResult.rejected(_) then true
+    end)
+  end
+
+  law :observe_a_preserves_session_b_selection_for_all_states do |s: TlsMixedRpk, listener_id: Nat, sni_kind: Nat, default_set: Nat, peer_format: Nat, offered_format: Nat, handshake: Bool, verified: Bool, pin_matches: Bool, app_data: Bool|
+    implies (s.raw_set == 10 and s.x509_set == 20 and s.raw_set != s.x509_set),
+    (case s.observe_a(listener_id, sni_kind, default_set, peer_format, offered_format, handshake, verified, pin_matches, app_data, mixed_result(mixed_selected(listener_id, s.accepting_listener, sni_kind, default_set, s.raw_set, s.x509_set), peer_format, offered_format, handshake, verified, pin_matches, app_data))
+    when StepResult.accepted(n) then n.session_b_selected == s.session_b_selected and n.session_b_set == s.session_b_set and n.session_b_peer == s.session_b_peer and n.session_b_offer == s.session_b_offer and n.session_b_result == s.session_b_result and n.session_b_app_data == s.session_b_app_data
+    when StepResult.rejected(_) then true
+    end)
+  end
+end
