@@ -331,6 +331,33 @@ for marker in \
 done
 echo 'all virtual-host, sni and tls identity replay cases passed'
 
+# Deterministic API-absent simulation: compile only the copied TLS provider
+# translation unit with OpenSSL's existing no-RPK guard. The installed capable
+# provider and the production source remain untouched. This proves unsupported
+# preparation and the retained X.509 replay on a single-provider machine.
+cp -R "$work/subject" "$work/no-rpk-sim-subject"
+{
+  printf '%s\n' '#define OPENSSL_NO_RPK'
+  cat "$work/no-rpk-sim-subject/tls/native/server_tls.c"
+} > "$work/server_tls_no_rpk.c"
+mv "$work/server_tls_no_rpk.c" "$work/no-rpk-sim-subject/tls/native/server_tls.c"
+(cd "$work/no-rpk-sim-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-no-rpk-sim")
+echo "running SIMULATED no-RPK capability replay with capable provider_prefix=${openssl_prefix:-system}"
+if ! (cd "$work/no-rpk-sim-subject" && "$work/vhost-no-rpk-sim" "$work/certs") > "$work/no-rpk-sim-result" 2>&1; then
+  cat "$work/no-rpk-sim-result" >&2
+  exit 1
+fi
+if ! grep -q 'rpk unsupported provider rejected explicit configuration' "$work/no-rpk-sim-result" || \
+    ! grep -q 'identity wire matrix passed: member_order=0' "$work/no-rpk-sim-result" || \
+    ! grep -q 'identity wire matrix passed: member_order=1' "$work/no-rpk-sim-result" || \
+    ! grep -q '^linked OpenSSL: OpenSSL ' "$work/no-rpk-sim-result"; then
+  cat "$work/no-rpk-sim-result" >&2
+  echo 'simulated no-RPK replay did not prove unsupported preparation and retained X.509 identities' >&2
+  exit 1
+fi
+grep '^linked OpenSSL: OpenSSL ' "$work/no-rpk-sim-result"
+echo 'SIMULATED no-RPK capability case passed: explicit startup rejected; X.509 identities replayed'
+
 # Production negative control: a known web name must stay in its RSA-only set,
 # even when the API set is the explicit default. Replacing it with fallback
 # must fail the named web peer-fingerprint observation.
@@ -544,7 +571,7 @@ if [ -n "${RPK_UNSUPPORTED_OPENSSL_PREFIX:-}" ]; then
   echo "testing API-absent OpenSSL provider: prefix=$RPK_UNSUPPORTED_OPENSSL_PREFIX"
   cc -std=c11 -Wall -Wextra -Werror \
     -I"$RPK_UNSUPPORTED_OPENSSL_PREFIX/include" -fsyntax-only tls/native/server_tls.c
-  echo 'API-absent OpenSSL 3.0.18 strict native compile passed'
+  echo 'API-absent provider strict native compile passed'
   cp -R "$work/subject" "$work/unsupported-subject"
   export CPATH="$RPK_UNSUPPORTED_OPENSSL_PREFIX/include"
   export LIBRARY_PATH="$RPK_UNSUPPORTED_OPENSSL_PREFIX/lib:$lib"
@@ -559,15 +586,13 @@ if [ -n "${RPK_UNSUPPORTED_OPENSSL_PREFIX:-}" ]; then
   fi
   cat "$work/unsupported-result"
   if ! grep -q 'rpk unsupported provider rejected explicit configuration' "$work/unsupported-result" || \
+      ! grep -q 'identity wire matrix passed: member_order=0' "$work/unsupported-result" || \
+      ! grep -q 'identity wire matrix passed: member_order=1' "$work/unsupported-result" || \
+      ! grep -q '^linked OpenSSL: OpenSSL ' "$work/unsupported-result" || \
       ! grep -q 'virtual host, sni and tls identity replay passed' "$work/unsupported-result"; then
     cat "$work/unsupported-result" >&2
     echo 'API-absent provider did not reject RPK while retaining X.509 replay' >&2
     exit 1
   fi
-  if ! grep -q '^linked OpenSSL: OpenSSL ' "$work/unsupported-result"; then
-    cat "$work/unsupported-result" >&2
-    echo 'API-absent replay did not report its linked OpenSSL_version' >&2
-    exit 1
-  fi
-  echo 'API-absent OpenSSL build rejected RPK and retained X.509 behavior'
+  echo 'ACTUAL API-absent provider build rejected RPK and retained X.509 behavior (linked OpenSSL_version printed above)'
 fi
