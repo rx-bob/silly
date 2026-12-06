@@ -23,6 +23,7 @@ import.virtual_host_plans;
 import.virtual_host_replay;
 import.virtual_host_requests;
 import.virtual_host_sni;
+import.virtual_host_identity_set;
 
 fn::main() {
     let argv = args();
@@ -80,5 +81,26 @@ fn::main() {
 
     virtual_host_sni::verify_sni_plans(sni_bundle, certs_dir);
     virtual_host_sni::verify_sni_selections(sni_bundle, certs_dir);
-    print("virtual host and sni replay passed");
+
+    var identity_laws: u8[>..] = [];
+    var identity_proof: u8[>..] = [];
+    assert(read_file("tests/saul/TlsIdentitySet.laws.saul", identity_laws));
+    assert(read_file("tests/saul/TlsIdentitySet.proof.saul", identity_proof));
+    reply.clear();
+    var identity_cfg = saul::Configuration {
+        machine: "TlsIdentitySet",
+        laws_name: "TlsIdentitySet.laws.saul",
+        laws: identity_laws,
+        has_proof: true,
+        proof_name: "TlsIdentitySet.proof.saul",
+        proof: identity_proof,
+    };
+    let identity_bundle, identity_code = saul::open(identity_cfg, reply);
+    if identity_code != 0 {
+        print("failed to open TlsIdentitySet bundle: ", reply);
+        assert(false);
+    }
+    defer saul::bundle_free(identity_bundle);
+    virtual_host_identity_set::verify_identity_sets(identity_bundle, certs_dir);
+    print("virtual host, sni and tls identity replay passed");
 }

@@ -1,0 +1,48 @@
+require "LAWS"
+
+def identity_families_valid(member_count: Nat, primary_family: Nat, alternate_family: Nat) : Bool
+  member_count == 2 and (primary_family == 1 or primary_family == 2) and (alternate_family == 1 or alternate_family == 2) and alternate_family != primary_family
+end
+
+implement TlsIdentitySet
+  def init() : StepResult(TlsIdentitySet)
+    StepResult.accepted(TlsIdentitySet.new(configured: false, member_count: 0,
+      primary_family: 0, alternate_family: 0, primary_loaded: false,
+      alternate_loaded: false, load_failed: false, failing_member: 0,
+      published: false))
+  end
+
+  on configure(member_count: Nat, primary_family: Nat, alternate_family: Nat) do
+    guard not self.published, :already_published
+    self.with(configured: true, member_count: member_count,
+      primary_family: primary_family, alternate_family: alternate_family,
+      primary_loaded: false, alternate_loaded: false, load_failed: false,
+      failing_member: 0, published: false)
+  end
+
+  on load_primary(valid: Bool) do
+      guard self.configured and not self.published and not self.primary_loaded and not self.load_failed, :primary_load_order
+    self.with(primary_loaded: valid, load_failed: not valid,
+      failing_member: 0)
+  end
+
+  on load_alternate(valid: Bool) do
+    guard self.configured and not self.published and self.member_count == 2 and self.primary_loaded and not self.load_failed and identity_families_valid(self.member_count, self.primary_family, self.alternate_family), :alternate_load_order_or_family
+    self.with(alternate_loaded: valid, load_failed: not valid,
+      failing_member: 1)
+  end
+
+  on publish() do
+    guard identity_ready(self.configured, self.member_count, self.primary_family, self.alternate_family, self.primary_loaded, self.alternate_loaded, self.load_failed), :identity_set_incomplete
+    self.with(published: true)
+  end
+
+  on reject_preparation() do
+    guard self.configured and not self.published and (self.load_failed or not identity_families_valid(self.member_count, self.primary_family, self.alternate_family) or not self.primary_loaded or (self.member_count == 2 and not self.alternate_loaded)), :identity_set_valid
+    self.with(published: false)
+  end
+end
+
+proof :identity_publish_needs_every_configured_member do |s| qed end
+proof :failed_primary_or_alternate_never_publishes do |s| qed end
+proof :duplicate_family_set_never_publishes do |s| qed end

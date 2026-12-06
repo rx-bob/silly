@@ -64,6 +64,7 @@ void silly_tls_policy_preference(int64_t policy, int64_t preference);
 #define SILLY_TLS_FIELD_LIMIT 9
 #define SILLY_TLS_CERTIFICATES_MAX 8
 #define SILLY_TLS_BINDINGS_MAX 16
+#define SILLY_TLS_CREDENTIAL_MEMBERS_MAX 2
 
 typedef struct tls_map_error {
     int64_t field;
@@ -83,10 +84,23 @@ int64_t silly_tls_map_new(void);
 int64_t silly_tls_map_bind(int64_t map, int64_t certificate, tls_bytes name, tls_map_error *error);
 int64_t silly_tls_map_add(int64_t map, int64_t policy, tls_bytes chain, tls_bytes key,
     tls_map_error *error);
+/* Add the primary member of a dual RSA/EC identity set. This form validates
+ * the leaf signing family; seal requires its alternate member at index 1. */
+int64_t silly_tls_map_add_member(int64_t map, int64_t policy, tls_bytes chain,
+    tls_bytes key, tls_map_error *error);
+/* Add the one permitted alternate X.509 pair to an already prepared set.
+ * `certificate` is the set index; error.detail identifies the rejected member
+ * position (1 for alternate, 2 when caller exceeds the fixed bound). Any failed
+ * alternate attempt poisons that set: seal refuses the map, so retry on a new
+ * map after correcting the credential. */
+int64_t silly_tls_map_add_alternate(int64_t map, int64_t policy, int64_t certificate,
+    tls_bytes chain, tls_bytes key, tls_map_error *error);
 /* Publishes: every certificate must have a context and at least one binding.
  * The default index is -1 or a certificate index; it becomes the published
  * context when supplied, otherwise the first certificate does. The published
- * context takes one reference to the map, which the callback data must outlive. */
+ * context takes one reference to the map, which the callback data must outlive.
+ * Every set started with silly_tls_map_add_member must have its alternate
+ * member before seal; an incomplete set fails with its set index and detail 1. */
 int64_t silly_tls_map_seal(int64_t map, int64_t default_certificate, tls_map_error *error);
 /* Releases one reference. The map frees every context it owns when the last
  * reference drops; a sealed map's remaining reference belongs to the published

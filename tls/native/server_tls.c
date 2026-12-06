@@ -17,6 +17,14 @@ static char *path_copy(tls_bytes s) {
     if (p) { memcpy(p, s.data, (size_t)s.len); p[s.len] = 0; }
     return p;
 }
+static int load_credentials(SSL_CTX *ctx, tls_bytes chain, tls_bytes key) {
+    char *c = path_copy(chain), *k = path_copy(key);
+    int ok = c && k && SSL_CTX_use_certificate_chain_file(ctx, c) == 1 &&
+        SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) == 1 &&
+        SSL_CTX_check_private_key(ctx) == 1;
+    free(c); free(k);
+    return ok;
+}
 static int reject_password(char *buf, int size, int rwflag, void *userdata) {
     (void)buf; (void)size; (void)rwflag; (void)userdata; return 0;
 }
@@ -364,7 +372,6 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
     int64_t minimum = policy_minimum(policy);
     int64_t maximum = policy_maximum(policy);
     int64_t field = POLICY_FIELD_NONE;
-    char *c = NULL, *k = NULL;
     SSL_CTX *ctx = NULL;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; }
     /* Reject an unsatisfiable or unsupported range before any context work. */
@@ -458,21 +465,17 @@ int64_t silly_tls_context_create_policy(int64_t handle, tls_bytes chain, tls_byt
     /* The key pair is checked last, after every supplied list and the
      * preference: an unusable slice or a mismatched key reports the credential
      * field only when no earlier dimension failed. */
-    c = path_copy(chain); k = path_copy(key);
-    if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
-    if (SSL_CTX_use_certificate_chain_file(ctx, c) != 1 ||
-        SSL_CTX_use_PrivateKey_file(ctx, k, SSL_FILETYPE_PEM) != 1 ||
-        SSL_CTX_check_private_key(ctx) != 1) {
+    if (!load_credentials(ctx, chain, key)) {
         field = POLICY_FIELD_CREDENTIAL;
         goto fail;
     }
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
     SSL_CTX_set_options(ctx, SSL_OP_NO_RENEGOTIATION);
     SSL_CTX_set_alpn_select_cb(ctx, select_alpn, NULL);
-    free(c); free(k); return (int64_t)(intptr_t)ctx;
+    return (int64_t)(intptr_t)ctx;
 fail:
     if (error) error->field = field;
-    SSL_CTX_free(ctx); free(c); free(k); return 0;
+    SSL_CTX_free(ctx); return 0;
 }
 /* The two-argument entry point keeps its signature and applies the defaults. */
 int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
@@ -504,6 +507,18 @@ typedef struct {
     char name[254];
 } tls_name_binding;
 
+/* A host identity set accepts exactly one RSA and one EC signing credential.
+ * Family is recorded only for the new member API; legacy single credentials
+ * retain the old provider acceptance rules. */
+typedef struct {
+    int64_t family_mask;
+    int64_t members;
+    int64_t requires_alternate;
+    int64_t failed;
+    int64_t failure_field;
+    int64_t failure_member;
+} tls_identity_set;
+
 typedef struct {
     int64_t refs;
     int64_t sealed;
@@ -511,8 +526,32 @@ typedef struct {
     int64_t bindings;
     int64_t fallback;
     SSL_CTX *contexts[SILLY_TLS_CERTIFICATES_MAX];
+    tls_identity_set identity_sets[SILLY_TLS_CERTIFICATES_MAX];
     tls_name_binding table[SILLY_TLS_BINDINGS_MAX];
 } tls_cert_map;
+
+#define TLS_FAMILY_RSA 1
+#define TLS_FAMILY_EC 2
+
+/* Return the signing family represented by a prepared leaf. Unsupported
+ * algorithms are not alternate identities in this API. */
+static int tls_context_family(SSL_CTX *ctx) {
+    X509 *leaf = ctx ? SSL_CTX_get0_certificate(ctx) : NULL;
+    EVP_PKEY *key = leaf ? X509_get_pubkey(leaf) : NULL;
+    if (!key) return 0;
+    int key_type = EVP_PKEY_base_id(key);
+    int family = key_type == EVP_PKEY_RSA || key_type == EVP_PKEY_RSA_PSS ? TLS_FAMILY_RSA :
+        key_type == EVP_PKEY_EC ? TLS_FAMILY_EC : 0;
+    EVP_PKEY_free(key);
+    return family;
+}
+
+static void tls_identity_set_fail(tls_identity_set *set, int64_t field, int64_t member) {
+    if (!set || set->failed) return;
+    set->failed = 1;
+    set->failure_field = field;
+    set->failure_member = member;
+}
 
 /* Release the published context's map reference. This runs from inside the
  * SSL_CTX_free that destroys the published context, so that context is
@@ -646,7 +685,7 @@ int64_t silly_tls_map_bind(int64_t handle, int64_t certificate, tls_bytes name, 
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
     if (!map) return 0;
     if (map->sealed || map->bindings == SILLY_TLS_BINDINGS_MAX) {
-        if (error) error->field = SILLY_TLS_FIELD_LIMIT;
+        if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = map->bindings; }
         return 0;
     }
     if (certificate < 0 || certificate >= SILLY_TLS_CERTIFICATES_MAX) {
@@ -674,28 +713,127 @@ int64_t silly_tls_map_bind(int64_t handle, int64_t certificate, tls_bytes name, 
 /* Prepare the next credential under the listener's policy. The index it
  * reports is the certificate being prepared, and a prepared-but-unpublished
  * context stays owned by the map until the map is freed. */
-int64_t silly_tls_map_add(int64_t handle, int64_t policy, tls_bytes chain, tls_bytes key,
-tls_map_error *error) {
+static int64_t tls_map_add_credential(int64_t handle, int64_t policy, tls_bytes chain,
+    tls_bytes key, tls_map_error *error, int identity_member) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
     if (!map || map->sealed || map->count >= SILLY_TLS_CERTIFICATES_MAX) {
-        if (error) error->field = SILLY_TLS_FIELD_LIMIT;
+        if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = map ? map->count : -1; }
         return 0;
     }
     tls_policy_error prepared = {POLICY_FIELD_NONE, -1};
     int64_t context = silly_tls_context_create_policy(policy, chain, key, &prepared);
     if (!context) {
-        if (error) { error->field = prepared.field; error->index = map->count; }
+        if (error) { error->field = prepared.field; error->index = map->count; error->detail = identity_member ? 0 : -1; }
         return 0;
+    }
+    if (identity_member) {
+        int family = tls_context_family((SSL_CTX *)(intptr_t)context);
+        if (!family) {
+            SSL_CTX_free((SSL_CTX *)(intptr_t)context);
+            if (error) { error->field = POLICY_FIELD_CREDENTIAL; error->index = map->count; error->detail = 0; }
+            return 0;
+        }
+        map->identity_sets[map->count].family_mask = family;
+        map->identity_sets[map->count].members = 1;
+        map->identity_sets[map->count].requires_alternate = 1;
     }
     map->contexts[map->count++] = (SSL_CTX *)(intptr_t)context;
     return map->count;
 }
 
+int64_t silly_tls_map_add(int64_t handle, int64_t policy, tls_bytes chain, tls_bytes key,
+    tls_map_error *error) {
+    return tls_map_add_credential(handle, policy, chain, key, error, 0);
+}
+
+int64_t silly_tls_map_add_member(int64_t handle, int64_t policy, tls_bytes chain,
+    tls_bytes key, tls_map_error *error) {
+    return tls_map_add_credential(handle, policy, chain, key, error, 1);
+}
+
+/* Validate the alternate in an isolated context first. Only after its chain,
+ * key match and supported family are known do we install it into the matching
+ * OpenSSL certificate slot on the set context. Thus a bad second member cannot
+ * disturb the primary slot or publish a partial set. */
+int64_t silly_tls_map_add_alternate(int64_t handle, int64_t policy, int64_t certificate,
+    tls_bytes chain, tls_bytes key, tls_map_error *error) {
+    tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
+    if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
+    if (!map || map->sealed || certificate < 0 || certificate >= map->count) {
+        if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = certificate; error->detail = 1; }
+        return 0;
+    }
+    tls_identity_set *set = &map->identity_sets[certificate];
+    if (set->failed) {
+        if (error) {
+            error->field = set->failure_field;
+            error->index = certificate;
+            error->detail = set->failure_member;
+        }
+        return 0;
+    }
+    if (set->members == 0 || set->members >= SILLY_TLS_CREDENTIAL_MEMBERS_MAX) {
+        int64_t member = set->members == 0 ? 1 : set->members;
+        tls_identity_set_fail(set, SILLY_TLS_FIELD_LIMIT, member);
+        if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = certificate; error->detail = member; }
+        return 0;
+    }
+    (void)policy; /* Policy belongs to the destination context, configured once. */
+    if (!tls_budget_init()) {
+        tls_identity_set_fail(set, POLICY_FIELD_INTERNAL, set->members);
+        if (error) { error->field = POLICY_FIELD_INTERNAL; error->index = certificate; error->detail = set->members; }
+        return 0;
+    }
+    SSL_CTX *temporary = SSL_CTX_new(TLS_server_method());
+    if (!temporary) {
+        tls_identity_set_fail(set, POLICY_FIELD_INTERNAL, set->members);
+        if (error) { error->field = POLICY_FIELD_INTERNAL; error->index = certificate; error->detail = set->members; }
+        return 0;
+    }
+    SSL_CTX_set_default_passwd_cb(temporary, reject_password);
+    if (!load_credentials(temporary, chain, key)) {
+        SSL_CTX_free(temporary);
+        tls_identity_set_fail(set, POLICY_FIELD_CREDENTIAL, set->members);
+        if (error) { error->field = POLICY_FIELD_CREDENTIAL; error->index = certificate; error->detail = set->members; }
+        return 0;
+    }
+    int family = tls_context_family(temporary);
+    if (!family) {
+        SSL_CTX_free(temporary);
+        tls_identity_set_fail(set, POLICY_FIELD_CREDENTIAL, set->members);
+        if (error) { error->field = POLICY_FIELD_CREDENTIAL; error->index = certificate; error->detail = set->members; }
+        return 0;
+    }
+    if (set->family_mask & family) {
+        SSL_CTX_free(temporary);
+        tls_identity_set_fail(set, SILLY_TLS_FIELD_LIMIT, set->members);
+        if (error) { error->field = SILLY_TLS_FIELD_LIMIT; error->index = certificate; error->detail = set->members; }
+        return 0;
+    }
+    X509 *leaf = SSL_CTX_get0_certificate(temporary);
+    EVP_PKEY *private_key = SSL_CTX_get0_privatekey(temporary);
+    STACK_OF(X509) *chain_certs = NULL;
+    if (!leaf || !private_key || SSL_CTX_get0_chain_certs(temporary, &chain_certs) != 1 ||
+        SSL_CTX_use_cert_and_key(map->contexts[certificate], leaf, private_key, chain_certs, 1) != 1 ||
+        SSL_CTX_check_private_key(map->contexts[certificate]) != 1) {
+        SSL_CTX_free(temporary);
+        tls_identity_set_fail(set, POLICY_FIELD_CREDENTIAL, set->members);
+        if (error) { error->field = POLICY_FIELD_CREDENTIAL; error->index = certificate; error->detail = set->members; }
+        return 0;
+    }
+    set->family_mask |= family;
+    set->members++;
+    SSL_CTX_free(temporary);
+    return set->members;
+}
+
 /* Publish. Every certificate must be prepared and bound, and an explicit
  * default must name a prepared certificate. With no default, the first
  * certificate is published as the carrier context and select_sni aborts
- * handshakes that offer no SNI or an unrecognized name. */
+ * handshakes that offer no SNI or an unrecognized name. A member-set failure
+ * is sticky: only freeing the unsealed map and retrying a fresh map can restore
+ * publishability after an alternate credential attempt fails. */
 int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_error *error) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
     if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; error->detail = -1; }
@@ -703,6 +841,25 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
     if (map->sealed || map->count <= 0 || map->bindings <= 0) {
         if (error) error->field = SILLY_TLS_FIELD_LIMIT;
         return 0;
+    }
+    for (int64_t i = 0; i < map->count; ++i) {
+        const tls_identity_set *set = &map->identity_sets[i];
+        if (set->failed) {
+            if (error) {
+                error->field = set->failure_field;
+                error->index = i;
+                error->detail = set->failure_member;
+            }
+            return 0;
+        }
+        if (set->requires_alternate && set->members < SILLY_TLS_CREDENTIAL_MEMBERS_MAX) {
+            if (error) {
+                error->field = SILLY_TLS_FIELD_LIMIT;
+                error->index = i;
+                error->detail = 1;
+            }
+            return 0;
+        }
     }
     for (int64_t b = 0; b < map->bindings; ++b) {
         if (map->table[b].certificate < 0 || map->table[b].certificate >= map->count) {

@@ -1,0 +1,47 @@
+# Preparation and publication model for one alternate RSA/EC host identity.
+# Provider key and chain validation outcomes enter through load actions.
+
+def identity_ready(configured: Bool, member_count: Nat, primary_family: Nat, alternate_family: Nat, primary_loaded: Bool, alternate_loaded: Bool, load_failed: Bool) : Bool
+  configured and member_count == 2 and (primary_family == 1 or primary_family == 2) and (alternate_family == 1 or alternate_family == 2) and alternate_family != primary_family and primary_loaded and alternate_loaded and not load_failed
+end
+
+machine TlsIdentitySet
+  field configured: Bool
+  field member_count: Nat
+  field primary_family: Nat
+  field alternate_family: Nat
+  field primary_loaded: Bool
+  field alternate_loaded: Bool
+  field load_failed: Bool
+  field failing_member: Nat
+  field published: Bool
+
+  init()
+  action configure(member_count: Nat, primary_family: Nat, alternate_family: Nat)
+  action load_primary(valid: Bool)
+  action load_alternate(valid: Bool)
+  action publish()
+  action reject_preparation()
+
+  law :identity_publish_needs_every_configured_member do |s: TlsIdentitySet|
+    case s.publish()
+    when StepResult.accepted(n) then n.published and identity_ready(s.configured, s.member_count, s.primary_family, s.alternate_family, s.primary_loaded, s.alternate_loaded, s.load_failed)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :failed_primary_or_alternate_never_publishes do |s: TlsIdentitySet|
+    implies s.load_failed,
+    case s.publish()
+       when StepResult.accepted(_) then false
+       when StepResult.rejected(_) then true
+    end
+  end
+
+  law :duplicate_family_set_never_publishes do |s: TlsIdentitySet|
+    implies (s.member_count == 2 and s.primary_family == s.alternate_family), (case s.reject_preparation()
+      when StepResult.accepted(n) then not n.published
+      when StepResult.rejected(_) then true
+    end)
+  end
+end

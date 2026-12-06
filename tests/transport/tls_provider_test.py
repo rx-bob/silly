@@ -726,7 +726,8 @@ def map_error(policy, default, verbs, expected):
     assert code == 3 and lines == [expected], (code, lines, expected)
 
 
-def map_probe_ssl(port, sni, alpn=None, cafile=None, check_hostname=False):
+def map_probe_ssl(port, sni, alpn=None, cafile=None, check_hostname=False,
+                  ciphers=None, tls_version=None):
     if cafile is not None:
         ctx = ssl.create_default_context(cafile=cafile)
         ctx.check_hostname = check_hostname
@@ -735,6 +736,11 @@ def map_probe_ssl(port, sni, alpn=None, cafile=None, check_hostname=False):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
+    if ciphers:
+        ctx.set_ciphers(ciphers)
+    if tls_version == '1.2':
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
     if alpn:
         ctx.set_alpn_protocols(alpn)
     with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
@@ -986,6 +992,180 @@ with tempfile.TemporaryDirectory() as tmp:
     ], lines
     assert results[0][1][3] == fp0 and results[1][1][3] == fp1, results[:2]
     assert results[2][0] == 'py-fail' and results[3][0] == 'py-fail', results[2:]
+
+    # One explicit SNI set carries independent RSA and EC slots. Each chain
+    # has its own intermediate; clients trust only the root and constrain TLS
+    # 1.2 to the matching authentication family.
+    def make_intermediate_chain(stem, algorithm, cn, sans):
+        issuer_key = os.path.join(tmp, f'{stem}-issuer.key')
+        issuer_csr = os.path.join(tmp, f'{stem}-issuer.csr')
+        issuer_cert = os.path.join(tmp, f'{stem}-issuer.pem')
+        issuer_ext = os.path.join(tmp, f'{stem}-issuer.cnf')
+        with open(issuer_ext, 'w', encoding='utf-8') as f:
+            f.write('basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n')
+        subprocess.run(
+            ['openssl', 'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', issuer_key,
+             '-out', issuer_csr, '-subj', f'/CN={stem} intermediate'],
+            check=True, capture_output=True, timeout=10,
+        )
+        subprocess.run(
+            ['openssl', 'x509', '-req', '-in', issuer_csr, '-CA', tmp_ca_cert,
+             '-CAkey', tmp_ca_key, '-CAcreateserial', '-out', issuer_cert,
+             '-days', '1', '-extfile', issuer_ext],
+            check=True, capture_output=True, timeout=10,
+        )
+        l_key = os.path.join(tmp, f'{stem}.key')
+        l_csr = os.path.join(tmp, f'{stem}.csr')
+        l_cert = os.path.join(tmp, f'{stem}.pem')
+        l_ext = os.path.join(tmp, f'{stem}.cnf')
+        if algorithm == 'rsa':
+            key_args = ['-newkey', 'rsa:2048']
+        else:
+            key_args = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256']
+        subprocess.run(
+            ['openssl', 'req', *key_args, '-nodes', '-keyout', l_key, '-out', l_csr,
+             '-subj', f'/CN={cn}'],
+            check=True, capture_output=True, timeout=10,
+        )
+        with open(l_ext, 'w', encoding='utf-8') as f:
+            f.write('basicConstraints=critical,CA:FALSE\n')
+            f.write('keyUsage=critical,digitalSignature,keyEncipherment\n')
+            f.write('extendedKeyUsage=serverAuth\n')
+            f.write(f'subjectAltName={sans}\n')
+        subprocess.run(
+            ['openssl', 'x509', '-req', '-in', l_csr, '-CA', issuer_cert,
+             '-CAkey', issuer_key, '-CAcreateserial', '-out', l_cert,
+             '-days', '1', '-extfile', l_ext],
+            check=True, capture_output=True, timeout=10,
+        )
+        chain = os.path.join(tmp, f'{stem}-chain.pem')
+        with open(chain, 'wb') as f, open(l_cert, 'rb') as leaf_file, open(issuer_cert, 'rb') as issuer_file:
+            f.write(leaf_file.read())
+            f.write(issuer_file.read())
+        der = subprocess.run(
+            ['openssl', 'x509', '-in', l_cert, '-outform', 'DER'],
+            check=True, capture_output=True, timeout=10,
+        ).stdout
+        return chain, l_key, hashlib.sha256(der).hexdigest()
+
+    rsa_chain, rsa_key, rsa_fp = make_intermediate_chain(
+        'set-rsa', 'rsa', 'localhost', 'DNS:localhost,DNS:alt.example.com')
+    ec_chain, ec_key, ec_fp = make_intermediate_chain(
+        'set-ec', 'ec', 'localhost', 'DNS:localhost,DNS:alt.example.com')
+    assert rsa_fp != ec_fp
+    default_policy = ('1.2', '1.2', 'omit', 'omit', 'omit', 'omit')
+    dual_policy = ('1.2', '1.2',
+                   'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256',
+                   'omit', 'P-256', 'server')
+    map_error(default_policy, 'omit',
+              ['member', rsa_chain, rsa_key, 'alternate', '0', ec_chain, other_key,
+               'bind', '0', 'localhost'],
+              'map-error 1 0 1')
+    map_error(default_policy, 'omit',
+              ['member', rsa_chain, rsa_key, 'alternate', '0', os.path.join(tmp, 'missing-chain.pem'), ec_key,
+               'bind', '0', 'localhost'],
+              'map-error 1 0 1')
+    map_error(default_policy, 'omit',
+              ['member', rsa_chain, rsa_key, 'alternate', '0', leaf1_cert, leaf1_key,
+               'bind', '0', 'localhost', 'alternate', '0', rsa_chain, rsa_key],
+              'map-error 9 0 1')
+    map_error(default_policy, 'omit',
+              ['member', rsa_chain, rsa_key, 'alternate', '0', ec_chain, ec_key,
+               'alternate', '0', rsa_chain, rsa_key],
+              'map-error 9 0 2')
+    map_error(default_policy, 'omit',
+              ['member', rsa_chain, other_key],
+              'map-error 1 0 0')
+
+    def family_probe(suite, expected_fp):
+        return ('py', 'localhost', {
+            'alpn': ['http/1.1'], 'cafile': tmp_ca_cert, 'check_hostname': True,
+            'ciphers': suite, 'tls_version': '1.2',
+        }), expected_fp
+
+    header, lines, results = map_serve(
+        dual_policy, 'omit',
+        ['member', rsa_chain, rsa_key, 'alternate', '0', ec_chain, ec_key,
+         'bind', '0', 'localhost', 'bind', '0', 'alt.example.com'],
+        [family_probe('ECDHE-RSA-AES128-GCM-SHA256', rsa_fp)[0],
+         family_probe('ECDHE-ECDSA-AES128-GCM-SHA256', ec_fp)[0]],
+    )
+    assert header == 'map 1 2 -1', header
+    assert results[0][1] == ('TLSv1.2', 'ECDHE-RSA-AES128-GCM-SHA256', 'http/1.1', rsa_fp), results[0]
+    assert results[1][1] == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), results[1]
+    assert lines == ['session 1 1 0', 'session 1 1 0'], lines
+
+    # Outer map limits remain unchanged: all eight set slots and sixteen name
+    # slots work, while the next insertion reports the overflowing index.
+    max_map_verbs = []
+    for index in range(8):
+        max_map_verbs.extend(['add', rsa_chain, rsa_key])
+    for index in range(16):
+        max_map_verbs.extend(['bind', str(index // 2), f'alias-{index}.example.com'])
+    max_probes = [('py', f'alias-{index}.example.com', {
+        'alpn': ['http/1.1'], 'cafile': tmp_ca_cert, 'check_hostname': False,
+    }) for index in range(16)]
+    header, lines, results = map_serve(default_policy, 'omit', max_map_verbs, max_probes)
+    assert header == 'map 8 16 -1', header
+    assert [entry[1][3] for entry in results] == [rsa_fp] * 16, results
+    assert lines == [f'session 1 1 {index // 2}' for index in range(16)], lines
+    map_error(default_policy, 'omit',
+              ['add', rsa_chain, rsa_key] * 9,
+              'map-error 9 8 -1')
+    map_error(default_policy, 'omit',
+              ['add', rsa_chain, rsa_key, 'bind', '0', 'alias-0.example.com'] +
+              sum((['bind', '0', f'alias-{index}.example.com'] for index in range(1, 17)), []),
+              'map-error 9 16 -1')
+
+    with Fixture(rsa_chain, rsa_key,
+                 ['map-member-retry', ec_chain, ec_key, other_key]) as run:
+        assert run.line() == 'member-retry-incomplete 0 9 0 1'
+        assert run.line() == 'member-retry-failed 1 0 1'
+        assert run.line() == 'member-retry-seal 0 1 0 1'
+        assert run.line() == 'member-retry-corrected-incomplete 0 9 0 1'
+        header = run.line()
+        port = run.line()
+        assert header == 'map 1 1 -1' and port.isdigit(), (header, port)
+        rsa_obs = map_probe_ssl(port, 'localhost', alpn=['http/1.1'], cafile=tmp_ca_cert,
+                                check_hostname=True, ciphers='ECDHE-RSA-AES128-GCM-SHA256',
+                                tls_version='1.2')
+        ec_obs = map_probe_ssl(port, 'localhost', alpn=['http/1.1'], cafile=tmp_ca_cert,
+                               check_hostname=True, ciphers='ECDHE-ECDSA-AES128-GCM-SHA256',
+                               tls_version='1.2')
+        assert rsa_obs == ('TLSv1.2', 'ECDHE-RSA-AES128-GCM-SHA256', 'http/1.1', rsa_fp), rsa_obs
+        assert ec_obs == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), ec_obs
+        assert run.line() == 'session 1 1 0 TLSv1.2 ECDHE-RSA-AES128-GCM-SHA256 secp256r1'
+        assert run.line() == 'session 1 1 0 TLSv1.2 ECDHE-ECDSA-AES128-GCM-SHA256 secp256r1'
+
+        retained_header = run.line()
+        retained_port = run.line()
+        assert retained_header == 'map 1 1 -1' and retained_port.isdigit(), (retained_header, retained_port)
+        retained_rsa = map_probe_ssl(retained_port, 'localhost', alpn=['http/1.1'], cafile=tmp_ca_cert,
+                                     check_hostname=True, ciphers='ECDHE-RSA-AES128-GCM-SHA256',
+                                     tls_version='1.2')
+        retained_ec = map_probe_ssl(retained_port, 'localhost', alpn=['http/1.1'], cafile=tmp_ca_cert,
+                                    check_hostname=True, ciphers='ECDHE-ECDSA-AES128-GCM-SHA256',
+                                    tls_version='1.2')
+        lines = run.rest()
+        assert run.process.returncode == 0, (run.process.returncode, lines)
+        assert retained_rsa == ('TLSv1.2', 'ECDHE-RSA-AES128-GCM-SHA256', 'http/1.1', rsa_fp), retained_rsa
+        assert retained_ec == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), retained_ec
+        assert lines == [
+            'session 1 1 0 TLSv1.2 ECDHE-RSA-AES128-GCM-SHA256 secp256r1',
+            'session 1 1 0 TLSv1.2 ECDHE-ECDSA-AES128-GCM-SHA256 secp256r1',
+        ], lines
+
+    # Reverse credential order preserves both family slots and their chains.
+    header, lines, results = map_serve(
+        dual_policy, 'omit',
+        ['member', ec_chain, ec_key, 'alternate', '0', rsa_chain, rsa_key,
+         'bind', '0', 'localhost'],
+        [family_probe('ECDHE-RSA-AES128-GCM-SHA256', rsa_fp)[0],
+         family_probe('ECDHE-ECDSA-AES128-GCM-SHA256', ec_fp)[0]],
+    )
+    assert results[0][1] == ('TLSv1.2', 'ECDHE-RSA-AES128-GCM-SHA256', 'http/1.1', rsa_fp), results[0]
+    assert results[1][1] == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), results[1]
+    assert lines == ['session 1 1 0', 'session 1 1 0'], lines
 
     # Partial setup failure followed by a valid retry in the same process.
     with Fixture(cert, key, ['map-retry', other_key]) as run:

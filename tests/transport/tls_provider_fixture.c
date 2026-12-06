@@ -18,6 +18,7 @@ int64_t silly_tls_handshake(int64_t);
 int64_t silly_tls_alpn(int64_t);
 void silly_tls_context_free(int64_t);
 static tls_bytes bytes(char *s) { return (tls_bytes){(uint8_t *)s, (int64_t)strlen(s)}; }
+static int report_negotiated_map_details;
 int64_t silly_tls_map_new(void);
 int64_t silly_tls_map_bind(int64_t, int64_t, tls_bytes, tls_map_error *);
 int64_t silly_tls_map_add(int64_t, int64_t, tls_bytes, tls_bytes, tls_map_error *);
@@ -71,7 +72,8 @@ static void print_bounds(int64_t ctx) {
  * so an omitted preference is visible as the provider's own value. */
 /* Listener certificate map mode.
  *   fixture <ignored> <ignored> map <min> <max> <ciphers12> <ciphers13> <groups>
- *          <preference> <default> (<add> <chain> <key> | <bind> <idx> <name>)*
+ *          <preference> <default> (<add> <chain> <key> | <member> <chain> <key> |
+ *          <alternate> <idx> <chain> <key> | <bind> <idx> <name>)*
  * The six policy tokens are the same ones the single-context mode takes. Every
  * credential is added under the one shared policy, so the configured versions,
  * suites, groups and preference apply to each. `<default>` is `omit` or a
@@ -103,7 +105,18 @@ static int serve_published_map(int64_t published, int64_t connections) {
         }
         const char *offered = silly_tls_session_server_name(session);
         int64_t lookup = silly_tls_map_lookup(published, offered ? bytes((char *)offered) : (tls_bytes){NULL, 0});
-        printf("session %lld %lld %lld\n", (long long)r, (long long)silly_tls_alpn(session), (long long)lookup);
+        if (report_negotiated_map_details) {
+            const char *version = silly_tls_session_version_name(session);
+            const char *cipher = silly_tls_session_cipher_name(session);
+            const char *group = silly_tls_session_group_name(session);
+            printf("session %lld %lld %lld %s %s %s\n", (long long)r,
+                (long long)silly_tls_alpn(session), (long long)lookup,
+                version ? version : "unknown", cipher ? cipher : "unknown",
+                group ? group : "none");
+        } else {
+            printf("session %lld %lld %lld\n", (long long)r,
+                (long long)silly_tls_alpn(session), (long long)lookup);
+        }
         fflush(stdout);
         silly_tls_session_free(session); close(fd);
     }
@@ -156,6 +169,75 @@ static int serve_map_shared(int argc, char **argv) {
     silly_tls_context_free(published);
     return serve_published_map(published, 2);
 }
+/* Keep a published dual-family context retained while a second preparation
+ * fails on its alternate credential, then prove both original slots handshake. */
+static int serve_map_member_retry(int argc, char **argv) {
+    if (argc != 7) { puts("fixture-argument"); return 3; }
+    const char *cipher_names = "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256";
+    const char *group_names = "P-256";
+    int64_t builder = silly_tls_policy_new(), map = silly_tls_map_new();
+    if (!builder || !map) return 3;
+    silly_tls_policy_versions(builder, 1, 1);
+    silly_tls_policy_ciphers(builder, bytes((char *)cipher_names), 1, (tls_bytes){NULL, 0}, 0);
+    silly_tls_policy_groups(builder, bytes((char *)group_names), 1);
+    silly_tls_policy_preference(builder, 2);
+    tls_map_error error = {0, -1, -1};
+    int64_t ok = silly_tls_map_add_member(map, builder, bytes(argv[1]), bytes(argv[2]), &error)
+        && silly_tls_map_bind(map, 0, bytes("localhost"), &error)
+        && silly_tls_map_add_alternate(map, builder, 0, bytes(argv[4]), bytes(argv[5]), &error);
+    int64_t published = ok ? silly_tls_map_seal(map, -1, &error) : 0;
+    silly_tls_policy_free(builder);
+    silly_tls_map_free(map);
+    if (!published || SSL_CTX_up_ref((SSL_CTX *)(intptr_t)published) != 1) {
+        silly_tls_context_free(published);
+        return 3;
+    }
+    silly_tls_context_free(published);
+
+    builder = silly_tls_policy_new(); map = silly_tls_map_new();
+    if (!builder || !map) return 3;
+    silly_tls_policy_versions(builder, 1, 1);
+    silly_tls_policy_ciphers(builder, bytes((char *)cipher_names), 1, (tls_bytes){NULL, 0}, 0);
+    silly_tls_policy_groups(builder, bytes((char *)group_names), 1);
+    silly_tls_policy_preference(builder, 2);
+    int64_t started = silly_tls_map_add_member(map, builder, bytes(argv[1]), bytes(argv[2]), &error)
+        && silly_tls_map_bind(map, 0, bytes("localhost"), &error);
+    int64_t incomplete = started ? silly_tls_map_seal(map, -1, &error) : 0;
+    printf("member-retry-incomplete %lld %lld %lld %lld\n", (long long)incomplete,
+        (long long)error.field, (long long)error.index, (long long)error.detail);
+    int64_t failed = started && silly_tls_map_add_alternate(map, builder, 0,
+        bytes(argv[4]), bytes(argv[6]), &error);
+    printf("member-retry-failed %lld %lld %lld\n", (long long)error.field,
+        (long long)error.index, (long long)error.detail);
+    int64_t failed_seal = silly_tls_map_seal(map, -1, &error);
+    printf("member-retry-seal %lld %lld %lld %lld\n", (long long)failed_seal,
+        (long long)error.field, (long long)error.index, (long long)error.detail);
+    silly_tls_policy_free(builder);
+    silly_tls_map_free(map);
+    if (failed || failed_seal) { silly_tls_context_free(published); return 3; }
+
+    builder = silly_tls_policy_new(); map = silly_tls_map_new();
+    if (!builder || !map) { silly_tls_context_free(published); return 3; }
+    silly_tls_policy_versions(builder, 1, 1);
+    silly_tls_policy_ciphers(builder, bytes((char *)cipher_names), 1, (tls_bytes){NULL, 0}, 0);
+    silly_tls_policy_groups(builder, bytes((char *)group_names), 1);
+    silly_tls_policy_preference(builder, 2);
+    ok = silly_tls_map_add_member(map, builder, bytes(argv[1]), bytes(argv[2]), &error)
+        && silly_tls_map_bind(map, 0, bytes("localhost"), &error);
+    int64_t retry_incomplete = ok ? silly_tls_map_seal(map, -1, &error) : 0;
+    printf("member-retry-corrected-incomplete %lld %lld %lld %lld\n",
+        (long long)retry_incomplete, (long long)error.field,
+        (long long)error.index, (long long)error.detail);
+    ok = ok && silly_tls_map_add_alternate(map, builder, 0,
+        bytes(argv[4]), bytes(argv[5]), &error);
+    int64_t retried = ok ? silly_tls_map_seal(map, -1, &error) : 0;
+    silly_tls_policy_free(builder);
+    silly_tls_map_free(map);
+    if (!retried) { silly_tls_context_free(published); return 3; }
+    report_negotiated_map_details = 1;
+    int result = serve_published_map(retried, 2);
+    return result ? result : serve_published_map(published, 2);
+}
 static int serve_map(int argc, char **argv) {
     /* map <min> <max> <ciphers12> <ciphers13> <groups> <preference> <default> <verb>... */
     if (argc < 12) { puts("fixture-argument"); return 3; }
@@ -188,6 +270,14 @@ static int serve_map(int argc, char **argv) {
         if (i + 2 < argc && strcmp(argv[i], "add") == 0) {
             status = silly_tls_map_add(map, builder, bytes(argv[i + 1]), bytes(argv[i + 2]), &error);
             i += 3;
+        } else if (i + 2 < argc && strcmp(argv[i], "member") == 0) {
+            status = silly_tls_map_add_member(map, builder, bytes(argv[i + 1]), bytes(argv[i + 2]), &error);
+            i += 3;
+        } else if (i + 3 < argc && strcmp(argv[i], "alternate") == 0) {
+            int64_t certificate = (int64_t)atoi(argv[i + 1]);
+            status = silly_tls_map_add_alternate(map, builder, certificate,
+                bytes(argv[i + 2]), bytes(argv[i + 3]), &error);
+            i += 4;
         } else if (i + 2 < argc && strcmp(argv[i], "bind") == 0) {
             int64_t certificate = (int64_t)atoi(argv[i + 1]);
             status = silly_tls_map_bind(map, certificate, bytes(argv[i + 2]), &error);
@@ -243,6 +333,7 @@ int main(int argc, char **argv) {
     if (argc > 3 && strcmp(argv[3], "map") == 0) return serve_map(argc, argv);
     if (argc > 3 && strcmp(argv[3], "map-retry") == 0) return serve_map_retry(argc, argv);
     if (argc > 3 && strcmp(argv[3], "map-shared") == 0) return serve_map_shared(argc, argv);
+    if (argc > 3 && strcmp(argv[3], "map-member-retry") == 0) return serve_map_member_retry(argc, argv);
     if (argc < 3 || argc > 9) { puts("fixture-argument"); return 3; }
     int policy = argc > 3;
     int64_t minimum = 0, maximum = 0;

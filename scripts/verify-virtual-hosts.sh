@@ -9,9 +9,12 @@ vhost_laws=tests/saul/VirtualHost.laws.saul
 vhost_proof=tests/saul/VirtualHost.proof.saul
 sni_laws=tests/saul/SniSelection.laws.saul
 sni_proof=tests/saul/SniSelection.proof.saul
+identity_laws=tests/saul/TlsIdentitySet.laws.saul
+identity_proof=tests/saul/TlsIdentitySet.proof.saul
 
 "$saul" check "$vhost_laws" "$vhost_proof"
 "$saul" check "$sni_laws" "$sni_proof"
+"$saul" check "$identity_laws" "$identity_proof"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
@@ -122,10 +125,42 @@ make_cert api api.example.com
 make_cert web web.example.com
 make_cert admin admin.internal
 
+make_identity_chain() {
+  name=$1
+  key_type=$2
+  printf 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n' > "$work/certs/$name-issuer.ext"
+  run_openssl "$openssl_bin" req -newkey rsa:2048 -nodes \
+    -keyout "$work/certs/$name-issuer.key" -out "$work/certs/$name-issuer.csr" \
+    -subj "/CN=$name intermediate"
+  run_openssl "$openssl_bin" x509 -req -in "$work/certs/$name-issuer.csr" \
+    -CA "$work/certs/ca.pem" -CAkey "$work/certs/ca.key" -CAcreateserial \
+    -out "$work/certs/$name-issuer.pem" -days 1 -extfile "$work/certs/$name-issuer.ext"
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:identity.example.com\n' \
+    > "$work/certs/$name.ext"
+  if [ "$key_type" = ec ]; then
+    run_openssl "$openssl_bin" req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+      -keyout "$work/certs/identity-$name.key" -out "$work/certs/$name.csr" \
+      -subj /CN=identity.example.com
+  else
+    run_openssl "$openssl_bin" req -newkey rsa:2048 -nodes \
+      -keyout "$work/certs/identity-$name.key" -out "$work/certs/$name.csr" \
+      -subj /CN=identity.example.com
+  fi
+  run_openssl "$openssl_bin" x509 -req -in "$work/certs/$name.csr" \
+    -CA "$work/certs/$name-issuer.pem" -CAkey "$work/certs/$name-issuer.key" \
+    -CAcreateserial -out "$work/certs/identity-$name.pem" -days 1 \
+    -extfile "$work/certs/$name.ext"
+  cat "$work/certs/identity-$name.pem" "$work/certs/$name-issuer.pem" \
+    > "$work/certs/identity-$name-chain.pem"
+}
+make_identity_chain rsa rsa
+make_identity_chain ec ec
+
 ln -s "$saul_goose" "$work/saul.goose"
 ln -s "$(cd "$saul_dir" && pwd)" "$work/libsaul"
 cp -R src native tls silly.goose silly.build vendors "$work/subject/"
 cp tests/saul/virtual_host* tests/saul/VirtualHost*.saul tests/saul/SniSelection*.saul \
+  tests/saul/TlsIdentitySet*.saul \
   "$work/subject/tests/saul/"
 
 (cd "$work/subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/virtual-host-test")
@@ -143,17 +178,21 @@ for marker in \
   "selector case passed: ipv6_loopback_8443 scope=40" \
   "virtual host request replay passed" \
   "sni plan case passed: sni_valid_plan" \
+  "identity set case passed: identity_rsa_ec_valid" \
+  "identity set case passed: identity_duplicate_family" \
+  "identity set case passed: identity_bad_alternate" \
+  "identity set case passed: identity_bad_primary" \
   "sni selection case passed: sni_def_known_api cred=10" \
   "sni selection case passed: sni_declared_alias_projects_to_api_leaf cred=10" \
   "sni selection case passed: sni_nodef_absent_fails cred=0" \
-  "virtual host and sni replay passed"; do
+  "virtual host, sni and tls identity replay passed"; do
   if ! grep -q "$marker" "$work/replay-result"; then
     cat "$work/replay-result" >&2
     echo "replay did not report expected marker: $marker" >&2
     exit 1
   fi
 done
-echo 'all virtual-host and sni replay cases passed'
+echo 'all virtual-host, sni and tls identity replay cases passed'
 
 # Production negative control 1: broken listener filter in route_match.goose
 # must fail listener1_admin with a scope/binding mismatch.

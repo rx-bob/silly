@@ -6,9 +6,18 @@ import.provider;
 
 // One credential pair: a PEM certificate chain and its matching PEM private
 // key, prepared exactly like the single-certificate listener's pair.
+// One additional X.509 chain and its matching private key.
+struct CredentialPair {
+    chain: const u8[:] = "",
+    key: const u8[:] = "",
+}
+
 struct Certificate {
     chain: const u8[:] = "",
     key: const u8[:] = "",
+    // At most one additional X.509 pair. Together with the primary pair this
+    // lets one identity set carry one RSA and one ECDSA chain.
+    alternate_pairs: const CredentialPair[:] = EMPTY_CREDENTIAL_PAIRS,
 }
 
 // One exact DNS name or alias bound to a certificate by its zero-based index in
@@ -30,6 +39,7 @@ struct HostIdentity {
 const EMPTY_CERTIFICATES: Certificate[0] = [];
 const EMPTY_BINDINGS: Binding[0] = [];
 const EMPTY_HOST_IDENTITIES: HostIdentity[0] = [];
+const EMPTY_CREDENTIAL_PAIRS: CredentialPair[0] = [];
 
 // A listener certificate collection. Every credential is prepared under the
 // listener's policy, so the configured TLS versions, ALPN and cipher, group and
@@ -46,7 +56,7 @@ struct Certificates {
 // `index` identifies the certificate whose credential failed, the binding whose
 // name was refused, or the certificate a seal limit names; -1 when the failure
 // is no single entry. `detail` is the earlier binding a duplicate name
-// collides with, or -1.
+// collides with, the failing member position (0, 1 or 2), or -1.
 struct MapError {
     field: PolicyField = PolicyField.None,
     index: i64 = -1,
@@ -70,6 +80,12 @@ extern fn silly_tls_map_bind(map: i64, certificate: i64, name: const u8[:],
 
 extern fn silly_tls_map_add(map: i64, policy: i64, chain: const u8[:], key: const u8[:],
     error: NativeMapError&) -> i64;
+
+extern fn silly_tls_map_add_member(map: i64, policy: i64, chain: const u8[:],
+    key: const u8[:], error: NativeMapError&) -> i64;
+
+extern fn silly_tls_map_add_alternate(map: i64, policy: i64, certificate: i64,
+    chain: const u8[:], key: const u8[:], error: NativeMapError&) -> i64;
 
 extern fn silly_tls_map_seal(map: i64, default_certificate: i64, error: NativeMapError&) -> i64;
 
@@ -101,8 +117,19 @@ fn populate_map(map: i64, builder: i64, certificates: Certificates) -> MapError 
         let credential = certificates.credentials[index];
         var error = NativeMapError {
         };
-        if silly_tls_map_add(map, builder, credential.chain, credential.key, error) == 0 {
+        let added = if credential.alternate_pairs.len > 0 {
+            silly_tls_map_add_member(map, builder, credential.chain, credential.key, error)
+        } else {
+            silly_tls_map_add(map, builder, credential.chain, credential.key, error)
+        };
+        if added == 0 {
             return map_error(error);
+        }
+        for member in credential.alternate_pairs.len {
+            let pair = credential.alternate_pairs[member];
+            if silly_tls_map_add_alternate(map, builder, index, pair.chain, pair.key, error) == 0 {
+                return map_error(error);
+            }
         }
     }
     for index in certificates.bindings.len {
