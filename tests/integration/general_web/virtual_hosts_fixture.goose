@@ -290,15 +290,48 @@ fn build_sni_context(leaf0_cert: u8[:], leaf0_key: u8[:], leaf1_cert: u8[:],
     return context;
 }
 
+fn build_dual_sni_context(api_rsa_cert: u8[:], api_rsa_key: u8[:], api_ec_cert: u8[:],
+    api_ec_key: u8[:], web_cert: u8[:], web_key: u8[:], fallback: i64,
+    switched_alias: bool, registry: silly::HostScopeRegistry, local_port: i64) -> silly_tls::Context {
+    let api_alternate: silly_tls::CredentialPair[1] = [silly_tls::CredentialPair {
+        chain: api_ec_cert,
+        key: api_ec_key,
+    }];
+    var credentials: silly_tls::Certificate[2] = [
+        silly_tls::Certificate {
+            chain: api_rsa_cert,
+            key: api_rsa_key,
+            alternate_pairs: api_alternate,
+        },
+        silly_tls::Certificate {
+            chain: web_cert,
+            key: web_key,
+        },
+    ];
+    let certs = silly_tls::Certificates {
+        credentials: credentials,
+        default: fallback,
+    };
+    let hosts = mixed_host_table(switched_alias);
+    let context, error = silly_tls_hosts::prepare_host_certificates(certs, hosts.rows,
+        MIXED_TLS_IDENTITIES, registry, 1, local_port, silly_tls::Policy {
+        });
+    assert(error.field == silly_tls::PolicyField.None);
+    assert(context.handle != 0);
+    return context;
+}
+
 fn run_mixed_mode(argv: u8[:][:]) {
-    assert(argv.len == 13);
+    let dual = argv[1] == "dual";
+    assert(argv.len == (if dual { 14 } else { 13 }));
     let http_port = parse_i32(argv[2]);
     let https_port = parse_i32(argv[3]);
     let admin_port = parse_i32(argv[4]);
-    let sni_default = parse_default(argv[9]);
-    let tls_http_default = parse_i32(argv[10]) != 0;
-    let switched_alias = argv[11] == "switched.silly.test";
-    let https2_port = parse_i32(argv[12]);
+    let default_arg = if dual { 11 } else { 9 };
+    let sni_default = parse_default(argv[default_arg]);
+    let tls_http_default = parse_i32(argv[default_arg + 1]) != 0;
+    let switched_alias = argv[default_arg + 2] == "switched.silly.test";
+    let https2_port = if dual { 0 } else { parse_i32(argv[12]) };
     var scope_entries: silly::RouteEntry<MixedRoute>[>..] = [];
     var scope_segments: silly::RouteSegment[>..] = [];
     var scope_bytes: u8[>..] = [];
@@ -323,10 +356,20 @@ fn run_mixed_mode(argv: u8[:][:]) {
     let scope_plan = silly::prepare(scope_router);
     assert(scope_plan.issue.error == silly::RouteError.None);
     let registry = silly::host_scope_registry(scope_plan);
-    let context = build_sni_context(argv[5], argv[6], argv[7], argv[8], sni_default,
-        switched_alias, 1, https_port, registry);
-    let context2 = build_sni_context(argv[5], argv[6], argv[7], argv[8], -1,
-        switched_alias, 2, https2_port, registry);
+    let context = if dual {
+        build_dual_sni_context(argv[5], argv[6], argv[7], argv[8], argv[9], argv[10],
+            sni_default, switched_alias, registry, https_port)
+    } else {
+        build_sni_context(argv[5], argv[6], argv[7], argv[8], sni_default,
+            switched_alias, 1, https_port, registry)
+    };
+    let context2 = if dual {
+        build_sni_context(argv[9], argv[10], argv[9], argv[10], -1,
+            switched_alias, 2, -1, registry)
+    } else {
+        build_sni_context(argv[5], argv[6], argv[7], argv[8], -1,
+            switched_alias, 2, https2_port, registry)
+    };
 
     var l_http = silly_transport::listen("0.0.0.0", http_port, 128);
     var l_https = silly_transport::listen("127.0.0.1", https_port, 128);
@@ -518,7 +561,7 @@ fn run_legacy_mode(argv: u8[:][:]) {
 fn::main() {
     let argv = args();
     assert(argv.len >= 2);
-    if argv[1] == "mixed" {
+    if argv[1] == "mixed" || argv[1] == "dual" {
         virtual_hosts_fixture::run_mixed_mode(argv);
     } else if argv[1] == "stream" {
         virtual_hosts_fixture::run_stream_mode(argv);

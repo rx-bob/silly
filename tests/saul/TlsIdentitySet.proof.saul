@@ -46,3 +46,39 @@ end
 proof :identity_publish_needs_every_configured_member do |s| qed end
 proof :failed_primary_or_alternate_never_publishes do |s| qed end
 proof :duplicate_family_set_never_publishes do |s| qed end
+
+implement TlsIdentityChoice
+  def init() : StepResult(TlsIdentityChoice)
+    StepResult.accepted(TlsIdentityChoice.new(selected_set: 0,
+      peer_families: 0, listener_families: 0,
+      observed_family: 0, handshake_ok: false))
+  end
+
+  on configure_choice(selected_set: Nat, peer_families: Nat, listener_families: Nat) do
+    self.with(selected_set: selected_set, peer_families: peer_families,
+      listener_families: listener_families,
+      observed_family: 0, handshake_ok: false)
+  end
+
+  on choose_rsa() do
+    guard has_family(self.selected_set, 1) and has_family(self.peer_families, 1) and has_family(self.listener_families, 1), :rsa_incompatible
+    self.with(observed_family: 1, handshake_ok: true)
+  end
+
+  on choose_ec() do
+    guard has_family(self.selected_set, 2) and has_family(self.peer_families, 2) and has_family(self.listener_families, 2), :ec_incompatible
+    self.with(observed_family: 2, handshake_ok: true)
+  end
+
+  on refuse_choice() do
+    guard not (has_family(self.selected_set, 1) and has_family(self.peer_families, 1) and has_family(self.listener_families, 1)) and not (has_family(self.selected_set, 2) and has_family(self.peer_families, 2) and has_family(self.listener_families, 2)), :compatible_identity_exists
+    self.with(observed_family: 0, handshake_ok: false)
+  end
+end
+
+proof :rsa_choice_only_from_rsa_intersection do |s| qed end
+proof :ec_choice_only_from_ec_intersection do |s| qed end
+proof :rsa_intersection_permits_rsa_choice do |s| qed end
+proof :ec_intersection_permits_ec_choice do |s| qed end
+proof :empty_intersection_permits_refusal do |s| qed end
+proof :empty_intersection_cannot_handshake do |s| qed end

@@ -1129,14 +1129,17 @@ with tempfile.TemporaryDirectory() as tmp:
         rsa_obs = map_probe_ssl(port, 'localhost', alpn=['http/1.1'], cafile=tmp_ca_cert,
                                 check_hostname=True, ciphers='ECDHE-RSA-AES128-GCM-SHA256',
                                 tls_version='1.2')
+        budget_line = run.line()
+        assert budget_line == 'session-budget 0 retry', budget_line
+        assert run.line() == 'session 1 1 0 TLSv1.2 ECDHE-RSA-AES128-GCM-SHA256 secp256r1'
         ec_obs = map_probe_ssl(port, 'localhost', alpn=['http/1.1'], cafile=tmp_ca_cert,
                                check_hostname=True, ciphers='ECDHE-ECDSA-AES128-GCM-SHA256',
                                tls_version='1.2')
+        budget_line = run.line()
+        assert budget_line == 'session-budget 0 retry', budget_line
+        assert run.line() == 'session 1 1 0 TLSv1.2 ECDHE-ECDSA-AES128-GCM-SHA256 secp256r1'
         assert rsa_obs == ('TLSv1.2', 'ECDHE-RSA-AES128-GCM-SHA256', 'http/1.1', rsa_fp), rsa_obs
         assert ec_obs == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), ec_obs
-        assert run.line() == 'session 1 1 0 TLSv1.2 ECDHE-RSA-AES128-GCM-SHA256 secp256r1'
-        assert run.line() == 'session 1 1 0 TLSv1.2 ECDHE-ECDSA-AES128-GCM-SHA256 secp256r1'
-
         retained_header = run.line()
         retained_port = run.line()
         assert retained_header == 'map 1 1 -1' and retained_port.isdigit(), (retained_header, retained_port)

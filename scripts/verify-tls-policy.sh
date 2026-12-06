@@ -345,15 +345,19 @@ if ! grep -q 'production mismatch' "$work/production-result"; then
 fi
 echo 'production negative control rejected by production mismatch'
 
-# Credential-precedence control: restore the older order that copied the chain
-# and key before the list stages, so an unusable slice is reported before a
-# supplied list with a typo at a known index. Case 53 states the documented
-# order - every supplied list and the preference before the key pair - and must
-# then fail with the credential field in place of the ciphers field.
+# Credential-precedence control: inject a key-pair preflight before list
+# validation, so an unusable chain masks the supplied list typo. Case 53 states
+# the documented order - every supplied list and the preference before the key
+# pair - and must then fail with the credential field in place of ciphers.
 cp -R "$work/subject" "$work/precedence-subject"
-sed '/^    ctx = SSL_CTX_new(TLS_server_method());$/i\
-    c = path_copy(chain); k = path_copy(key);\
-    if (!c || !k) { field = POLICY_FIELD_CREDENTIAL; goto fail; }
+sed '/if (!policy_lists_valid(policy)) {/i\
+    char *precedence_chain = path_copy(chain);\
+    char *precedence_key = path_copy(key);\
+    if (!precedence_chain || !precedence_key) {\
+        free(precedence_chain); free(precedence_key);\
+        field = POLICY_FIELD_CREDENTIAL; goto fail;\
+    }\
+    free(precedence_chain); free(precedence_key);\
 ' "$work/precedence-subject/tls/native/server_tls.c" > "$work/server_tls.c"
 if cmp -s "$work/server_tls.c" "$work/precedence-subject/tls/native/server_tls.c"; then
   echo 'credential-precedence mutation did not apply' >&2

@@ -502,6 +502,39 @@ curl -sS --cacert ca.pem --resolve api.silly.test:8443:127.0.0.1 https://api.sil
 curl -sS --cacert ca.pem --resolve web.silly.test:8443:127.0.0.1 https://web.silly.test:8443/health
 ```
 
+One identity set can also hold one RSA and one ECDSA chain. Put the additional pair in
+`alternate_pairs`; the API name and alias still select the same set, while `web` below
+has only RSA. Both chains must include their own intermediate after the leaf, and each
+leaf must cover both API DNS names. The example keeps its existing four-file CLI and
+adds an explicit `dual` form:
+
+```goose
+let api_alternates: silly_tls::CredentialPair[1] = [
+    silly_tls::CredentialPair { chain: api_ec_chain, key: api_ec_key },
+];
+var credentials: silly_tls::Certificate[2] = [
+    silly_tls::Certificate { chain: api_rsa_chain, key: api_rsa_key, alternate_pairs: api_alternates },
+    silly_tls::Certificate { chain: web_chain, key: web_key },
+];
+```
+
+Start the example with `dual` followed by the API RSA chain/key, API ECDSA chain/key,
+web RSA chain/key, and optionally a default certificate index:
+
+```sh
+/tmp/silly-vhosts dual api-rsa-chain.pem api-rsa.key api-ec-chain.pem api-ec.key web-chain.pem web.key 0
+```
+
+The provider selects a compatible member from the SNI-selected set. If both API members
+fit, this release does not promise a winner based on declaration order. A known RSA-only
+`web` name remains in its own set: an ECDSA-only client fails that handshake even when
+API is the configured TLS default. The `tests/saul` wire replay pins TLS 1.2 and TLS 1.3,
+checks the verified hostname and root, compares the leaf fingerprint and transmitted
+intermediate, and accepts either API leaf for a client offering both signing families.
+The integration fixture also checks the alias on the normal routed listener and confirms
+that changing HTTP `Host` after TLS setup changes the route without changing the peer
+certificate.
+
 To allow plain `http://localhost:8080/...` or `https://localhost:8443/...` without
 `--resolve`, bind `"localhost"` to the chosen scope (`router.bind_host(0, "web", "localhost")`,
 `router.bind_host(1, "web", "localhost")`), add `silly_tls::Binding { name: "localhost", certificate: 1 }`,
@@ -586,3 +619,7 @@ The live Python integration harness in
 `tests/integration/general_web/virtual_hosts_test.py` generates a disposable CA and two
 leaf certificates, verifies both leaf fingerprints without disabling certificate checks,
 and exercises HTTP, HTTPS, loopback admin, streaming, and legacy unscoped listeners.
+The E2.S2 provider replay was exercised with OpenSSL 3.6.4. On hosts whose Python SSL
+binding cannot pin TLS 1.3, the routed TLS 1.3 cases use that build's `openssl s_client`
+with `-verify_hostname`, `-verify_return_error`, and the fixture CA; Python still checks
+the routed TLS 1.2 cases and HTTP Host switching.

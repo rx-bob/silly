@@ -86,6 +86,24 @@ if grep -Eiq 'parse error|syntax error|type error|unknown identifier|could not c
 fi
 echo 'sni projection model negative control rejected by projection_action_excludes_foreign_listener'
 
+# A substituted set on an empty intersection must fail the named selection law.
+sed 's/guard has_family(self.selected_set, 2) and has_family(self.peer_families, 2) and has_family(self.listener_families, 2), :ec_incompatible/guard has_family(self.peer_families, 2) and has_family(self.listener_families, 2), :ec_incompatible/' \
+  "$identity_proof" > "$work/broken_identity_choice.saul"
+if cmp -s "$identity_proof" "$work/broken_identity_choice.saul"; then
+  echo 'identity-set mutation did not apply' >&2
+  exit 1
+fi
+if "$saul" check "$identity_laws" "$work/broken_identity_choice.saul" > "$work/identity-choice-result" 2>&1; then
+  echo 'identity-set negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'ec_choice_only_from_ec_intersection' "$work/identity-choice-result"; then
+  cat "$work/identity-choice-result" >&2
+  echo 'identity-set negative control did not fail ec_choice_only_from_ec_intersection' >&2
+  exit 1
+fi
+echo 'identity-set negative control rejected by ec_choice_only_from_ec_intersection'
+
 # Resolve one OpenSSL prefix so the replay links and runs against the same provider.
 resolve_openssl_prefix() {
   if [ -n "${OPENSSL_PREFIX:-}" ]; then
@@ -190,6 +208,41 @@ make_identity_chain() {
 make_identity_chain rsa rsa
 make_identity_chain ec ec
 
+make_routed_identity_chain() {
+  name=$1
+  key_type=$2
+  sans=$3
+  printf 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n' > "$work/certs/e2-$name-issuer.ext"
+  run_openssl "$openssl_bin" req -newkey rsa:2048 -nodes \
+    -keyout "$work/certs/e2-$name-issuer.key" -out "$work/certs/e2-$name-issuer.csr" \
+    -subj "/CN=e2 $name intermediate"
+  run_openssl "$openssl_bin" x509 -req -in "$work/certs/e2-$name-issuer.csr" \
+    -CA "$work/certs/ca.pem" -CAkey "$work/certs/ca.key" -CAcreateserial \
+    -out "$work/certs/e2-$name-issuer.pem" -days 1 -extfile "$work/certs/e2-$name-issuer.ext"
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' "$sans" \
+    > "$work/certs/e2-$name.ext"
+  if [ "$key_type" = ec ]; then
+    run_openssl "$openssl_bin" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 \
+      -pkeyopt ec_param_enc:named_curve -out "$work/certs/e2-$name.key"
+    run_openssl "$openssl_bin" req -new -key "$work/certs/e2-$name.key" \
+      -out "$work/certs/e2-$name.csr" -subj /CN=api.silly.test
+  else
+    run_openssl "$openssl_bin" req -newkey rsa:2048 -nodes \
+      -keyout "$work/certs/e2-$name.key" -out "$work/certs/e2-$name.csr" -subj "/CN=$name.silly.test"
+  fi
+  run_openssl "$openssl_bin" x509 -req -in "$work/certs/e2-$name.csr" \
+    -CA "$work/certs/e2-$name-issuer.pem" -CAkey "$work/certs/e2-$name-issuer.key" \
+    -CAcreateserial -out "$work/certs/e2-$name.pem" -days 1 -extfile "$work/certs/e2-$name.ext"
+  cat "$work/certs/e2-$name.pem" "$work/certs/e2-$name-issuer.pem" > "$work/certs/e2-$name-chain.pem"
+  run_openssl "$openssl_bin" x509 -in "$work/certs/e2-$name.pem" -outform DER -out "$work/certs/e2-$name.der"
+  run_openssl "$openssl_bin" x509 -in "$work/certs/e2-$name-issuer.pem" -outform DER -out "$work/certs/e2-$name-issuer.der"
+  "$openssl_bin" dgst -sha256 "$work/certs/e2-$name.der" | awk '{print $NF}' > "$work/certs/e2-$name.sha256"
+  "$openssl_bin" dgst -sha256 "$work/certs/e2-$name-issuer.der" | awk '{print $NF}' > "$work/certs/e2-$name-issuer.sha256"
+}
+make_routed_identity_chain api-rsa rsa 'DNS:api.silly.test,DNS:alt.silly.test,DNS:switched.silly.test'
+make_routed_identity_chain api-ec ec 'DNS:api.silly.test,DNS:alt.silly.test,DNS:switched.silly.test'
+make_routed_identity_chain web-rsa rsa 'DNS:web.silly.test'
+
 ln -s "$saul_goose" "$work/saul.goose"
 ln -s "$(cd "$saul_dir" && pwd)" "$work/libsaul"
 cp -R src native tls silly.goose silly.build vendors "$work/subject/"
@@ -223,6 +276,10 @@ for marker in \
   "identity set case passed: identity_duplicate_family" \
   "identity set case passed: identity_bad_alternate" \
   "identity set case passed: identity_bad_primary" \
+  "identity wire matrix passed: member_order=0" \
+  "identity wire matrix passed: member_order=1" \
+  "identity choice replay passed: web_no_cross_set_order0" \
+  "identity choice replay passed: web_no_cross_set_order1" \
   "sni selection case passed: sni_def_known_api cred=10" \
   "sni selection case passed: sni_declared_alias_projects_to_api_leaf cred=10" \
   "sni selection case passed: sni_nodef_absent_fails cred=0" \
@@ -240,6 +297,29 @@ for marker in \
   fi
 done
 echo 'all virtual-host, sni and tls identity replay cases passed'
+
+# Production negative control: a known web name must stay in its RSA-only set,
+# even when the API set is the explicit default. Replacing it with fallback
+# must fail the named web peer-fingerprint observation.
+cp -R "$work/subject" "$work/web-default-subject"
+sed 's/if (found >= 0) chosen = map->table\[found\].certificate;/if (found >= 0) chosen = (length == 14 \&\& memcmp(normalized, "web.silly.test", 14) == 0) ? map->fallback : map->table[found].certificate;/' \
+  "$work/web-default-subject/tls/native/server_tls.c" > "$work/server_tls.c"
+if cmp -s "$work/server_tls.c" "$work/web-default-subject/tls/native/server_tls.c"; then
+  echo 'web-default substitution did not apply' >&2
+  exit 1
+fi
+mv "$work/server_tls.c" "$work/web-default-subject/tls/native/server_tls.c"
+(cd "$work/web-default-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-web-default-broken")
+if (cd "$work/web-default-subject" && "$work/vhost-web-default-broken" "$work/certs") > "$work/web-default-result" 2>&1; then
+  echo 'web-default substitution unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'production mismatch web_rsa_baseline' "$work/web-default-result"; then
+  cat "$work/web-default-result" >&2
+  echo 'web-default substitution did not fail the named web_rsa_baseline observation' >&2
+  exit 1
+fi
+echo 'web-default substitution rejected on web_rsa_baseline peer identity'
 
 # Production negative control 1: broken listener filter in route_match.goose
 # must fail listener1_admin with a scope/binding mismatch.

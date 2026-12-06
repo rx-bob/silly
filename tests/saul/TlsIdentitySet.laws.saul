@@ -45,3 +45,67 @@ machine TlsIdentitySet
     end)
   end
 end
+
+def has_family(mask: Nat, family: Nat) : Bool
+  (family == 1 and (mask == 1 or mask == 3)) or (family == 2 and (mask == 2 or mask == 3))
+end
+
+machine TlsIdentityChoice
+  field selected_set: Nat
+  field peer_families: Nat
+  field listener_families: Nat
+  field observed_family: Nat
+  field handshake_ok: Bool
+
+  init()
+  action configure_choice(selected_set: Nat, peer_families: Nat, listener_families: Nat)
+  action choose_rsa()
+  action choose_ec()
+  action refuse_choice()
+
+  law :rsa_choice_only_from_rsa_intersection do |s: TlsIdentityChoice|
+    case s.choose_rsa()
+    when StepResult.accepted(n) then n.observed_family == 1 and has_family(n.selected_set, 1) and has_family(n.peer_families, 1) and has_family(n.listener_families, 1)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :ec_choice_only_from_ec_intersection do |s: TlsIdentityChoice|
+    case s.choose_ec()
+    when StepResult.accepted(n) then n.observed_family == 2 and has_family(n.selected_set, 2) and has_family(n.peer_families, 2) and has_family(n.listener_families, 2)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :rsa_intersection_permits_rsa_choice do |s: TlsIdentityChoice|
+    implies (has_family(s.selected_set, 1) and has_family(s.peer_families, 1) and has_family(s.listener_families, 1)),
+      (case s.choose_rsa()
+       when StepResult.accepted(n) then n.handshake_ok and n.observed_family == 1
+       when StepResult.rejected(_) then false
+       end)
+  end
+
+  law :ec_intersection_permits_ec_choice do |s: TlsIdentityChoice|
+    implies (has_family(s.selected_set, 2) and has_family(s.peer_families, 2) and has_family(s.listener_families, 2)),
+      (case s.choose_ec()
+       when StepResult.accepted(n) then n.handshake_ok and n.observed_family == 2
+       when StepResult.rejected(_) then false
+       end)
+  end
+
+  law :empty_intersection_permits_refusal do |s: TlsIdentityChoice|
+    implies (not (has_family(s.selected_set, 1) and has_family(s.peer_families, 1) and has_family(s.listener_families, 1)) and not (has_family(s.selected_set, 2) and has_family(s.peer_families, 2) and has_family(s.listener_families, 2))),
+      (case s.refuse_choice()
+       when StepResult.accepted(n) then not n.handshake_ok
+       when StepResult.rejected(_) then false
+       end)
+  end
+
+  law :empty_intersection_cannot_handshake do |s: TlsIdentityChoice|
+    case s.refuse_choice()
+    when StepResult.accepted(n) then not n.handshake_ok and not (has_family(n.selected_set, 1) and has_family(n.peer_families, 1) and has_family(n.listener_families, 1)) and not (has_family(n.selected_set, 2) and has_family(n.peer_families, 2) and has_family(n.listener_families, 2))
+    when StepResult.rejected(_) then true
+    end
+  end
+
+end

@@ -103,8 +103,6 @@ fn::main() {
         assert(false);
     }
     defer saul::bundle_free(identity_bundle);
-    virtual_host_identity_set::verify_identity_sets(identity_bundle, certs_dir);
-
     var rpk_laws: u8[>..] = [];
     var rpk_proof: u8[>..] = [];
     assert(read_file("tests/saul/TlsRawPublicKey.laws.saul", rpk_laws));
@@ -125,5 +123,21 @@ fn::main() {
     }
     defer saul::bundle_free(rpk_bundle);
     virtual_host_rpk::verify_rpk(rpk_bundle, certs_dir);
+
+    var choice_cfg = saul::Configuration {
+        machine: "TlsIdentityChoice",
+        laws_name: "TlsIdentitySet.laws.saul",
+        laws: identity_laws,
+        has_proof: true,
+        proof_name: "TlsIdentitySet.proof.saul",
+        proof: identity_proof,
+    };
+    let choice_bundle, choice_code = saul::open(choice_cfg, reply);
+    if choice_code != 0 {
+        print("failed to open TlsIdentityChoice bundle: ", reply);
+        assert(false);
+    }
+    defer saul::bundle_free(choice_bundle);
+    virtual_host_identity_set::verify_identity_sets(identity_bundle, choice_bundle, certs_dir);
     print("virtual host, sni and tls identity replay passed");
 }

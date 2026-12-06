@@ -6,9 +6,11 @@
 #include <fcntl.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
+#include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/opensslv.h>
 #include <openssl/x509.h>
+#include <openssl/x509v3.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -402,4 +404,157 @@ int64_t vh_tls_probe_rpk(int64_t context_handle, vh_bytes expected_key_path,
     if (observation) memset(observation, 0, sizeof(*observation));
     return -4;
 #endif
+}
+
+static int hex_digest(X509 *cert, char out[65]) {
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    static const char hex[] = "0123456789abcdef";
+    if (!cert || X509_digest(cert, EVP_sha256(), digest, &length) != 1 || length != 32) return 0;
+    for (unsigned int i = 0; i < length; ++i) {
+        out[i * 2] = hex[digest[i] >> 4];
+        out[i * 2 + 1] = hex[digest[i] & 15];
+    }
+    out[64] = 0;
+    return 1;
+}
+
+static void trim_text(char *value) {
+    size_t n = strlen(value);
+    while (n > 0 && (value[n - 1] == '\n' || value[n - 1] == '\r' || value[n - 1] == ' ' || value[n - 1] == '\t')) value[--n] = 0;
+}
+
+static int observed_alert_level;
+static int observed_alert_description;
+
+static void record_client_alert(const SSL *ssl, int where, int ret) {
+    (void)ssl;
+    if ((where & SSL_CB_ALERT) && (where & SSL_CB_READ)) {
+        observed_alert_level = (ret >> 8) & 0xff;
+        observed_alert_description = ret & 0xff;
+    }
+}
+
+/* A constrained, verifying probe for the E2.S2 provider replay.
+ * Returns 1=observed RSA, 2=observed EC, -3=provider-reported no suitable
+ * signature algorithm, -1=local setup/driver error, and -2=unrelated
+ * handshake/verification/wire failure. */
+int64_t vh_tls_probe_identity(int64_t context_handle, vh_bytes ca_path, vh_bytes host,
+    int32_t tls_version, vh_bytes sigalgs, vh_bytes expected_leaf_sha256,
+    vh_bytes expected_intermediate_sha256) {
+    if (!context_handle || !ca_path.data || ca_path.len <= 0 || !host.data || host.len <= 0 ||
+        !sigalgs.data || sigalgs.len <= 0 || tls_version < TLS1_2_VERSION ||
+        tls_version > TLS1_3_VERSION) return -1;
+
+    char ca_buf[512], host_buf[256], sigalgs_buf[256];
+    char leaf_expected[80], issuer_expected[80];
+    copy_cstr(ca_path, ca_buf, sizeof(ca_buf));
+    copy_cstr(host, host_buf, sizeof(host_buf));
+    copy_cstr(sigalgs, sigalgs_buf, sizeof(sigalgs_buf));
+    copy_cstr(expected_leaf_sha256, leaf_expected, sizeof(leaf_expected));
+    copy_cstr(expected_intermediate_sha256, issuer_expected, sizeof(issuer_expected));
+    trim_text(leaf_expected);
+    trim_text(issuer_expected);
+
+    int fds[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return -1;
+    if (!set_nonblocking(fds[0]) || !set_nonblocking(fds[1])) {
+        close(fds[0]); close(fds[1]); return -1;
+    }
+    int64_t server_session = silly_tls_session_create(context_handle, fds[0]);
+    if (!server_session) { close(fds[0]); close(fds[1]); return -1; }
+    SSL_CTX *client_ctx = SSL_CTX_new(TLS_client_method());
+    if (!client_ctx) { silly_tls_session_free(server_session); close(fds[0]); close(fds[1]); return -1; }
+    const char *cipher_list = strstr(sigalgs_buf, "ecdsa") && !strstr(sigalgs_buf, "rsa")
+        ? "ECDHE-ECDSA-AES128-GCM-SHA256"
+        : (strstr(sigalgs_buf, "ecdsa")
+            ? "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256"
+            : "ECDHE-RSA-AES128-GCM-SHA256");
+    if (SSL_CTX_set_min_proto_version(client_ctx, tls_version) != 1 ||
+        SSL_CTX_set_max_proto_version(client_ctx, tls_version) != 1 ||
+        SSL_CTX_set_cipher_list(client_ctx, cipher_list) != 1 ||
+        SSL_CTX_set1_sigalgs_list(client_ctx, sigalgs_buf) != 1 ||
+        SSL_CTX_load_verify_locations(client_ctx, ca_buf, NULL) != 1) {
+        SSL_CTX_free(client_ctx); silly_tls_session_free(server_session); close(fds[0]); close(fds[1]); return -1;
+    }
+    SSL_CTX_set_verify(client_ctx, SSL_VERIFY_PEER, NULL);
+    observed_alert_level = 0;
+    observed_alert_description = 0;
+    SSL_CTX_set_info_callback(client_ctx, record_client_alert);
+    SSL *client = SSL_new(client_ctx);
+    if (!client) { SSL_CTX_free(client_ctx); silly_tls_session_free(server_session); close(fds[0]); close(fds[1]); return -1; }
+    if (SSL_set_fd(client, fds[1]) != 1 ||
+        SSL_set_tlsext_host_name(client, host_buf) != 1 ||
+        SSL_set1_host(client, host_buf) != 1) {
+        SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session); close(fds[0]); close(fds[1]); return -1;
+    }
+
+    ERR_clear_error();
+    int server_done = 0, client_done = 0, server_failed = 0, client_failed = 0;
+    unsigned long server_provider_error = 0;
+    for (int turn = 0; turn < 256 &&
+        ((!server_done && !server_failed) || (!client_done && !client_failed)); ++turn) {
+        if (!client_done && !client_failed) {
+            int cr = SSL_connect(client);
+            if (cr == 1) client_done = 1;
+            else { int err = SSL_get_error(client, cr); if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) client_failed = 1; }
+        }
+        if (!server_done && !server_failed) {
+            int64_t sr = silly_tls_handshake(server_session);
+            if (sr > 0) server_done = 1;
+            else if (sr != -1 && sr != -2) {
+                server_failed = 1;
+                server_provider_error = ERR_peek_last_error();
+            }
+        }
+    }
+
+    int64_t result = -2;
+    if (!server_done || !client_done) {
+        if (!server_failed && !client_failed) result = -1; /* bounded driver loop expired */
+        /* A cert observed before a client verification abort is evidence that
+         * selection crossed the expected identity boundary, not a clean
+         * signature-capability handshake rejection. */
+        X509 *rejected_peer = SSL_get1_peer_certificate(client);
+        if (rejected_peer && SSL_get_verify_result(client) != X509_V_OK) result = -2;
+        /* Treat an incompatibility as expected only when the TLS provider
+         * reports that it found no usable signing algorithm. Generic alerts,
+         * socket failures, and client verification failures remain distinct. */
+#ifdef SSL_R_NO_SUITABLE_SIGNATURE_ALGORITHM
+        if (!rejected_peer && observed_alert_level == SSL3_AL_FATAL &&
+            observed_alert_description == SSL_AD_HANDSHAKE_FAILURE && server_provider_error != 0 &&
+            ERR_GET_LIB(server_provider_error) == ERR_LIB_SSL &&
+            ERR_GET_REASON(server_provider_error) == SSL_R_NO_SUITABLE_SIGNATURE_ALGORITHM)
+            result = -3;
+#endif
+        X509_free(rejected_peer);
+    }
+    if (!server_failed && !client_failed && server_done && client_done) {
+        if (strcmp(SSL_get_version(client), tls_version == TLS1_2_VERSION ? "TLSv1.2" : "TLSv1.3") != 0 ||
+            SSL_get_verify_result(client) != X509_V_OK) {
+            result = -2;
+        } else {
+            X509 *leaf = SSL_get1_peer_certificate(client);
+            STACK_OF(X509) *chain = SSL_get_peer_cert_chain(client);
+            char leaf_hash[65], issuer_hash[65];
+            int host_ok = leaf ? X509_check_host(leaf, host_buf, 0, 0, NULL) : 0;
+            int leaf_hash_ok = leaf && hex_digest(leaf, leaf_hash);
+            int issuer_hash_ok = chain && sk_X509_num(chain) > 1 && hex_digest(sk_X509_value(chain, 1), issuer_hash);
+            if (!leaf || !chain || sk_X509_num(chain) != 2 ||
+                host_ok != 1 || !leaf_hash_ok || !issuer_hash_ok ||
+                (leaf_expected[0] != 0 && strcmp(leaf_hash, leaf_expected) != 0) ||
+                (issuer_expected[0] != 0 && strcmp(issuer_hash, issuer_expected) != 0)) {
+                result = -2;
+            } else {
+                EVP_PKEY *key = X509_get_pubkey(leaf);
+                int id = key ? EVP_PKEY_base_id(key) : NID_undef;
+                result = id == EVP_PKEY_RSA ? 1 : (id == EVP_PKEY_EC ? 2 : -2);
+                EVP_PKEY_free(key);
+            }
+            X509_free(leaf);
+        }
+    }
+    SSL_free(client); SSL_CTX_free(client_ctx); silly_tls_session_free(server_session);
+    close(fds[0]); close(fds[1]);
+    return result;
 }

@@ -1,7 +1,9 @@
 """End-to-end multi-host HTTP, HTTPS (SNI), mixed-listener, streaming, and legacy integration suite."""
 import hashlib
 import os
+import re
 import socket
+import shutil
 import ssl
 import subprocess
 import sys
@@ -47,6 +49,59 @@ def make_ca_and_leaves(tmp):
     leaf0 = make_leaf('api', 'api.silly.test', 'DNS:api.silly.test,DNS:alt.silly.test,DNS:switched.silly.test,DNS:shared.silly.test')
     leaf1 = make_leaf('web', 'web.silly.test', 'DNS:web.silly.test,DNS:shared.silly.test')
     return ca_cert, leaf0, leaf1
+
+
+def make_dual_identity_material(tmp):
+    ca_key = os.path.join(tmp, 'dual-ca.key')
+    ca_cert = os.path.join(tmp, 'dual-ca.pem')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+        '-keyout', ca_key, '-out', ca_cert, '-days', '1', '-subj', '/CN=SillyDualCA'],
+        check=True, capture_output=True, timeout=10)
+
+    def command(*args):
+        subprocess.run(args, check=True, capture_output=True, timeout=10)
+
+    def make_intermediate(stem):
+        key, csr, cert = (os.path.join(tmp, f'{stem}.{ext}') for ext in ('key', 'csr', 'pem'))
+        ext = os.path.join(tmp, f'{stem}.cnf')
+        command('openssl', 'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', key,
+            '-out', csr, '-subj', f'/CN={stem} intermediate')
+        with open(ext, 'w', encoding='utf-8') as f:
+            f.write('basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n')
+        command('openssl', 'x509', '-req', '-in', csr, '-CA', ca_cert, '-CAkey', ca_key,
+            '-CAcreateserial', '-out', cert, '-days', '1', '-extfile', ext)
+        return key, cert
+
+    def make_leaf(stem, key_kind, issuer):
+        issuer_key, issuer_cert = issuer
+        key, csr, cert = (os.path.join(tmp, f'{stem}.{ext}') for ext in ('key', 'csr', 'pem'))
+        ext, chain = os.path.join(tmp, f'{stem}.cnf'), os.path.join(tmp, f'{stem}-chain.pem')
+        if key_kind == 'ec':
+            command('openssl', 'genpkey', '-algorithm', 'EC', '-pkeyopt',
+                'ec_paramgen_curve:prime256v1', '-pkeyopt', 'ec_param_enc:named_curve', '-out', key)
+            command('openssl', 'req', '-new', '-key', key, '-out', csr, '-subj', '/CN=api.silly.test')
+        else:
+            command('openssl', 'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', key,
+                '-out', csr, '-subj', f'/CN={stem}.silly.test')
+        with open(ext, 'w', encoding='utf-8') as f:
+            f.write('basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n')
+            sans = ('DNS:web.silly.test' if stem == 'web-rsa' else
+                    'DNS:api.silly.test,DNS:alt.silly.test,DNS:switched.silly.test')
+            f.write(f'extendedKeyUsage=serverAuth\nsubjectAltName={sans}\n')
+        command('openssl', 'x509', '-req', '-in', csr, '-CA', issuer_cert, '-CAkey', issuer_key,
+            '-CAcreateserial', '-out', cert, '-days', '1', '-extfile', ext)
+        with open(chain, 'wb') as out, open(cert, 'rb') as leaf, open(issuer_cert, 'rb') as intermediate:
+            out.write(leaf.read()); out.write(intermediate.read())
+        der = subprocess.run(['openssl', 'x509', '-in', cert, '-outform', 'DER'],
+            check=True, capture_output=True, timeout=10).stdout
+        issuer_der = subprocess.run(['openssl', 'x509', '-in', issuer_cert, '-outform', 'DER'],
+            check=True, capture_output=True, timeout=10).stdout
+        return chain, key, hashlib.sha256(der).hexdigest(), hashlib.sha256(issuer_der).hexdigest()
+
+    rsa = make_leaf('api-rsa', 'rsa', make_intermediate('rsa-issuer'))
+    ec = make_leaf('api-ec', 'ec', make_intermediate('ec-issuer'))
+    web = make_leaf('web-rsa', 'rsa', make_intermediate('web-issuer'))
+    return ca_cert, rsa, ec, web
 
 
 def alloc_port():
@@ -168,6 +223,96 @@ def https_once(port, ca_cert, sni, raw_req, check_hostname=True):
             reader = BufferedReader(tls)
             status, headers, body = send_and_read(reader, tls, raw_req.encode('ascii'))
             return fp, status, headers, body
+
+
+def https_identity_once(port, ca_cert, sni, version, cipher=None, raw_req=None):
+    ctx = make_tls_context(ca_cert)
+    ctx.minimum_version = version
+    ctx.maximum_version = version
+    if cipher:
+        ctx.set_ciphers(cipher)
+    with socket.create_connection(('127.0.0.1', port), timeout=5) as raw:
+        with ctx.wrap_socket(raw, server_hostname=sni) as tls:
+            fp = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+            if raw_req is None:
+                return fp, tls.version()
+            reader = BufferedReader(tls)
+            status, headers, body = send_and_read(reader, tls, raw_req.encode('ascii'))
+            return fp, tls.version(), status, headers, body
+
+
+def openssl_s_client_identity(port, ca_cert, sni, signature, request):
+    configured = os.environ.get('OPENSSL_CLI')
+    openssl = configured or ('/opt/homebrew/opt/openssl@3.6/bin/openssl'
+        if os.path.exists('/opt/homebrew/opt/openssl@3.6/bin/openssl') else shutil.which('openssl'))
+    assert openssl and os.path.exists(openssl), 'OpenSSL CLI is required for routed TLS 1.3 cases'
+    result = subprocess.run([openssl, 's_client', '-connect', f'127.0.0.1:{port}',
+        '-servername', sni, '-verify_hostname', sni, '-verify_return_error',
+        '-CAfile', ca_cert, '-tls1_3', '-sigalgs', signature, '-showcerts'],
+        input=request.encode('ascii'), capture_output=True, timeout=10)
+    output = result.stdout.decode('latin1', errors='replace')
+    certs = re.findall(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', output, re.S)
+    fingerprints = [hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() for pem in certs]
+    return result, output, fingerprints
+
+
+def test_dual_identity_runtime(binary, tmp):
+    ca, rsa, ec, web = make_dual_identity_material(tmp)
+    http_port, https_port, admin_port = alloc_port(), alloc_port(), alloc_port()
+    app = subprocess.Popen([binary, 'dual', str(http_port), str(https_port), str(admin_port),
+        rsa[0], rsa[1], ec[0], ec[1], web[0], web[1], '0', '1', 'alt.silly.test'])
+    try:
+        wait_port_ready(('127.0.0.1', https_port))
+        cases = [
+            ('api.silly.test', ssl.TLSVersion.TLSv1_2, 'ECDHE-RSA-AES128-GCM-SHA256', rsa[2]),
+            ('alt.silly.test', ssl.TLSVersion.TLSv1_2, 'ECDHE-ECDSA-AES128-GCM-SHA256', ec[2]),
+        ]
+        for sni, version, cipher, expected_fp in cases:
+            fp, observed_version = https_identity_once(https_port, ca, sni, version, cipher)
+            assert observed_version == 'TLSv1.2'
+            if expected_fp:
+                assert fp == expected_fp, (sni, version, fp, expected_fp)
+            else:
+                assert fp in (rsa[2], ec[2]), (sni, version, fp)
+
+        # Use the OpenSSL 3.6 CLI for TLS 1.3 because this machine's Python
+        # SSL binding cannot pin TLS 1.3. The client verifies root and hostname.
+        request = ''
+        for sni, signature, expected_leaf, expected_issuer in (
+            ('api.silly.test', 'rsa_pss_rsae_sha256', rsa[2], rsa[3]),
+            ('alt.silly.test', 'ecdsa_secp256r1_sha256', ec[2], ec[3]),
+        ):
+            result, output, fingerprints = openssl_s_client_identity(
+                https_port, ca, sni, signature, request)
+            assert result.returncode == 0, result.stderr.decode('latin1', errors='replace')
+            assert fingerprints == [expected_leaf, expected_issuer], (
+                fingerprints, output, result.stderr.decode('latin1', errors='replace'))
+
+        rejected, rejected_output, rejected_fingerprints = openssl_s_client_identity(
+            https_port, ca, 'web.silly.test', 'ecdsa_secp256r1_sha256', '')
+        assert rejected.returncode != 0 and not rejected_fingerprints, (
+            rejected.returncode, rejected_output, rejected.stderr.decode('latin1', errors='replace'))
+
+        # A known RSA-only host must not borrow the API default identity.
+        try:
+            https_identity_once(https_port, ca, 'web.silly.test', ssl.TLSVersion.TLSv1_2,
+                'ECDHE-ECDSA-AES128-GCM-SHA256')
+            raise AssertionError('ECDSA-only client unexpectedly connected to RSA-only web')
+        except ssl.SSLError:
+            pass
+        fp, version, status, _, body = https_identity_once(https_port, ca, 'web.silly.test',
+            ssl.TLSVersion.TLSv1_2, 'ECDHE-RSA-AES128-GCM-SHA256',
+            'GET /health HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n')
+        assert fp == web[2] and version == 'TLSv1.2' and status == 200 and body == 'web-health|listener=1|scope=2'
+
+        # Alias SNI selects API; a different HTTP Host changes only routing.
+        fp, version, status, _, body = https_identity_once(https_port, ca, 'alt.silly.test',
+            ssl.TLSVersion.TLSv1_2, 'ECDHE-ECDSA-AES128-GCM-SHA256',
+            'GET /health HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n')
+        assert fp == ec[2] and status == 200 and body == 'web-health|listener=1|scope=2'
+    finally:
+        app.terminate()
+        app.wait(timeout=5)
 
 
 def test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1):
@@ -403,6 +548,7 @@ def main(binary):
         test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1)
         test_mixed_without_defaults(binary, ca_cert, leaf0, leaf1)
         test_changed_alias_declaration(binary, ca_cert, leaf0, leaf1)
+        test_dual_identity_runtime(binary, tmp)
         test_https_streaming(binary, ca_cert, leaf0, leaf1)
         test_legacy_unscoped(binary)
     print('virtual hosts integration suite passed')

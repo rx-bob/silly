@@ -83,7 +83,7 @@ static void print_bounds(int64_t ctx) {
  * the default/unknown probe; each line is `session <status> <alpn> <lookup>`
  * where `<lookup>` is the map's own answer for the SNI name the client
  * offered. */
-static int serve_published_map(int64_t published, int64_t connections) {
+static int serve_published_map(int64_t published, int64_t connections, int budget_retry) {
     printf("map %lld %lld %lld\n", (long long)silly_tls_map_certificate_count(published),
         (long long)silly_tls_map_binding_count(published), (long long)silly_tls_map_default(published));
     int listener = socket(AF_INET, SOCK_STREAM, 0);
@@ -95,6 +95,12 @@ static int serve_published_map(int64_t published, int64_t connections) {
     for (int64_t served = 0; served < connections; ++served) {
         int fd = accept(listener, NULL, NULL);
         if (fd < 0 || fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) < 0) return 6;
+        int64_t limited = budget_retry ? silly_tls_session_create_limited(published, fd, 128) : -1;
+        if (budget_retry) {
+            printf("session-budget %lld retry\n", (long long)limited);
+            fflush(stdout);
+            if (limited) { silly_tls_session_free(limited); close(fd); return 7; }
+        }
         int64_t session = silly_tls_session_create(published, fd), r = -4;
         if (session) for (;;) {
             ERR_put_error(ERR_LIB_SSL, 0, 1, __FILE__, __LINE__);
@@ -145,7 +151,7 @@ static int serve_map_retry(int argc, char **argv) {
     silly_tls_policy_free(builder);
     silly_tls_map_free(map2);
     if (!published) return 3;
-    return serve_published_map(published, 3);
+    return serve_published_map(published, 3, 0);
 }
 /* Retain a shared reference, release the original published handle, then serve
  * and release the retained reference so map teardown waits for the last owner. */
@@ -167,7 +173,7 @@ static int serve_map_shared(int argc, char **argv) {
         return 3;
     }
     silly_tls_context_free(published);
-    return serve_published_map(published, 2);
+    return serve_published_map(published, 2, 0);
 }
 /* Keep a published dual-family context retained while a second preparation
  * fails on its alternate credential, then prove both original slots handshake. */
@@ -235,8 +241,8 @@ static int serve_map_member_retry(int argc, char **argv) {
     silly_tls_map_free(map);
     if (!retried) { silly_tls_context_free(published); return 3; }
     report_negotiated_map_details = 1;
-    int result = serve_published_map(retried, 2);
-    return result ? result : serve_published_map(published, 2);
+    int result = serve_published_map(retried, 2, 1);
+    return result ? result : serve_published_map(published, 2, 0);
 }
 static int serve_map(int argc, char **argv) {
     /* map <min> <max> <ciphers12> <ciphers13> <groups> <preference> <default> <verb>... */
@@ -303,7 +309,7 @@ static int serve_map(int argc, char **argv) {
     /* Seal succeeded: the published context carries its own map reference, so the
      * caller's reference is dropped here; the map is freed when the context is. */
     silly_tls_map_free(map);
-    return serve_published_map(published, connections > 0 ? connections : bound + 1);
+    return serve_published_map(published, connections > 0 ? connections : bound + 1, 0);
 }
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--provider-max") == 0) {
