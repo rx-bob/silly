@@ -186,6 +186,12 @@ struct RoutePlan<R> {
     host_listeners: ListenerHostIndex[HOST_LISTENERS_MAX] = [ListenerHostIndex {
         }; HOST_LISTENERS_MAX],
 }
+// Immutable view of the named scopes registered by a prepared router. The
+// names borrow the prepared plan's startup-owned byte storage.
+struct HostScopeRegistry {
+    scopes: const HostScope[:] = EMPTY_HOST_SCOPES,
+    bytes: const u8[:] = "",
+}
 enum RouteMatchResult {
     Matched,
     NotFound,

@@ -121,6 +121,29 @@ fn host_scope_name<R>(plan: RoutePlan<R>, scope: i64) -> const u8[:] {
     return plan.bytes[named.name_start..named.name_start + named.name_bytes];
 }
 
+// Scope registry is derived from the route declarations that were accepted by
+// this prepared plan. Consumers can validate startup associations without
+// maintaining a second list of scope names.
+fn host_scope_registry<R>(plan: RoutePlan<R>) -> HostScopeRegistry {
+    return HostScopeRegistry {
+        scopes: plan.host_scopes,
+        bytes: plan.bytes,
+    };
+}
+
+fn host_scope_registered(registry: HostScopeRegistry, name: const u8[:]) -> bool {
+    if name.len == 0 {
+        return false;
+    }
+    for index in 1..registry.scopes.len {
+        let scope = registry.scopes[index];
+        if registry.bytes[scope.name_start..scope.name_start + scope.name_bytes] == name {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Canonical host name for a committed HostSelection, borrowed from the prepared plan.
 fn selected_host_name<R>(plan: RoutePlan<R>, sel: HostSelection) -> const u8[:] {
     if sel.status == HostSelectStatus.Unmatched || sel.scope < 0 {

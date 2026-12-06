@@ -44,8 +44,8 @@ def make_ca_and_leaves(tmp):
         ).stdout
         return l_cert, l_key, hashlib.sha256(der).hexdigest()
 
-    leaf0 = make_leaf('api', 'api.silly.test', 'DNS:api.silly.test,DNS:alt.silly.test,DNS:switched.silly.test')
-    leaf1 = make_leaf('web', 'web.silly.test', 'DNS:web.silly.test')
+    leaf0 = make_leaf('api', 'api.silly.test', 'DNS:api.silly.test,DNS:alt.silly.test,DNS:switched.silly.test,DNS:shared.silly.test')
+    leaf1 = make_leaf('web', 'web.silly.test', 'DNS:web.silly.test,DNS:shared.silly.test')
     return ca_cert, leaf0, leaf1
 
 
@@ -174,14 +174,16 @@ def test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1):
     fp0, fp1 = leaf0[2], leaf1[2]
     http_port = alloc_port()
     https_port = alloc_port()
+    https2_port = alloc_port()
     admin_port = alloc_port()
     app = subprocess.Popen([
         binary, 'mixed', str(http_port), str(https_port), str(admin_port),
-        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '1', '1', 'alt.silly.test',
+        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '1', '1', 'alt.silly.test', str(https2_port),
     ])
     try:
         wait_port_ready(('127.0.0.1', http_port))
         wait_port_ready(('127.0.0.1', https_port))
+        wait_port_ready(('127.0.0.1', https2_port))
         wait_port_ready(('127.0.0.1', admin_port))
 
         # 1. Wildcard 0.0.0.0 HTTP listener accessed via 127.0.0.1.
@@ -262,6 +264,14 @@ def test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1):
         fp, st, _, body = https_once(https_port, ca_cert, 'web.silly.test', 'GET /health HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n')
         assert fp == fp1 and st == 200 and body == 'web-health|listener=1|scope=2', (fp, st, body)
 
+        # Same SNI name resolves through two listener-local maps and two route scopes.
+        fp, st, _, body = https_once(https_port, ca_cert, 'shared.silly.test',
+            'GET /health HTTP/1.1\r\nHost: shared.silly.test\r\nConnection: close\r\n\r\n')
+        assert fp == fp0 and st == 200 and body == 'api-health|listener=1|scope=1', (fp, st, body)
+        fp, st, _, body = https_once(https2_port, ca_cert, 'shared.silly.test',
+            'GET /health HTTP/1.1\r\nHost: shared.silly.test\r\nConnection: close\r\n\r\n')
+        assert fp == fp1 and st == 200 and body == 'web-health|listener=2|scope=2', (fp, st, body)
+
         # Decoupled: SNI api.silly.test (verified fp0), HTTP Host: web.silly.test -> web scope.
         fp, st, _, body = https_once(https_port, ca_cert, 'api.silly.test', 'GET /health HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n')
         assert fp == fp0 and st == 200 and body == 'web-health|listener=1|scope=2', (fp, st, body)
@@ -291,7 +301,7 @@ def test_mixed_with_defaults(binary, ca_cert, leaf0, leaf1):
 
         # 7. Private admin listener isolation.
         st, _, body = http_once(admin_port, 'GET /admin/status HTTP/1.1\r\nHost: admin.silly.test\r\nConnection: close\r\n\r\n')
-        assert st == 200 and body == 'admin-secret|listener=2', (st, body)
+        assert st == 200 and body == 'admin-secret|listener=3', (st, body)
         st, _, _ = http_once(admin_port, 'GET /only-web HTTP/1.1\r\nHost: web.silly.test\r\nConnection: close\r\n\r\n')
         assert st == 404, st
     finally:
@@ -303,10 +313,11 @@ def test_mixed_without_defaults(binary, ca_cert, leaf0, leaf1):
     fp0 = leaf0[2]
     http_port = alloc_port()
     https_port = alloc_port()
+    https2_port = alloc_port()
     admin_port = alloc_port()
     app = subprocess.Popen([
         binary, 'mixed', str(http_port), str(https_port), str(admin_port),
-        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '-1', '0', 'alt.silly.test',
+        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '-1', '0', 'alt.silly.test', str(https2_port),
     ])
     try:
         wait_port_ready(('127.0.0.1', https_port))
@@ -331,11 +342,12 @@ def test_mixed_without_defaults(binary, ca_cert, leaf0, leaf1):
 def test_changed_alias_declaration(binary, ca_cert, leaf0, leaf1):
     http_port = alloc_port()
     https_port = alloc_port()
+    https2_port = alloc_port()
     admin_port = alloc_port()
     switched_alias = 'switched.silly.test'
     app = subprocess.Popen([
         binary, 'mixed', str(http_port), str(https_port), str(admin_port),
-        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '1', '1', switched_alias,
+        leaf0[0], leaf0[1], leaf1[0], leaf1[1], '1', '1', switched_alias, str(https2_port),
     ])
     try:
         wait_port_ready(('127.0.0.1', https_port))

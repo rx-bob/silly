@@ -61,6 +61,31 @@ if ! grep -q 'sni_unknown_without_default_fails' "$work/sni_result"; then
 fi
 echo 'sni negative control rejected by sni_unknown_without_default_fails'
 
+# Saul model negative control: admitting a declaration from another listener
+# must fail the quantified host-projection law. Check for the named law so a
+# parser/type failure cannot satisfy the control.
+sed 's/if decl_listener == self.accepting_listener and identity_listener == self.accepting_listener/if true and identity_listener == self.accepting_listener/' \
+  "$sni_proof" > "$work/broken_sni_projection.proof.saul"
+if cmp -s "$sni_proof" "$work/broken_sni_projection.proof.saul"; then
+  echo 'sni projection model mutation did not apply' >&2
+  exit 1
+fi
+if "$saul" check "$sni_laws" "$work/broken_sni_projection.proof.saul" > "$work/sni_projection_result" 2>&1; then
+  echo 'sni projection model negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'projection_action_excludes_foreign_listener' "$work/sni_projection_result"; then
+  cat "$work/sni_projection_result" >&2
+  echo 'sni projection model mutation did not fail projection_action_excludes_foreign_listener' >&2
+  exit 1
+fi
+if grep -Eiq 'parse error|syntax error|type error|unknown identifier|could not compile' "$work/sni_projection_result"; then
+  cat "$work/sni_projection_result" >&2
+  echo 'sni projection model negative control failed to compile' >&2
+  exit 1
+fi
+echo 'sni projection model negative control rejected by projection_action_excludes_foreign_listener'
+
 # Resolve one OpenSSL prefix so the replay links and runs against the same provider.
 resolve_openssl_prefix() {
   if [ -n "${OPENSSL_PREFIX:-}" ]; then
@@ -118,14 +143,15 @@ run_openssl "$openssl_bin" req -x509 -newkey rsa:2048 -nodes -keyout "$work/cert
 make_cert() {
   name=$1
   cn=$2
-  printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$cn" > "$work/certs/$name.ext"
+  extra_sans=${3:-}
+  printf 'subjectAltName=DNS:%s%s\nextendedKeyUsage=serverAuth\n' "$cn" "$extra_sans" > "$work/certs/$name.ext"
   run_openssl "$openssl_bin" req -newkey rsa:2048 -nodes -keyout "$work/certs/$name.key" \
     -out "$work/certs/$name.csr" -subj "/CN=$cn"
   run_openssl "$openssl_bin" x509 -req -in "$work/certs/$name.csr" -CA "$work/certs/ca.pem" \
     -CAkey "$work/certs/ca.key" -CAcreateserial -out "$work/certs/$name.pem" -days 1 \
     -extfile "$work/certs/$name.ext"
 }
-make_cert api api.example.com
+make_cert api api.example.com ,DNS:port.example.com,DNS:other.example.com
 make_cert web web.example.com
 make_cert admin admin.internal
 run_openssl "$openssl_bin" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/certs/rpk.key"
@@ -262,13 +288,13 @@ echo 'sni-fallback negative control rejected by peer-identity mismatch'
 # Production negative control: project a host onto the other scope's identity.
 # The declaration replay must observe the wrong peer leaf for the alias.
 cp -R "$work/subject" "$work/projection-subject"
-sed 's/identity.listener_id == listener_id \&\& identity.scope == declaration.scope/identity.listener_id == listener_id \&\& identity.scope != declaration.scope/' \
-  "$work/projection-subject/tls/certificates.goose" > "$work/certificates.goose"
-if cmp -s "$work/certificates.goose" "$work/projection-subject/tls/certificates.goose"; then
+sed 's/identity.listener_id == listener_id \&\& identity.scope == scope/identity.listener_id == listener_id \&\& identity.scope != scope/' \
+  "$work/projection-subject/tls/hosts/tls_hosts.goose" > "$work/tls_hosts.goose"
+if cmp -s "$work/tls_hosts.goose" "$work/projection-subject/tls/hosts/tls_hosts.goose"; then
   echo 'host-projection scope mutation did not apply' >&2
   exit 1
 fi
-mv "$work/certificates.goose" "$work/projection-subject/tls/certificates.goose"
+mv "$work/tls_hosts.goose" "$work/projection-subject/tls/hosts/tls_hosts.goose"
 (cd "$work/projection-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-projection-broken")
 if (cd "$work/projection-subject" && "$work/vhost-projection-broken" "$work/certs") > "$work/projection-result" 2>&1; then
   echo 'host-projection negative control unexpectedly passed' >&2
@@ -280,6 +306,28 @@ if ! grep -q 'production mismatch sni_declared_alias_projects_to_api_leaf expect
   exit 1
 fi
 echo 'host-projection negative control rejected by alias peer-identity mismatch'
+
+# Production negative control: admit a declaration from another listener into
+# the accepting listener's projection. The named replay must observe the leak.
+cp -R "$work/subject" "$work/listener-projection-subject"
+sed 's/if declaration.listener_id != listener_id {/if false {/' \
+  "$work/listener-projection-subject/tls/hosts/tls_hosts.goose" > "$work/tls_hosts.goose"
+if cmp -s "$work/tls_hosts.goose" "$work/listener-projection-subject/tls/hosts/tls_hosts.goose"; then
+  echo 'host-projection listener mutation did not apply' >&2
+  exit 1
+fi
+mv "$work/tls_hosts.goose" "$work/listener-projection-subject/tls/hosts/tls_hosts.goose"
+(cd "$work/listener-projection-subject" && goose build tests/saul/virtual_host_test.goose --offline --debug -o "$work/vhost-listener-projection-broken")
+if (cd "$work/listener-projection-subject" && "$work/vhost-listener-projection-broken" "$work/certs") > "$work/listener-projection-result" 2>&1; then
+  echo 'host-projection listener negative control unexpectedly passed' >&2
+  exit 1
+fi
+if ! grep -q 'production mismatch sni_projected_other_listener_excluded expected cred 0 actual 10' "$work/listener-projection-result"; then
+  cat "$work/listener-projection-result" >&2
+  echo 'host-projection listener mutation did not report the foreign declaration' >&2
+  exit 1
+fi
+echo 'host-projection listener negative control rejected by named peer replay'
 
 # Production negative control 3: skipping terminal-dot normalization in http_host.goose
 # must fail exact_alias_8080_fwd.

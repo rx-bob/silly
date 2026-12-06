@@ -11,6 +11,7 @@ namespace virtual_hosts;
 import quill from "../vendors/quill";
 import silly from "..";
 import tls from "../tls";
+import tls_hosts from "../tls/hosts";
 
 import std;
 
@@ -163,7 +164,7 @@ fn parse_default_index(text: u8[:]) -> i64 {
 }
 
 fn build_sni_context(api_cert: u8[:], api_key: u8[:], web_cert: u8[:], web_key: u8[:],
-    default_index: i64) -> silly_tls::Context {
+    default_index: i64, registry: silly::HostScopeRegistry) -> silly_tls::Context {
     var credentials: silly_tls::Certificate[2] = [
         silly_tls::Certificate {
             chain: api_cert,
@@ -178,8 +179,8 @@ fn build_sni_context(api_cert: u8[:], api_key: u8[:], web_cert: u8[:], web_key: 
         credentials: credentials,
         default: default_index,
     };
-    let context, error = silly_tls::prepare_host_certificates(certs, TLS_HOSTS, TLS_IDENTITIES,
-        1, silly_tls::Policy {
+    let context, error = silly_tls_hosts::prepare_host_certificates(certs, TLS_HOSTS, TLS_IDENTITIES,
+        registry, 1, 8443, silly_tls::Policy {
         });
     if error.field != silly_tls::PolicyField.None || context.handle == 0 {
         exit(1);
@@ -218,7 +219,25 @@ fn serve_with_tls(argv: u8[:][:]) {
     } else {
         -1
     };
-    var context = build_sni_context(argv[1], argv[2], argv[3], argv[4], default_index);
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    var app = App {
+        config: Config { has_tls: true },
+    };
+    define_routes(router, app);
+    let plan = silly::prepare(router);
+    if plan.issue.error != silly::RouteError.None {
+        exit(1);
+    }
+    let registry = silly::host_scope_registry(plan);
+    var context = build_sni_context(argv[1], argv[2], argv[3], argv[4], default_index, registry);
     var l_http = silly_transport::listen("0.0.0.0", 8080, 128);
     var l_https = silly_transport::listen("0.0.0.0", 8443, 128);
     var l_admin = silly_transport::listen("127.0.0.1", 8082, 128);

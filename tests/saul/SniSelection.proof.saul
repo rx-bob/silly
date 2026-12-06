@@ -71,6 +71,63 @@ implement SniMapPlan
   end
 end
 
+implement SniProjection
+  def init(accepting_listener: Nat, local_port: Option(Nat), query_name: Nat) : StepResult(SniProjection)
+    StepResult.accepted(SniProjection.new(accepting_listener: accepting_listener, local_port: local_port, query_name: query_name, has_match: false, selected_credential: Option.none, first_source: Option.none, has_conflict: false, conflict_index: Option.none, conflict_detail: Option.none, resolved: false, resolved_credential: Option.none, used_default: false, handshake_ok: false))
+  end
+
+  on project_row(binding: ProjectionBinding, identity: Option(HostIdentity), source_index: Nat) do
+    guard not self.resolved, :projection_already_resolved
+    if self.has_conflict then
+      self
+    else
+      case identity
+      when Option.none then self
+      when Option.some(host_identity) then
+        case binding
+        when ProjectionBinding.binding(decl_listener, decl_scope, name, declared_port, wildcard, ip_literal) then
+          case host_identity
+          when HostIdentity.identity(identity_listener, identity_scope, credential) then
+            if decl_listener == self.accepting_listener and identity_listener == self.accepting_listener and decl_scope == identity_scope and not wildcard and not ip_literal and (declared_port == Option.none or declared_port == self.local_port) and name == self.query_name then
+              case self.selected_credential
+              when Option.none then
+                self.with(has_match: true, selected_credential: Option.some(credential), first_source: Option.some(source_index))
+              when Option.some(first_credential) then
+                if first_credential == credential
+                  self
+                else
+                  self.with(has_conflict: true, conflict_index: Option.some(source_index), conflict_detail: self.first_source)
+                end
+              end
+            else
+              self
+            end
+          end
+        end
+      end
+    end
+  end
+
+  on resolve(default_credential: Option(Nat)) do
+    guard not self.resolved, :projection_already_resolved
+    if self.has_conflict
+      self.with(resolved: true, resolved_credential: Option.none, used_default: false, handshake_ok: false)
+    else
+      case self.selected_credential
+      when Option.some(credential) then
+        self.with(resolved: true, resolved_credential: Option.some(credential), used_default: false, handshake_ok: true)
+      when Option.none then
+        case default_credential
+        when Option.some(credential) then
+          self.with(resolved: true, resolved_credential: Option.some(credential), used_default: true, handshake_ok: true)
+        when Option.none then
+          self.with(resolved: true, resolved_credential: Option.none, used_default: false, handshake_ok: false)
+        end
+      end
+    end
+  end
+end
+
 implement SniSelection
   def init(accepting_listener: Nat, published: Bool, default_cred: Option(Nat), first_cred: Option(Nat)) : StepResult(SniSelection)
     StepResult.accepted(SniSelection.new(accepting_listener: accepting_listener, published: published, default_cred: default_cred, first_cred: first_cred, selected_cred: Option.none, selected_listener: Option.none, handshake_ok: false, http_scope: Option.none))
@@ -118,6 +175,14 @@ end
 proof :sni_failed_preparations_never_publish do |s| qed end
 proof :sni_rejected_plan_records_error do |s| qed end
 
+proof :projection_aliases_keep_first_source do |listener, port, source1, source2| qed end
+proof :projection_action_excludes_foreign_listener do |listener, foreign_listener, port, source_index| qed end
+proof :projection_conflict_records_source_indices do |listener, port, source1, source2| qed end
+proof :projection_conflict_rejects_selection_even_with_default do |listener, port, default_credential| qed end
+proof :projection_conflict_stays_sticky_on_later_row do |listener, port, source_index| qed end
+proof :projection_absent_uses_explicit_default do |listener, port, query, default_credential| qed end
+proof :projection_absent_without_default_fails do |listener, port, query| qed end
+
 proof :sni_credential_belongs_to_accepting_listener do
   init do |accepting_listener, published, default_cred, first_cred| qed end
   step do |s, act, ih|
@@ -156,9 +221,20 @@ proof :sni_unknown_without_default_fails do |accepting_listener, first_cred| qed
 proof :sni_cross_listener_credential_rejected do |accepting_listener, other_listener, name, other_cred, first_cred| qed end
 proof :http_selection_cannot_mutate_sni_credential do |s, scope| qed end
 proof :sni_listener_isolation do |entries, other_listener, other_name, other_cred, req_listener, req_name| qed end
+proof :projection_general_eligibility_obligations do |accepting_listener, declaration_listener, identity_listener, declaration_scope, identity_scope, name, declared_port, local_port, wildcard, ip_literal, credential| qed end
+proof :projection_excludes_foreign_listener do |accepting_listener, foreign_listener, scope, name, credential, local_port, declared_port, wildcard, ip_literal| qed end
 proof :trace_one_exact_declaration_projects_scope_identity do qed end
 proof :trace_declaration_does_not_project_to_other_listener do qed end
 proof :trace_scope_identity_mismatch_does_not_project do qed end
+proof :trace_portless_binding_projects do qed end
+proof :trace_matching_port_projects do qed end
+proof :trace_wrong_port_does_not_project do qed end
+proof :trace_ephemeral_port_projects_only_portless do qed end
+proof :trace_ephemeral_port_excludes_explicit_port do qed end
+proof :trace_other_listener_does_not_project do qed end
+proof :trace_wildcard_and_ip_do_not_project do qed end
+proof :trace_ip_literal_does_not_project do qed end
+proof :trace_normalized_aliases_resolve_same_set do qed end
 
 proof :trace_sni_known_selects_leaf do qed end
 proof :trace_sni_absent_with_default_selects_default do qed end

@@ -421,6 +421,63 @@ let certs = silly_tls::Certificates {
 let context, error = silly_tls::prepare_certificates(certs, silly_tls::Policy {});
 ```
 
+### Projecting SNI names from the router host table
+
+When routing and SNI should share names, define the authority rows once with the
+public `silly::HostDeclaration` type. The core router uses these rows to bind
+HTTP scopes; the optional `tls/hosts` adapter compiles eligible rows into the
+same explicit TLS binding map. Keep credential associations in a separate
+`silly_tls::HostIdentity` table keyed by `(listener_id, scope)`:
+
+```goose
+const HOSTS: silly::HostDeclaration[3] = [
+    silly::HostDeclaration { listener_id: 1, scope: "api", authority: "api.silly.test" },
+    silly::HostDeclaration { listener_id: 1, scope: "api", authority: "ALT.SILLY.TEST." },
+    silly::HostDeclaration { listener_id: 1, scope: "web", authority: "web.silly.test" },
+];
+const IDENTITIES: silly_tls::HostIdentity[2] = [
+    silly_tls::HostIdentity { listener_id: 1, scope: "api", certificate: 0 },
+    silly_tls::HostIdentity { listener_id: 1, scope: "web", certificate: 1 },
+];
+
+router.apply_host_declarations(HOSTS);
+let plan = silly::prepare(router);
+let scope_registry = silly::host_scope_registry(plan);
+let context, error = silly_tls_hosts::prepare_host_certificates(
+    silly_tls::Certificates { credentials: credentials, default: -1 },
+    HOSTS, IDENTITIES, scope_registry, 1, 8443, silly_tls::Policy {});
+```
+
+Import `tls/hosts` only in applications that want declaration projection. The
+adapter produces ordinary TLS bindings and calls `silly_tls::prepare_certificates`,
+so standalone TLS users keep the same explicit-map and single-certificate APIs.
+Build `scope_registry` from prepared router used by application and pass it to
+TLS preparation. Adapter checks every declaration and identity against actual
+registered scopes before it can return a context; HTTP-only scopes remain valid.
+The association table has no credential index on each host row. A scope without
+an association stays HTTP-only. An association that points to no declared scope,
+or conflicting associations for one scope, fails preparation with indexed
+`MapError` diagnostics.
+
+Projection accepts exact DNS names after ASCII case folding and removal of one
+terminal dot. Wildcards and IP literals remain available to HTTP routing but do
+not publish SNI names. A portless row is eligible for every listener port. A
+row with `:port` is eligible only when it matches the listener's actual local
+port. Pass `-1` while an ephemeral listener's port is unknown; explicit-port
+rows are skipped until preparation can use the actual port. Two normalized
+aliases for the same credential collapse to one SNI entry. The same normalized
+name attached to different credentials on one listener is rejected before map
+publication, with the current and first declaration indices.
+
+Each TLS listener receives its own prepared context. The same hostname may map
+to different identities on distinct listeners, while the HTTP router still
+selects the route scope independently for each request. The fixture verifies
+`shared.silly.test` on listeners 1 and 2, where the peers receive different leaf
+fingerprints and the router reports different listener-local scopes. A TLS
+default is also independent of `bind_default_host`: it handles absent or
+unknown SNI during the handshake, while the HTTP default handles an unknown
+`Host` after TLS succeeds.
+
 Create a disposable test CA and two leaf certificates with matching SANs so clients
 verify both leaf selections without disabling TLS verification:
 

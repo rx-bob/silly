@@ -18,6 +18,7 @@ import quill from "../../vendors/quill";
 import saul from "../../../saul.goose";
 import silly from "../../";
 import tls from "../../tls";
+import tls_hosts from "../../tls/hosts";
 
 import.virtual_host_plans;
 import.virtual_host_replay;

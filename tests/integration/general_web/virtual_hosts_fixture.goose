@@ -4,6 +4,7 @@ namespace virtual_hosts_fixture;
 import quill from "../../../vendors/quill";
 import silly from "../../../";
 import tls from "../../../tls";
+import tls_hosts from "../../../tls/hosts";
 
 import os;
 import std;
@@ -23,15 +24,16 @@ enum MixedRoute {
 struct MixedConfig {
     http_port: i32,
     https_port: i32,
+    https2_port: i32,
     tls_http_default: bool,
     switched_alias: bool,
 }
 
 struct MixedHostTable {
-    rows: silly::HostDeclaration[3],
+    rows: silly::HostDeclaration[5],
 }
 
-const MIXED_TLS_IDENTITIES: silly_tls::HostIdentity[2] = [
+const MIXED_TLS_IDENTITIES: silly_tls::HostIdentity[3] = [
     silly_tls::HostIdentity {
         listener_id: 1,
         scope: "api",
@@ -41,6 +43,11 @@ const MIXED_TLS_IDENTITIES: silly_tls::HostIdentity[2] = [
         listener_id: 1,
         scope: "web",
         certificate: 1,
+    },
+    silly_tls::HostIdentity {
+        listener_id: 2,
+        scope: "web",
+        certificate: 0,
     },
 ];
 
@@ -68,6 +75,16 @@ fn mixed_host_table(switched_alias: bool) -> MixedHostTable {
                 listener_id: 1,
                 scope: "web",
                 authority: "web.silly.test",
+            },
+            silly::HostDeclaration {
+                listener_id: 1,
+                scope: "api",
+                authority: "shared.silly.test",
+            },
+            silly::HostDeclaration {
+                listener_id: 2,
+                scope: "web",
+                authority: "shared.silly.test",
             },
         ],
     };
@@ -175,8 +192,8 @@ fn define_mixed(router: silly::Router<MixedRoute>&, app: MixedApp&) {
     if app.config.tls_http_default {
         router.bind_default_host(1, "web");
     }
-    router.bind_host(2, "admin", "admin.silly.test");
-    router.bind_default_host(2, "admin");
+    router.bind_host(3, "admin", "admin.silly.test");
+    router.bind_default_host(3, "admin");
 }
 
 fn handle_mixed(ctx: silly::Context<MixedApp, silly::NoStream> & , route: MixedRoute) {
@@ -242,24 +259,31 @@ thread_fn mixed_lane_worker(start: silly::LaneStart, seed: MixedConfig) {
 }
 
 fn build_sni_context(leaf0_cert: u8[:], leaf0_key: u8[:], leaf1_cert: u8[:],
-    leaf1_key: u8[:], fallback: i64, switched_alias: bool) -> silly_tls::Context {
-    var credentials: silly_tls::Certificate[2] = [
-        silly_tls::Certificate {
+    leaf1_key: u8[:], fallback: i64, switched_alias: bool, listener_id: i64,
+    local_port: i64, registry: silly::HostScopeRegistry) -> silly_tls::Context {
+    var credentials: silly_tls::Certificate[>..] = [];
+    if listener_id == 1 {
+        credentials.push(silly_tls::Certificate {
             chain: leaf0_cert,
             key: leaf0_key,
-        },
-        silly_tls::Certificate {
+        });
+        credentials.push(silly_tls::Certificate {
             chain: leaf1_cert,
             key: leaf1_key,
-        },
-    ];
+        });
+    } else {
+        credentials.push(silly_tls::Certificate {
+            chain: leaf1_cert,
+            key: leaf1_key,
+        });
+    }
     let certs = silly_tls::Certificates {
         credentials: credentials,
         default: fallback,
     };
     let hosts = mixed_host_table(switched_alias);
-    let context, error = silly_tls::prepare_host_certificates(certs, hosts.rows,
-        MIXED_TLS_IDENTITIES, 1, silly_tls::Policy {
+    let context, error = silly_tls_hosts::prepare_host_certificates(certs, hosts.rows,
+        MIXED_TLS_IDENTITIES, registry, listener_id, local_port, silly_tls::Policy {
         });
     assert(error.field == silly_tls::PolicyField.None);
     assert(context.handle != 0);
@@ -267,32 +291,63 @@ fn build_sni_context(leaf0_cert: u8[:], leaf0_key: u8[:], leaf1_cert: u8[:],
 }
 
 fn run_mixed_mode(argv: u8[:][:]) {
-    assert(argv.len == 12);
+    assert(argv.len == 13);
     let http_port = parse_i32(argv[2]);
     let https_port = parse_i32(argv[3]);
     let admin_port = parse_i32(argv[4]);
     let sni_default = parse_default(argv[9]);
     let tls_http_default = parse_i32(argv[10]) != 0;
     let switched_alias = argv[11] == "switched.silly.test";
-    let context = build_sni_context(argv[5], argv[6], argv[7], argv[8], sni_default, switched_alias);
+    let https2_port = parse_i32(argv[12]);
+    var scope_entries: silly::RouteEntry<MixedRoute>[>..] = [];
+    var scope_segments: silly::RouteSegment[>..] = [];
+    var scope_bytes: u8[>..] = [];
+    var scope_router = silly::Router<MixedRoute> {
+        entries: scope_entries,
+        segments: scope_segments,
+        bytes: scope_bytes,
+        ..
+    };
+    var scope_app = MixedApp {
+        config: MixedConfig {
+            http_port: http_port,
+            https_port: https_port,
+            https2_port: https2_port,
+            tls_http_default: tls_http_default,
+            switched_alias: switched_alias,
+        },
+        is_lane: false,
+        owner: 0,
+    };
+    define_mixed(scope_router, scope_app);
+    let scope_plan = silly::prepare(scope_router);
+    assert(scope_plan.issue.error == silly::RouteError.None);
+    let registry = silly::host_scope_registry(scope_plan);
+    let context = build_sni_context(argv[5], argv[6], argv[7], argv[8], sni_default,
+        switched_alias, 1, https_port, registry);
+    let context2 = build_sni_context(argv[5], argv[6], argv[7], argv[8], -1,
+        switched_alias, 2, https2_port, registry);
 
     var l_http = silly_transport::listen("0.0.0.0", http_port, 128);
     var l_https = silly_transport::listen("127.0.0.1", https_port, 128);
+    var l_https2 = silly_transport::listen("127.0.0.1", https2_port, 128);
     var l_admin = silly_transport::listen("127.0.0.1", admin_port, 128);
     var wake = silly_transport::wake_pair();
     assert(l_http.status == silly_transport::IoStatus.Ready);
     assert(l_https.status == silly_transport::IoStatus.Ready);
+    assert(l_https2.status == silly_transport::IoStatus.Ready);
     assert(l_admin.status == silly_transport::IoStatus.Ready);
     assert(wake.status == silly_transport::IoStatus.Ready);
 
-    var listeners: silly_transport::Descriptor[3] = [
+    var listeners: silly_transport::Descriptor[4] = [
         l_http.descriptor,
         l_https.descriptor,
+        l_https2.descriptor,
         l_admin.descriptor,
     ];
     let options = silly::RuntimeOptions {
-        listener_tls_provider: [0, silly_tls::dispatch(), 0, 0],
-        listener_tls_context: [0, context.handle, 0, 0],
+        listener_tls_provider: [0, silly_tls::dispatch(), silly_tls::dispatch(), 0],
+        listener_tls_context: [0, context.handle, context2.handle, 0],
         workers: 3,
         accept_queue_max: 4,
         connections_max: 64,
@@ -324,6 +379,7 @@ fn run_mixed_mode(argv: u8[:][:]) {
     let seed = MixedConfig {
         http_port: http_port,
         https_port: https_port,
+        https2_port: https2_port,
         tls_http_default: tls_http_default,
         switched_alias: switched_alias,
     };
@@ -331,6 +387,7 @@ fn run_mixed_mode(argv: u8[:][:]) {
         mixed_io_worker, mixed_lane_worker);
     silly_transport::close(wake.writer);
     silly_tls::free_context(context);
+    silly_tls::free_context(context2);
     assert(result.ok);
 }
 
@@ -386,8 +443,6 @@ fn observe_stream(app: StreamApp&, event: silly::Lifecycle<StreamRoute>) -> sill
 fn run_stream_mode(argv: u8[:][:]) {
     assert(argv.len == 7);
     let port = parse_i32(argv[2]);
-    let context = build_sni_context(argv[3], argv[4], argv[5], argv[6], 1, false);
-
     var entries: silly::RouteEntry<StreamRoute>[>..] = [];
     var segments: silly::RouteSegment[>..] = [];
     var bytes: u8[>..] = [];
@@ -409,6 +464,9 @@ fn run_stream_mode(argv: u8[:][:]) {
     };
     let plan = silly::prepare(router);
     assert(plan.issue.error == silly::RouteError.None);
+    let registry = silly::host_scope_registry(plan);
+    let context = build_sni_context(argv[3], argv[4], argv[5], argv[6], 1, false, 1,
+        parse_i32(argv[2]), registry);
 
     var listener = silly_transport::listen("127.0.0.1", port, 128);
     var wake = silly_transport::wake_pair();
