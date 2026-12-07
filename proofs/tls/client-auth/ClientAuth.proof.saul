@@ -1,0 +1,72 @@
+require "LAWS"
+
+implement ClientAuth
+  def init(prepared: Bool) : StepResult(ClientAuth)
+    StepResult.accepted(ClientAuth.new(prepared: prepared, selected: 3, finished: false, established: false, verified: 0, required: 0, dispatched: false))
+  end
+
+  on select(known: Nat, fallback: Nat) do
+    guard self.prepared and not self.finished and known <= 3 and fallback <= 3, :invalid_selection
+    self.with(selected: if known < 3 then known else fallback end, established: false, verified: 0, dispatched: false)
+  end
+
+  on handshake(peer: Nat) do
+    guard self.prepared, :unprepared
+    guard not self.finished and peer <= 2, :invalid_handshake
+    if self.selected <= 2 then
+      if self.selected == 0 or peer == 2 then
+        self.with(finished: true, established: true, verified: self.selected, dispatched: false)
+      else
+        self.with(finished: true, established: false, verified: 0, dispatched: false)
+      end
+    else
+      self.with(finished: true, established: false, verified: 0, dispatched: false)
+    end
+  end
+
+  on head(required: Nat) do
+    guard self.established, :no_authenticated_session
+    guard required <= 2, :invalid_policy
+    if required == 0 or required == self.verified then
+      self.with(required: required, dispatched: true)
+    else
+      self.with(required: required, dispatched: false)
+    end
+  end
+
+  on fresh() do
+    self.with(selected: 3, finished: false, established: false, verified: 0, required: 0, dispatched: false)
+  end
+end
+
+proof :auth_token_requires_verification do
+  init do |prepared| qed end
+  step do |s, act, ih|
+    case act
+    when ClientAuthAction.select(known, fallback) then qed
+    when ClientAuthAction.handshake(peer) then qed
+    when ClientAuthAction.head(required) then qed
+    when ClientAuthAction.fresh then qed
+    end
+  end
+end
+
+proof :auth_private_dispatch_matches_token do
+  init do |prepared| qed end
+  step do |s, act, ih|
+    case act
+    when ClientAuthAction.select(known, fallback) then qed
+    when ClientAuthAction.handshake(peer) then qed
+    when ClientAuthAction.head(required) then qed
+    when ClientAuthAction.fresh then qed
+    end
+  end
+end
+
+proof :auth_selection_uses_known_or_fallback do |s, known, fallback| qed end
+proof :auth_handshake_requires_valid_peer do |s, peer| qed end
+proof :auth_failed_handshake_cannot_dispatch do |s, peer| qed end
+proof :auth_unestablished_session_rejects_heads do |prepared, selected, finished, verified, required, prior_required, prior_dispatch| qed end
+proof :auth_public_scope_accepts_established do |s| qed end
+proof :auth_head_preserves_session_and_checks_scope do |s, required| qed end
+proof :auth_fresh_starts_without_trust do |s| qed end
