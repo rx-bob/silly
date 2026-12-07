@@ -32,6 +32,12 @@ enum Preference {
     ServerOrder
 }
 
+enum ClientAuth {
+    Inherit,
+    Disabled,
+    Require { ca_file: const u8[:] }
+}
+
 enum PolicyField {
     None,
     Credential,
@@ -43,7 +49,8 @@ enum PolicyField {
     Name,
     Duplicate,
     Limit,
-    Unsupported
+    Unsupported,
+    ClientCa
 }
 
 struct PolicyError {
@@ -65,7 +72,8 @@ struct Policy {
     ciphers13_supplied: bool = false,
     groups: const u8[:] = "",
     groups_supplied: bool = false,
-    preference: Preference = Preference.ProviderDefault
+    preference: Preference = Preference.ProviderDefault,
+    client_auth: ClientAuth = ClientAuth.Inherit
 }
 
 struct Context {
@@ -102,6 +110,8 @@ extern fn silly_tls_policy_ciphers(policy: i64, list12: const u8[:], set12: i64,
 extern fn silly_tls_policy_groups(policy: i64, groups: const u8[:], supplied: i64);
 
 extern fn silly_tls_policy_preference(policy: i64, preference: i64);
+
+extern fn silly_tls_policy_client_auth(policy: i64, mode: i64, ca_file: const u8[:]);
 
 extern fn silly_tls_context_create_policy(policy: i64, chain: const u8[:], key: const u8[:],
     error: NativePolicyError&) -> i64;
@@ -142,6 +152,8 @@ fn policy_field(code: i64) -> PolicyField {
         PolicyField.Limit
     } else if code == 10 {
         PolicyField.Unsupported
+    } else if code == 11 {
+        PolicyField.ClientCa
     } else {
         PolicyField.None
     };
@@ -275,12 +287,53 @@ fn configure_policy(builder: i64, policy: Policy) -> PolicyError {
     if groups.field != PolicyField.None {
         return groups;
     }
+    let auth = configure_client_auth(builder, policy.client_auth);
+    if auth.field != PolicyField.None {
+        return auth;
+    }
     silly_tls_policy_versions(builder, bound_code(policy.min_version), bound_code(policy.max_version));
     silly_tls_policy_ciphers(builder, policy.ciphers12, bool_code(policy.ciphers12_supplied),
         policy.ciphers13, bool_code(policy.ciphers13_supplied));
     silly_tls_policy_groups(builder, policy.groups, bool_code(policy.groups_supplied));
     silly_tls_policy_preference(builder, preference_code(policy.preference));
     return PolicyError {
+    };
+}
+
+fn configure_client_auth(builder: i64, auth: ClientAuth) -> PolicyError {
+    return match auth {
+        Inherit => {
+            silly_tls_policy_client_auth(builder, 0, "");
+            PolicyError {
+            }
+        },
+        Disabled => {
+            silly_tls_policy_client_auth(builder, 1, "");
+            PolicyError {
+            }
+        },
+        Require required => {
+            let ca_file = required.ca_file;
+            if ca_file.len == 0 {
+                return PolicyError {
+                    field: PolicyField.ClientCa,
+                    index: -1
+                };
+            }
+            var index: i64 = 0;
+            while index < ca_file.len {
+                if ca_file[index] == 0 {
+                    return PolicyError {
+                        field: PolicyField.ClientCa,
+                        index: -1
+                    };
+                }
+                index = index + 1;
+            }
+            silly_tls_policy_client_auth(builder, 2, ca_file);
+            PolicyError {
+            }
+        }
     };
 }
 

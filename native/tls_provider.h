@@ -2,6 +2,12 @@
 #define SILLY_TLS_PROVIDER_H
 #include <stdint.h>
 
+#define SILLY_TLS_PROTOCOL_FALLBACK 1
+#define SILLY_TLS_PROTOCOL_NEGOTIATED 2
+#define SILLY_TLS_PROTOCOL_SCOPE_GUARD 4
+#define SILLY_TLS_SCOPE_GUARD_DENY 0
+#define SILLY_TLS_SCOPE_GUARD_ALLOW 1
+
 struct silly_tls_dispatch {
     int64_t (*create)(int64_t context, int32_t fd);
     void (*release)(int64_t session);
@@ -14,6 +20,8 @@ struct silly_tls_dispatch {
     int64_t (*context_retain)(int64_t context);
     void (*context_release)(int64_t context);
     int (*inventory_fits)(int64_t slots);
+    int64_t (*scope_guard)(int64_t session, int64_t listener_id,
+        const uint8_t *scope, int64_t len);
 };
 
 typedef struct {
@@ -42,11 +50,16 @@ void silly_tls_policy_ciphers(int64_t policy, tls_bytes ciphers12, int64_t suppl
 void silly_tls_policy_groups(int64_t policy, tls_bytes groups, int64_t supplied);
 
 void silly_tls_policy_preference(int64_t policy, int64_t preference);
+void silly_tls_policy_client_auth(int64_t policy, int64_t mode, tls_bytes ca_file);
 
 #define SILLY_TLS_FIELD_NAME 7
 #define SILLY_TLS_FIELD_DUPLICATE 8
 #define SILLY_TLS_FIELD_LIMIT 9
 #define SILLY_TLS_FIELD_UNSUPPORTED 10
+#define SILLY_TLS_FIELD_CLIENT_CA 11
+#define SILLY_TLS_CLIENT_AUTH_INHERIT 0
+#define SILLY_TLS_CLIENT_AUTH_DISABLED 1
+#define SILLY_TLS_CLIENT_AUTH_REQUIRE 2
 #define SILLY_TLS_CERTIFICATES_MAX 8
 #define SILLY_TLS_BINDINGS_MAX 16
 #define SILLY_TLS_CREDENTIAL_MEMBERS_MAX 2
@@ -70,6 +83,10 @@ int64_t silly_tls_map_add_member(
 int64_t silly_tls_map_add_alternate(int64_t map, int64_t policy, int64_t certificate,
     tls_bytes chain, tls_bytes key, tls_map_error *error);
 int64_t silly_tls_map_add_rpk(int64_t map, int64_t policy, tls_bytes key, tls_map_error *error);
+int64_t silly_tls_map_scope(int64_t map, int64_t listener_id, tls_bytes scope,
+    int64_t policy, tls_map_error *error);
+int64_t silly_tls_map_set_fallback(int64_t map, int64_t listener_id,
+    int64_t policy, tls_map_error *error);
 
 int64_t silly_tls_map_seal(int64_t map, int64_t default_certificate, tls_map_error *error);
 
@@ -77,7 +94,12 @@ void silly_tls_map_free(int64_t map);
 
 int64_t silly_tls_map_certificate_count(int64_t context);
 int64_t silly_tls_map_binding_count(int64_t context);
+int64_t silly_tls_map_client_ca_store_count(int64_t context);
 int64_t silly_tls_map_default(int64_t context);
 
 int64_t silly_tls_map_lookup(int64_t context, tls_bytes name);
+int64_t silly_tls_session_scope_guard(int64_t session, int64_t listener_id,
+    const uint8_t *scope, int64_t len);
+int64_t silly_tls_session_client_policy(int64_t session);
+int64_t silly_tls_session_selected_client_policy(int64_t session);
 #endif
