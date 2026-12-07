@@ -63,22 +63,7 @@ fn run_server_resolved_state_with_observer<D, E, H, O>(options: ServerOptions, l
         if owned_wake.fd != listener.fd {
             silly_transport::close(owned_wake);
         }
-        return ServerResult {
-            ok: false,
-            error: if options.error_log_system_error != 0 {
-                ServerError.AccessLogSink
-            } else {
-                ServerError.InvalidOptions
-            },
-            stage: ServerStage.Startup,
-            message: if options.error_log_system_error != 0 {
-                "cannot initialize error log pipe"
-            } else {
-                "invalid server options"
-            },
-            system_error: options.error_log_system_error,
-            ..
-        };
+        return startup_server_options_failure(options);
     }
     var resolved = options;
     let access = prepare_direct_access(resolved, driver);
@@ -213,22 +198,7 @@ fn serve_buffered_with_errors<H, E>(options: ServerOptions) -> ServerResult {
 
 fn serve_buffered_resolved_with_errors<H, E>(options: ServerOptions) -> ServerResult {
     if options.error_log_system_error != 0 || !valid_server_options(options) {
-        return ServerResult {
-            ok: false,
-            error: if options.error_log_system_error != 0 {
-                ServerError.AccessLogSink
-            } else {
-                ServerError.InvalidOptions
-            },
-            stage: ServerStage.Startup,
-            message: if options.error_log_system_error != 0 {
-                "cannot initialize error log pipe"
-            } else {
-                "invalid server options"
-            },
-            system_error: options.error_log_system_error,
-            ..
-        };
+        return startup_server_options_failure(options);
     }
     var listener = silly_transport::listen(options.address, options.port, 128);
     if listener.status != silly_transport::IoStatus.Ready {

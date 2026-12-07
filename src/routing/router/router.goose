@@ -108,7 +108,6 @@ fn retain_route<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R,
             policy: router.policy,
             response_policy: router.current_response_policy,
             scope: router.current_scope,
-            access_path_scope: router.current_access_path_scope,
             scope_next: -1,
         });
     router.access_log_route_scopes.push(router.current_access_path_scope);

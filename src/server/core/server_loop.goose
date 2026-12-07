@@ -372,22 +372,13 @@ fn handshake_failure(logger: const quill::Logger&, cause: const u8[:], code: i64
 
 fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], code: i64) {
     let logger = destination.logger;
-    if cause == "session_create" {
-        guard quill::enabled(logger, quill::ERROR)else {
-            return;
-        }
-        var event = quill::Ev {
-            fmt: logger.cfg.format,
-            color: logger.use_color,
-            body: [],
-        };
-        event.text("phase", "handshake");
-        event.text("reason", cause);
-        event.text("cause", cause);
-        deliver_server_diagnostic(destination, quill::ERROR, "tls handshake failed", event.body);
-        return;
-    }
-    guard quill::enabled(logger, quill::WARN)else {
+    let creation_failed = cause == "session_create";
+    let level = if creation_failed {
+        quill::ERROR
+    } else {
+        quill::WARN
+    };
+    guard quill::enabled(logger, level)else {
         return;
     }
     var event = quill::Ev {
@@ -398,10 +389,10 @@ fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], cod
     event.text("phase", "handshake");
     event.text("reason", cause);
     event.text("cause", cause);
-    if code != 0 {
+    if !creation_failed && code != 0 {
         event.int("transport_code", code);
     }
-    deliver_server_diagnostic(destination, quill::WARN, "tls handshake failed", event.body);
+    deliver_server_diagnostic(destination, level, "tls handshake failed", event.body);
 }
 
 fn input_pending(connection: Connection&) -> bool {

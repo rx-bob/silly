@@ -13,7 +13,18 @@ def read_head(sock):
         data = sock.recv(1)
         assert data, bytes(head)
         head.extend(data)
+        assert len(head) <= 65536, "unbounded fixture head"
     return bytes(head)
+
+
+def read_exact(sock, size):
+    assert 0 <= size <= 65538
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        assert chunk, data
+        data.extend(chunk)
+    return bytes(data)
 
 
 def read_chunked(sock):
@@ -24,15 +35,13 @@ def read_chunked(sock):
             data = sock.recv(1)
             assert data, bytes(body)
             line.extend(data)
+            assert len(line) <= 16, "unbounded fixture chunk size"
         size = int(line[:-2], 16)
+        assert len(body) + size <= 65536, "unbounded fixture body"
         if size == 0:
-            assert sock.recv(2) == b"\r\n"
+            assert read_exact(sock, 2) == b"\r\n"
             return bytes(body)
-        chunk = bytearray()
-        while len(chunk) < size + 2:
-            data = sock.recv(size + 2 - len(chunk))
-            assert data
-            chunk.extend(data)
+        chunk = read_exact(sock, size + 2)
         assert chunk[-2:] == b"\r\n"
         body.extend(chunk[:-2])
 
@@ -56,6 +65,7 @@ def send_request(port, method, target, version):
         body = bytearray()
         while data := sock.recv(4096):
             body.extend(data)
+            assert len(body) <= 65536, "unbounded fixture body"
         return bytes(body)
 
 
@@ -68,11 +78,12 @@ def cancel_after_first_chunk(port):
     assert b"Transfer-Encoding: chunked" in head, head
     first = bytearray()
     while not first.endswith(b"\r\n"):
-        first.extend(sock.recv(1))
+        data = sock.recv(1)
+        assert data, first
+        first.extend(data)
+        assert len(first) <= 16
     assert int(first[:-2], 16) == 5, first
-    payload = bytearray()
-    while len(payload) < 7:
-        payload.extend(sock.recv(7 - len(payload)))
+    payload = read_exact(sock, 7)
     assert payload == b"first\r\n", payload
     sock.close()
     return b"first"
@@ -92,8 +103,6 @@ def check(binary):
                 assert send_request(port, "HEAD", "/head", 1) == b""
                 assert cancel_after_first_chunk(port) == b"first"
 
-                # Cancellation notification can arrive after TCP close; poll the
-                # real output file before asking the server to drain.
                 deadline = time.monotonic() + 10
                 expected = sorted([b"GET 200 13", b"GET 200 13", b"HEAD 200 0", b"GET 200 5"])
                 while time.monotonic() < deadline:

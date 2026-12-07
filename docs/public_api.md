@@ -554,11 +554,12 @@ matching stops at a segment boundary and ignores the query. Invalid requests bef
 host selection use only global declarations.
 
 The prepared configuration bounds registrations to 256, distinct physical destinations
-to 64, format operations to 256, lexical path scopes to 512, and prepared per-route
-vectors to 4096 routes when raw logging is enabled. Destination and format text share
+to 64, format operations to 256, lexical path scopes (with prepared recipient vectors) to 512, and routes to 4096
+when raw logging is enabled. Destination and format text share
 the existing route storage byte limit. Destination names are at most 1023 bytes
 (and Unix paths must also fit the OS limit). Each physical destination has a bounded
-queue (128 records, at most 1 MiB); records larger than 64 KiB are dropped whole.
+queue (128 records, at most 1 MiB). Its descriptor and byte storage is reserved
+at startup; enqueue does not allocate. Records larger than 64 KiB are dropped whole.
 Each owner reserves 64 KiB per distinct compiled format at setup and reuses the
 same buffers across requests. At completion only selected format slots are rendered,
 at most once each, then the selected directives enqueue in order. When header fields

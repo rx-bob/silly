@@ -1,7 +1,7 @@
 namespace stream_access_fixture;
 
-import quill from "../../../../vendors/quill";
-import silly from "../../../..";
+import quill from "../../../../../vendors/quill";
+import silly from "../../../../..";
 
 import std;
 

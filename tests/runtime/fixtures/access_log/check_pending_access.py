@@ -8,10 +8,9 @@ import sys
 import tempfile
 import time
 
-stdout_buffer = bytearray()
 
 
-def output_line(server, timeout=15):
+def output_line(server, stdout_buffer, timeout=15):
     deadline = time.monotonic() + timeout
     while b"\n" not in stdout_buffer:
         remaining = deadline - time.monotonic()
@@ -20,6 +19,7 @@ def output_line(server, timeout=15):
         chunk = os.read(server.stdout.fileno(), 4096)
         assert chunk, "fixture exited before expected output"
         stdout_buffer.extend(chunk)
+        assert len(stdout_buffer) <= 65536, "unbounded fixture output"
     end = stdout_buffer.index(b"\n")
     line = bytes(stdout_buffer[:end])
     del stdout_buffer[:end + 1]
@@ -40,6 +40,7 @@ def request(port, method="GET", body=None):
         response = bytearray()
         while chunk := sock.recv(4096):
             response.extend(chunk)
+            assert len(response) <= 65536, "unbounded fixture response"
         return bytes(response)
 
 
@@ -111,8 +112,7 @@ def exercise_directory(directory, port, expected_access):
 
 
 def check(binary):
-    global stdout_buffer
-    stdout_buffer.clear()
+    stdout_buffer = bytearray()
     with tempfile.TemporaryDirectory(prefix="silly-pending-access-") as temporary:
         root = pathlib.Path(temporary)
         first_dir = root / "first"
@@ -122,13 +122,13 @@ def check(binary):
         with subprocess.Popen([binary, str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as server:
             try:
-                label, port = output_line(server).split()
+                label, port = output_line(server, stdout_buffer).split()
                 assert label == "first"
                 first_pids = exercise_directory(first_dir, int(port), 2)
 
                 server.stdin.write(b"a")
                 server.stdin.flush()
-                assert output_line(server) == "pending"
+                assert output_line(server, stdout_buffer) == "pending"
                 assert all(alive(pid) for pid in first_pids), first_pids
                 assert sorted((first_dir / "access.log").read_bytes().splitlines()) == [
                     b"GET 200 2", b"POST 400 0"
@@ -136,18 +136,18 @@ def check(binary):
 
                 server.stdin.write(b"b")
                 server.stdin.flush()
-                assert output_line(server) == "resumed"
+                assert output_line(server, stdout_buffer) == "resumed"
                 for pid in first_pids:
                     wait_dead(pid)
 
-                label, port = output_line(server).split()
+                label, port = output_line(server, stdout_buffer).split()
                 assert label == "second"
                 second_pids = exercise_directory(second_dir, int(port), 1)
                 assert not set(first_pids) & set(second_pids), (first_pids, second_pids)
 
                 server.stdin.write(b"c")
                 server.stdin.flush()
-                assert output_line(server) == "done"
+                assert output_line(server, stdout_buffer) == "done"
                 assert server.wait(timeout=15) == 0
                 for pid in second_pids:
                     wait_dead(pid)
@@ -161,8 +161,7 @@ def check(binary):
 
 
 def check_pipe_failure(binary, mode, failures):
-    global stdout_buffer
-    stdout_buffer.clear()
+    stdout_buffer = bytearray()
     with tempfile.TemporaryDirectory(prefix=f"silly-error-pipe-{mode}-") as temporary:
         root = pathlib.Path(temporary)
         directory = root / mode
@@ -176,7 +175,7 @@ def check_pipe_failure(binary, mode, failures):
             stderr=subprocess.DEVNULL,
         ) as server:
             try:
-                label, port = output_line(server).split()
+                label, port = output_line(server, stdout_buffer).split()
                 assert label == mode
                 error_pid = wait_for(
                     lambda: read_pid(error_pid_file) if error_pid_file.exists() else None,
@@ -206,7 +205,7 @@ def check_pipe_failure(binary, mode, failures):
 
                 server.stdin.write(b"s")
                 server.stdin.flush()
-                assert output_line(server) == "done"
+                assert output_line(server, stdout_buffer) == "done"
                 assert server.wait(timeout=10) == 0, f"{mode} server did not stop boundedly"
                 for pid in known_pids:
                     wait_dead(pid)

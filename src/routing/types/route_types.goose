@@ -98,7 +98,6 @@ struct RouteEntry<R> {
     },
     response_policy: i64 = -1,
     scope: i64 = 0,
-    access_path_scope: i64 = 0,
     scope_next: i64 = -1,
 }
 
@@ -182,7 +181,7 @@ root struct Router<R> {
     access_log_formats: AccessLogFormat[>..] = [],
     access_log_path_scopes: AccessLogPathScope[>..] = [],
     access_log_route_scopes: i64[>..] = [],
-    access_log_route_selections: AccessLogSelection[>..] = [],
+    access_log_path_selections: AccessLogSelection[>..] = [],
     response_policies: ResponsePolicyEntry[>..] = [],
 }
 struct RoutePlan<R> {

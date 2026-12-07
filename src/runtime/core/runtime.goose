@@ -252,7 +252,6 @@ fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions,
     resolved.worker.resolved_logger = log_options.resolved_logger;
     resolved.worker.resolved_error_logger = log_options.resolved_error_logger;
     resolved.worker.access_log_registry = log_options.access_log_registry;
-    // The outer serve wrapper releases its registry after it reports the final result.
     resolved.worker.owned_access_log_registry = false;
     resolved.worker.error_log_sink = log_options.error_log_sink;
     resolved.worker.error_log_system_error = log_options.error_log_system_error;

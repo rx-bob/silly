@@ -2,6 +2,8 @@ namespace silly;
 
 import src.observability.access_log.format;
 import src.observability.access_log.types;
+import src.routing.router.access_log_declaration;
+import src.routing.types.route_match;
 import src.routing.types.route_types;
 
 fn compile_access_log_formats<R>(router: Router<R>&) -> i64 {
@@ -9,15 +11,7 @@ fn compile_access_log_formats<R>(router: Router<R>&) -> i64 {
 }
 
 fn compile_access_log_formats_with<R, Compile>(router: Router<R>&) -> i64 {
-    if router.access_log_path_scopes.len == 0 {
-        router.access_log_path_scopes.push(AccessLogPathScope {
-                id: 0,
-                parent: -1,
-                host_scope: 0,
-                prefix_start: 0,
-                prefix_bytes: 0,
-            });
-    }
+    access_log_scope_root(router);
     var access_fields: i64 = 0;
     if router.access_log_formats.len > 0 {
         for compiled in router.access_log_formats {
@@ -83,16 +77,18 @@ fn prepare_access_logs<R>(router: Router<R>&) -> AccessLogPlan {
         ..
     };
     access_log_append_lineage(plan, 0, 0, plan.global_selection);
-    for route_id in router.access_log_route_selections.len..router.entries.len {
-        let route = router.entries[route_id];
-        let selected = AccessLogPathSelection {
-            host_scope: route.scope,
-            path: "",
-            route_id: route_id,
+    for scope_id in router.access_log_path_selections.len..plan.path_scopes.len {
+        let host_scope = plan.path_scopes[scope_id].host_scope;
+        var selection = if host_scope == 0 {
+            AccessLogSelection {
+            }
+        } else {
+            plan.global_selection
         };
-        router.access_log_route_selections.push(select_access_lineage(plan, selected));
+        access_log_append_lineage(plan, scope_id, host_scope, selection);
+        router.access_log_path_selections.push(selection);
     }
-    plan.route_selections = router.access_log_route_selections[..router.access_log_route_selections.len];
+    plan.path_selections = router.access_log_path_selections[..router.access_log_path_selections.len];
     return plan;
 }
 
@@ -116,41 +112,7 @@ fn access_log_prefix_matches(prefix: const u8[:], path: const u8[:]) -> bool {
     return path.len == prefix.len || prefix[prefix.len - 1] == '/' || path[prefix.len] == '/';
 }
 
-fn access_log_request_path(target: const u8[:]) -> const u8[:] {
-    var parsed = ParsedHead {
-        method: "GET",
-        target: target,
-        ..
-    };
-    if validate_target(parsed) != HeadResult.Complete {
-        return "";
-    }
-    var start: i64 = 0;
-    if parsed.target_form == TargetForm.Absolute {
-        start = head_byte_index(target, ':', 0) + 3 + parsed.authority.len;
-    }
-    var end = target.len;
-    for index in start..target.len {
-        if target[index] == '?' {
-            end = index;
-            break;
-        }
-    }
-    return if start == end {
-        "/"
-    } else {
-        target[start..end]
-    };
-}
-
-fn access_log_path_scope(plan: AccessLogPlan, host_scope: i64, path: const u8[:], route_id: i64) -> i64 {
-    if route_id >= 0 && route_id < plan.route_path_scopes.len {
-        let route_scope_id = plan.route_path_scopes[route_id];
-        if route_scope_id >= 0 && route_scope_id < plan.path_scopes.len
-            && plan.path_scopes[route_scope_id].host_scope == host_scope {
-            return route_scope_id;
-        }
-    }
+fn access_log_path_scope(plan: AccessLogPlan, host_scope: i64, path: const u8[:]) -> i64 {
     var selected: i64 = -1;
     var longest: i64 = -1;
     for id in plan.path_scopes.len {
@@ -183,7 +145,7 @@ fn access_log_append_lineage(plan: AccessLogPlan, leaf: i64, host_scope: i64,
     if leaf < 0 {
         return;
     }
-    var lineage: i64[>..] = [];
+    var lineage: i64[..ACCESS_LOG_PATH_SCOPES_MAX] = [];
     var current = leaf;
     while current >= 0 && current < plan.path_scopes.len {
         lineage.push(current);
@@ -207,42 +169,20 @@ fn access_log_append_lineage(plan: AccessLogPlan, leaf: i64, host_scope: i64,
     }
 }
 
-struct AccessLogPathSelection {
-    host_scope: i64,
-    path: const u8[:],
-    route_id: i64,
-}
-
-fn select_access_lineage(plan: AccessLogPlan, selected: AccessLogPathSelection) -> AccessLogSelection {
-    var result = AccessLogSelection {
-    };
-    if selected.host_scope == 0 {
-        let leaf = access_log_path_scope(plan, 0, selected.path, selected.route_id);
-        access_log_append_lineage(plan, leaf, 0, result);
-    } else {
-        result = plan.global_selection;
-        if selected.host_scope > 0 {
-            let leaf = access_log_path_scope(plan, selected.host_scope, selected.path, selected.route_id);
-            access_log_append_lineage(plan, leaf, selected.host_scope, result);
-        }
-    }
-    return result;
-}
-
 fn effective_access_logs(plan: AccessLogPlan, selected_host: HostSelection,
     target: const u8[:], route_id: i64 = -1) -> AccessLogSelection {
     if plan.declarations.len == 0 || selected_host.scope < 0 {
         return plan.global_selection;
     }
-    if route_id >= 0 && route_id < plan.route_selections.len {
+    if route_id >= 0 && route_id < plan.route_path_scopes.len {
         let path_scope = plan.route_path_scopes[route_id];
         if path_scope >= 0 && plan.path_scopes[path_scope].host_scope == selected_host.scope {
-            return plan.route_selections[route_id];
+            return plan.path_selections[path_scope];
         }
     }
-    return select_access_lineage(plan, AccessLogPathSelection {
-            host_scope: selected_host.scope,
-            path: access_log_request_path(target),
-            route_id: -1,
-        });
+    let path_scope = access_log_path_scope(plan, selected_host.scope, route_request_path(target));
+    if path_scope >= 0 {
+        return plan.path_selections[path_scope];
+    }
+    return plan.global_selection;
 }

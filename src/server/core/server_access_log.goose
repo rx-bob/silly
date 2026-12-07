@@ -2,8 +2,25 @@ namespace silly;
 
 import std;
 
+import src.handlers.state;
+import src.http.parser.http_head_types;
+import src.http.parser.http_request_line;
+import src.http.response.wire_transfer;
 import src.observability.access_log.format;
 import src.observability.access_log.types;
+import src.request.headers.header_index;
+import src.request.headers.headers;
+import src.routing.server.route_driver;
+import src.routing.types.access_log_plan;
+import src.routing.types.route_types;
+import src.runtime.core.runtime_routes;
+import src.runtime.lifecycle.lifecycle_driver;
+import src.runtime.lifecycle.lifecycle_types;
+import src.server.connection.connection;
+import src.server.connection.server_errors;
+import src.server.core.server_options;
+import src.server.io.server_body;
+import src.streaming.core.stream_driver;
 
 fn driver_access_plan(driver: NoState&) -> AccessLogPlan {
     return AccessLogPlan {
@@ -149,8 +166,6 @@ fn emit_access_records_with_clock<D, Q, Render, Clock>(connection: Connection&, 
         if lengths[format_id] >= 0 {
             Q(hooks.access_log_registry, hooks.access_sink_ids[id], scratch[..lengths[format_id]]);
         } else {
-            // An empty handoff is rejected by the transport and accounts the
-            // whole-record overflow as one lost directive, without raw output.
             Q(hooks.access_log_registry, hooks.access_sink_ids[id], "");
         }
     }
@@ -201,7 +216,6 @@ fn render_access_record<Render>(scratch: u8[:], connection: Connection&, hooks: 
         plan.formats[plan.declarations[id].format_id], data);
 }
 
-// All offsets refer to the connection's immutable per-slot request-head buffer.
 fn access_head(connection: Connection&, hooks: HookState&) -> const u8[:] {
     if connection.slot < 0 || hooks.access_head_stride == 0 {
         return "";
@@ -269,7 +283,6 @@ fn access_owner_storage_valid(options: ServerOptions, access: AccessLogPlan) -> 
     if options.connections_max <= 0 {
         return false;
     }
-    // HeaderField is four i64 offsets; compare before multiplication.
     return access_header_slots(options, access.fields)
         <= ACCESS_HEADER_STORAGE_MAX / 32 / options.connections_max;
 }

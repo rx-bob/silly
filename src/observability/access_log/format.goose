@@ -2,7 +2,10 @@ namespace silly;
 
 import std;
 
+import src.http.core.http_headers;
 import src.observability.access_log.types;
+import src.request.forms.request;
+import src.request.headers.headers;
 
 const ACCESS_LOG_COMBINED = "%h %l %u %t \"%r\" %s %b \"%{Referer}i\" \"%{User-agent}i\"";
 const ACCESS_LOG_RECORD_MAX = 64 * 1024;

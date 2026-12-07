@@ -7,11 +7,15 @@ import std;
 
 extern fn tls_runtime_wait_stop() -> i64;
 
-extern fn pending_access_gate_reset() -> i32;
+extern fn pending_access_gate_create() -> i64;
 
-extern fn pending_access_gate_wait() -> i32;
+extern fn pending_access_gate_reset(gate: i64) -> i32;
 
-extern fn pending_access_gate_release() -> i32;
+extern fn pending_access_gate_wait(gate: i64) -> i32;
+
+extern fn pending_access_gate_release(gate: i64) -> i32;
+
+extern fn pending_access_gate_destroy(gate: i64);
 
 thread_fn stop_waiter(fd: i32) {
     pending_access_fixture::tls_runtime_wait_stop();
@@ -26,7 +30,7 @@ enum Route {
 
 struct Config {
     directory: u8[..1024] = [],
-    block_stop: bool = false,
+    gate: i64 = 0,
 }
 
 fn initialize(seed: Config, owner: silly::Owner) -> Config {
@@ -52,8 +56,8 @@ fn handle(ctx: silly::Context<Config, silly::NoStream> & , route: Route) {
 fn lifecycle(state: Config&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     match event {
         Stop _ => {
-            if state.block_stop {
-                assert(pending_access_fixture::pending_access_gate_wait() == 0);
+            if state.gate != 0 {
+                assert(pending_access_fixture::pending_access_gate_wait(state.gate) == 0);
             }
         },
         _ => {
@@ -101,11 +105,11 @@ fn options(directory: const u8[:], timeout: i64, mode: const u8[:]) -> silly::Ru
     };
 }
 
-fn run_one(label: const u8[:], directory: const u8[:], block_stop: bool,
+fn run_one(label: const u8[:], directory: const u8[:], gate: i64,
     timeout: i64, mode: const u8[:]) -> silly::ServerResult {
     var config = pending_access_fixture::Config {
         directory: [],
-        block_stop: block_stop,
+        gate: gate,
     };
     config.directory.append(directory);
     var listener = silly_transport::listen("127.0.0.1", 0, 128);
@@ -128,7 +132,7 @@ fn::main() {
         let mode = argv[2];
         assert(mode == "broken" || mode == "stalled");
         let directory = str(argv[1], "/", mode);
-        let result = pending_access_fixture::run_one(mode, directory, false, 3000, mode);
+        let result = pending_access_fixture::run_one(mode, directory, 0, 3000, mode);
         assert(result.ok);
         assert(result.drain == silly::DrainStatus.Complete);
         print("done");
@@ -137,15 +141,18 @@ fn::main() {
         assert(argv.len == 2);
         let first_directory = str(argv[1], "/first");
         let second_directory = str(argv[1], "/second");
-        assert(pending_access_fixture::pending_access_gate_reset() == 0);
+        let gate = pending_access_fixture::pending_access_gate_create();
+        assert(gate != 0);
+        defer pending_access_fixture::pending_access_gate_destroy(gate);
+        assert(pending_access_fixture::pending_access_gate_reset(gate) == 0);
 
-        let first = pending_access_fixture::run_one("first", first_directory, true, 0, "cooperative");
+        let first = pending_access_fixture::run_one("first", first_directory, gate, 0, "cooperative");
         assert(!first.ok);
         assert(first.drain == silly::DrainStatus.Incomplete);
         print("pending");
         flush_stdout();
         pending_access_fixture::tls_runtime_wait_stop();
-        assert(pending_access_fixture::pending_access_gate_release() == 0);
+        assert(pending_access_fixture::pending_access_gate_release(gate) == 0);
         var pending = first.pending;
         let resumed = silly::resume_shutdown(pending, 10000);
         assert(resumed.ok);
@@ -153,7 +160,7 @@ fn::main() {
         print("resumed");
         flush_stdout();
 
-        let second = pending_access_fixture::run_one("second", second_directory, false, 5000,
+        let second = pending_access_fixture::run_one("second", second_directory, 0, 5000,
             "cooperative");
         assert(second.ok);
         assert(second.drain == silly::DrainStatus.Complete);

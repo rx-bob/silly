@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.observability.access_log.types;
+import src.routing.types.access_log_plan;
 import src.routing.types.route_plan;
 import src.runtime.execution.execution_types;
 import src.runtime.execution.executor_types;
@@ -10,6 +12,7 @@ import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.worker;
 import src.runtime.worker.worker_message;
 import src.runtime.worker.worker_options;
+import src.server.core.server_access_log;
 
 fn run_runtime_worker<R, C, I, D, H, L>(start: WorkerStart, seed: C) {
     run_runtime_worker_with_errors<R>(start, seed, I, D, H, L, default_response_error);

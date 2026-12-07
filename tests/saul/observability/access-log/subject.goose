@@ -93,7 +93,7 @@ fn finish(connection: silly::Connection&, plan: silly::RoutePlan<Route>&,
             silly::TransferOutcome.Cancelled
         },
         silly::no_server_observer, enqueue);
-    while true {
+    for _ in plan.access_log.declarations.len {
         let attempt, exists = qpoll<Attempt>();
         if !exists {
             break;
@@ -104,6 +104,8 @@ fn finish(connection: silly::Connection&, plan: silly::RoutePlan<Route>&,
         }
         assert(attempt.bytes == str(connection.access_payload_bytes, " ", connection.first_request_failure, "\n"));
     }
+    let extra, exists = qpoll<Attempt>();
+    assert(!exists);
 }
 
 fn snapshot(connection: silly::Connection&, scope: i64, ordered: i64, accepted: i64) -> u8[>..] {

@@ -8,7 +8,6 @@ import src.routing.types.route_types;
 fn access_log_scope_root<R>(router: Router<R>&) {
     if router.access_log_path_scopes.len == 0 {
         router.access_log_path_scopes.push(AccessLogPathScope {
-                id: 0,
                 parent: -1,
                 host_scope: 0,
                 prefix_start: 0,
@@ -26,7 +25,6 @@ fn access_log_new_path_scope<R>(router: Router<R>&, parent: i64, scope: i64,
     }
     let id = router.access_log_path_scopes.len;
     router.access_log_path_scopes.push(AccessLogPathScope {
-            id: id,
             parent: parent,
             host_scope: scope,
             prefix_start: prefix_start,
@@ -75,16 +73,18 @@ fn access_log<R>(router: Router<R>&, options: AccessLog) {
         return;
     }
     let prefix = router.bytes[router.prefix_start..router.prefix_start + router.prefix_bytes];
-    var segments: RouteSegment[>..] = [];
-    if router.prefix_bytes != 0 {
-        if compile_route_segments(segments, prefix, router.limits) != RouteError.None {
-            access_declaration_failed(router, RouteError.InvalidAccessLog);
-            return;
-        }
-        for segment in segments {
-            if segment.kind != RouteSegmentKind.Literal {
+    {
+        var segments: RouteSegment[>..] = [];
+        if router.prefix_bytes != 0 {
+            if compile_route_segments(segments, prefix, router.limits) != RouteError.None {
                 access_declaration_failed(router, RouteError.InvalidAccessLog);
                 return;
+            }
+            for segment in segments {
+                if segment.kind != RouteSegmentKind.Literal {
+                    access_declaration_failed(router, RouteError.InvalidAccessLog);
+                    return;
+                }
             }
         }
     }
@@ -105,15 +105,11 @@ fn access_log<R>(router: Router<R>&, options: AccessLog) {
     let format_start = router.bytes.len;
     router.bytes.append(format);
     router.access_logs.push(AccessLogDeclaration {
-            scope: router.current_scope,
             path_scope_id: router.current_access_path_scope,
-            prefix_start: router.prefix_start,
-            prefix_bytes: router.prefix_bytes,
             path_start: path_start,
             path_bytes: options.path.len,
             format_start: format_start,
             format_bytes: format.len,
-            identity: router.access_logs.len,
             escape: options.escape,
         });
 }

@@ -82,7 +82,7 @@ p = Path(sys.argv[1])
 s = p.read_text()
 needle = "if declaration.path_scope_id == path_scope_id {"
 assert s.count(needle) == 1
-p.write_text(s.replace(needle, "if declaration.path_scope_id == path_scope_id || declaration.scope == 2 {", 1))
+p.write_text(s.replace(needle, "if declaration.path_scope_id == path_scope_id || plan.path_scopes[declaration.path_scope_id].host_scope == 2 {", 1))
 PY
 build
 if "$work/replay" > "$work/negative" 2>&1; then

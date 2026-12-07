@@ -83,36 +83,22 @@ fn resolve_error_log(options: ServerOptions&) {
         Borrowed borrowed => {
             options.resolved_error_logger = borrowed.logger;
         },
-        Pipe _ => {
+        Pipe pipe => {
             options.resolved_error_logger = options.resolved_logger;
+            if options.error_log_sink != 0 || !ensure_access_log_registry(options) {
+                return;
+            }
+            if !error_log_pipe_command_valid(pipe.command) {
+                options.error_log_system_error = 22;
+                return;
+            }
+            var target: u8[>..] = [];
+            target.push('|');
+            target.append(pipe.command);
+            options.error_log_sink = silly_transport::access_log_sink_open(options.access_log_registry, target);
             if options.error_log_sink == 0 {
-                if options.access_log_registry == 0 {
-                    options.access_log_registry = silly_transport::access_log_registry_create();
-                    if options.access_log_registry == 0 {
-                        options.error_log_system_error = 12;
-                        return;
-                    }
-                    options.owned_access_log_registry = true;
-                }
-                match options.error_log {
-                    Pipe pipe => {
-                        if !error_log_pipe_command_valid(pipe.command) {
-                            options.error_log_system_error = 22;
-                            return;
-                        }
-                        var target: u8[>..] = [];
-                        target.push('|');
-                        target.append(pipe.command);
-                        options.error_log_sink = silly_transport::access_log_sink_open(
-                            options.access_log_registry, target);
-                        if options.error_log_sink == 0 {
-                            options.error_log_system_error = silly_transport::access_log_registry_error(
-                                options.access_log_registry);
-                        }
-                    },
-                    _ => {
-                    },
-                }
+                options.error_log_system_error = silly_transport::access_log_registry_error(
+                    options.access_log_registry);
             }
         },
     }

@@ -86,7 +86,8 @@ fn scoped() {
     assert(plan.issue.error == silly::RouteError.None);
     assert(plan.access_log.declarations.len == 8);
     assert(plan.access_log.formats.len == 1);
-    assert(plan.access_log.route_selections.len == 5);
+    assert(plan.access_log.path_selections.len == 7);
+    assert(plan.access_log.route_path_scopes.len == 5);
     assert(silly::access_log_path(plan.access_log, 0) == "global");
     assert(silly::access_log_path(plan.access_log, 1) == "global");
     let api = silly::HostContext {

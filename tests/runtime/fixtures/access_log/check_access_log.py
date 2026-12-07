@@ -16,6 +16,7 @@ def read_head(stream):
         chunk = stream.recv(1)
         assert chunk, head
         head += chunk
+        assert len(head) <= 65536, "unbounded fixture head"
     lines = head.split(b"\r\n")
     status = int(lines[0].split()[1])
     fields = dict(
@@ -30,6 +31,7 @@ def read_response(stream, method):
     expected = int(headers.get(b"content-length", b"0"))
     if method == "HEAD":
         expected = 0
+    assert 0 <= expected <= 65536, "unbounded fixture body"
     body = b""
     while len(body) < expected:
         chunk = stream.recv(expected - len(body))
@@ -105,13 +107,14 @@ def check(binary, mode):
             sink.bind(str(root / "stream.sock"))
             sink.listen(2)
             sink.settimeout(10)
-            records = []
+            records = bytearray()
 
             def receive():
                 with sink.accept()[0] as peer:
                     peer.settimeout(10)
                     while chunk := peer.recv(65536):
-                        records.append(chunk)
+                        records.extend(chunk)
+                        assert len(records) <= 65536, "unbounded fixture pipe output"
 
             thread = threading.Thread(target=receive, daemon=True)
             thread.start()
@@ -158,7 +161,7 @@ def check(binary, mode):
             assert len((root / "primary.log").read_bytes().splitlines()) == 105
             expected_lines = [b"GET 200 2"] * 50 + [b"HEAD 200 0"] * 50
             expected_lines.extend(f"{target.split()[0]} {status} {size}".encode() for target, status, size, *_ in extra)
-            for records_bytes in [(root / "simple.log").read_bytes(), (root / "pipe.log").read_bytes(), b"".join(records)]:
+            for records_bytes in [(root / "simple.log").read_bytes(), (root / "pipe.log").read_bytes(), bytes(records)]:
                 lines = records_bytes.splitlines()
                 assert sorted(lines) == sorted(expected_lines), lines
             raw = [json.loads(row) for row in (root / "access.json").read_text().splitlines()]

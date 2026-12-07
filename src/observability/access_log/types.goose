@@ -13,20 +13,15 @@ struct AccessLog {
     has_format: bool = false,
 }
 struct AccessLogDeclaration {
-    scope: i64,
     path_scope_id: i64,
-    prefix_start: i64,
-    prefix_bytes: i64,
     path_start: i64,
     path_bytes: i64,
     format_start: i64,
     format_bytes: i64,
     format_id: i64 = -1,
-    identity: i64,
     escape: AccessLogEscape = AccessLogEscape.Apache,
 }
 struct AccessLogPathScope {
-    id: i64,
     parent: i64,
     host_scope: i64,
     prefix_start: i64,
@@ -46,7 +41,7 @@ struct AccessLogPlan {
     route_path_scopes: const i64[:] = EMPTY_ACCESS_LOG_ROUTE_SCOPES,
     global_selection: AccessLogSelection = AccessLogSelection {
     },
-    route_selections: const AccessLogSelection[:] = EMPTY_ACCESS_LOG_SELECTIONS,
+    path_selections: const AccessLogSelection[:] = EMPTY_ACCESS_LOG_SELECTIONS,
 }
 const ACCESS_LOG_SELECTION_MAX = 256;
 const ACCESS_LOG_PATH_SCOPES_MAX = 512;
@@ -59,8 +54,7 @@ struct AccessLogSelection {
 enum AccessLogOpKind {
     Literal,
     Field,
-    Header,
-    QuotedHeader
+    Header
 }
 enum AccessLogField {
     H,
