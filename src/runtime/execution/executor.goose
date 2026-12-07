@@ -44,8 +44,6 @@ fn submit_executor(owner: ExecutorOwner&, work: ExecWork) -> ExecutionOutcome {
         return ExecutionOutcome.Deadline;
     }
     if !runtime_control_submit_begin(owner.control_epoch) {
-        // The submitting worker owns the live stream and remains joined to
-        // the shutdown supervisor until it can no longer publish H2 work.
         if work.accepted_h2 && work.key.stream_id > 0 && runtime_control_stage(owner.control_epoch) == 1 {
             return publish_executor_work(owner, work);
         }

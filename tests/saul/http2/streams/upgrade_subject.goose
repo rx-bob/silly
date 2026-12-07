@@ -70,8 +70,6 @@ fn execute_trace(state: UpgradeTrace&) -> u8[>..] {
     append(state, "init", "[]");
     let first = reserve(state, driver);
     append(state, "reserve", "{\"name\":\"reserve\",\"args\":[]}");
-    // Only the transport boundary is faked: a complete 101 and the full
-    // validated preface have advanced the connection cursor.
     state.connection.phase = silly::ConnectionPhase.Reading;
     state.connection.input_bytes = 25;
     silly::h2c_commit(state.owner, state.connection, state.turn, driver, handle,

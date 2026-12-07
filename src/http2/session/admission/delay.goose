@@ -3,8 +3,6 @@ namespace silly;
 import src.http2.session.connection;
 import src.server.connection.connection_deadlines;
 
-// A bounded allowance makes ordinary cancellation cheap; a normal delivery
-// replenishes one unit. Once armed, a delay is not extended by later signals.
 const H2_DELAY_ALLOWANCE = 4;
 
 struct H2AdmissionDelay {

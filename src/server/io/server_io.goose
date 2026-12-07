@@ -2,7 +2,7 @@ namespace silly;
 
 import std;
 
-import src.http2.session.upgrade;
+import src.http2.session.upgrade.upgrade;
 import src.policy.response_policy;
 import src.server.connection.connection;
 import src.server.core.server_access_log;

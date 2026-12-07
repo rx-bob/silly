@@ -80,7 +80,6 @@ fn assert_deadline(storage: silly::ServerStorage&, slots: silly::H2StreamSlot[:]
     let key = silly::h2_stream_open(owner.streams, session.streams, 0, 1, 1);
     silly::h2_track_open(session, key);
     silly::h2_stream_end(owner.streams, session.streams, key, true);
-    // Seed abstract allowance rather than generating a traffic pattern.
     session.admission_delay.allowance = 1;
     silly::h2_delay_note_cancel(session, 10);
     let options = silly::ServerOptions {

@@ -37,7 +37,6 @@ fn refused_header(owner: silly::H2OwnerStorage&, session: silly::H2ConnectionSta
     let fields = request_fields();
     var encoded: u8[..32768] = [];
     assert(hpack::encode(fields, encoded, -1) == hpack::HpackResult.Ok);
-    // Keep the peer's ordinary dynamic table and append one indexed metadata field.
     var encoded_fields: u8[..32768] = [];
     encoded_fields.append(encoded[1..]);
     assert(hpack::write_integer(encoded_fields, 0, 6, 64) == hpack::HpackResult.Ok);

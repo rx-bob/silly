@@ -1,11 +1,11 @@
 namespace shutdown_h2_test;
 
-import examples from "../../../examples";
-import hpack from "../../../src/http2/hpack";
-import quill from "../../../vendors/quill";
-import shutdown_socket from "../shutdown_socket";
-import silly from "../../..";
-import test_helpers from "../../support/shared";
+import examples from "../../../../examples";
+import hpack from "../../../../src/http2/hpack";
+import quill from "../../../../vendors/quill";
+import shutdown_socket from "../../shutdown_socket";
+import silly from "../../../..";
+import test_helpers from "../../../support/shared";
 
 import std;
 

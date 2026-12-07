@@ -5,7 +5,7 @@ import std;
 import src.http2.session.connection;
 import src.http2.session.drain.lifecycle;
 import src.http2.session.driver;
-import src.http2.session.upgrade;
+import src.http2.session.upgrade.upgrade;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_executor;
