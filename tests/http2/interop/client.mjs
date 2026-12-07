@@ -7,7 +7,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { readFileSync } from 'node:fs';
-import { aggregateCredit, continuationAndRefusal, tlsPressure } from './frames.mjs';
+import { aggregateCredit, configuredCredit, configuredExecutorSerial, configuredInputPause, continuationAndRefusal, tlsPressure } from './frames.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [binary, certificate, key, scopeDirectory] = process.argv.slice(2);
@@ -495,3 +495,225 @@ await sharedContext();
 await scopedClientAuth();
 
 await h1OnlyStorage();
+
+async function configuredAdmission() {
+  const port = await reservePort();
+  const child = spawn(binary, ['http2-stream', String(port)], {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '1', SILLY_H2_TEST_OBSERVATIONS: '1' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  const logs = captureLogs(child);
+  try {
+    await awaitListener(port, child);
+    const session = http2.connect(`http://127.0.0.1:${port}`);
+    session.setTimeout(4000, () => session.destroy());
+    try {
+      const [settings] = await once(session, 'remoteSettings');
+      assert.equal(settings.maxConcurrentStreams, 4);
+      assert.equal(settings.initialWindowSize, 32768);
+      const first = session.request({ ':method': 'POST', ':path': '/echo' }, { endStream: false });
+      const firstReply = collect(first);
+      first.write('first');
+      const second = session.request({ ':method': 'POST', ':path': '/echo' }, { endStream: false });
+      const secondReply = collect(second);
+      second.write('second');
+      assertHealth(await get(session));
+      const outputOnly = session.request({ ':path': '/deferred' });
+      const outputReply = collect(outputOnly);
+      outputOnly.end();
+      assert.equal((await outputReply).body.toString(), 'deferred');
+      first.end(' upload');
+      assert.equal((await firstReply).body.toString(), 'first upload');
+      second.end(' upload');
+      assert.equal((await secondReply).body.toString(), 'second upload');
+      assertHealth(await get(session));
+      const held = session.request({ ':method': 'POST', ':path': '/echo' }, { endStream: false });
+      const heldReply = collect(held);
+      held.write('held');
+      const waiting = session.request({ ':method': 'POST', ':path': '/echo' }, { endStream: false });
+      waiting.on('error', () => {});
+      waiting.write('pending');
+      await get(session);
+      waiting.close(http2.constants.NGHTTP2_CANCEL);
+      await once(waiting, 'close');
+      held.end(' request');
+      assert.equal((await heldReply).body.toString(), 'held request');
+      const large = session.request({ ':method': 'POST', ':path': '/echo' });
+      const largeReply = collect(large);
+      const largeBody = Buffer.alloc(65536, 'a');
+      large.end(largeBody);
+      assert.deepEqual((await largeReply).body, largeBody);
+      assertHealth(await get(session));
+      console.log('Configured limits: advertised credit, independent upload admission, cancellation and window refill passed');
+    } finally {
+      session.destroy();
+    }
+    await configuredInputPause(port);
+    await delay(100);
+    const admissions = [...logs().matchAll(/h2 test admission.*stream_id=(\d+).*running=(\d+).*streaming=(\d+).*pending=(\d+).*input_retained=(\d+).*input_reserved=(\d+).*output_reserved=(\d+)/g)];
+    assert(admissions.length > 0);
+    assert(admissions.every(match => Number(match[2]) <= 2 && Number(match[3]) <= 1 &&
+      Number(match[5]) <= Number(match[6])));
+    assert(admissions.some(match => Number(match[5]) > 0 && Number(match[3]) === 1));
+    assert.match(logs(), /h2 test storage.*stream_slots=4/);
+  } finally {
+    await stopChild(child);
+  }
+}
+
+await configuredAdmission();
+
+async function configuredIdle() {
+  const port = await reservePort();
+  const child = spawn(binary, ['http2', String(port), certificate, key], {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '2' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(port, child);
+    const url = `https://127.0.0.1:${port}`;
+    const session = http2.connect(url, { rejectUnauthorized: false });
+    try {
+      const closed = once(session, 'close');
+      await once(session, 'remoteSettings');
+      const start = performance.now();
+      let timeout;
+      try {
+        await Promise.race([closed, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('selected idle deadline did not close session')), 2000);
+        })]);
+      } finally { clearTimeout(timeout); }
+      assert(performance.now() - start < 1200, 'H2 idle deadline should precede ordinary polling');
+    } finally {
+      session.destroy();
+    }
+    await persistentHttp1(url);
+    console.log('Selected TLS H2 idle timeout and independent HTTP/1 persistence passed');
+  } finally { await stopChild(child); }
+}
+
+await configuredIdle();
+
+async function configuredRuntime(mode, secure = false) {
+  const port = await reservePort();
+  const args = [mode, String(port)];
+  let scheme = 'http';
+  let clientOptions = {};
+  if (secure) {
+    args.push(certificate, key);
+    scheme = 'https';
+    clientOptions = { rejectUnauthorized: false };
+  }
+  const child = spawn(binary, args, {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '1' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(port, child);
+    const session = http2.connect(`${scheme}://127.0.0.1:${port}`, clientOptions);
+    session.setTimeout(4000, () => session.destroy());
+    try {
+      const [settings] = await once(session, 'remoteSettings');
+      assert.equal(settings.maxConcurrentStreams, 4);
+      assert.equal(settings.initialWindowSize, 32768);
+      const uploadRequest = upload(session, 'configured worker');
+      const result = collect(uploadRequest.request);
+      uploadRequest.request.end(uploadRequest.bytes);
+      assertHealth(await get(session));
+      assert.equal((await result).headers[':status'], 201);
+      const longName = 'b'.repeat(40000);
+      const buffered = upload(session, longName);
+      const bufferedResult = collect(buffered.request);
+      buffered.request.end(buffered.bytes);
+      assert.equal(JSON.parse((await bufferedResult).body.toString()).name, longName);
+    } finally {
+      session.destroy();
+    }
+    console.log(`${mode}: selected H2 limits and request completion passed`);
+  } finally { await stopChild(child); }
+}
+
+await configuredRuntime('http2', true);
+await configuredRuntime('http2-runtime');
+await configuredRuntime('http2-runtime-executor');
+
+async function configuredLargeWindow() {
+  const port = await reservePort();
+  const child = spawn(binary, ['http2-stream', String(port)], {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '3' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(port, child);
+    await configuredCredit(port);
+  } finally { await stopChild(child); }
+}
+await configuredLargeWindow();
+
+async function configuredMixedListeners() {
+  const firstPort = await reservePort();
+  const secondPort = await reservePort();
+  const child = spawn(binary, ['http2-runtime-shared', String(firstPort), certificate, key, String(secondPort)], {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '4' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(firstPort, child);
+    await awaitListener(secondPort, child);
+    const first = http2.connect(`https://127.0.0.1:${firstPort}`, { rejectUnauthorized: false });
+    const second = http2.connect(`https://127.0.0.1:${secondPort}`, { rejectUnauthorized: false });
+    try {
+      const [[a], [b]] = await Promise.all([once(first, 'remoteSettings'), once(second, 'remoteSettings')]);
+      assert.equal(a.maxConcurrentStreams, 2);
+      assert.equal(a.initialWindowSize, 65535);
+      assert.equal(b.maxConcurrentStreams, 4);
+      assert.equal(b.initialWindowSize, 32768);
+      for (const result of await Promise.all([get(first), get(second)])) assertHealth(result);
+    } finally { first.destroy(); second.destroy(); }
+    console.log('Mixed H2 runtime listeners retained distinct selected policy settings');
+  } finally { await stopChild(child); }
+}
+await configuredMixedListeners();
+
+async function configuredSingleExecutor() {
+  const port = await reservePort();
+  const child = spawn(binary, ['http2-runtime-executor', String(port)], {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '5' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(port, child);
+    await configuredExecutorSerial(port);
+  } finally { await stopChild(child); }
+}
+await configuredSingleExecutor();
+
+async function configuredBudget() {
+  const port = await reservePort();
+  const rejected = spawn(binary, ['http2', String(port)], {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '6' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    let timer;
+    const code = await Promise.race([
+      once(rejected, 'exit').then(([result]) => result),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('budget rejection deadline')), 3000); }),
+    ]).finally(() => clearTimeout(timer));
+    assert.equal(code, 1);
+  } finally { await stopChild(rejected); }
+  const accepted = spawn(binary, ['http2', String(port)], {
+    env: { ...process.env, SILLY_H2_TEST_LIMITS: '7', SILLY_H2_TEST_OBSERVATIONS: '1' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  const logs = captureLogs(accepted);
+  try {
+    await awaitListener(port, accepted);
+    const session = http2.connect(`http://127.0.0.1:${port}`);
+    try { assertHealth(await get(session)); } finally { session.destroy(); }
+    await delay(100);
+    assert.match(logs(), /h2 test storage.*stream_slots=4.*request_bytes=33554432.*response_bytes=33554432/);
+    console.log('Exact checked owner budget served requests; one-byte shortfall rejected startup');
+  } finally { await stopChild(accepted); }
+}
+await configuredBudget();

@@ -6,6 +6,9 @@ import silly from "../../..";
 fn::main() {
     var owner = silly::H2StreamOwner {
     };
+    var slots: silly::H2StreamSlot[2] = [silly::H2StreamSlot {
+        }; 2];
+    silly::h2_stream_owner_init(owner, slots);
     var connection = silly::H2StreamConnection {
     };
     let first = silly::h2_stream_open(owner, connection, 1, 1, 1);
@@ -29,15 +32,89 @@ fn::main() {
     assert(!silly::h2_stream_release(owner, replacement, first));
     assert(silly::h2_stream_release(owner, replacement, new_key));
 
+    h2_streams_test::default_limits();
+    h2_streams_test::custom_limits();
+}
+
+fn default_limits() {
     var options = silly::ServerOptions {
         protocols: silly::ListenerProtocols.Http1AndHttp2 {
         },
         ..
     };
     assert(silly::valid_server_options(options));
+    assert(silly::server_http2_stream_capacity(options) == 2);
+    assert(silly::server_http2_input_window_capacity(options) == silly::H2_INITIAL_CREDIT);
     options.buffer_bytes_max = 280 * 1024 * 1024;
     assert(!silly::valid_server_options(options));
     options.protocols = silly::ListenerProtocols.Http1;
     assert(silly::valid_server_options(options));
     assert(!silly::server_http2_enabled(options));
+
+}
+
+fn custom_limits() {
+    var sizing = silly::ServerOptions {
+        protocols: silly::ListenerProtocols.Http1,
+        limits: silly::Limits {
+            body_bytes_max: 4096,
+            ..
+        },
+        connections_max: 1,
+        accepts_per_turn: 1,
+        ..
+    };
+    sizing.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            max_streams: 4,
+            max_running_requests: 4,
+            max_streaming_requests: 3,
+            input_window_bytes: 131072,
+            ..
+        },
+    };
+    sizing.listener_protocols[1] = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            max_streams: 7,
+            input_window_bytes: 2097152,
+            ..
+        },
+    };
+    assert(silly::server_http2_stream_capacity(sizing) == 7);
+    assert(silly::server_http2_input_window_capacity(sizing) == 2097152);
+    assert(silly::server_http2_request_bytes(sizing) == 2097152);
+    assert(silly::protocol_http2_limits(sizing.listener_protocols[0]).max_running_requests == 4);
+    let exact = sizing.limits.head_bytes_max + sizing.response_head_bytes_max
+        + sizing.limits.output_bytes_max + sizing.limits.body_bytes_max
+        + silly::server_read_bytes(sizing) + silly::h2_buffer_bytes(sizing);
+    sizing.buffer_bytes_max = exact;
+    assert(silly::valid_server_options(sizing));
+    sizing.buffer_bytes_max = exact - 1;
+    assert(!silly::valid_server_options(sizing));
+    assert(!silly::checked_buffer_add(0x7fffffffffffffff, 1).ok);
+    assert(!silly::checked_buffer_mul(0x7fffffffffffffff, 2).ok);
+    var invalid = sizing;
+    invalid.buffer_bytes_max = exact;
+    invalid.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            max_streams: 257,
+            ..
+        },
+    };
+    assert(!silly::valid_server_options(invalid));
+
+    var large = sizing;
+    large.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            max_streams: 100,
+            max_running_requests: 100,
+            max_streaming_requests: 1,
+            input_window_bytes: 16 * 1024 * 1024,
+            ..
+        },
+    };
+    large.listener_protocols[1] = silly::ListenerProtocols.Http1;
+    large.limits.body_bytes_max = 16 * 1024 * 1024;
+    large.buffer_bytes_max = silly::server_required_buffer_bytes(large).bytes;
+    assert(silly::valid_server_options(large));
 }

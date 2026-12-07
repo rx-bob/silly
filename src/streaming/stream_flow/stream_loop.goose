@@ -20,7 +20,9 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
         let slot .= driver.slots[index];
         let connection .= storage.connections[index];
         if !slot.active {
-            timeout = min(timeout, connection_wait_ms(connection, options, now));
+            let server_timer = h2_stream_server_timer(storage, options, driver, index);
+            timeout = min(timeout, server_connection_wait_ms_with_work(storage, options, index, now,
+                server_timer));
             if owner_input_pending(storage, index) {
                 timeout = 0;
             }
@@ -125,6 +127,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
     let start = storage.service_cursor;
     var serviced = 0;
     storage.service_pending = false;
+    storage.http2.dispatches_left = options.dispatches_per_turn;
     for offset in storage.connections.len {
         if storage.hooks.failure != HookResult.Ok {
             return;
@@ -140,8 +143,10 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
         storage.events[index + 2] = owner_ready_event(connection, storage.events[index + 2]);
         let events = storage.events[index + 2];
         tls_observe_ready(connection, connection.poll_generation, events);
+        let server_timer = h2_stream_server_timer(storage, options, driver, index);
         if !slot.active && events == 0 && !owner_input_pending(storage, index)
-            && !connection_expired(connection, options, now) {
+            && server_connection_timeout_with_work(storage, options, index, now, server_timer)
+            == TimeoutKind.None {
             continue;
         }
         if slot.active && events == 0 && !stream_input_ready(slot, connection)
@@ -157,7 +162,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
         if slot.active {
             service_active_stream(storage, options, driver, now, F, O);
         } else {
-            service_connection(storage, options, now, driver, index, H, default_response_error, O);
+            service_connection(storage, options, now, driver, index, server_timer, H, default_response_error, O);
             if slot.start.selected {
                 cancel_stream_slot(slot, F);
             }

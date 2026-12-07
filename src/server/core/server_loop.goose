@@ -16,8 +16,6 @@ import src.server.policy.server_request_errors;
 
 struct ServerStorage {
     connections: Connection[:],
-    http2: H2OwnerStorage = H2OwnerStorage {
-    },
     input: u8[:],
     head: u8[:],
     body: u8[:],
@@ -31,6 +29,8 @@ struct ServerStorage {
     access_header_slots: i64 = 0,
     service_cursor: i64 = 0,
     service_pending: bool = false,
+    http2: H2OwnerStorage = H2OwnerStorage {
+    },
 }
 
 fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
@@ -147,6 +147,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             accepted_ms: now,
             h2_allowed: h2_listener(options.protocols),
             h2_detecting: h2_listener(options.protocols) && session == 0,
+            http2_limits: protocol_http2_limits(options.protocols),
             tls_provider: provider,
             tls_session: session,
             socket: result.descriptor,
@@ -170,6 +171,7 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
     let start = storage.service_cursor;
     var serviced = 0;
     storage.service_pending = false;
+    storage.http2.dispatches_left = options.dispatches_per_turn;
     for offset in storage.connections.len {
         if storage.hooks.failure != HookResult.Ok {
             return;
@@ -182,7 +184,7 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
         }
         storage.events[index + 2] = owner_ready_event(connection, storage.events[index + 2]);
         sync_connection_phase(connection, now);
-        let expired = connection_expired(connection, options, now);
+        let expired = connection_expired(storage, options, index, now);
         let tls_wait = connection.tls_session != 0 && connection.tls_operation != 0
             && connection.tls_want != 0 && !(connection.tls_operation == 1
             && connection.tls_want == silly_transport::READ
@@ -207,10 +209,10 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
 }
 
 fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
-    now: i64, driver: D&, index: i64) {
+    now: i64, driver: D&, index: i64, server_work: bool = false) {
     let connection .= storage.connections[index];
     connection.slot = index;
-    if connection_expired(connection, options, now) {
+    if server_connection_timeout_with_work(storage, options, index, now, server_work) != TimeoutKind.None {
         service_connection_timeout(storage, options, now, driver, index, E, O);
         return;
     }
@@ -275,6 +277,20 @@ fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerO
     driver: D&, index: i64) {
     let connection .= storage.connections[index];
     if connection.h2_active || connection.h2_detecting {
+        if connection.h2_active && server_connection_timeout(storage, options, index, now) == TimeoutKind.Idle {
+            let session .= storage.http2.connections[index];
+            if !session.failed && h2_offer_empty(session.offer) && session.control_count == 0
+                && session.output_continuation.slot < 0 && connection.tls_operation == 0 {
+                h2_fail(session, 0);
+                var turn = H2Turn {
+                    options: options,
+                    hooks: storage.hooks,
+                    now: now,
+                    ..
+                };
+                h2_write_ready(storage.http2, session, connection, turn, driver, O);
+            }
+        }
         h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
         return;
     }
@@ -385,7 +401,7 @@ fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], cod
     deliver_server_diagnostic(destination, level, "tls handshake failed", event.body);
 }
 
-fn connection_buffers(storage: ServerStorage, options: ServerOptions, index: i64) -> ConnectionBuffers {
+fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64) -> ConnectionBuffers {
     let input_start = index * options.limits.head_bytes_max;
     let head_start = index * options.response_head_bytes_max;
     let body_start = index * options.limits.output_bytes_max;
@@ -403,6 +419,6 @@ fn connection_buffers(storage: ServerStorage, options: ServerOptions, index: i64
     };
 }
 
-fn connection_expired(connection: Connection&, options: ServerOptions, now: i64) -> bool {
-    return connection_timeout(connection, options, now) != TimeoutKind.None;
+fn connection_expired(storage: ServerStorage&, options: ServerOptions, index: i64, now: i64) -> bool {
+    return server_connection_timeout(storage, options, index, now) != TimeoutKind.None;
 }

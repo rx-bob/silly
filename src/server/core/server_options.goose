@@ -4,6 +4,8 @@ import quill from "../../../vendors/quill";
 
 import src.http2.session.streams;
 import src.server.connection.server_errors;
+import src.server.core.server_diagnostics;
+import src.server.core.server_http2_options;
 
 const DEFAULT_SERVER_LOG = quill::Config {
     output: quill::Output.Stderr,
@@ -223,10 +225,25 @@ fn resolve_server_log_with<Open>(options: ServerOptions&) -> bool {
 
 let TLS_SESSION_BYTES = 1024 * 1024;
 
+struct Http2Limits {
+    max_streams: i64 = 2,
+    max_running_requests: i64 = 2,
+    max_streaming_requests: i64 = 1,
+    input_window_bytes: i64 = H2_INITIAL_CREDIT,
+    idle_timeout_ms: i64 = 10000,
+}
+
+struct BufferSizeResult {
+    ok: bool,
+    bytes: i64 = 0,
+}
+
 enum ListenerProtocols {
     Http1,
     Http1AndHttp2 {
         tls_provider: i64 = 0,
+        limits: Http2Limits = Http2Limits {
+        },
     },
 }
 
@@ -288,42 +305,6 @@ struct ServerResult {
     unrecovered_owners: u8 = 0,
 }
 
-fn h2_listener(protocols: ListenerProtocols) -> bool {
-    return match protocols {
-        Http1 => false,
-        Http1AndHttp2 => true,
-    };
-}
-
-fn protocol_tls_provider(protocols: ListenerProtocols, legacy: i64) -> i64 {
-    return match protocols {
-        Http1 => legacy,
-        Http1AndHttp2 selected => selected.tls_provider,
-    };
-}
-
-fn server_http2_enabled(options: ServerOptions) -> bool {
-    if h2_listener(options.protocols) {
-        return true;
-    }
-    for protocols in options.listener_protocols {
-        if h2_listener(protocols) {
-            return true;
-        }
-    }
-    return false;
-}
-
-fn h2_buffer_bytes(options: ServerOptions) -> i64 {
-    return options.connections_max * 131072 + H2_STREAMS_PER_OWNER * (262144
-        + max(options.limits.body_bytes_max, H2_INITIAL_CREDIT)
-        + max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES));
-}
-
-fn server_tls_provider(options: ServerOptions) -> i64 {
-    return protocol_tls_provider(options.protocols, options.tls_provider);
-}
-
 fn valid_server_options(options: ServerOptions) -> bool {
     if (h2_listener(options.protocols) && options.tls_provider != 0)
         || (server_tls_provider(options) == 0) != (options.tls_context == 0) {
@@ -332,6 +313,14 @@ fn valid_server_options(options: ServerOptions) -> bool {
     if !valid(options.limits) || !valid_body_limits(options.body_limits)
         || options.body_read_bytes_max <= 0 || options.port < 0 || options.port > 65535 {
         return false;
+    }
+    if h2_listener(options.protocols) && !valid_http2_limits(protocol_http2_limits(options.protocols)) {
+        return false;
+    }
+    for protocols in options.listener_protocols {
+        if h2_listener(protocols) && !valid_http2_limits(protocol_http2_limits(protocols)) {
+            return false;
+        }
     }
     if options.connections_max <= 0 || options.connections_max > silly_transport::POLL_MAX - 2
         || options.response_head_bytes_max < 128 || options.buffer_bytes_max <= 0 {
@@ -368,16 +357,12 @@ fn valid_server_options(options: ServerOptions) -> bool {
     if server_read_bytes(options) > remaining {
         return false;
     }
-    if server_http2_enabled(options) {
-        if server_read_bytes(options) < 24 || remaining - server_read_bytes(options) < 131072 {
-            return false;
-        }
-        let left = (remaining - server_read_bytes(options) - 131072) * options.connections_max / H2_STREAMS_PER_OWNER;
-        let request_bytes = max(options.limits.body_bytes_max, H2_INITIAL_CREDIT);
-        if left < 262144 || request_bytes > left - 262144
-            || max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES) > left - 262144 - request_bytes {
-            return false;
-        }
+    if server_http2_enabled(options) && server_read_bytes(options) < 24 {
+        return false;
+    }
+    let required = server_required_buffer_bytes(options);
+    if !required.ok || required.bytes > options.buffer_bytes_max {
+        return false;
     }
     return true;
 }
@@ -388,84 +373,6 @@ fn server_read_bytes(options: ServerOptions) -> i64 {
     } else {
         options.work_bytes_per_turn
     };
-}
-
-fn report_server_failure(logger: const quill::Logger&, result: ServerResult) {
-    report_server_failure_to_destination(DiagnosticDestination {
-            logger: logger
-        }, result);
-}
-
-fn report_server_failure(logger: const quill::Logger&, registry: i64, sink: i64, result: ServerResult) {
-    report_server_failure_to_destination(DiagnosticDestination {
-            logger: logger,
-            registry: registry,
-            sink: sink,
-        }, result);
-}
-
-fn deliver_server_diagnostic(destination: DiagnosticDestination, level: quill::Level,
-    message: const u8[:], fields: const u8[:]) {
-    let logger = destination.logger;
-    if !quill::enabled(logger, level) {
-        return;
-    }
-    if destination.sink == 0 {
-        quill::deliver(logger, level, message, fields);
-        return;
-    }
-    var line: u8[>..] = [];
-    let record = quill::LogRecord {
-        cfg: logger.cfg,
-        lvl: level,
-        time: logger.cfg.time,
-        msg: message,
-        ctx: logger.ctx,
-        fields: fields,
-    };
-    quill::compose_from_parts(line, record);
-    silly_transport::access_log_sink_enqueue(destination.registry, destination.sink, line);
-}
-
-fn report_server_failure_to_destination(destination: DiagnosticDestination, result: ServerResult) {
-    let logger = destination.logger;
-    if result.ok || result.error == ServerError.None || result.error == ServerError.IncompleteDrain
-        || !quill::enabled(logger, quill::ERROR) {
-        return;
-    }
-    let cause = match result.error {
-        InvalidOptions => "invalid_options",
-        Listen => "listen",
-        Accept => "accept",
-        Wake => "wake",
-        Clock => "clock",
-        Poll => "poll",
-        Routes => "routes",
-        Hook => "hook",
-        WorkerAborted => "worker_aborted",
-        WorkerExited => "worker_exited",
-        InvalidShutdownHandle => "invalid_shutdown_handle",
-        ShutdownBusy => "shutdown_busy",
-        AccessLogSink => "access_log_sink",
-        _ => "unknown",
-    };
-    let phase = match result.stage {
-        Startup => "startup",
-        Service => "runtime",
-        Shutdown => "shutdown",
-    };
-    var event = quill::Ev {
-        fmt: logger.cfg.format,
-        color: logger.use_color,
-        body: [],
-    };
-    event.text("cause", cause);
-    event.text("phase", phase);
-    event.text("reason", cause);
-    if result.system_error != 0 {
-        event.int("system_error", result.system_error);
-    }
-    deliver_server_diagnostic(destination, quill::ERROR, "server failure", event.body);
 }
 
 fn finish_server_log(options: ServerOptions&, result: ServerResult, outer: bool, owned: bool) {

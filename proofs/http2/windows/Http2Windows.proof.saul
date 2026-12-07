@@ -1,5 +1,9 @@
 require "LAWS"
 
+def receive_pending(target: Nat, available: Nat, debt: Nat, offered: Nat, retained: Nat) : Nat
+  if target + debt > available + offered + retained then target + debt - (available + offered + retained) else 0 end
+end
+
 implement Http2Windows
   def down_send(send: Nat, debt: Nat, delta: Nat) : Nat
     if debt == 0 and send >= delta then send - delta else 0 end
@@ -94,3 +98,101 @@ proof :stream1_rebase_rejects_credit_overflow do qed end
 proof :trace_negative_setting_delta do qed end
 proof :trace_partial_progress_counts_payload_only do qed end
 proof :trace_stream_update_does_not_credit_sibling do qed end
+
+implement Http2Receive
+  def init() : StepResult(Http2Receive)
+    StepResult.accepted(Http2Receive.new(available: 4, debt: 0, sibling: 4, pending: 0, offered: 0, target: 4, retained: 0))
+  end
+  on receive(bytes: Nat, retained: Nat) do
+    guard bytes <= self.available and retained <= bytes and self.debt == 0, :credit
+    self.with(available: self.available - bytes, retained: self.retained + retained, pending: self.target - (self.available - bytes) - self.offered - (self.retained + retained))
+  end
+  on consume(bytes: Nat) do
+    guard bytes <= self.retained, :retained
+    self.with(retained: self.retained - bytes, pending: self.target + self.debt - self.available - self.offered - (self.retained - bytes))
+  end
+  on receive_reduce(next: Nat) do
+    guard next <= self.target and self.debt == 0, :invalid_target
+    self.with(target: next, available: self.available - (self.target - next), debt: (self.target - next) - self.available, pending: next + ((self.target - next) - self.available) - (self.available - (self.target - next)) - self.offered - self.retained)
+  end
+  on receive_offer() do
+    self.with(offered: self.offered + self.pending, pending: 0)
+  end
+  on receive_retry() do
+    self
+  end
+  on commit() do
+    guard self.offered > 0, :empty_offer
+    self.with(available: self.available + (self.offered - self.debt), debt: self.debt - self.offered, offered: 0)
+  end
+end
+
+proof :offer_does_not_change_available do |s| qed end
+proof :commit_is_once_only_on_empty_offer do qed end
+proof :preack_reduction_with_retained_body do qed end
+proof :retry_preserves_pending_credit do |s| qed end
+
+implement Http2Ingress
+  def init() : StepResult(Http2Ingress)
+    StepResult.accepted(Http2Ingress.new(connection_available: 65535, connection_pending: 0, connection_offered: 0, first_available: 65535, first_debt: 0, first_pending: 0, first_offered: 0, first_retained: 0, second_live: true, second_available: 65535, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0, initial_ack: false))
+  end
+
+  on preack_data(stream: Nat, payload: Nat, data: Nat) do
+    guard not self.initial_ack and stream == 0 and payload > 0 and data <= payload and payload <= self.connection_available and payload <= self.first_available, :credit
+    self.with(connection_available: self.connection_available - payload, connection_pending: receive_pending(65535, self.connection_available - payload, 0, self.connection_offered, 0), first_available: self.first_available - payload, first_pending: receive_pending(65535, self.first_available - payload, 0, self.first_offered, self.first_retained + data), first_retained: self.first_retained + data)
+  end
+
+  on settings_ack() do
+    guard not self.initial_ack, :duplicate_ack
+    self.with(first_available: if self.first_available > 65531 then self.first_available - 65531 else 0 end, first_debt: if self.first_available < 65531 then 65531 - self.first_available else 0 end, first_pending: receive_pending(4, if self.first_available > 65531 then self.first_available - 65531 else 0 end, if self.first_available < 65531 then 65531 - self.first_available else 0 end, self.first_offered, self.first_retained), second_available: if self.second_available > 65531 then self.second_available - 65531 else 0 end, second_debt: if self.second_available < 65531 then 65531 - self.second_available else 0 end, second_pending: receive_pending(4, if self.second_available > 65531 then self.second_available - 65531 else 0 end, if self.second_available < 65531 then 65531 - self.second_available else 0 end, self.second_offered, self.second_retained), initial_ack: true)
+  end
+
+  on padded_data(stream: Nat, payload: Nat, data: Nat) do
+    guard self.initial_ack and stream == 0 and payload > 0 and data <= payload and payload <= self.connection_available and payload <= self.first_available, :credit
+    self.with(connection_available: self.connection_available - payload, connection_pending: receive_pending(65535, self.connection_available - payload, 0, self.connection_offered, 0), first_available: self.first_available - payload, first_pending: receive_pending(4, self.first_available - payload, self.first_debt, self.first_offered, self.first_retained + data), first_retained: self.first_retained + data)
+  end
+
+  on consume_ingress(stream: Nat, bytes: Nat) do
+    guard stream == 0 and bytes <= self.first_retained, :retained
+    self.with(first_pending: receive_pending(4, self.first_available, self.first_debt, self.first_offered, self.first_retained - bytes), first_retained: self.first_retained - bytes)
+  end
+
+  on commit_grant(stream_id: Nat, amount: Nat) do
+    if stream_id == 0
+      guard amount > 0 and amount == self.connection_pending and amount <= 65535 - self.connection_available, :connection_grant
+      self.with(connection_available: self.connection_available + amount, connection_pending: 0)
+    elsif stream_id == 1
+      guard amount > 0 and amount == self.first_pending, :first_grant
+      guard (amount >= self.first_debt and self.first_available + amount - self.first_debt <= 4) or (amount < self.first_debt and self.first_available <= 4), :first_grant_overflow
+      if amount >= self.first_debt
+        self.with(first_available: self.first_available + amount - self.first_debt, first_debt: 0, first_pending: 0)
+      else
+        self.with(first_debt: self.first_debt - amount, first_pending: 0)
+      end
+    elsif stream_id == 3
+      guard self.second_live and amount > 0 and amount == self.second_pending and amount <= 4 - self.second_available, :second_grant
+      self.with(second_available: self.second_available + amount, second_pending: 0)
+    else
+      guard false, :scope
+      self
+    end
+  end
+
+  on normal_data(stream: Nat, payload: Nat, data: Nat, discard: Nat) do
+    guard self.initial_ack and self.second_live and stream == 1 and payload > 0 and data <= payload and discard <= 1 and payload <= self.connection_available and payload <= self.second_available, :credit
+    self.with(connection_available: self.connection_available - payload, connection_pending: receive_pending(65535, self.connection_available - payload, 0, self.connection_offered, 0), second_available: self.second_available - payload, second_pending: receive_pending(4, self.second_available - payload, self.second_debt, self.second_offered, if discard == 1 then self.second_retained else self.second_retained + data end), second_retained: if discard == 1 then self.second_retained else self.second_retained + data end)
+  end
+
+  on reset(stream: Nat, stream_id: Nat) do
+    guard stream == 1 and stream_id == 3 and self.second_live, :stream
+    self.with(second_live: false, second_available: 0, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0)
+  end
+end
+
+proof :settings_ack_selects_stream_credit_without_touching_connection do qed end
+proof :preack_data_then_settings_reduction_creates_stream_debt do qed end
+proof :padded_payload_consumes_wire_credit_but_retains_only_data do qed end
+proof :consumption_releases_only_stream_credit do qed end
+proof :grant_commit_restores_only_selected_scope do qed end
+proof :discarded_data_is_not_retained_and_connection_grant_remains_committable do qed end
+proof :reset_discards_stream_credit_without_recrediting_sibling_or_connection do qed end

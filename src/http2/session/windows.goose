@@ -6,6 +6,8 @@ const H2_MAX_CREDIT = 2147483647;
 struct H2Window {
     send: i64 = H2_INITIAL_CREDIT,
     receive: i64 = H2_INITIAL_CREDIT,
+    grant_pending: i64 = 0,
+    grant_offered: i64 = 0,
 }
 
 fn h2_window_update(window: H2Window&, increment: i64) -> bool {
@@ -42,7 +44,7 @@ fn h2_reserve_data(connection: H2Window&, stream: H2Window&, bytes: i64) -> bool
 }
 
 fn h2_receive_connection_data(connection: H2Window&, bytes: i64) -> bool {
-    if bytes < 0 || bytes > connection.receive {
+    if bytes < 0 || (bytes > 0 && bytes > connection.receive) {
         return false;
     }
     connection.receive -= bytes;
@@ -58,5 +60,33 @@ fn h2_release_receive(window: H2Window&, bytes: i64) -> bool {
         return false;
     }
     window.receive += bytes;
+    return true;
+}
+
+fn h2_receive_rebase(window: H2Window&, previous: i64, next: i64) {
+    assert(previous >= 0);
+    assert(previous <= H2_MAX_CREDIT);
+    assert(next >= 0);
+    assert(next <= previous);
+    window.receive += next - previous;
+}
+
+fn h2_receive_target(window: H2Window&, target: i64, retained: i64) {
+    let available = window.receive + window.grant_offered;
+    window.grant_pending = max(0, target - retained - available);
+}
+
+fn h2_receive_offer(window: H2Window&) -> i64 {
+    let amount = min(H2_MAX_CREDIT, window.grant_pending);
+    window.grant_pending -= amount;
+    window.grant_offered += amount;
+    return amount;
+}
+
+fn h2_receive_commit(window: H2Window&, amount: i64) -> bool {
+    if amount <= 0 || amount > window.grant_offered || !h2_release_receive(window, amount) {
+        return false;
+    }
+    window.grant_offered -= amount;
     return true;
 }

@@ -1,0 +1,163 @@
+# Finite two-request projection on one serial owner connection.
+# Request 0 is streaming; request 1 is regular. Running limit 2, streaming limit 1.
+machine Http2Admission
+  field running: Nat
+  field streaming: Nat
+  field lease0: Bool
+  field lease1: Bool
+  field accepted: Bool
+
+  init()
+  action acquire(slot: Nat, streamed: Bool)
+  action release(slot: Nat)
+
+  law :lease_counts_match do
+    case Http2Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true).acquire(1, false)
+    when StepResult.accepted(n) then n.streaming == 1 and n.running == 2 and n.lease0 and n.lease1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :duplicate_acquire_preserves_leases do
+    case Http2Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true).acquire(0, true)
+    when StepResult.accepted(n) then n.streaming == 1 and n.running == 1 and not n.accepted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :duplicate_release_is_idempotent do
+    case Http2Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true).release(1)
+    when StepResult.accepted(n) then n.running == 1 and n.streaming == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+# Two owner slots, two connections with selected open caps two and one.
+# This projection tracks the active leases independently of application execution.
+machine Http2OwnerAdmission
+  field owner_active: Nat
+  field first_active: Nat
+  field second_active: Nat
+  field accepted: Bool
+
+  init()
+  action open_owner(connection: Nat)
+  action release_owner(connection: Nat)
+
+  law :contending_owner_is_refused do
+    case Http2OwnerAdmission.new(owner_active: 2, first_active: 2, second_active: 0, accepted: true).open_owner(1)
+    when StepResult.accepted(n) then n.owner_active == 2 and n.second_active == 0 and not n.accepted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :listener_capacity_is_independent do
+    case Http2OwnerAdmission.new(owner_active: 1, first_active: 0, second_active: 1, accepted: true).open_owner(1)
+    when StepResult.accepted(n) then n.owner_active == 1 and not n.accepted
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+# The initial running streaming request occupies one of two running permits.
+# Two further protocol streams are admitted with reserved body/response storage.
+# Selection skips a streaming-only wait while preserving the pending FIFO.
+machine Http2PendingAdmission
+  field running: Nat
+  field streaming: Nat
+  field pending_stream: Bool
+  field pending_regular: Bool
+  field selected: Nat
+  field retained: Nat
+  field input_reserved: Nat
+  field output_reserved: Nat
+  field queued_output: Nat
+
+  init()
+  action queue_stream()
+  action queue_regular()
+  action run_regular()
+  action finish_input()
+  action finish_regular()
+  action run_stream()
+
+  law :regular_can_pass_stream_wait do
+    case Http2PendingAdmission.new(running: 1, streaming: 1, pending_stream: true, pending_regular: false, selected: 0, retained: 2, input_reserved: 8, output_reserved: 16, queued_output: 0).queue_regular()
+    when StepResult.accepted(n) then n.selected == 2 and n.pending_stream and n.retained == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :queued_response_has_storage do
+    case Http2PendingAdmission.new(running: 1, streaming: 1, pending_stream: true, pending_regular: true, selected: 2, retained: 2, input_reserved: 8, output_reserved: 16, queued_output: 0).run_regular()
+    when StepResult.accepted(n) then n.queued_output == 2 and n.queued_output <= n.output_reserved and n.retained <= n.input_reserved
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+# Production-linked two-connection replay. Each owner turn invokes the real
+# dispatch path; connection A has a running cap of one, while connection B has
+# a cap of two. Remote stream IDs are generation stamped, and the event pump is
+# assumed fair when capacity becomes available.
+machine Http2ProductionAdmission
+  field owner_active: Nat
+  field first_open: Nat
+  field second_open: Nat
+  field first_running: Nat
+  field second_running: Nat
+  field pending: Bool
+  field retained: Nat
+  field dispatches: Nat
+  field pending_dispatched: Bool
+  field pending_callback: Bool
+  field pending_response_bytes: Nat
+  field pending_output_reserved: Nat
+  field reused_generation: Nat
+  field stale_safe: Bool
+
+  init()
+  action dispatch_first()
+  action queue_pending()
+  action dispatch_other_connection()
+  action complete_first()
+  action reuse_other_connection()
+  action dispatch_reused()
+  action dispatch_pending()
+  action dispatch_pending_again()
+
+  law :pending_data_waits_without_callback do
+    case Http2ProductionAdmission.new(owner_active: 3, first_open: 2, second_open: 1, first_running: 1, second_running: 0, pending: false, retained: 0, dispatches: 1, pending_dispatched: false, pending_callback: false, pending_response_bytes: 0, pending_output_reserved: 16, reused_generation: 0, stale_safe: false).queue_pending()
+    when StepResult.accepted(n) then n.pending and n.retained == 2 and n.dispatches == 1 and not n.pending_callback and n.first_running == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :other_connection_dispatches_under_its_own_policy do
+    case Http2ProductionAdmission.new(owner_active: 3, first_open: 2, second_open: 1, first_running: 1, second_running: 0, pending: true, retained: 2, dispatches: 1, pending_dispatched: false, pending_callback: false, pending_response_bytes: 0, pending_output_reserved: 16, reused_generation: 0, stale_safe: false).dispatch_other_connection()
+    when StepResult.accepted(n) then n.first_running == 1 and n.second_running == 1 and n.dispatches == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :generation_reuse_does_not_mutate_new_owner do
+    case Http2ProductionAdmission.new(owner_active: 2, first_open: 1, second_open: 1, first_running: 0, second_running: 1, pending: true, retained: 2, dispatches: 2, pending_dispatched: false, pending_callback: false, pending_response_bytes: 0, pending_output_reserved: 16, reused_generation: 0, stale_safe: false).reuse_other_connection()
+    when StepResult.accepted(n) then n.owner_active == 3 and n.second_open == 2 and n.reused_generation == 2 and n.stale_safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :pending_dispatch_runs_once_with_reserved_output do
+    case Http2ProductionAdmission.new(owner_active: 3, first_open: 1, second_open: 2, first_running: 0, second_running: 2, pending: true, retained: 2, dispatches: 3, pending_dispatched: false, pending_callback: false, pending_response_bytes: 0, pending_output_reserved: 16, reused_generation: 2, stale_safe: true).dispatch_pending()
+    when StepResult.accepted(n) then not n.pending and n.pending_dispatched and n.pending_callback and n.first_running == 1 and n.dispatches == 4 and n.pending_response_bytes == 2 and n.pending_response_bytes <= n.pending_output_reserved
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :repeated_pending_pump_is_idempotent do
+    case Http2ProductionAdmission.new(owner_active: 3, first_open: 1, second_open: 2, first_running: 1, second_running: 2, pending: false, retained: 2, dispatches: 4, pending_dispatched: true, pending_callback: true, pending_response_bytes: 2, pending_output_reserved: 16, reused_generation: 2, stale_safe: true).dispatch_pending_again()
+    when StepResult.accepted(n) then n.dispatches == 4 and n.pending_response_bytes == 2 and n.pending_dispatched and n.pending_callback
+    when StepResult.rejected(_) then false
+    end
+  end
+end

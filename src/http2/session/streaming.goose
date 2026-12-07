@@ -88,6 +88,7 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
         ..
     };
     initialize_stream_slot(slot, identity);
+    owner.streams.producer_active.push(stage.key.slot);
     request.stream_output = true;
     request.stream_input = stage.input && slot.input_enabled && !request.output_finished;
     request.stream_dispatched = true;
@@ -137,10 +138,30 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
     return true;
 }
 
+fn h2_producer_ready<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: H2StreamSlot&, now: i64) -> bool {
+    let producer .= slot.producer;
+    if request.output_finished || request.response_sent > request.response_acked
+        || (request.response_started && !producer.committed) {
+        return true;
+    }
+    let pending = stream_pending_bytes(producer);
+    if request.stream_input && (pending == 0 || producer.duplex)
+        && ((request.input_delivered < request.request_count
+        && stream_event_ready(producer, StreamEvent.Input {
+            bytes: ""
+        }, now))
+        || (stream.phase == H2StreamPhase.HalfClosedRemote && !request.input_end_delivered
+        && stream_event_ready(producer, StreamEvent.InputEnd, now))) {
+        return true;
+    }
+    return request.response_sent == request.response_count
+        && (pending > 0 || terminal(producer.continuation) || stream_wait_ms(producer, now) == 0);
+}
+
 fn h2_stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions, driver: StreamDriver<R, A, S> & ,
     now: i64) -> i64 {
     var timeout: i64 = options.poll_timeout_ms;
-    for index in storage.http2.requests.len {
+    for index in storage.http2.streams.producer_active {
         let slot .= driver.slots[options.connections_max + index];
         let request .= storage.http2.requests[index];
         let stream = storage.http2.streams.slots[index];
@@ -150,15 +171,7 @@ fn h2_stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions, driv
         if !slot.active {
             continue;
         }
-        if request.response_sent > request.response_acked {
-            return 0;
-        }
-        if request.stream_input && ((request.input_delivered < request.request_count
-            && stream_event_ready(slot.producer, StreamEvent.Input {
-                bytes: ""
-            }, now))
-            || (stream.phase == H2StreamPhase.HalfClosedRemote && !request.input_end_delivered
-            && stream_event_ready(slot.producer, StreamEvent.InputEnd, now))) {
+        if h2_producer_ready(slot, request, stream, now) {
             return 0;
         }
         if request.response_sent == request.response_count && !request.output_finished {
@@ -166,6 +179,43 @@ fn h2_stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions, driv
         }
     }
     return timeout;
+}
+
+fn h2_stream_server_timer<R, A, S>(storage: ServerStorage&, options: ServerOptions,
+    driver: StreamDriver<R, A, S> & , connection_index: i64) -> bool {
+    if !storage.connections[connection_index].h2_active {
+        return false;
+    }
+    let session .= storage.http2.connections[connection_index];
+    for key in session.live_keys {
+        let index = key.slot;
+        let stream .= storage.http2.streams.slots[index];
+        let request .= storage.http2.requests[index];
+        if stream.phase == H2StreamPhase.Free || request.cancelled
+            || stream.key.connection_slot != connection_index {
+            continue;
+        }
+        // A producer timer does not own the wait if it also needs input or
+        // flow-control credit from the peer.
+        if request.response_sent < request.response_count
+            || request.response_sent > request.response_acked
+            || (request.stream_input && stream.phase != H2StreamPhase.HalfClosedRemote
+            && request.input_delivered >= request.request_count) {
+            continue;
+        }
+        let slot .= driver.slots[options.connections_max + index];
+        if !slot.active || terminal(slot.producer.continuation) {
+            continue;
+        }
+        match slot.producer.continuation.wake {
+            After _ => {
+                return true;
+            },
+            _ => {
+            },
+        }
+    }
+    return false;
 }
 
 fn h2_stream_input<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: H2StreamSlot&,
@@ -181,14 +231,14 @@ fn h2_stream_input<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: 
             bytes: body[request.input_delivered..end],
         };
         if stream_resume(producer, key, event, now, F) == ResumeResult.Applied {
-            let amount = end - request.input_delivered;
             request.input_delivered = end;
-            assert(h2_control_code(session, 8, stream.key.stream_id, amount));
+            h2_update_stream_credit(session, stream, request);
             return true;
         }
     } else if stream.phase == H2StreamPhase.HalfClosedRemote && !request.input_end_delivered
         && stream_resume(producer, key, StreamEvent.InputEnd, now, F) == ResumeResult.Applied {
         request.input_end_delivered = true;
+        h2_release_streaming_permit(session, request);
         return true;
     }
     return false;
@@ -259,20 +309,37 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
     if !terminal(producer.continuation) {
         stream_cancel(producer, producer.continuation.key, F);
     }
-    let unread = request.request_count - request.input_delivered;
-    if request.stream_input && unread > 0 && !h2_control_code(session, 8, key.stream_id, unread) {
-        return false;
+    if request.stream_input {
+        request.discard_body = true;
+        h2_release_streaming_permit(session, request);
     }
     request.output_finished = true;
     request.stream_input = false;
     return true;
 }
 
+fn h2_remove_producer(owner: H2StreamOwner&, index: i64) {
+    for offset in owner.producer_active.len {
+        if owner.producer_active[offset] == index {
+            for next in offset + 1..owner.producer_active.len {
+                owner.producer_active[next - 1] = owner.producer_active[next];
+            }
+            owner.producer_active.resize(owner.producer_active.len - 1, 0);
+            if owner.slots[index].phase == H2StreamPhase.Free {
+                h2_stream_owner_recycle(owner, index);
+            }
+            return;
+        }
+    }
+}
+
 fn service_h2_stream_producers<R, A, S, F, O>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) {
-    for index in storage.http2.requests.len {
+    let active = storage.http2.streams.producer_active;
+    for index in active {
         let slot .= driver.slots[options.connections_max + index];
         if !slot.active {
+            h2_remove_producer(storage.http2.streams, index);
             continue;
         }
         let key = storage.http2.streams.slots[index].key;
@@ -282,14 +349,40 @@ fn service_h2_stream_producers<R, A, S, F, O>(storage: ServerStorage&, options: 
             || transfer.request_generation != key.slot_generation
             || storage.http2.requests[index].cancelled {
             cancel_stream_slot(slot, F);
+            h2_remove_producer(storage.http2.streams, index);
+            continue;
+        }
+        let request .= storage.http2.requests[index];
+        if !h2_producer_ready(slot, request, storage.http2.streams.slots[index], now) {
             continue;
         }
         let session .= storage.http2.connections[key.connection_slot];
+        let server_timer_before = h2_stream_after_timer(slot);
         if !h2_advance_stream(slot, storage.http2, session, key, now, F) {
             cancel_stream_slot(slot, F);
+            h2_remove_producer(storage.http2.streams, index);
             h2_reset_request(storage.http2, session, key.stream_id, 2, driver, storage.hooks, O);
         } else {
+            if server_timer_before && !h2_stream_after_timer(slot)
+                && !terminal(slot.producer.continuation) {
+                storage.connections[key.connection_slot].active_ms = now;
+            }
+            if storage.http2.requests[key.slot].output_finished {
+                cancel_stream_slot(slot, F);
+                h2_remove_producer(storage.http2.streams, index);
+            }
+            h2_update_stream_credit(session, storage.http2.streams.slots[key.slot], storage.http2.requests[key.slot]);
             h2_mark_ready(storage.http2, session, key);
         }
     }
+}
+
+fn h2_stream_after_timer<S>(slot: StreamSlot<S>&) -> bool {
+    if terminal(slot.producer.continuation) {
+        return false;
+    }
+    return match slot.producer.continuation.wake {
+        After _ => true,
+        _ => false,
+    };
 }

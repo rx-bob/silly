@@ -4,6 +4,7 @@ import std;
 
 import src.http.response.response_wire_plan;
 import src.http2.hpack.hpack;
+import src.http2.session.admission.permits;
 import src.http2.session.requests;
 import src.request.headers.headers;
 import src.response.response;
@@ -242,6 +243,7 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
                 completion: request.completion
             }, O);
     }
+    h2_release_permits(session, request);
     h2_untrack(session, key);
     h2_stream_release(owner.streams, session.streams, key);
     request.response_ready = false;
@@ -257,9 +259,16 @@ struct H2ApplicationRequest {
 fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     turn: H2Turn&, driver: D&, streaming_input: bool = false) -> bool {
     let request .= owner.requests[key.slot];
+    if request.stream_dispatched {
+        return true;
+    }
+    if !h2_reserve_dispatch(owner, session, key, turn, streaming_input) {
+        return true;
+    }
     let head = h2_request_head(request.headers);
     let parsed = head.parsed;
-    if !streaming_input && head.has_length && parsed.content_length != request.request_received {
+    if !streaming_input && !request.discard_body && head.has_length
+        && parsed.content_length != request.request_received {
         return false;
     }
     var cookie: u8[>..] = [];
@@ -296,12 +305,20 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
             return true;
         }
     }
-    return h2_application_reply(owner, session, turn, driver, H2ApplicationRequest {
+    let applied = h2_application_reply(owner, session, turn, driver, H2ApplicationRequest {
             key: key,
             request: app_request,
             streaming_input: streaming_input,
             queued_outcome: queued_outcome,
         }, H, E, O);
+    if !request.stream_input {
+        h2_release_streaming_permit(session, request);
+        if streaming_input {
+            request.discard_body = true;
+        }
+    }
+    h2_update_stream_credit(session, owner.streams.slots[key.slot], request);
+    return applied;
 }
 
 fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,

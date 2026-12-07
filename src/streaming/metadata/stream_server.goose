@@ -89,7 +89,7 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
         return ready;
     }
     let extra = if server_http2_enabled(options) {
-        H2_STREAMS_PER_OWNER
+        server_http2_stream_capacity(options)
     } else {
         0
     };

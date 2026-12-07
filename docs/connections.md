@@ -706,11 +706,18 @@ changing its router or handler:
 
 ```goose
 let result = silly::serve<routed::Route>(silly::ServerOptions {
-    port: 8443,
-    tls_context: context.handle,
     protocols: silly::ListenerProtocols.Http1AndHttp2 {
         tls_provider: silly_tls::dispatch_http2(),
+        limits: silly::Http2Limits {
+            max_streams: 4,
+            max_running_requests: 2,
+            max_streaming_requests: 1,
+            input_window_bytes: 32768,
+            idle_timeout_ms: 10000,
+        },
     },
+    tls_context: context.handle,
+    port: 8443,
     ..
 }, routed::routes, routed::handle);
 ```
@@ -723,6 +730,14 @@ Cleartext listens for the exact HTTP/2 client preface and passes an unmatched
 prefix intact to the HTTP/1 parser. TLS prefers `h2` when offered, otherwise
 selects `http/1.1` or retains HTTP/1 when ALPN is absent.
 
+`Http2Limits` defaults to 2 advertised streams, 2 running requests, 1 streamed
+request, 65,535 input-window bytes and a 10,000 ms idle timeout. `max_streams`
+accepts 1 through 256. Each processing limit accepts 1 through 256 independently;
+it may exceed `max_streams`. `input_window_bytes` accepts 1 through 2,147,483,647
+bytes, and `idle_timeout_ms` must be positive. These limits apply only to HTTP/2;
+HTTP/1 remains the default. The former opt-in literal with only `tls_provider`
+uses the defaults.
+
 Runtime listeners use the existing four-entry mapping:
 `RuntimeOptions.listener_protocols` selects the mode for each listener, while
 `listener_tls_context` retains its existing meaning. An HTTP/1-only listener
@@ -733,13 +748,63 @@ HTTP/2 dependency.
 
 Each HTTP/2 connection owns its descriptor, TLS session, inbound HPACK table,
 frame cursor, flow windows and immutable committed write offer. An opted-in
-owner reserves two stream slots and their bounded request and response
-storage, independent of its connection count. Startup rejects a budget that
-cannot contain these slabs. A stream owns its request selection, body, response,
+owner reserves one shared stream pool sized to the largest opted-in listener's
+`max_streams`, independent of its connection count. Each selected listener also
+enforces its own stream cap. Startup rejects a budget that cannot contain the
+owner state and stream pool. The conservative reservation is
+`connections_max * (131072 + 256 * 128) + owner_streams * (262144 + max(body_bytes_max, 65535, largest input_window_bytes) + max(output_bytes_max, CONTINUATION_CHUNK_BYTES))`;
+the per-connection term includes session state and the bounded live/ready/pending
+key indexes. The per-stream term covers server-owned HTTP/2 request metadata,
+fixed producer/continuation bookkeeping and the separate body and response slabs.
+Request and response bytes are charged once to their owning slabs. The Goose
+compiler used here (v2026.5) does not expose generic type layout size, so this
+formula cannot include arbitrary application-provided stream state `S`. The
+streaming driver allocates one `StreamSlot<S>` per connection and one more per
+reserved HTTP/2 stream; `S` occurs both in its stream start state and continuation
+state. Applications must account for those type-dependent values separately;
+the startup checker cannot verify that part of the application budget. A stream
+owns its request selection, body, response,
 continuation and generation-checked executor work. A reset releases only that
 request and does not reset the connection's compression state. Flow control is
 applied to connection and stream windows separately. HTTP/1-only owners do not
 allocate HTTP/2 slabs.
+
+The advertised initial stream window is the smaller of 65,535 and the selected
+input window. Before the peer acknowledges SETTINGS, the owner reserves and
+accepts the original 65,535-byte credit. An admitted streaming request may
+receive additional stream credit up to the selected window. Connection credit
+is replenished when DATA is transferred into reserved storage; stream credit
+is replenished after an input callback consumes bytes or the body is discarded.
+The immutable control offer commits each queued grant once, including partial
+transport writes. Buffered requests replenish as bytes enter their final body
+slab.
+
+An open stream retains its request and response reservation even when waiting
+for a running permit. A streamed request holds both a running and a streaming
+permit before the handler starts; a regular request or response producer needs
+only the running permit. The streaming lease ends after input completion or
+discard, and the running lease ends after local response completion or cleanup.
+Pending eligible work is admitted by oldest runnable order.
+
+The per-connection response payload staging bound is its selected stream count
+times the response stride; the shared owner staging bound is the owner stream
+count times that stride, where the continuation chunk is currently 4,096 bytes.
+Each request slot retains a 32,768-byte encoded header block. Each connection
+retains a 16,393-byte frame offer (16,384 payload plus 9 frame-header bytes), a
+32,768-byte inbound header fragment, and 64 control entries with at most 24
+payload bytes per entry. A streaming producer retains one 4,096-byte chunk
+inside its own driver slot in addition to the staged copy. Executor work and
+replies are separately charged by their existing lane/owner budgets; the queued
+request remains backed by its owner slot until local completion or cancellation.
+The session estimate includes the key indexes and transport retry state.
+
+A staged producer chunk stays in its reserved slot until transport acceptance;
+the producer is not asked to provide a replacement while that chunk is pending.
+
+The selected idle timeout applies after HTTP/2 detection, while the regular
+HTTP/1 and handshake deadlines remain independent. It arms on peer waiting,
+including no streams or stalled peer credit, and progresses only on positive
+wire I/O or return from server-owned work to peer waiting.
 
 The independent reference verifier runs in both build modes:
 
@@ -747,6 +812,7 @@ The independent reference verifier runs in both build modes:
 sh tests/http2/interop/verify.sh
 sh tests/saul/http2/streams/verify.sh
 sh tests/saul/http2/windows/verify.sh
+sh tests/saul/http2/admission/verify.sh
 sh tests/saul/http2/hpack/verify.sh
 ```
 
@@ -758,7 +824,9 @@ arguments for TLS.
 
 Legacy HTTP/1 `Upgrade: h2c` remains an ordinary HTTP/1 request here; the
 compatibility decision and coordinated shutdown/default change are later
-checkpoints. Configurable admission, idle and queued-output policies are also
-later work. This is not the full phase-two release gate; coordinated GOAWAY,
-response trailers, public interim APIs, dashboard integration and Server-Timing
-remain in their respective planned slices.
+checkpoints. Rank 10 owns coordinated GOAWAY drain, backoff, h2c upgrade and the default-
+enablement decision. Rerun the complete Phase 2 gate after rank 14, including
+independent TLS H2 clients, bounded concurrent requests and cancellation,
+exhausted/restored credit, graceful drain, persistent HTTP/1, interim headers
+and eligible trailers. Dashboard integration and Server-Timing remain in their
+respective planned slices.

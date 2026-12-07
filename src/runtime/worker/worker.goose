@@ -158,6 +158,7 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             accepted_ms: accepted,
             h2_allowed: h2_listener(options.listener_protocols[message.listener_id]),
             h2_detecting: h2_listener(options.listener_protocols[message.listener_id]) && session == 0,
+            http2_limits: protocol_http2_limits(options.listener_protocols[message.listener_id]),
             tls_provider: provider,
             tls_session: session,
             socket: socket,
