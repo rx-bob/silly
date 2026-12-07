@@ -104,35 +104,44 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
     var owned_listener = listener;
     var owned_wake = wake;
     let access = driver_access_plan(driver);
-    var access_render_bytes: u8[>..] = [];
-    access_render_bytes.resize(access.formats.len * ACCESS_LOG_RECORD_MAX, 0);
-    var access_headers: HeaderField[>..] = [];
+    let access_render_count = access.formats.len * ACCESS_LOG_RECORD_MAX;
+    var access_render_bytes: u8[..] = [..access_render_count];
+    access_render_bytes.resize(access_render_count, 0);
     let header_slots = access_header_slots(options, access.fields);
-    access_headers.resize(options.connections_max * header_slots, HeaderField {
+    let header_count = options.connections_max * header_slots;
+    var access_headers: HeaderField[..] = [..header_count];
+    access_headers.resize(header_count, HeaderField {
             name_start: 0,
             name_bytes: 0,
             value_start: 0,
             value_bytes: 0,
         });
-    var connections: Connection[>..] = [];
-    var input: u8[>..] = [];
-    var head: u8[>..] = [];
-    var body: u8[>..] = [];
-    var request: u8[>..] = [];
-    var staging: u8[>..] = [];
-    var fds: i32[>..] = [];
-    var interests: i32[>..] = [];
-    var events: i32[>..] = [];
-    connections.resize(options.connections_max, Connection {
+    let connection_count = options.connections_max;
+    var connections: Connection[..] = [..connection_count];
+    connections.resize(connection_count, Connection {
         });
-    input.resize(options.connections_max * options.limits.head_bytes_max, 0);
-    head.resize(options.connections_max * options.response_head_bytes_max, 0);
-    body.resize(options.connections_max * options.limits.output_bytes_max, 0);
-    request.resize(options.connections_max * options.limits.body_bytes_max, 0);
-    staging.resize(options.connections_max * server_read_bytes(options), 0);
-    fds.resize(options.connections_max + 2, -1);
-    interests.resize(options.connections_max + 2, 0);
-    events.resize(options.connections_max + 2, 0);
+    let input_count = connection_count * options.limits.head_bytes_max;
+    var input: u8[..] = [..input_count];
+    input.resize(input_count, 0);
+    let head_count = connection_count * options.response_head_bytes_max;
+    var head: u8[..] = [..head_count];
+    head.resize(head_count, 0);
+    let body_count = connection_count * options.limits.output_bytes_max;
+    var body: u8[..] = [..body_count];
+    body.resize(body_count, 0);
+    let request_count = connection_count * options.limits.body_bytes_max;
+    var request: u8[..] = [..request_count];
+    request.resize(request_count, 0);
+    let staging_count = connection_count * server_read_bytes(options);
+    var staging: u8[..] = [..staging_count];
+    staging.resize(staging_count, 0);
+    let poll_count = connection_count + 2;
+    var fds: i32[..] = [..poll_count];
+    fds.resize(poll_count, -1);
+    var interests: i32[..] = [..poll_count];
+    interests.resize(poll_count, 0);
+    var events: i32[..] = [..poll_count];
+    events.resize(poll_count, 0);
     var serving_hooks = hooks;
     serving_hooks.access_input = input;
     serving_hooks.access_head_stride = options.limits.head_bytes_max;

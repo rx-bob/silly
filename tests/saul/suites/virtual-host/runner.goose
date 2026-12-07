@@ -22,7 +22,7 @@ import sni_projection_verify from "./sni/sni_projection_verify";
 import sni_selection from "./sni/sni_selection";
 import sni_types from "./sni/sni_types";
 import subject from "../../tls/raw-public-key";
-import tls from "../../../../tls";
+import tls from "../../../../packages/tls";
 import tls_identity_set_replay from "../../tls/identity-set";
 import tls_sni_selection_replay from "../../tls/sni-selection";
 import virtual_host_replay from "./virtual-host/replay";

@@ -84,7 +84,7 @@ backpressure/cancellation tests; H18 URL/TLS/compression/error mapping maps to b
 families. Broader business-route coverage remains E10.S1.
 
 Goose v2026.5 builds each imported package's native sidecar once. The client package
-owns `client/native/client.c` and links `curl` and `z`; composed executables do not
+owns `packages/client/native/client.c` and links `curl` and `z`; composed executables do not
 repeat those entries in their own `.build` manifest. Core-only applications still do
 not link those dependencies. Fresh per-mode native caches are used by the test runner
 because the compiler otherwise reuses C objects across build modes.

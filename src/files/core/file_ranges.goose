@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.files.core.file_conditions;
+import src.http.core.http_headers;
 
 struct ByteRange {
     offset: i64,
@@ -45,15 +46,8 @@ fn range_number(value: u8[:]) -> RangeNumber {
 }
 
 fn range_trim(value: u8[:]) -> u8[:] {
-    var first: i64 = 0;
-    var last = value.len;
-    while first < last && (value[first] == ' ' || value[first] == '\t') {
-        first += 1;
-    }
-    while last > first && (value[last - 1] == ' ' || value[last - 1] == '\t') {
-        last -= 1;
-    }
-    return value[first..last];
+    let start, end = http_space_bounds(value);
+    return value[start..end];
 }
 
 fn append_file_range(plan: RangePlan&, value: u8[:], size: i64) -> bool {

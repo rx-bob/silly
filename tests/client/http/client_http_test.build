@@ -1,1 +1,1 @@
-c_sources = ["../shared/client_fixture.c"];
+c_sources = ["../../support/client_support/client_fixture.c"];

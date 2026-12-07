@@ -88,7 +88,7 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     if !ready.ok {
         return ready;
     }
-    var slots: StreamSlot<S>[>..] = [];
+    var slots: StreamSlot<S>[..] = [..options.connections_max];
     slots.resize(options.connections_max, StreamSlot<S> {
         });
     var driver = StreamDriver<R, A, S> {

@@ -1,6 +1,9 @@
 namespace checks;
 
 import cases from "../cases";
+import saul from "../../../../../../saul.goose";
+
+import std;
 
 import tls.tls;
 
@@ -253,4 +256,22 @@ fn assert_recovery(provider_max: i64, directory: const u8[:]) {
 
 fn context_preference_bit(context: i64) -> i64 {
     return silly_tls_context_server_preference(context);
+}
+
+fn assert_init_index_mismatch(bundle: i64, init: u8[:], observation: u8[:]) {
+    let replay = saul::replay_start(bundle, "TlsPolicy");
+    assert(replay != 0);
+    defer saul::replay_free(replay);
+    var reply: u8[>..] = [];
+    assert(saul::replay_begin_init(replay, init, reply));
+    assert(saul::reply_status(reply, false) == 0);
+    reply.clear();
+    assert(saul::replay_finish_init(replay, observation, reply));
+    if saul::reply_status(reply, true) != 3 || find(reply, "\"kind\":\"field_mismatch\"") < 0
+        || find(reply, "\"field_path\":[\"error_index\"]") < 0
+        || find(reply, "\"expected\":-1") < 0 || find(reply, "\"actual\":123") < 0 {
+        print("unexpected synthetic observation verdict: ", reply);
+        assert(false);
+    }
+    print("replay rejected synthetic index mismatch");
 }

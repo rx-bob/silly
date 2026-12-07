@@ -2,9 +2,9 @@
 
 Use the public typed streaming server when an endpoint needs a response producer,
 incremental request input, SSE, a file or an upstream proxy. Complete examples are
-[request_stream.goose](../reference/request_stream.goose),
-[streaming.goose](../reference/streaming.goose), and
-[files_and_portal.goose](../reference/files_and_portal.goose). The
+[request_stream.goose](../examples/reference/request_stream.goose),
+[streaming.goose](../examples/reference/streaming.goose), and
+[files_and_portal.goose](../examples/reference/files_and_portal.goose). The
 [combined general-web test](../tests/integration/general_web/general_web_test.goose) exercises the general web
 response/input shapes through real loopback transport.
 
@@ -42,7 +42,7 @@ An oversized declaration can reject before a 100-continue interim response.
 A producer that needs a final response only after consuming the request can defer
 wire commitment. Do not assume selecting a stream means headers are already on the
 wire. `InputEnd` is the successful end of decoded input; `InputFailed` is not a
-successful empty body. The [echo reference](../reference/request_stream.goose) copies
+successful empty body. The [echo reference](../examples/reference/request_stream.goose) copies
 each input chunk into bounded output without retaining the borrowed input slice.
 
 ## Commitment, cancellation and completion

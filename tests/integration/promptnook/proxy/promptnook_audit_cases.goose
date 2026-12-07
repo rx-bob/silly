@@ -1,6 +1,6 @@
 namespace promptnook_audit_cases;
 
-import client from "../../../../client";
+import client from "../../../../packages/client";
 import examples from "../../../../examples";
 import quill from "../../../../vendors/quill";
 import silly from "../../../..";

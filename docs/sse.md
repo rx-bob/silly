@@ -41,7 +41,7 @@ history, replay events, or infer a resume policy.
 Build `examples/events.goose` and connect an SSE client to `http://127.0.0.1:8085/events`.
 The finite source copies a bounded Last-Event-ID, emits an initial comment, five tick
 events and interleaved heartbeat comments, then releases its owned state. Cancelling
-the client takes the same explicit cleanup path. `reference/streaming.goose` runs the
+the client takes the same explicit cleanup path. `examples/reference/streaming.goose` runs the
 shared example on port 8083 through the production six-argument serve contract.
 
 Verification on macOS: formatter tables, metadata ownership, controlled-clock scheduler

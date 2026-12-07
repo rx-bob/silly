@@ -2,10 +2,11 @@ namespace error_policy_test;
 
 import quill from "../../vendors/quill";
 import silly from "../..";
+import test_helpers from "../support/shared";
 
 import std;
 
-import.route_test_fixture;
+import test_helpers.contracts.route_test_fixture;
 
 type Action = route_test::Action;
 

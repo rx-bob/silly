@@ -80,7 +80,7 @@ Ada
 
 ### More examples
 
-- [JSON API](reference/app.goose) reads a request body into a Goose struct and returns a JSON response.
+- [JSON API](examples/reference/app.goose) reads a request body into a Goose struct and returns a JSON response.
 - [Routing](examples/routed.goose) matches workspaces by `:id` and assets by `*path`.
 - [Server-sent events](examples/events_routes.goose) streams events and reads `Last-Event-ID` when a client reconnects.
 

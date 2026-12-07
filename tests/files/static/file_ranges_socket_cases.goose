@@ -1,12 +1,13 @@
 namespace range_cases;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
 import.file_ranges_socket_checks;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
 
 fn single(port: i32) {
     range_checks::basic(range_checks::range_get(port, "bytes=0-0"), 206, "<", "bytes 0-0/8");

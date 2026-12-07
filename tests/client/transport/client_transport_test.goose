@@ -1,9 +1,10 @@
 namespace client_transport_test;
 
-import client from "../../../client";
+import client from "../../../packages/client";
 import quill from "../../../vendors/quill";
 import shared from "../shared";
 import silly from "../../../";
+import test_helpers from "../../support/shared";
 
 import std;
 

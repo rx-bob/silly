@@ -128,7 +128,7 @@ and can be released after all sessions have stopped.
 ```goose
 import quill from "../vendors/quill";
 import silly from "../";
-import tls from "../tls";
+import tls from "../packages/tls";
 
 fn serve_https<H>() -> silly::ServerResult {
     var context = silly_tls::prepare("server-chain.pem", "server-key.pem");
@@ -165,7 +165,7 @@ binds under a policy that cannot be applied.
 ```goose
 import quill from "../vendors/quill";
 import silly from "../";
-import tls from "../tls";
+import tls from "../packages/tls";
 
 // One pinned tuple: TLS 1.3 only, one suite, one group. Every dimension these
 // bounds expose is supplied, so the provider applies exactly these; the TLS 1.2
@@ -292,7 +292,7 @@ entry point. From the repository root, generate disposable certificates and run
 the verified HTTPS fixture in debug and optimized modes with:
 
 ```sh
-goose build support/goose_check/check.goose --offline -o /tmp/silly-check
+goose build tests/support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group external --mode both
 SAUL_DIR=/path/to/libsaul SAUL_GOOSE_DIR=/path/to/saul.goose elide run scripts/verification/tls-retry.kts
 ```
@@ -441,7 +441,7 @@ let context, error = silly_tls::prepare_certificates(certs, silly_tls::Policy {}
 
 When routing and SNI should share names, define the authority rows once with the
 public `silly::HostDeclaration` type. The core router uses these rows to bind
-HTTP scopes; the optional `tls/hosts` adapter compiles eligible rows into the
+HTTP scopes; the optional `packages/tls/hosts` adapter compiles eligible rows into the
 same explicit TLS binding map. Keep credential associations in a separate
 `silly_tls::HostIdentity` table keyed by `(listener_id, scope)`:
 
@@ -466,7 +466,7 @@ let context, error = silly_tls_hosts::prepare_host_certificates(
     HOSTS, IDENTITIES, scope_registry, 1, 8443, silly_tls::Policy {});
 ```
 
-Import `tls/hosts` only in applications that want declaration projection. The
+Import `packages/tls/hosts` only in applications that want declaration projection. The
 adapter produces ordinary TLS bindings and calls `silly_tls::prepare_certificates`,
 so standalone TLS users keep the same explicit-map and single-certificate APIs.
 Build `scope_registry` from prepared router used by application and pass it to
@@ -665,7 +665,7 @@ multi-host integration tests with:
 
 ```sh
 elide run scripts/verification/virtual-hosts.kts
-goose build support/goose_check/check.goose --offline -o /tmp/silly-check
+goose build tests/support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group external --mode both
 ```
 

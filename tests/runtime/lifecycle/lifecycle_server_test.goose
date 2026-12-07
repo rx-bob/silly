@@ -1,13 +1,14 @@
 namespace lifecycle_server_test;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
-import.lifecycle_native;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
+import test_helpers.web.lifecycle_native;
 
 struct App {
     mode: i32 = 0,

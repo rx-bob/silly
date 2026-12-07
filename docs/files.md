@@ -200,7 +200,7 @@ the socket fixture uses small producer and transport budgets to exercise boundar
 `FileMount` selects static behavior through an ordinary typed catch-all handler:
 `static_mount_response(ctx, mount)` retains `StaticTransfer`; `static_file_step`
 drives the operation. The mount references an application-owned root and executor.
-The [executable Portal reference](../reference/files_and_portal.goose) uses
+The [executable Portal reference](../examples/reference/files_and_portal.goose) uses
 `DirectoryPolicy.List`, `MissingFilePolicy.RootListing`, and
 `gzip_freshness_ms: 10`. These are consumer choices; defaults reject directories and
 missing resources. No implicit index.html or SPA rewrite occurs.

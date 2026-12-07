@@ -40,6 +40,7 @@ int pending_access_gate_reset(int64_t raw) {
 
 int pending_access_gate_wait(int64_t raw) {
     PendingAccessGate *gate = (PendingAccessGate *)(uintptr_t)raw;
+
     enum { GATE_WAIT_SECONDS = 30 };
     struct timespec deadline;
     if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) {

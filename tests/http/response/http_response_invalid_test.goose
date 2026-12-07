@@ -2,10 +2,11 @@ namespace http_response_invalid_test;
 
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
-import.response_fixture;
+import test_helpers.contracts.response_fixture;
 
 fn reject(status: i32, payload: u8[:], options: silly::ResponseWireOptions, error: silly::ResponseError) {
     var fields: silly::HeaderField[>..] = [];

@@ -16,7 +16,6 @@ struct silly_tls_dispatch {
     int (*inventory_fits)(int64_t slots);
 };
 
-
 typedef struct {
     uint8_t *data;
     int64_t len;
@@ -27,10 +26,9 @@ typedef struct tls_policy_error {
     int64_t index;
 } tls_policy_error;
 
-
 int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key);
-int64_t silly_tls_context_create_policy(int64_t policy, tls_bytes chain, tls_bytes key,
-    tls_policy_error *error);
+int64_t silly_tls_context_create_policy(
+    int64_t policy, tls_bytes chain, tls_bytes key, tls_policy_error *error);
 
 int64_t silly_tls_context_create_rpk(int64_t policy, tls_bytes key, tls_policy_error *error);
 int64_t silly_tls_rpk_supported(void);
@@ -44,7 +42,6 @@ void silly_tls_policy_ciphers(int64_t policy, tls_bytes ciphers12, int64_t suppl
 void silly_tls_policy_groups(int64_t policy, tls_bytes groups, int64_t supplied);
 
 void silly_tls_policy_preference(int64_t policy, int64_t preference);
-
 
 #define SILLY_TLS_FIELD_NAME 7
 #define SILLY_TLS_FIELD_DUPLICATE 8
@@ -60,21 +57,19 @@ typedef struct tls_map_error {
     int64_t detail;
 } tls_map_error;
 
-
 int64_t silly_tls_normalize_name(tls_bytes input, tls_bytes output);
 
 int64_t silly_tls_map_new(void);
 int64_t silly_tls_map_bind(int64_t map, int64_t certificate, tls_bytes name, tls_map_error *error);
-int64_t silly_tls_map_add(int64_t map, int64_t policy, tls_bytes chain, tls_bytes key,
-    tls_map_error *error);
+int64_t silly_tls_map_add(
+    int64_t map, int64_t policy, tls_bytes chain, tls_bytes key, tls_map_error *error);
 
-int64_t silly_tls_map_add_member(int64_t map, int64_t policy, tls_bytes chain,
-    tls_bytes key, tls_map_error *error);
+int64_t silly_tls_map_add_member(
+    int64_t map, int64_t policy, tls_bytes chain, tls_bytes key, tls_map_error *error);
 
 int64_t silly_tls_map_add_alternate(int64_t map, int64_t policy, int64_t certificate,
     tls_bytes chain, tls_bytes key, tls_map_error *error);
-int64_t silly_tls_map_add_rpk(int64_t map, int64_t policy, tls_bytes key,
-    tls_map_error *error);
+int64_t silly_tls_map_add_rpk(int64_t map, int64_t policy, tls_bytes key, tls_map_error *error);
 
 int64_t silly_tls_map_seal(int64_t map, int64_t default_certificate, tls_map_error *error);
 

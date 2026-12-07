@@ -40,7 +40,7 @@ early, the connection closes. Expect: 100-continue is validated before the inter
 response; producer dispatch follows its completed write and does not wait for a new
 socket-read event.
 
-`reference/request_stream.goose` is a runnable byte-preserving upload/download example
+`examples/reference/request_stream.goose` is a runnable byte-preserving upload/download example
 with zero buffered-request storage, an 8 MiB decoded limit and 1024-byte pending chunks.
 `tests/streaming/stream_http_test.goose` exercises generated input without total-body buffers;
 `tests/streaming/stream_framing_test.goose` checks persistent bodyless boundaries and HTTP/1.0.

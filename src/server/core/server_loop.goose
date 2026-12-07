@@ -22,7 +22,7 @@ struct ServerStorage {
     interests: i32[:],
     events: i32[:],
     hooks: HookState&,
-    access_headers: HeaderField[:] = empty_access_header_storage,
+    access_headers: HeaderField[:] = EMPTY_ACCESS_HEADER_STORAGE,
     access_header_slots: i64 = 0,
     service_cursor: i64 = 0,
     service_pending: bool = false,

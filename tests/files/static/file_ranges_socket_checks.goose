@@ -1,10 +1,12 @@
 namespace range_checks;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
+
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
 
 fn exchange(port: i32, method: u8[:], path: u8[:], fields: u8[:]) -> u8[>..] {
     var socket = body_socket::connect(port);

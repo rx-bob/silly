@@ -1,6 +1,6 @@
 namespace portal_integration;
 
-import client from "../../../../client";
+import client from "../../../../packages/client";
 import examples from "../../../../examples";
 import silly from "../../../..";
 import static_portal from "../static_portal";

@@ -1,12 +1,13 @@
 namespace pn_proxy_test;
 
-import client from "../../../../client";
+import client from "../../../../packages/client";
 import examples from "../../../../examples";
 import fixtures from "../fixtures";
 import portal from "../portal";
 import quill from "../../../../vendors/quill";
 import silly from "../../../..";
 import static_portal from "../static_portal";
+import test_helpers from "../../../support/shared";
 
 import std;
 

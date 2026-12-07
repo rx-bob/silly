@@ -1,5 +1,5 @@
 void proof(void) {
-    BodyProbe probe = {0};
+    BodyProbe probe = { 0 };
     Reader entry;
     Reader before;
     Reader expected;
@@ -31,32 +31,34 @@ void proof(void) {
     Read result = silly_read_body_g5(&probe, &reader, &probe.input_cell, probe.input_size,
         &probe.output_cell, probe.output_size, probe.work, 0);
     CHECK(probe.output_cell == probe.initial_output && probe.input_cell == probe.saved_byte,
-          "pause preserves both buffers");
+        "pause preserves both buffers");
     Reader final = entry;
-    if (probe.at_cut) final = before;
+    if (probe.at_cut) {
+        final = before;
+    }
     if (!probe.at_cut) {
-        CHECK(!active(entry.status_g.tag) || probe.work <= 0,
-              "valid active call reaches the loop");
-        if (active(entry.status_g.tag)) final.status_g.tag = STATUS(InvalidLimits);
+        CHECK(!active(entry.status_g.tag) || probe.work <= 0, "valid active call reaches the loop");
+        if (active(entry.status_g.tag)) {
+            final.status_g.tag = STATUS(InvalidLimits);
+        }
         CHECK(result.consumed_g == 0 && result.produced_g == 0,
-              "terminal or invalid call consumes nothing");
+            "terminal or invalid call consumes nothing");
     } else {
-        CHECK(!probe.copy_called && !probe.metadata_called,
-              "return consumes no unaccounted bytes");
+        CHECK(!probe.copy_called && !probe.metadata_called, "return consumes no unaccounted bytes");
         CHECK(result.consumed_g == probe.consumed && result.produced_g == probe.produced,
-              "pause retains both cursors");
+            "pause retains both cursors");
         if (active(before.status_g.tag)) {
-            if (probe.consumed == probe.input_size) final.status_g.tag = STATUS(NeedInput);
-            else if (probe.consumed == probe.work) final.status_g.tag = STATUS(Progress);
-            else {
-                CHECK(before.phase_g.tag == PHASE(Data) &&
-                      probe.produced == probe.output_size,
-                      "only exhausted output can block with input and work remaining");
+            if (probe.consumed == probe.input_size) {
+                final.status_g.tag = STATUS(NeedInput);
+            } else if (probe.consumed == probe.work) {
+                final.status_g.tag = STATUS(Progress);
+            } else {
+                CHECK(before.phase_g.tag == PHASE(Data) && probe.produced == probe.output_size,
+                    "only exhausted output can block with input and work remaining");
                 final.status_g.tag = STATUS(NeedOutput);
             }
         }
     }
-    CHECK(result.status_g.tag == final.status_g.tag,
-          "correct terminal or scheduling status");
+    CHECK(result.status_g.tag == final.status_g.tag, "correct terminal or scheduling status");
     same_reader(&reader, &final);
 }

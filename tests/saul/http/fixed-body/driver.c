@@ -19,5 +19,5 @@ void proof(void) {
     __CPROVER_assume(0 <= already && already <= length);
     __CPROVER_assume(0 <= offered && offered <= 8);
     __CPROVER_assert(fixed_step_g(length, already, offered, symbolic_i64(), 0),
-                     "fixed-length read preserves the message boundary and bytes");
+        "fixed-length read preserves the message boundary and bytes");
 }

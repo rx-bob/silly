@@ -1,6 +1,6 @@
 namespace client_http_methods;
 
-import client from "../../../client";
+import client from "../../../packages/client";
 import shared from "../shared";
 import silly from "../../../";
 

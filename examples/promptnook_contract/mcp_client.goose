@@ -1,6 +1,6 @@
 namespace promptnook_mcp;
 
-import client from "../../client";
+import client from "../../packages/client";
 
 import std;
 

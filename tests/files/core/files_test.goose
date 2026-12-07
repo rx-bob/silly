@@ -1,12 +1,14 @@
 namespace files_test;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
-import file_fixture from "../file_fixture";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
+
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
+import test_helpers.web.files_fixture;
 
 struct App {
     executor: silly::FileExecutor,

@@ -25,7 +25,7 @@ goose build tests/support/consumer_import.goose --offline -O2 -o /tmp/silly-cons
 goose build tests/support/consumer_import.goose --offline -O0 --debug -o /tmp/silly-consumer-debug
 /tmp/silly-consumer-debug
 /Users/bob/repos/goosefmt/goosefmt check --config .goosefmt.toml silly.goose tests reference
-goose build reference/dispatch_proof.goose --offline -o /tmp/silly-dispatch-proof
+goose build tests/lifetimes/dispatch_proof.goose --offline -o /tmp/silly-dispatch-proof
 /tmp/silly-dispatch-proof
 ```
 
@@ -35,7 +35,7 @@ The dispatch proof checks static callbacks, typed route selection, and named end
 guard return. It is not an HTTP server, lifetime suite, or suspension proof.
 That was the original E1.S1 workspace validation; Linux was not exercised there.
 Goose v2026.4 compatibility was verified on Linux x86_64 with GCC 15.3.0
-(runtime `dce889723a23`): `support/goose_check/check.goose --mode both --group all` passed 703
+(runtime `dce889723a23`): `tests/support/goose_check/check.goose --mode both --group all` passed 703
 checks with no failures, including debug and optimized builds, package consumers,
 native integration, TLS and proxy fixtures. E1.S2 verification and compiler lifetime
 fixtures are documented in the core contracts.
@@ -51,11 +51,11 @@ suite ran as an unprivileged user to exercise file permission failures.
   implementation stories for the reference operations.
 - [Consumer requirements](promptnook_requirements.md): observed application scope,
   source identity, native boundaries and responsible stories.
-- `reference/app.goose`, `promptnook.goose`, `responses.goose`,
+- `examples/reference/app.goose`, `promptnook.goose`, `responses.goose`,
   `files_and_portal.goose`, `streaming.goose`, and `request_stream.goose` are preserved
   design sketches. They intentionally cannot compile until their owning stories land;
   `application::` represents consumer code, not a missing framework subsystem.
-- `reference/dispatch_proof.goose` is independently runnable language evidence.
+- `tests/lifetimes/dispatch_proof.goose` is independently runnable language evidence.
 - `poc/` remains unchanged historical evidence. Its request-time route chain and
   implicit response/body conventions are not the public contract.
 
@@ -272,8 +272,8 @@ finish reports completion.
 
 ## E9.S1 optional client owner
 
-`client/client.goose` is an independently imported package. Its sidecar compiles
-`client/native/client.c` and links libcurl plus zlib through its own package sidecar;
+`packages/client/client.goose` is an independently imported package. Its sidecar compiles
+`packages/client/native/client.c` and links libcurl plus zlib through its own package sidecar;
 core server imports do not traverse or link that package. An optimized core consumer was run and
 its macOS dynamic dependencies contained only libSystem, with no libcurl dependency.
 

@@ -1,11 +1,12 @@
 namespace client_test;
 
-import client from "../../../client";
+import client from "../../../packages/client";
 import silly from "../../../";
+import test_helpers from "../../support/shared";
 
 import std;
 
-import.client_fixture;
+import test_helpers.client_support.client_fixture;
 
 fn config(item: i32) -> u8[>..] {
     var bytes: u8[4096] = [0; 4096];

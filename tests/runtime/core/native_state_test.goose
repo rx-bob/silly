@@ -1,18 +1,19 @@
 namespace native_state_test;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
 import examples from "../../../examples";
-import native_control from "../native_control";
-import native_socket from "../native_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
 import examples.promptnook_contract.adapters;
 import examples.promptnook_contract.native_bindings;
 import examples.promptnook_contract.native_state;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
+import test_helpers.web.native_control;
+import test_helpers.web.native_socket_fixture;
 
 struct WrongThreadDone {
     rejected: bool

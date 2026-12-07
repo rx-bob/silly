@@ -1,1 +1,1 @@
-c_sources = ["sni/sni_helper.c", "rpk/rpk_mixed_helper.c", "../../../../tls/native/test_accessors.c"];
+c_sources = ["sni/sni_helper.c", "rpk/rpk_mixed_helper.c", "../../../../packages/tls/native/test_accessors.c"];

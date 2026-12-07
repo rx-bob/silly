@@ -2,7 +2,7 @@ namespace tls_smoke;
 
 import quill from "../../vendors/quill";
 import silly from "../..";
-import tls from "../../tls";
+import tls from "../../packages/tls";
 
 import os;
 

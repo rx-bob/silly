@@ -1,10 +1,11 @@
 namespace promptnook_integration_test;
 
-import client from "../../../../client";
+import client from "../../../../packages/client";
 import examples from "../../../../examples";
 import fixtures from "../fixtures";
 import quill from "../../../../vendors/quill";
 import silly from "../../../..";
+import test_helpers from "../../../support/shared";
 
 import std;
 

@@ -1,15 +1,16 @@
 namespace file_ranges_socket_test;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
 import.file_ranges_socket_cases;
 import.file_ranges_socket_server;
 import.static_metadata_fixture;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
 
 fn finish(executor: silly::FileExecutor&) {
     assert(silly::stop_file_executor(executor).ok);

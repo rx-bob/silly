@@ -1,7 +1,7 @@
 namespace virtual_host_sni;
 
 import silly from "../../../../../../../";
-import tls from "../../../../../../../tls";
+import tls from "../../../../../../../packages/tls";
 
 import tls.tls;
 

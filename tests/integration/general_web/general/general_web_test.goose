@@ -3,6 +3,7 @@ namespace general_web_test;
 import fixtures from "../fixtures";
 import quill from "../../../../vendors/quill";
 import silly from "../../../..";
+import test_helpers from "../../../support/shared";
 
 import std;
 

@@ -84,7 +84,7 @@ borrowed Goose slices only during a call; future async work must own queued data
 | H17 | `http_posix.c:pn_portal_build_url`, `pn_portal_proxy`, `pn_header_is_hop` | Join base/path, filter environment selectors, preserve repeated query values, supplied/forwarded Authorization, upstream status/headers, filter hop-by-hop headers and propagate cancellation/backpressure | E9.S1, E9.S3, E9.S4 | Destination selection and tokens |
 | H18 | `http_posix.c:pn_mcp_http_get`, `pn_normalize_mcp_url`, `pn_portal_connect_error` | HTTP/HTTPS outbound transport, URL validation, explicit vs implicit compression/decoding, transport-error mapping, bounded response data | E9.S1, E9.S2, E9.S4 | MCP URL conventions, error envelope/text |
 | H19 | `core/ffi.goose:pn_zip_*`, `pn_uuid_v4`, token/time/CRC/UTF-8 helpers; `turso/turso.goose:pn_db_*`, `pn_password_*` | Application adapters remain callable in serialized lane; core consumer links no database, password, zlib or outbound TLS libraries | E1.S1, E6.S3, E10.S3 | All listed utility/database/password/ZIP implementations |
-| H20 | General framework scope; `reference/responses.goose`, `request_stream.goose`, `streaming.goose` in Silly | HTML escaping/forms, streamed request bodies, bounded output streams/SSE, owned resumable states | E4.S2, E5.S1, E7.S1, E7.S2, E7.S3 | Templates, event payloads and application stream state |
+| H20 | General framework scope; `examples/reference/responses.goose`, `request_stream.goose`, `streaming.goose` in Silly | HTML escaping/forms, streamed request bodies, bounded output streams/SSE, owned resumable states | E4.S2, E5.S1, E7.S1, E7.S2, E7.S3 | Templates, event payloads and application stream state |
 
 ## Deliberate compatibility changes
 
@@ -378,7 +378,7 @@ application handlers; the [route inventory](../tests/fixtures/promptnook_contrac
 records source-observed method/path shapes. The
 [legacy adapters](../examples/promptnook_contract/adapters.goose) keep handler
 calling conventions outside the core writer and transport. The
-[complete reference application](../reference/promptnook.goose) wires these inert
+[complete reference application](../examples/reference/promptnook.goose) wires these inert
 handlers to typed lifecycle callbacks and a named serialized lane; it does not
 link real stores or native business libraries.
 
@@ -504,7 +504,7 @@ read `tests/fixtures/promptnook_contracts.json`. Both suites are built with
 The manifest is checked field-for-field against compiled route declarations;
 each declaration is dispatched and its response and raw captures are asserted.
 
-`reference/promptnook.goose` builds in both modes and binds an ephemeral loopback
+`examples/reference/promptnook.goose` builds in both modes and binds an ephemeral loopback
 port when run. Local HTTP checks exercised health, domain routes, raw captures,
 query-only Admin input, OPTIONS, scoped fallback and oversized capture/query
 rejection. SIGINT completed normal lifecycle shutdown with exit status zero.
@@ -566,7 +566,7 @@ typed state, response commitment and limits are documented in
 [handlers](handlers.md); ownership, input/output streams, SSE, files and proxy
 composition are documented in [streaming](streaming.md).
 
-All seven `reference/*.goose` files build in debug and optimized modes.
+All six `examples/reference/*.goose` applications and `tests/lifetimes/dispatch_proof.goose` build in debug and optimized modes.
 `responses.goose` is now a complete routed executable, not uncalled helper fragments.
 `dispatch_proof.goose` remains a narrow language proof rather than a server.
 The ten Goose reference blocks embedded in the supplied plan were replaced from
@@ -575,7 +575,7 @@ comparison confirmed all text outside those blocks unchanged, preserving story I
 requirements, order and original design metadata. Historical "proposed" prose in
 that frozen plan is not the status of the shipped implementation.
 
-The [Goose verification runner](../support/goose_check/check.goose) and
+The [Goose verification runner](../tests/support/goose_check/check.goose) and
 [suite entry point](../tests/all.goose) implement group/mode selection, per-check
 logs and failure exit status. Reference checks include consumers copied outside the
 checkout; compiler checks include negative lifetime/static dispatch fixtures and

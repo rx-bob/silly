@@ -133,8 +133,14 @@ fn open_server_log_sink(logger: quill::Logger&, config: quill::Config) -> i64 {
                 } else {
                     0
                 };
-                let sink = quill::quill_sink_open_rotating(logger.fd, file.path,
-                    file.max_bytes, file.keep, daily, 0, logger.cfg.queue);
+                let open_options = quill::SinkOpenOptions {
+                    max_bytes: file.max_bytes,
+                    keep: file.keep,
+                    daily: daily,
+                    synchronous: 0,
+                    queue: logger.cfg.queue,
+                };
+                let sink = quill::quill_sink_open_rotating(logger.fd, file.path, open_options);
                 if sink != 0 {
                     logger.fd = -1;
                     logger.cfg.output = config.output;
@@ -347,7 +353,15 @@ fn deliver_server_diagnostic(destination: DiagnosticDestination, level: quill::L
         return;
     }
     var line: u8[>..] = [];
-    quill::compose_from_parts(line, logger.cfg, level, logger.cfg.time, message, logger.ctx, fields);
+    let record = quill::LogRecord {
+        cfg: logger.cfg,
+        lvl: level,
+        time: logger.cfg.time,
+        msg: message,
+        ctx: logger.ctx,
+        fields: fields,
+    };
+    quill::compose_from_parts(line, record);
     silly_transport::access_log_sink_enqueue(destination.registry, destination.sink, line);
 }
 

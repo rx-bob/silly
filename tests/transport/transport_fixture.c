@@ -7,23 +7,33 @@
 #include <sys/time.h>
 #include <sys/socket.h>
 
-typedef struct { int32_t *data; int64_t len; } silly_ints;
+typedef struct {
+    int32_t *data;
+    int64_t len;
+} silly_ints;
+
 extern int64_t silly_native_poll(silly_ints, silly_ints, silly_ints, int32_t);
 
-static void interrupted(int signal_number) { (void)signal_number; }
+static void interrupted(int signal_number) {
+    (void)signal_number;
+}
 
 int64_t silly_test_interrupt_poll(void) {
-    struct sigaction action = {0}, previous;
+    struct sigaction action = { 0 };
+    struct sigaction previous;
     action.sa_handler = interrupted;
     sigemptyset(&action.sa_mask);
-    if (sigaction(SIGALRM, &action, &previous) < 0) return 0;
-    struct itimerval timer = {0}, previous_timer;
+    if (sigaction(SIGALRM, &action, &previous) < 0) {
+        return 0;
+    }
+    struct itimerval timer = { 0 };
+    struct itimerval previous_timer;
     timer.it_value.tv_usec = 10000;
     if (setitimer(ITIMER_REAL, &timer, &previous_timer) < 0) {
         sigaction(SIGALRM, &previous, 0);
         return 0;
     }
-    silly_ints empty = {0, 0};
+    silly_ints empty = { 0, 0 };
     int64_t result = silly_native_poll(empty, empty, empty, 1000);
     setitimer(ITIMER_REAL, &previous_timer, 0);
     sigaction(SIGALRM, &previous, 0);
@@ -31,6 +41,6 @@ int64_t silly_test_interrupt_poll(void) {
 }
 
 int32_t silly_test_reset_on_close(int32_t fd) {
-    struct linger immediate = {1, 0};
+    struct linger immediate = { 1, 0 };
     return setsockopt(fd, SOL_SOCKET, SO_LINGER, &immediate, sizeof immediate);
 }

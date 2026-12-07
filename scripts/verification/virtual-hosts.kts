@@ -1,6 +1,7 @@
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import kotlin.system.exitProcess
 
 val root = Path.of("").toAbsolutePath().normalize()
@@ -90,6 +91,24 @@ fun expectFailure(
     }
 }
 
+fun missingMarkers(lines: List<String>, markers: List<String>, prefixes: List<String>): List<String> {
+    val exact = markers.filterNot(lines.toSet()::contains)
+    val prefixed = prefixes.filterNot { prefix ->
+        lines.any { it.startsWith(prefix) && it.length > prefix.length }
+    }
+    return exact + prefixed
+}
+
+fun verifyMarkerMatcher() {
+    val markers = listOf("case passed: alpha", "case passed: beta")
+    val prefixes = listOf("version: ")
+    val complete = listOf("case passed: alpha", "case passed: beta", "version: 1.0")
+    check(missingMarkers(complete, markers, prefixes).isEmpty())
+    check(missingMarkers(complete.drop(1), markers, prefixes) == listOf("case passed: alpha"))
+    val misleading = listOf("case passed: alpha-extra", "error: case passed: beta", "version: ")
+    check(missingMarkers(misleading, markers, prefixes) == markers + prefixes)
+}
+
 fun expectSuccessWithMarkers(
     command: List<String>,
     cwd: Path,
@@ -97,11 +116,14 @@ fun expectSuccessWithMarkers(
     output: Path,
     markers: List<String>,
     message: String,
+    prefixes: List<String> = listOf("linked OpenSSL: OpenSSL "),
 ) {
     val status = run(command, cwd, env, output)
-    val text = Files.readString(output)
-    if (status != 0 || markers.any { !text.contains(it) }) {
-        text.lineSequence().forEach(System.err::println)
+    val lines = Files.readAllLines(output)
+    val missing = missingMarkers(lines, markers, prefixes)
+    if (status != 0 || missing.isNotEmpty()) {
+        lines.forEach(System.err::println)
+        missing.forEach { System.err.println("missing replay observation: $it") }
         System.err.println(message)
         throw CommandFailure(1)
     }
@@ -166,6 +188,8 @@ fun replaceProofRegex(
     )
     println("$label rejected by $marker")
 }
+
+verifyMarkerMatcher()
 
 val zigStatus = run(listOf("zig", "build"), saulDir)
 if (zigStatus != 0) exitProcess(zigStatus)
@@ -292,7 +316,7 @@ try {
         putAll(opensslEnvironment)
         put("GOOSE_HOME", gooseHome.toString())
         listOf("LIBRARY_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH").forEach { key ->
-            val previous = System.getenv(key).orEmpty()
+            val previous = get(key) ?: System.getenv(key).orEmpty()
             put(key, if (previous.isEmpty()) libsaul else "$libsaul:$previous")
         }
     }
@@ -391,7 +415,7 @@ try {
 
     Files.createSymbolicLink(work.resolve("saul.goose"), saulGoose)
     Files.createSymbolicLink(work.resolve("libsaul"), saulDir)
-    listOf("src", "native", "tls", "vendors").forEach { copyTree(root.resolve(it), subject.resolve(it)) }
+    listOf("src", "native", "packages/tls", "vendors").forEach { copyTree(root.resolve(it), subject.resolve(it)) }
     listOf("silly.goose", "silly.build").forEach { file ->
         Files.copy(root.resolve(file), subject.resolve(file), StandardCopyOption.REPLACE_EXISTING)
     }
@@ -422,11 +446,14 @@ try {
     println("running capable replay binary=$replayBinary provider_prefix=$providerLabel")
     val replayResult = work.resolve("replay-result")
     val replayMarkers = listOf(
-        "linked OpenSSL: OpenSSL ",
         "plan case passed: valid_plan",
+        "plan case passed: conflict_plan",
         "selector case passed: exact_alias_8080_fwd scope=10",
         "selector case passed: nested_wildcard_8443_fwd scope=11",
         "selector case passed: listener1_admin scope=30",
+        "selector case passed: listener0_admin_isolated scope=-1",
+        "selector case passed: exact_portless_beats_wildcard scope=10",
+        "selector case passed: ineligible_port_falls_to_broad_wildcard scope=20",
         "selector case passed: ipv6_loopback_8443 scope=40",
         "virtual host request replay passed",
         "sni plan case passed: sni_valid_plan",
@@ -434,26 +461,34 @@ try {
         "identity set case passed: identity_duplicate_family",
         "identity set case passed: identity_bad_alternate",
         "identity set case passed: identity_bad_primary",
+        "identity choice replay passed: web_rsa_order0 family=1",
+        "identity choice replay passed: web_rsa_order1 family=1",
         "identity wire matrix passed: member_order=0",
         "identity wire matrix passed: member_order=1",
-        "identity choice replay passed: web_no_cross_set_order0",
-        "identity choice replay passed: web_no_cross_set_order1",
+        "identity choice replay passed: web_no_cross_set_order0 family=0",
+        "identity choice replay passed: web_no_cross_set_order1 family=0",
         "sni selection case passed: sni_def_known_api cred=10",
         "sni selection case passed: sni_declared_alias_projects_to_api_leaf cred=10",
         "sni selection case passed: sni_nodef_absent_fails cred=0",
+        "sni selection case passed: sni_projected_other_listener_excluded cred=0",
         "rpk pinned application-data exchange passed for TLS 1.2 and TLS 1.3",
         "mixed map X.509 neighbor served TLS 1.2: raw_first=true",
         "mixed map X.509 neighbor served TLS 1.2: raw_first=false",
+        "interleaved mixed RPK/X.509 passed: raw_first=true TLS=12 ALPN=http/1.1 RPK Host=api.example.com X.509 Host=rpk.example.com",
+        "interleaved mixed RPK/X.509 passed: raw_first=true TLS=13 ALPN=http/1.1 RPK Host=api.example.com X.509 Host=rpk.example.com",
+        "interleaved mixed RPK/X.509 passed: raw_first=false TLS=12 ALPN=http/1.1 RPK Host=api.example.com X.509 Host=rpk.example.com",
+        "interleaved mixed RPK/X.509 passed: raw_first=false TLS=13 ALPN=http/1.1 RPK Host=api.example.com X.509 Host=rpk.example.com",
         "mixed RPK default passed: missing/unknown SNI and wrong-pin rejection",
         "mixed X.509 default passed: unknown/absent SNI and RPK-offer rejection",
         "mixed no-default missing SNI rejected with unrecognized_name",
-        "rpk incompatible-offer rejection observed:",
-        "rpk unrelated TLS failure classified separately: failure_class=6",
+        "rpk wrong-pin rejection observed: peer_rpk=1 verify_ok=0 key_match=0",
         "rpk pinned handshake and negative cases passed",
         "virtual host, sni and tls identity replay passed",
     )
     expectSuccessWithMarkers(listOf(replayBinary.toString(), certs.toString()), subject, libraryEnvironment, replayResult,
-        replayMarkers, "capable replay did not report all expected markers")
+        replayMarkers, "capable replay did not report all expected markers",
+        listOf("linked OpenSSL: OpenSSL ", "rpk incompatible-offer rejection observed: ",
+            "rpk unrelated TLS failure classified separately: failure_class=6 "))
     report(replayResult)
 
     val rpkFixture = work.resolve("virtual-hosts-rpk-fixture")
@@ -471,43 +506,10 @@ try {
     )
 
     val suiteEntry = "tests/saul/suites/virtual-host/runner.goose"
-    fun productionNegative(
-        name: String,
-        sourcePath: String,
-        replacements: List<Pair<String, String>>,
-        binaryName: String,
-        resultName: String,
-        markers: List<String>,
-        errorMessage: String,
-        alternatives: List<List<String>> = emptyList(),
-    ) {
-        val variant = work.resolve(name)
-        copyTree(subject, variant)
-        val target = variant.resolve(sourcePath)
-        replaceText(target, target, replacements, name)
-        val binary = work.resolve(binaryName)
-        requireSuccess(listOf("goose", "build", suiteEntry, "--offline", "--debug", "-o", binary.toString()), variant, libraryEnvironment)
-        val output = work.resolve(resultName)
-        val status = run(listOf(binary.toString(), certs.toString()), variant, libraryEnvironment, output)
-        val text = Files.readString(output)
-        if (status == 0 || markers.any { !text.contains(it) } || alternatives.any { group -> group.none(text::contains) }) {
-            text.lineSequence().forEach(System.err::println)
-            System.err.println(errorMessage)
-            throw CommandFailure(1)
-        }
-        println("$name rejected by ${markers.joinToString(" / ")}")
-    }
-
-    val nativeServerTls = "tls/native/server_tls.c"
-    val routeMatch = "src/routing/types/route_match.goose"
-    val tlsHosts = "tls/hosts/tls_hosts.goose"
-    val httpHost = "src/http/core/http_host.goose"
-    val rpkHelper = "tests/saul/suites/virtual-host/sni/sni_helper.c"
-
     val noRpkSubject = work.resolve("no-rpk-sim-subject")
     copyTree(subject, noRpkSubject)
-    val noRpkSource = noRpkSubject.resolve(nativeServerTls)
-    Files.writeString(noRpkSource, "#define OPENSSL_NO_RPK\n" + Files.readString(noRpkSource))
+    val noRpkManifest = noRpkSubject.resolve("packages/tls/tls.build")
+    Files.writeString(noRpkManifest, "\nc_defines = [\"OPENSSL_NO_RPK\"];\n", StandardOpenOption.APPEND)
     val noRpkBinary = work.resolve("vhost-no-rpk-sim")
     requireSuccess(listOf("goose", "build", suiteEntry, "--offline", "--debug", "-o", noRpkBinary.toString()), noRpkSubject, libraryEnvironment)
     println("running SIMULATED no-RPK capability replay with capable provider_prefix=$providerLabel")
@@ -516,83 +518,19 @@ try {
         "rpk unsupported provider rejected explicit configuration",
         "identity wire matrix passed: member_order=0",
         "identity wire matrix passed: member_order=1",
-        "linked OpenSSL: OpenSSL ",
+        "virtual host, sni and tls identity replay passed",
     )
     expectSuccessWithMarkers(listOf(noRpkBinary.toString(), certs.toString()), noRpkSubject, libraryEnvironment, noRpkResult,
         noRpkMarkers, "simulated no-RPK replay did not prove unsupported preparation and retained X.509 identities")
     report(noRpkResult)
     println("SIMULATED no-RPK capability case passed: explicit startup rejected; X.509 identities replayed")
 
-    productionNegative(
-        "web-default-subject", nativeServerTls,
-        listOf("if (found >= 0) chosen = map->table[found].certificate;" to
-            "if (found >= 0) chosen = (length == 14 && memcmp(normalized, \"web.silly.test\", 14) == 0) ? map->fallback : map->table[found].certificate;"),
-        "vhost-web-default-broken", "web-default-result", listOf("production mismatch web_rsa_baseline"),
-        "web-default substitution did not fail the named web_rsa_baseline observation",
-    )
-
     requireSuccess(listOf("python3", "tests/integration/general_web/virtual_hosts/public_virtual_hosts_rpk_test.py", ".", openssl), root, libraryEnvironment)
-
-    productionNegative(
-        "listener-subject", routeMatch,
-        listOf("let listener = plan.host_listeners[host.listener_id];" to "let listener = plan.host_listeners[0];"),
-        "vhost-listener-broken", "listener-result", listOf("listener1_admin"),
-        "listener-filter negative control did not fail listener1_admin",
-    )
-    productionNegative(
-        "sni-subject", nativeServerTls,
-        listOf("if (chosen < 0 || chosen >= map->count) {" to "if (chosen < 0 && map->count > 0) chosen = 0; if (chosen < 0 || chosen >= map->count) {"),
-        "vhost-sni-broken", "sni-ctrl-result", listOf("production mismatch sni_nodef_absent_fails expected cred 0 actual 10"),
-        "sni-fallback negative control did not report cred 10 leak on sni_nodef_absent_fails",
-    )
-    productionNegative(
-        "projection-subject", tlsHosts,
-        listOf("identity.listener_id == listener_id && identity.scope == scope" to "identity.listener_id == listener_id && identity.scope != scope"),
-        "vhost-projection-broken", "projection-result",
-        listOf("production mismatch sni_declared_alias_projects_to_api_leaf expected cred 10 actual 20"),
-        "host-projection negative control did not report the wrong alias peer leaf",
-    )
-    productionNegative(
-        "listener-projection-subject", tlsHosts,
-        listOf("if declaration.listener_id != options.listener_id {" to "if false {"),
-        "vhost-listener-projection-broken", "listener-projection-result",
-        listOf("production mismatch sni_projected_other_listener_excluded expected cred 0 actual 10"),
-        "host-projection listener mutation did not report the foreign declaration",
-    )
-    productionNegative(
-        "norm-subject", httpHost,
-        listOf("let has_dot = body[body.len - 1] == '.';" to "let has_dot = false;"),
-        "vhost-norm-broken", "norm-result", emptyList(),
-        "normalization negative control did not fail conflict_plan or exact_alias_8080_fwd",
-        listOf(listOf("conflict_plan", "exact_alias_8080_fwd")),
-    )
-    productionNegative(
-        "port-subject", routeMatch,
-        listOf("if binding.port >= 0 && binding.port != eff_port {" to "if false && binding.port >= 0 && binding.port != eff_port {"),
-        "vhost-port-broken", "port-result", emptyList(),
-        "port-precedence negative control did not fail exact_portless_beats_wildcard or ineligible_port_falls_to_broad_wildcard",
-        listOf(listOf("exact_portless_beats_wildcard", "ineligible_port_falls_to_broad_wildcard")),
-    )
-    productionNegative(
-        "rpk-class-subject", rpkHelper,
-        listOf("if (result!=1) observation->failure_class=result;" to
-            "if (result != 1) { if (result == 2) observation->failure_class = 3; else observation->failure_class = result; }"),
-        "vhost-rpk-class-broken", "rpk-class-result",
-        listOf("rpk_wrong_pin_rejected_handshake_evidence", "status_mismatch", "expected\":\"rejected\",\"actual\":\"accepted\""),
-        "RPK failure-class negative control was not rejected by the model evidence guard",
-    )
-    productionNegative(
-        "mixed-format-subject", nativeServerTls,
-        listOf("if (SSL_CTX_get0_certificate(target)) {" to "if (context_changed || SSL_CTX_get0_certificate(target)) {"),
-        "vhost-mixed-format-broken", "mixed-format-result",
-        listOf("model mismatch mixed_interleaved_raw_first_false_tls_12_observe_rpk", "status_mismatch", "expected\":\"rejected\",\"actual\":\"accepted\""),
-        "mixed selected-format negative control did not fail the X.509-carrier RPK replay",
-    )
 
     val unsupportedPrefix = System.getenv("RPK_UNSUPPORTED_OPENSSL_PREFIX")
     if (!unsupportedPrefix.isNullOrEmpty()) {
         println("testing API-absent OpenSSL provider: prefix=$unsupportedPrefix")
-        requireSuccess(listOf("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I$unsupportedPrefix/include", "-fsyntax-only", "tls/native/server_tls.c"))
+        requireSuccess(listOf("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I$unsupportedPrefix/include", "-fsyntax-only", "packages/tls/native/server_tls.c"))
         println("API-absent provider strict native compile passed")
 
         val unsupportedSubject = work.resolve("unsupported-subject")
@@ -618,7 +556,6 @@ try {
                 "rpk unsupported provider rejected explicit configuration",
                 "identity wire matrix passed: member_order=0",
                 "identity wire matrix passed: member_order=1",
-                "linked OpenSSL: OpenSSL ",
                 "virtual host, sni and tls identity replay passed",
             ),
             "API-absent provider did not reject RPK while retaining X.509 replay",

@@ -1,10 +1,12 @@
 namespace tls_admission_test;
 
-import body_socket from "../body_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
+
+import test_helpers.web.body_socket_fixture;
 
 let FAILING_TLS_CONTEXT = 2;
 

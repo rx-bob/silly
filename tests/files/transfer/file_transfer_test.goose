@@ -1,10 +1,12 @@
 namespace file_transfer_test;
 
-import file_fixture from "../file_fixture";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
+
+import test_helpers.web.files_fixture;
 
 type Producer = silly::StreamProducer<silly::FileTransfer>;
 

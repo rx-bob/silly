@@ -1,14 +1,15 @@
 namespace static_metadata_test;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
 import.static_metadata_fixture;
 import.static_metadata_server;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
 
 const MODIFIED = "Sun, 06 Nov 1994 08:49:37 GMT";
 

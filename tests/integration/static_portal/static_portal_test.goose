@@ -2,13 +2,14 @@ namespace static_portal_test;
 
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
-import.body_socket_fixture;
-import.static_portal_cases;
-import.static_portal_fixture;
-import.static_portal_server;
+import test_helpers.portal.static_portal_cases;
+import test_helpers.portal.static_portal_fixture;
+import test_helpers.portal.static_portal_server;
+import test_helpers.web.body_socket_fixture;
 
 fn finish(executor: silly::FileExecutor&) {
     assert(silly::stop_file_executor(executor).ok);

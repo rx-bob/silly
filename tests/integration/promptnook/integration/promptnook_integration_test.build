@@ -1,1 +1,1 @@
-c_sources = ["../fixtures/native/native_state_fixture.c", "../fixtures/lifecycle_fixture.c"];
+c_sources = ["../../../runtime/fixtures/native_state_fixture.c", "../../../runtime/lifecycle/lifecycle_fixture.c"];

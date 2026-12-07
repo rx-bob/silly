@@ -1,10 +1,12 @@
 namespace route_host_runtime_propagation_test;
 
-import body_socket from "../body_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
+
+import test_helpers.web.body_socket_fixture;
 
 let DEADLINE_MS = 10000;
 

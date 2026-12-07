@@ -3,13 +3,14 @@ namespace web_server_test;
 import examples from "../../../examples";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../shared";
 
 import std;
 
-import.body_socket_fixture;
-import.connection_socket_fixture;
 import examples.examples;
 import examples.web_routes;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
 
 struct Stopped {
     ok: bool,

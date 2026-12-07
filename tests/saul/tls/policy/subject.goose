@@ -2,7 +2,7 @@ import cases from "./cases";
 import quill from "../../../../vendors/quill";
 import saul from "../../../../../saul.goose";
 import silly from "../../../..";
-import tls from "../../../../tls";
+import tls from "../../../../packages/tls";
 
 import os;
 import std;
@@ -200,6 +200,16 @@ fn request_policy(case: cases::Case) -> silly_tls::Policy {
     policy.groups_supplied = case.groups_supplied;
     policy.preference = preference_value(case.preference);
     return policy;
+}
+
+fn assert_observation_rejection(bundle: i64, provider_max: i64) {
+    var observation = Snapshot {
+        provider_max: provider_max,
+        credentials_ok: true,
+        error_index: 123
+    };
+    checks::assert_init_index_mismatch(bundle, str("[", version_json(provider_max), ",true,false]"),
+        accepted_state(observation));
 }
 
 fn provider_maximum(directory: const u8[:]) -> i64 {
@@ -457,6 +467,7 @@ fn::main() {
     let hybrid = silly_tls_group_supported("X25519MLKEM768") == 1;
     print("provider max=", version_name(provider_max));
     print("group capability hybrid=", boolean_text(hybrid));
+    assert_observation_rejection(bundle, provider_max);
     cases::assert_pair_suites(provider_max);
     let cases = if provider_max == 2 {
         cases::cases_tls13()

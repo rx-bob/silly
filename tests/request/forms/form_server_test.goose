@@ -1,14 +1,15 @@
 namespace form_server_test;
 
-import body_socket from "../body_socket";
 import examples from "../../../examples";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
 import examples.examples;
 import examples.form_routes;
+import test_helpers.web.body_socket_fixture;
 
 struct Stopped {
     ok: bool,

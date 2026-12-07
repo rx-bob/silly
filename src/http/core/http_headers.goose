@@ -147,7 +147,7 @@ fn parse_transfer_codings(state: FramingFields&, value: u8[:]) -> HeadResult {
     return HeadResult.Complete;
 }
 
-fn trim_http_space(value: u8[:]) -> const u8[:] {
+fn http_space_bounds(value: u8[:]) -> i64, i64 {
     var start = 0;
     var end = value.len;
     while start < end && (value[start] == ' ' || value[start] == '\t') {
@@ -156,5 +156,10 @@ fn trim_http_space(value: u8[:]) -> const u8[:] {
     while end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') {
         end -= 1;
     }
+    return start, end;
+}
+
+fn trim_http_space(value: u8[:]) -> const u8[:] {
+    let start, end = http_space_bounds(value);
     return value[start..end];
 }

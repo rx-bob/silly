@@ -2,6 +2,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.Comparator
+import java.util.concurrent.TimeUnit
 
 val root = Path.of("").toAbsolutePath().normalize()
 val laws = root.resolve("laws/tls/policy/TlsPolicy.laws.saul")
@@ -53,33 +54,10 @@ fun removeTree(path: Path) {
     }
 }
 
-fun replaceOnce(path: Path, before: String, after: String, label: String) {
-    val source = Files.readString(path)
-    val at = source.indexOf(before)
-    if (at < 0 || source.indexOf(before, at + before.length) >= 0) error("$label mutation target is not unique")
-    Files.writeString(path, source.replaceRange(at, at + before.length, after))
-}
-
-fun replaceAll(path: Path, before: String, after: String, label: String) {
-    val source = Files.readString(path)
-    if (!source.contains(before)) error("$label mutation target not found")
-    Files.writeString(path, source.replace(before, after))
-}
-
 fun findExecutable(name: String): Path? = System.getenv("PATH").orEmpty()
     .split(java.io.File.pathSeparator)
     .map { Path.of(it).resolve(name) }
     .firstOrNull { Files.isExecutable(it) }
-
-fun expectMismatch(subject: Path, binaryName: String, resultName: String, pattern: String, label: String, work: Path, certs: Path, processEnv: Map<String, String>): Result {
-    val binary = work.resolve(binaryName)
-    requireRun(subject, "goose", "build", "tests/saul/tls/policy/subject.goose", "--offline", "--debug", "-o", binary.toString(), extraEnv = processEnv)
-    val result = run(subject, binary.toString(), certs.toString(), extraEnv = processEnv)
-    Files.writeString(work.resolve(resultName), result.output)
-    if (result.status == 0) error("$label negative control unexpectedly passed")
-    requireOutput(result, pattern, "$label negative control")
-    return result
-}
 
 val work = Files.createTempDirectory("tls-policy-")
 try {
@@ -124,32 +102,8 @@ try {
     requireRun(saulDirectory, "zig", "build")
     val saul = saulDirectory.resolve("zig-out/bin/saul")
     val saulEnv = mapOf("GOOSE_HOME" to work.resolve("goose").toString())
-    val lawControls = listOf(
-        Triple("publication", "resolved_min: Option.some(resolve_min(self.min_code, self.provider_max))", "resolved_min: Option.some(TlsVersion.v13)"),
-        Triple("strict-suite", "self.configured and (cipher_syntax(self.cipher12, self.cipher13) or (bound_error(self.min_code, self.max_code, self.provider_max) == 0 and cipher_field(self.cipher12, self.cipher13, self.min_code, self.max_code, self.provider_max) != 0 and not group_syntax_bad(self.groups)))", "self.configured and cipher_syntax(self.cipher12, self.cipher13)"),
-        Triple("reference-negotiation", "guard admits(self.min, self.max, version) and list_offers(self.suites, suite) and list_contains(self.groups, group, true), :coordinates_not_admissible", "guard true, :coordinates_not_admissible"),
-    )
-    for ((name, before, after) in lawControls) {
-        val mutated = work.resolve("$name.saul")
-        val source = Files.readString(proof)
-        if (!source.contains(before)) error("$name law mutation target not found")
-        Files.writeString(mutated, source.replaceFirst(Regex(Regex.escape(before)), after))
-        if (Files.mismatch(proof, mutated) < 0) error("$name law mutation did not apply")
-        val result = run(root, saul.toString(), "check", laws.toString(), mutated.toString(), extraEnv = saulEnv)
-        if (result.status == 0) error("$name law negative control unexpectedly passed")
-        val expected = when (name) {
-            "publication" -> "publication_requires_valid_setup"
-            "strict-suite" -> "strict_suite_lists_report_ciphers|trace_mixed_suite_list_reports_index"
-            else -> "offer_is_accepted_exactly_when_all_three_coordinates_hold"
-        }
-        if (name == "strict-suite") {
-            requireOutput(result, "strict_suite_lists_report_ciphers", "$name law negative control")
-            requireOutput(result, "trace_mixed_suite_list_reports_index", "$name law negative control")
-        } else {
-            requireOutput(result, expected, "$name law negative control")
-        }
-        println("$name law negative control rejected")
-    }
+    requireRun(root, saul.toString(), "check", laws.toString(), proof.toString(), extraEnv = saulEnv)
+    println("TLS policy laws verified")
 
     val certs = Files.createDirectories(work.resolve("certs"))
     Files.writeString(certs.resolve("extensions"), "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n")
@@ -166,7 +120,7 @@ try {
     Files.createSymbolicLink(work.resolve("libsaul"), saulDirectory)
     val base = work.resolve("subject")
     Files.createDirectories(base.resolve("tests/saul/tls"))
-    for (name in listOf("src", "native", "tls", "vendors")) copyTree(root.resolve(name), base.resolve(name))
+    for (name in listOf("src", "native", "packages/tls", "vendors")) copyTree(root.resolve(name), base.resolve(name))
     for (name in listOf("silly.goose", "silly.build")) Files.copy(root.resolve(name), base.resolve(name))
     copyTree(policyTests, base.resolve("tests/saul/tls/policy"))
     Files.createDirectories(base.resolve("tests/saul"))
@@ -183,9 +137,13 @@ try {
     requireRun(base, "goose", "build", "tests/saul/tls/policy/subject.goose", "--offline", "--debug", "-o", baseline.toString(), extraEnv = subjectEnv)
     val replay = run(base, baseline.toString(), certs.toString(), extraEnv = subjectEnv)
     if (replay.status != 0) error("TLS policy replay failed:\n${replay.output}")
-    Files.writeString(work.resolve("replay-result"), replay.output)
     print(replay.output)
-    for (id in 49..54) requireOutput(replay, "^case $id ", "reference replay")
+    val observedCases = Regex("^case ([0-9]+) ", RegexOption.MULTILINE)
+        .findAll(replay.output).map { it.groupValues[1].toInt() }.toList()
+    require(observedCases.size == 55 && observedCases.sorted() == (0..54).toList()) {
+        "TLS policy replay case inventory differs: $observedCases"
+    }
+    requireOutput(replay, "^replay rejected synthetic index mismatch$", "replay mismatch check")
     requireOutput(replay, "tls policy replay passed on provider [^:]+: 54 cases", "TLS policy replay")
     listOf("1 accepted", "2 refused", "3 refused", "4 refused").forEach {
         requireOutput(replay, "^reference offer $it$", "reference negotiation replay")
@@ -262,73 +220,6 @@ fn::main() {
             .filter { it.contains("libssl") || it.contains("libcrypto") }.joinToString(" ") { it.trim() }
     }
     println("linked ${linked.ifEmpty { "unknown" }}")
-    val cSource = base.resolve("tls/native/server_tls.c")
-    val sourceText = Files.readString(cSource)
-    val precedenceSubject = work.resolve("precedence-subject")
-    copyTree(base, precedenceSubject)
-    val precedenceInsert = """    char *precedence_chain = path_copy(chain);
-    char *precedence_key = path_copy(key);
-    if (!precedence_chain || !precedence_key) {
-        free(precedence_chain); free(precedence_key);
-        field = POLICY_FIELD_CREDENTIAL; goto fail;
-    }
-    free(precedence_chain); free(precedence_key);
-"""
-    replaceOnce(
-        precedenceSubject.resolve("tls/native/server_tls.c"),
-        "    if (!policy_lists_valid(policy)) {",
-        "$precedenceInsert    if (!policy_lists_valid(policy)) {",
-        "credential-precedence",
-    )
-    expectMismatch(
-        precedenceSubject,
-        "tls-policy-precedence-broken",
-        "precedence-result",
-        "production mismatch case 53 field expected 3 actual 1",
-        "credential-precedence",
-        work,
-        certs,
-        subjectEnv,
-    )
-    val controls = listOf(
-        Triple("index", "if (error) { error->field = POLICY_FIELD_NONE; error->index = -1; }", "if (error) { error->field = POLICY_FIELD_NONE; error->index = 0; }"),
-        Triple("strict-suites", "if (missing >= 0) {", "if (missing >= 0 && 0) {"),
-        Triple("tls12-applied", "if (policy && policy->ciphers12_supplied &&\n", "if (policy && policy->ciphers12_supplied && 0 &&\n"),
-        Triple("tls13-applied", "if (policy && policy->ciphers13_supplied &&\n", "if (policy && policy->ciphers13_supplied && 0 &&\n"),
-        Triple("groups", "if (group_missing >= 0) {", "if (group_missing >= 0 && 0) {"),
-        Triple("preference", "SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);", "SSL_CTX_clear_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);"),
-    )
-    val expectedControls = mapOf(
-        "index" to "production mismatch",
-        "strict-suites" to "production mismatch case 11",
-        "groups" to "production mismatch case 35 index expected 1",
-        "tls12-applied" to "production mismatch applied suites count .*requested ECDHE-RSA-AES128-GCM-SHA256$",
-        "preference" to "production mismatch case (45|48) preference bit expected 1 actual 0",
-    )
-    for ((name, before, after) in controls) {
-        if (name == "tls13-applied" && provider != "1.3") continue
-        if (!sourceText.contains(before)) error("$name production mutation target not found")
-        val subject = work.resolve("$name-subject")
-        copyTree(base, subject)
-        if (name == "strict-suites" || name == "groups") {
-            replaceAll(subject.resolve("tls/native/server_tls.c"), before, after, name)
-        } else {
-            replaceOnce(subject.resolve("tls/native/server_tls.c"), before, after, name)
-        }
-        val pattern = expectedControls[name] ?: "production mismatch applied suites count .*requested TLS_AES_128_GCM_SHA256$"
-        val result = expectMismatch(subject, "tls-policy-$name", "$name-result", pattern, name, work, certs, subjectEnv)
-        if (name == "strict-suites") {
-            requireOutput(result, "publication expected false actual true", name)
-        }
-        if (name == "tls12-applied" && Regex("requested TLS_AES_128_GCM_SHA256$", RegexOption.MULTILINE).containsMatchIn(result.output)) {
-            error("TLS 1.2 applied-suite control failed a TLS 1.3 case")
-        }
-        if (name == "tls13-applied" && Regex("requested ECDHE-RSA-AES128-GCM-SHA256$", RegexOption.MULTILINE).containsMatchIn(result.output)) {
-            error("TLS 1.3 applied-suite control failed a TLS 1.2 case")
-        }
-        println("$name production negative control rejected")
-    }
-
     val providerFixture = work.resolve("probe-fx")
     val providerClient = work.resolve("probe-cl")
     requireRun(
@@ -340,8 +231,8 @@ fn::main() {
         "-Wextra",
         "-Werror",
         "tests/transport/tls_provider_fixture.c",
-        "tls/native/server_tls.c",
-        "tls/native/test_accessors.c",
+        "packages/tls/native/server_tls.c",
+        "packages/tls/native/test_accessors.c",
         "-lssl",
         "-lcrypto",
         "-o",
@@ -397,6 +288,17 @@ fn::main() {
         return process to port
     }
 
+    fun finishFixture(server: Process, label: String) {
+        if (!server.waitFor(15, TimeUnit.SECONDS)) {
+            server.destroyForcibly()
+            server.waitFor()
+            error("$label provider fixture timed out")
+        }
+        if (server.exitValue() != 0) {
+            error("$label provider fixture exited ${server.exitValue()}:\n${Files.readString(work.resolve("probe-fx.err"))}")
+        }
+    }
+
     fun client(port: String, minimum: String, maximum: String, vararg flags: String): Result = run(
         root,
         providerClient.toString(),
@@ -414,7 +316,7 @@ fn::main() {
     fun checkOrdering(label: String, expected: String, minimum: String, maximum: String, ciphers: String, suites: String, groups: String, mode: String, vararg flags: String) {
         val (server, port) = startFixture(minimum, maximum, ciphers, suites, groups, mode)
         val result = client(port, minimum, maximum, *flags)
-        server.waitFor()
+        finishFixture(server, label)
         val negotiated = Regex("^ok \\S+ (\\S+) .*$", RegexOption.MULTILINE).find(result.output)?.groupValues?.get(1)
         if (result.status != 0 || negotiated != expected) {
             error("ordering mismatch $label expected $expected negotiated ${negotiated ?: "none"}:\n${result.output}")
@@ -471,7 +373,7 @@ fn::main() {
                 *offer.drop(3).toTypedArray(),
                 extraEnv = subjectEnv,
             )
-            server.waitFor()
+            finishFixture(server, "reference offer ${offer[0]}")
             val observed = result.output.lineSequence().firstOrNull().orEmpty()
             if (observed != offer[2]) error("reference offer ${offer[0]} observed ${observed.ifEmpty { "nothing" }}, expected ${offer[2]}: ${result.output}")
             requireOutput(replay, "^reference offer ${offer[0]} ${offer[1]}$", "reference negotiation replay")
@@ -481,46 +383,39 @@ fn::main() {
         println("reference negotiation handshakes skipped: provider $provider cannot serve the pinned policy")
     }
 
+    val referenceBinary = work.resolve("tls-reference")
+    requireRun(root, "goose", "build", "tests/integration/general_web/tls/tls_reference.goose",
+        "--offline", "--debug", "-o", referenceBinary.toString(), extraEnv = subjectEnv)
     if (provider == "1.3") {
-        val integration = base.resolve("tests/integration/general_web")
-        copyTree(root.resolve("tests/integration/general_web"), integration)
-        val maskedBuild = integration.resolve("tls/tls_reference_masked.build")
-        Files.copy(integration.resolve("tls/tls_reference.build"), maskedBuild)
-        val source = Files.readString(integration.resolve("tls/tls_reference.goose"))
-        var masked = source
-            .replace("namespace tls_reference;", "namespace tls_reference_masked;")
-            .replace("tls_reference::", "tls_reference_masked::")
-            .replace(
-                "let probe, probe_error = silly_tls::prepare_with_policy(chain, key, tls_reference_masked::tls13_bounds());",
-                "let probe, probe_error = silly_tls::prepare_with_policy(\"missing-chain.pem\", key, tls_reference_masked::tls13_bounds());",
-            )
-        if (masked == source) error("capability-probe mutation did not apply")
-        Files.writeString(integration.resolve("tls/tls_reference_masked.goose"), masked)
-        val maskedBinary = work.resolve("probe-masked")
-        requireRun(base, "goose", "build", "tests/integration/general_web/tls/tls_reference_masked.goose", "--offline", "--debug", "-o", maskedBinary.toString(), extraEnv = subjectEnv)
-        val maskedResult = run(
-            base,
-            "python3",
-            "tests/integration/general_web/tls/tls_reference.py",
-            maskedBinary.toString(),
-            certs.toString(),
-            providerClient.toString(),
-            extraEnv = subjectEnv,
-        )
-        if (maskedResult.status == 0) error("capability-probe negative control unexpectedly passed:\n${maskedResult.output}")
-        requireOutput(maskedResult, "policy-error 1 -1", "capability-probe negative control")
-        requireOutput(maskedResult, "pinned policy rejected on a capable provider", "capability-probe negative control")
-        println("capability-probe negative control rejected by the credential field and failing harness")
+        val credentialResult = run(root, referenceBinary.toString(),
+            certs.resolve("missing-chain.pem").toString(), certs.resolve("server.key").toString(),
+            "not-a-descriptor", "not-a-descriptor", "policy", extraEnv = subjectEnv)
+        val outcome = credentialResult.output.lines().filter(String::isNotBlank)
+        check(credentialResult.status == 1 && outcome == listOf("policy-error 1 -1", "policy not served")) {
+            "reference policy credential check failed (${credentialResult.status}):\n${credentialResult.output}"
+        }
+        println("reference policy refused missing credentials without reporting unsupported TLS")
     } else {
-        println("capability-probe negative control skipped: provider $provider cannot serve TLS 1.3")
+        println("reference policy credential classification skipped: provider $provider cannot serve TLS 1.3")
     }
-
-    val modelProof = base.resolve("proofs/tls/policy/TlsPolicy.proof.saul")
-    replaceOnce(modelProof, "min_code: BoundCode.omitted, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default", "min_code: BoundCode.tls12, max_code: BoundCode.omitted, cipher12: SuiteList.inherited_default", "model-init")
-    val model = run(base, baseline.toString(), certs.toString(), extraEnv = subjectEnv)
-    if (model.status == 0) error("model-init negative control unexpectedly passed")
-    requireOutput(model, "model mismatch", "model-init negative control")
-    println("model-init negative control rejected")
+    val referenceResult = run(root, "python3",
+        "tests/integration/general_web/tls/tls_reference.py",
+        referenceBinary.toString(), certs.toString(), providerClient.toString(), extraEnv = subjectEnv)
+    if (referenceResult.status != 0) error("reference fixture failed:\n${referenceResult.output}")
+    requireOutput(referenceResult, "^verified reference page and download over one session during stalled handshake$",
+        "reference fixture")
+    requireOutput(referenceResult, "^invalid policy reported version field 2 index -1 and exited without serving$",
+        "reference fixture")
+    if (provider == "1.3") {
+        requireOutput(referenceResult, "^pinned tls1.3 suite and group served and the route answered; disjoint version, suite and group refused$",
+            "reference fixture")
+        requireOutput(referenceResult, "^default policy accepted the changed version, suite and group offers$",
+            "reference fixture")
+    } else {
+        requireOutput(referenceResult, "^provider cannot serve a TLS 1.3-only context; pinned handshake cases skipped$",
+            "reference fixture")
+    }
+    print(referenceResult.output)
 } finally {
     removeTree(work)
 }

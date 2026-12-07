@@ -156,7 +156,7 @@ Release/debug builds and runs use matching Goose runtime `4d3da949e563` on macOS
 with Apple clang 17 and Ubuntu 24.04 x64 (Docker Desktop emulation) with GCC 13.3.
 Existing context, HTTP head and real-server fixtures remain regression gates. No
 production queue executor, timer scheduler, SSE formatting or new native shim is added.
-The standalone `reference/dispatch_proof.goose` remains the narrow original guard proof;
+The standalone `tests/lifetimes/dispatch_proof.goose` remains the narrow original guard proof;
 the new fixtures provide its missing ownership and callback evidence.
 
 Final E1.S4 result: all five positive fixtures pass both modes on both platforms;

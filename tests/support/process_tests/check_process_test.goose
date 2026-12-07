@@ -1,6 +1,6 @@
 namespace check_process_test;
 
-import process from "../../../support/goose_check";
+import process from "../goose_check";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 

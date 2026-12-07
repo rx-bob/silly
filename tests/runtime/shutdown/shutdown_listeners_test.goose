@@ -1,17 +1,18 @@
 namespace shutdown_listeners_test;
 
-import body_socket from "../body_socket";
-import connection_socket from "../connection_socket";
 import examples from "../../../examples";
-import native_control from "../native_control";
 import quill from "../../../vendors/quill";
 import shutdown_socket from "../shutdown_socket";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
 import examples.promptnook_contract.adapters;
 import examples.promptnook_contract.native_bindings;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
+import test_helpers.web.native_control;
 
 thread_fn supervisor(api: i32, portal: i32, wake: i32) {
     var listeners: silly_transport::Descriptor[2] = [silly_transport::Descriptor {

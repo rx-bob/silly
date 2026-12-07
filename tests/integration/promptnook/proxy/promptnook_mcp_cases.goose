@@ -1,6 +1,6 @@
 namespace promptnook_mcp_cases;
 
-import client from "../../../../client";
+import client from "../../../../packages/client";
 import examples from "../../../../examples";
 import fixtures from "../fixtures";
 import silly from "../../../..";

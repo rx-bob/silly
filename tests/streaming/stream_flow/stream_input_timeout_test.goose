@@ -1,11 +1,13 @@
 namespace stream_input_timeout_test;
 
-import body_socket from "../body_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 import stream_http from "../core";
+import test_helpers from "../../support/shared";
 
 import std;
+
+import test_helpers.web.body_socket_fixture;
 
 fn run() {
     qlimit<stream_http::Started>(1);

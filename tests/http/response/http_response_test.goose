@@ -2,10 +2,11 @@ namespace http_response_test;
 
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
 
-import.response_fixture;
+import test_helpers.contracts.response_fixture;
 
 fn buffered_versions() {
     response_test::verify(response_test::Case {

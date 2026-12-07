@@ -1,10 +1,12 @@
 namespace http_body_server_test;
 
-import body_socket from "../body_socket";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+import test_helpers from "../../support/shared";
 
 import std;
+
+import test_helpers.web.body_socket_fixture;
 
 var handled: i64 = 0;
 

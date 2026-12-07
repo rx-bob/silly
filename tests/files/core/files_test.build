@@ -1,1 +1,1 @@
-c_sources = ["files_fixture.c"];
+c_sources = ["../../support/web/files_fixture.c"];

@@ -3,8 +3,8 @@
 Import `silly` from the checkout's package root and keep application `main` outside
 the library. The three-callback families use compile-time functions, not stored
 closures or request-time registration. The complete
-[small application](../reference/app.goose) is the starting point;
-[response helpers](../reference/responses.goose) is a runnable example of each
+[small application](../examples/reference/app.goose) is the starting point;
+[response helpers](../examples/reference/responses.goose) is a runnable example of each
 ordinary response form.
 
 ## Startup and route declarations
@@ -105,7 +105,7 @@ hard cap, separate from the HTTP buffered-body limit. A bigger HTTP limit does n
 make native work messages bigger. Retain custom application parsing inside the lane
 where it touches Turso/password/ZIP state. Nonblocking unrelated routes stay inline.
 
-The [PromptNook reference](../reference/promptnook.goose) demonstrates initialization,
+The [PromptNook reference](../examples/reference/promptnook.goose) demonstrates initialization,
 registration and shutdown with inert handlers. The
 [native fixture](../examples/promptnook_contract/native_state.goose) proves process-global
 C-state sequencing and close-once ownership; it does not link a real database.

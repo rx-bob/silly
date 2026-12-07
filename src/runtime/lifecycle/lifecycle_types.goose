@@ -99,7 +99,7 @@ enum ServerEvent {
     Stop,
 }
 const EMPTY_ACCESS_HEADER_FIELDS: HeaderField[0] = [];
-var empty_access_render_storage: u8[0] = [];
+let EMPTY_ACCESS_RENDER_STORAGE: u8[0] = [];
 
 struct HookState {
     logger: quill::Logger = DISABLED_LOGGER,
@@ -112,7 +112,7 @@ struct HookState {
     access_head_stride: i64 = 0,
     access_header_fields: const HeaderField[:] = EMPTY_ACCESS_HEADER_FIELDS,
     access_header_stride: i64 = 0,
-    access_render_bytes: u8[:] = empty_access_render_storage,
+    access_render_bytes: u8[:] = EMPTY_ACCESS_RENDER_STORAGE,
     failure: HookResult = HookResult.Ok,
     failure_stage: ServerStage = ServerStage.Service,
 }

@@ -1,0 +1,15 @@
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  readability-braces-around-statements,
+  readability-function-size,
+  readability-function-cognitive-complexity,
+  readability-isolate-declaration,
+  readability-misleading-indentation
+HeaderFilterRegex: '(^|/)(native|tests)/'
+ExcludeHeaderFilterRegex: '(^|/)(vendor|vendors)/'
+CheckOptions:
+  readability-function-size.LineThreshold: 80
+  readability-function-size.NestingThreshold: 4
+  readability-function-cognitive-complexity.Threshold: 20

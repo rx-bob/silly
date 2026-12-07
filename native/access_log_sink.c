@@ -79,6 +79,7 @@ typedef struct {
 } AccessRegistry;
 
 enum { ACCESS_FILE = 1, ACCESS_UNIX = 2, ACCESS_PIPE = 3 };
+
 enum {
     ACCESS_CONNECT_TIMEOUT_MS = 500,
     ACCESS_WAIT_WRITE_MS = 100,
@@ -97,7 +98,7 @@ static int64_t monotonic_ms(void) {
 }
 
 static void best_effort_stderr(const char *data, size_t length) {
-    struct pollfd ready = {.fd = STDERR_FILENO, .events = POLLOUT};
+    struct pollfd ready = { .fd = STDERR_FILENO, .events = POLLOUT };
     if (poll(&ready, 1, 0) <= 0 || !((unsigned int)ready.revents & (unsigned int)POLLOUT)) {
         return;
     }
@@ -214,7 +215,7 @@ static int spawn_pipe_child(const char *command, const int fds[2], pid_t *child)
         error = posix_spawnattr_setpgroup(&attributes, 0);
     }
 #endif
-    char *const argv[] = {(char *)"sh", (char *)"-c", (char *)command, NULL};
+    char *const argv[] = { (char *)"sh", (char *)"-c", (char *)command, NULL };
     if (!error) {
         error = posix_spawn(child, "/bin/sh", &actions, &attributes, argv, environ);
     }
@@ -242,13 +243,14 @@ static int open_command(AccessSink *sink) {
 }
 
 static int wait_writable(int fd) {
-    struct pollfd ready = {.fd = fd, .events = POLLOUT};
+    struct pollfd ready = { .fd = fd, .events = POLLOUT };
     int result;
     do {
         result = poll(&ready, 1, ACCESS_WAIT_WRITE_MS);
     } while (result < 0 && errno == EINTR);
-    if (result > 0 && ((unsigned int)ready.revents &
-                       ((unsigned int)POLLERR | (unsigned int)POLLHUP | (unsigned int)POLLNVAL))) {
+    if (result > 0 &&
+        ((unsigned int)ready.revents &
+            ((unsigned int)POLLERR | (unsigned int)POLLHUP | (unsigned int)POLLNVAL))) {
         errno = EPIPE;
         return -1;
     }
@@ -262,7 +264,7 @@ static int connect_unix(int fd, const struct sockaddr_un *address) {
     if (errno != EINPROGRESS && errno != EAGAIN) {
         return errno;
     }
-    struct pollfd wait = {.fd = fd, .events = POLLOUT};
+    struct pollfd wait = { .fd = fd, .events = POLLOUT };
     int ready;
     do {
         ready = poll(&wait, 1, ACCESS_CONNECT_TIMEOUT_MS);
@@ -283,7 +285,7 @@ static int connect_unix(int fd, const struct sockaddr_un *address) {
 
 static int open_unix(AccessSink *sink) {
     size_t length = strlen(sink->key);
-    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
     if (length >= sizeof address.sun_path) {
         errno = ENAMETOOLONG;
         return -1;
@@ -473,7 +475,7 @@ int64_t silly_access_log_registry_create(void) {
 }
 
 static pid_t wait_child(pid_t child, int attempts) {
-    const struct timespec interval = {0, ACCESS_CHILD_POLL_NS};
+    const struct timespec interval = { 0, ACCESS_CHILD_POLL_NS };
     for (int i = 0; i < attempts; i++) {
         pid_t result = waitpid(child, NULL, WNOHANG);
         if (result > 0 || (result < 0 && errno != EINTR)) {
@@ -630,7 +632,7 @@ int32_t silly_access_log_sink_enqueue(int64_t raw, int64_t id, AccessBytes bytes
     memcpy(sink->bytes + start, bytes.data, first);
     memcpy(sink->bytes, bytes.data + first, length - first);
     size_t index = (sink->record_head + sink->queued_records) % ACCESS_QUEUE_RECORDS;
-    sink->records[index] = (AccessRecord){.len = length, .start = start};
+    sink->records[index] = (AccessRecord){ .len = length, .start = start };
     sink->queued_records++;
     sink->queued_bytes += length;
     pthread_cond_signal(&sink->available);
@@ -644,8 +646,8 @@ void silly_access_log_test_fail_next_spawn(int64_t raw) {
     registry->fail_next_spawn = 1;
 }
 
-void silly_access_log_test_inject_file_writes(int64_t raw, int64_t id, int eintr_count,
-                                              size_t short_count) {
+void silly_access_log_test_inject_file_writes(
+    int64_t raw, int64_t id, int eintr_count, size_t short_count) {
     AccessRegistry *registry = (AccessRegistry *)(uintptr_t)raw;
     AccessSink *sink = registry->sinks[id - 1];
     pthread_mutex_lock(&sink->mutex);
@@ -689,8 +691,8 @@ static void sink_close(AccessSink *sink) {
             suffix = " after write failure";
         }
         int length = snprintf(notice, sizeof notice,
-                              "silly: access log sink dropped %lld complete records%s\n",
-                              (long long)sink->dropped, suffix);
+            "silly: access log sink dropped %lld complete records%s\n", (long long)sink->dropped,
+            suffix);
         if (length > 0 && length < (int)sizeof notice) {
             best_effort_stderr(notice, (size_t)length);
         }

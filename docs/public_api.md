@@ -25,18 +25,18 @@ record compiler-tested lifetime and response-phase rules.
 
 | Reference | Contract exercised | Implementation owners |
 | --- | --- | --- |
-| [app.goose](../reference/app.goose) | Startup routes, typed handler, text and typed JSON | E1.S3, E3.S1–E3.S3, E4.S3, E5.S1 |
-| [promptnook.goose](../reference/promptnook.goose) | Scopes, CORS, serialized native state, raw inputs, lifecycle | E3.S2–E3.S3, E4.S1, E5.S2–E5.S3, E6.S3–E6.S4 |
-| [responses.goose](../reference/responses.goose) | HTML, query/form, JSON bytes, binary, attachments, redirects, guards | E4.S2–E4.S3, E5.S1, E3.S3, E8.S1 |
-| [streaming.goose](../reference/streaming.goose) | Owned SSE producer state and completion hooks | E1.S4, E5.S2, E7.S1, E7.S3 |
-| [request_stream.goose](../reference/request_stream.goose) | Streamed request input, bounded output and cancellation | E2.S2, E7.S1–E7.S2 |
-| [files_and_portal.goose](../reference/files_and_portal.goose) | Static files, query policy, retained proxy operations | E4.S2, E8.S1–E8.S4, E9.S1–E9.S4 |
+| [app.goose](../examples/reference/app.goose) | Startup routes, typed handler, text and typed JSON | E1.S3, E3.S1–E3.S3, E4.S3, E5.S1 |
+| [promptnook.goose](../examples/reference/promptnook.goose) | Scopes, CORS, serialized native state, raw inputs, lifecycle | E3.S2–E3.S3, E4.S1, E5.S2–E5.S3, E6.S3–E6.S4 |
+| [responses.goose](../examples/reference/responses.goose) | HTML, query/form, JSON bytes, binary, attachments, redirects, guards | E4.S2–E4.S3, E5.S1, E3.S3, E8.S1 |
+| [streaming.goose](../examples/reference/streaming.goose) | Owned SSE producer state and completion hooks | E1.S4, E5.S2, E7.S1, E7.S3 |
+| [request_stream.goose](../examples/reference/request_stream.goose) | Streamed request input, bounded output and cancellation | E2.S2, E7.S1–E7.S2 |
+| [files_and_portal.goose](../examples/reference/files_and_portal.goose) | Static files, query policy, retained proxy operations | E4.S2, E8.S1–E8.S4, E9.S1–E9.S4 |
 
 All six are implemented executable consumers. PromptNook uses deterministic contract
 handlers instead of unresolved `application::` placeholders; real domain behavior
 remains application-owned. Standard library calls (`str`, `print`, `exit`) and
 application callbacks/types are not Silly API.
-[dispatch_proof.goose](../reference/dispatch_proof.goose) is a separate narrow proof:
+[dispatch_proof.goose](../tests/lifetimes/dispatch_proof.goose) is a separate narrow proof:
 it uses production preparation/matching plus a local endpoint-guard exercise. It is
 not an HTTP server or evidence by itself for scheduler, queue or retained-state safety.
 Those contracts have their own executable tests and the E10 integration suites.
@@ -287,7 +287,7 @@ E6.S3 adds named native ownership: `ExecutorOptions.serialized_name` binds one b
 name to executor lane zero; `Execution.Serialized { lane }` selects it. The `Execution`
 alias names `ExecutionClass`. `router.execution(...)` snapshots inherited scope policy,
 while explicit route options override it. `Owner.is_serialized(name)` gates lane-only
-native Start/Stop. The [PromptNook reference](../reference/promptnook.goose) now uses
+native Start/Stop. The [PromptNook reference](../examples/reference/promptnook.goose) now uses
 concrete I/O/lane bridges and copied startup seed; native global-state inventory and
 migration limits are recorded in [consumer requirements](promptnook_requirements.md#e6s3-native-ownership-boundary).
 
@@ -375,7 +375,7 @@ handles; their lifetime remains with application startup/shutdown.
 
 This revises the proposed `router.files` built-in action: explicit typed dispatch
 preserves the existing callback and stream ownership model without hidden route
-closures. The now-executable [Portal reference](../reference/files_and_portal.goose)
+closures. The now-executable [Portal reference](../examples/reference/files_and_portal.goose)
 uses only implemented APIs. The separate proxy remains E9 work.
 
 `StaticLookupEvent` reports `Directory` or `Missing`, the owned selected path,
@@ -458,7 +458,7 @@ including zero-output duplex callbacks. Set `selected`, `status`, `content_type`
 The pointer is null after commitment and during cancellation. Limits and response
 policy still apply; invalid or oversized mapped responses fall back to the standard 500.
 See [client composition](client.md#proxy-composition) and the executable
-[Portal reference](../reference/files_and_portal.goose).
+[Portal reference](../examples/reference/files_and_portal.goose).
 
 ## E9.S4 consumer policy examples
 

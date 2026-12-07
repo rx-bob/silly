@@ -14,6 +14,7 @@ void proof(void) {
     __CPROVER_havoc_object(&tail);
     __CPROVER_havoc_object(&after_cr);
     __CPROVER_assert(chunk_separator_g(byte, after_cr, 0), "chunk-data CRLF separator");
-    __CPROVER_assert(chunk_terminator_g(byte, tail, 0), "chunked body stops at the empty trailer line");
+    __CPROVER_assert(
+        chunk_terminator_g(byte, tail, 0), "chunked body stops at the empty trailer line");
     __CPROVER_assert(head_terminator_g(byte, tail), "request head stops at the empty line");
 }

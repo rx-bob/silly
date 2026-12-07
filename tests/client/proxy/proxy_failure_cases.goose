@@ -1,6 +1,6 @@
 namespace proxy_failures;
 
-import client from "../../../client";
+import client from "../../../packages/client";
 import silly from "../../../";
 
 import std;

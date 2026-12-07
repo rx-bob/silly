@@ -1,1 +1,1 @@
-c_sources = ["../../../native/check_process.c", "check_process_fixture.c"];
+c_sources = ["../goose_check/check_process.c", "check_process_fixture.c"];

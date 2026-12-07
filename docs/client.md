@@ -3,10 +3,10 @@
 E9.S1 adds an explicitly imported package:
 
 ```goose
-import silly_client from "../client";
+import silly_client from "../packages/client";
 ```
 
-`client/client.build` compiles the single native adapter translation unit and links
+`packages/client/client.build` compiles the single native adapter translation unit and links
 `libcurl` and zlib. The core `silly` package does neither. The core consumer executable was
 built and run on macOS arm64; `otool -L` showed only `libSystem.B.dylib`.
 
@@ -259,18 +259,17 @@ to the environment actually exercised; Linux remains a supported implementation 
 
 ## Proxy composition
 
-Add `import proxy from "../client";` alongside the client and core imports to opt into
+Add `import proxy from "../packages/client";` alongside the client and core imports to opt into
 server composition. `proxy_response(ctx, ProxyOptions)` admits an upstream request and selects a deferred,
 duplex server stream. The context's stream state is `ProxyTransfer`; its callback calls
 `proxy_step(state, event, out)` or `proxy_step_with_policy(state, event, out, map_error,
 inspect)`. Register upload routes with `RouteOptions {body: BodyMode.Streamed, ..}`.
 Use `ProxyOptions.headers` for optional overrides (`headers: []` is explicit).
-For local programs importing both core and its nested client directory, Goose resolves
-one package root: the program needs a `.build` manifest listing the client native source
-and `curl`/`z` libraries. [The reference manifest](../reference/files_and_portal.build)
-shows this opt-in linkage; core-only consumers remain free of those dependencies.
+The optional client package owns its native source and `curl`/`z` linkage in
+[its manifest](../packages/client/client.build). Programs importing both core and the
+client do not repeat those entries; core-only consumers remain free of those dependencies.
 Buffered routes retain their existing body limit; proxying does not silently collect
-streamed uploads. See [the Portal listener](../reference/files_and_portal.goose) for
+streamed uploads. See [the Portal listener](../examples/reference/files_and_portal.goose) for
 composition with static files, explicit client startup, and shutdown.
 
 `ProxyOptions.client` and `target_url` are application choices. `proxy_target(out,

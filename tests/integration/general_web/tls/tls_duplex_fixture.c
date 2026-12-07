@@ -2,8 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-
-
 static struct silly_tls_dispatch duplex;
 static const struct silly_tls_dispatch *source;
 static int suspended;
@@ -21,7 +19,9 @@ static int64_t upload_write(int64_t session, const uint8_t *bytes, int64_t count
 }
 
 int64_t tls_duplex_provider(int64_t provider) {
-    if (!getenv("SILLY_TEST_DUPLEX_RETRY")) return provider;
+    if (!getenv("SILLY_TEST_DUPLEX_RETRY")) {
+        return provider;
+    }
     source = (const struct silly_tls_dispatch *)(intptr_t)provider;
     duplex = *source;
     duplex.write = upload_write;

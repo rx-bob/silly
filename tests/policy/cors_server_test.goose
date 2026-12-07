@@ -2,11 +2,12 @@ namespace cors_server_test;
 
 import quill from "../../vendors/quill";
 import silly from "../..";
+import test_helpers from "../support/shared";
 
 import std;
 
-import.body_socket_fixture;
-import.connection_socket_fixture;
+import test_helpers.web.body_socket_fixture;
+import test_helpers.web.connection_socket_fixture;
 
 struct App {
     handled: i64 = 0

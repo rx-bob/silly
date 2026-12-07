@@ -6,7 +6,7 @@ before any listener is opened. The named handler receives `Context<NoState, NoSt
 and the selected application route value. An ordinary enum match selects application
 functions; no runtime function pointer table or generated route DSL is involved.
 
-The registration API in `reference/app.goose` is implemented. Its JSON and text helpers
+The registration API in `examples/reference/app.goose` is implemented. Its JSON and text helpers
 remain future stories; `examples/routed.goose` is the executable version using current
 response operations. It registers a static health route, scoped workspace capture and
 asset catch-all. `examples/hello.goose` retains the lower-level buffered server example.

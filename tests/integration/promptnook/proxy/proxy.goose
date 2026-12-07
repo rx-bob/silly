@@ -1,6 +1,6 @@
 namespace promptnook_proxy;
 
-import client from "../../../../client";
+import client from "../../../../packages/client";
 import examples from "../../../../examples";
 import fixtures from "../fixtures";
 import portal from "../portal";

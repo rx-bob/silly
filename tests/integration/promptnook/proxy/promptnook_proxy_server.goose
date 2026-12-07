@@ -1,6 +1,6 @@
 namespace pn_server;
 
-import client from "../../../../client";
+import client from "../../../../packages/client";
 import examples from "../../../../examples";
 import silly from "../../../..";
 

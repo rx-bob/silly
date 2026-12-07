@@ -1,6 +1,6 @@
 # Buffered response helpers
 
-E5.S1 implements the response forms in `reference/responses.goose`. Import `silly` and
+E5.S1 implements the response forms in `examples/reference/responses.goose`. Import `silly` and
 call them inside a checked endpoint. Successful helpers prepare a response and return
 normally; they do not imply transport delivery. Failures stop the endpoint through the
 existing guard boundary. Every helper rejects a second response, including an attempt

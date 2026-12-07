@@ -1,6 +1,6 @@
 namespace proxy_server;
 
-import client from "../../../client";
+import client from "../../../packages/client";
 import quill from "../../../vendors/quill";
 import silly from "../../../";
 
