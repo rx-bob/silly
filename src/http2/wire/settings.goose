@@ -192,30 +192,6 @@ fn append_control_frame(
     return FrameError.None;
 }
 
-fn append_settings_frame(
-    out: u8[>..]&,
-    settings: ConnectionSettings&,
-    budget: FrameBudget&,
-    output_limit: i64
-) -> FrameError {
-    if spend_frame_budget(budget, 0) != FrameError.None {
-        return FrameError.BudgetExhausted;
-    }
-    let header = FrameHeader {
-        payload_bytes: 0,
-        kind: 4,
-        ..
-    };
-    let result = encode_frame_header(out, header, output_limit);
-    if result != FrameError.None {
-        budget.bytes_remaining += FRAME_HEADER_BYTES;
-        budget.frames_remaining += 1;
-        return result;
-    }
-    settings.local_settings_outstanding += 1;
-    return FrameError.None;
-}
-
 fn append_initial_server_settings(
     out: u8[>..]&,
     settings: ConnectionSettings&,
@@ -248,24 +224,6 @@ fn append_initial_server_settings(
     budget.frames_remaining = available_budget.frames_remaining;
     settings.local_settings_outstanding += 1;
     return FrameError.None;
-}
-
-fn append_settings_ack(out: u8[>..]&, settings: ConnectionSettings&, budget: FrameBudget&, output_limit: i64)
-    -> FrameError {
-    if settings.peer_settings_ack_pending == 0 {
-        return FrameError.ProtocolError;
-    }
-    let header = FrameHeader {
-        payload_bytes: 0,
-        kind: 4,
-        flags: SETTINGS_ACK_FLAG,
-        ..
-    };
-    let result = append_control_frame(out, header, "", budget, output_limit);
-    if result == FrameError.None {
-        settings.peer_settings_ack_pending -= 1;
-    }
-    return result;
 }
 
 fn append_ping_ack(out: u8[>..]&, payload: u8[:], budget: FrameBudget&, output_limit: i64) -> FrameError {

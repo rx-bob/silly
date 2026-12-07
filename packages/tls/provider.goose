@@ -20,6 +20,10 @@ extern fn silly_tls_pending(session: i64) -> i64;
 
 extern fn silly_tls_alpn(session: i64) -> i64;
 
+extern fn silly_tls_dispatch() -> i64;
+
+extern fn silly_tls_dispatch_http2() -> i64;
+
 enum VersionBound {
     Inherit,
     Tls12,
@@ -441,13 +445,9 @@ fn protocol(session: Session) -> Protocol {
     };
 }
 
-extern fn silly_tls_dispatch() -> i64;
-
 fn dispatch() -> i64 {
     return silly_tls_dispatch();
 }
-
-extern fn silly_tls_dispatch_http2() -> i64;
 
 fn dispatch_http2() -> i64 {
     return silly_tls_dispatch_http2();

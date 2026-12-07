@@ -265,15 +265,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     var cookie: u8[>..] = [];
     var views: HeaderView[>..] = [];
     h2_request_views(request.headers, parsed, cookie, views);
-    var index: HeaderIndexEntry[>..] = [];
-    for field in views.len {
-        index_header(index, views, field, HeaderField {
-                name_start: 0,
-                name_bytes: 0,
-                value_start: 0,
-                value_bytes: 0,
-            });
-    }
+    let index = h2_request_index(views);
     let body = h2_request_payload(owner, key.slot);
     let app_request = Request {
         listener_id: request.completion.listener_id,

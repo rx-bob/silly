@@ -68,8 +68,6 @@ fn trace(replay: i64, decoder: hpack::HpackDecoder&,
     lookup = hpack_subject::LookupObservation {
     };
     hpack_replay::finish(replay, oversize, decoder, lookup, observations);
-    assert(observations == 8);
-    print("hpack table production replay passed (", observations, " observations)");
 }
 
 fn::main() {

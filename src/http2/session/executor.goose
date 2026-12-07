@@ -103,15 +103,7 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
     var cookie: u8[>..] = [];
     var views: HeaderView[>..] = [];
     h2_request_views(decoded, parsed, cookie, views);
-    var index: HeaderIndexEntry[>..] = [];
-    for field in views.len {
-        index_header(index, views, field, HeaderField {
-                name_start: 0,
-                name_bytes: 0,
-                value_start: 0,
-                value_bytes: 0,
-            });
-    }
+    let index = h2_request_index(views);
     let request = Request {
         listener_id: work.listener_id,
         host: driver_selected_host(driver, work.host_selection),

@@ -5,6 +5,7 @@ import src.http.core.http_host;
 import src.http.parser.http_head_types;
 import src.http.parser.http_request_line;
 import src.http2.hpack.table;
+import src.request.headers.header_index;
 import src.request.headers.headers;
 
 struct H2RequestHead {
@@ -197,4 +198,17 @@ fn h2_request_views(decoded: const hpack::HpackFields&, parsed: ParsedHead,
                 value: cookie
             });
     }
+}
+
+fn h2_request_index(views: HeaderView[:]) -> HeaderIndexEntry[>..] {
+    var index: HeaderIndexEntry[>..] = [];
+    for field in views.len {
+        index_header(index, views, field, HeaderField {
+                name_start: 0,
+                name_bytes: 0,
+                value_start: 0,
+                value_bytes: 0,
+            });
+    }
+    return index;
 }

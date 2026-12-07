@@ -47,5 +47,5 @@ if "$work/replay" > "$work/negative" 2>&1; then
     echo "wrong table-byte projection unexpectedly passed" >&2
     exit 1
 fi
-grep 'hpack-table mismatch:.*bytes' "$work/negative"
+grep 'hpack-table mismatch:.*"field_path":\["bytes"\]' "$work/negative"
 echo "hpack table production control passed"
