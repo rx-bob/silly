@@ -107,6 +107,46 @@ fn dynamic_table_bounds_and_owned_fields() {
     assert(decoder.storage_bytes == 0);
 }
 
+fn oldest_dynamic_entry_evicted_on_insert() {
+    var decoder = hpack::HpackDecoder {
+    };
+    assert(hpack::resize_dynamic_table(decoder, 110) == hpack::HpackResult.Ok);
+    var fields = hpack::HpackFields {
+    };
+    var first: u8[>..] = [];
+    first.append([64, 1, 97, 24]);
+    for index in 24 {
+        first.push('a');
+    }
+    assert(hpack::decode(decoder, first, fields) == hpack::HpackResult.Ok);
+    var second: u8[>..] = [];
+    second.append([64, 1, 98, 20]);
+    for index in 20 {
+        second.push('b');
+    }
+    assert(hpack::decode(decoder, second, fields) == hpack::HpackResult.Ok);
+    assert(decoder.entry_count == 2);
+    assert(decoder.byte_count == 110);
+    var third: u8[>..] = [];
+    third.append([64, 1, 99, 17]);
+    for index in 17 {
+        third.push('c');
+    }
+    assert(hpack::decode(decoder, third, fields) == hpack::HpackResult.Ok);
+    assert(decoder.entry_count == 2);
+    assert(decoder.byte_count == 103);
+    assert(decoder.storage_bytes == 39);
+    assert(field_is(fields, 0, "c", "ccccccccccccccccc"));
+    let newest = hpack::lookup_field(decoder, 62);
+    let older = hpack::lookup_field(decoder, 63);
+    let evicted = hpack::lookup_field(decoder, 64);
+    assert(newest.valid);
+    assert(newest.name == "c");
+    assert(older.valid);
+    assert(older.name == "b");
+    assert(!evicted.valid);
+}
+
 fn refused_fields_keep_compression_state() {
     var decoder = hpack::HpackDecoder {
         max_header_count: 0,
@@ -227,6 +267,7 @@ fn::main() {
     hpack_test::rfc_without_huffman();
     hpack_test::rfc_with_huffman();
     hpack_test::dynamic_table_bounds_and_owned_fields();
+    hpack_test::oldest_dynamic_entry_evicted_on_insert();
     hpack_test::refused_fields_keep_compression_state();
     hpack_test::encoder_interoperability();
     hpack_test::encoder_large_block();

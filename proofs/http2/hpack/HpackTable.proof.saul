@@ -1,0 +1,66 @@
+require "LAWS"
+implement HpackTable
+  def init(capacity: Nat) : StepResult(HpackTable)
+    guard capacity <= 4096, :capacity_bound
+    StepResult.accepted(HpackTable.new(capacity: capacity, bytes: 0, storage: 0, count: 0, newest: 0, older: 0, newest_size: 0, older_size: 0, newest_storage: 0, older_storage: 0, lookup_id: 0, lookup_found: false))
+  end
+  on insert(id: Nat, size: Nat, stored: Nat) do
+    guard self.count <= 2 and (self.count < 2 or self.bytes + size > self.capacity) and id > 0 and id <= 3 and size >= 32 and size <= 128 and stored + 32 == size and size <= self.capacity, :projection_bound
+    if self.count == 0
+      self.with(bytes: size, storage: stored, count: 1, newest: id, older: 0, newest_size: size, older_size: 0, newest_storage: stored, older_storage: 0, lookup_id: 0, lookup_found: false)
+    else
+      if self.count == 1
+        if self.bytes + size <= self.capacity
+          self.with(bytes: self.bytes + size, storage: self.storage + stored, count: 2, newest: id, older: self.newest, newest_size: size, older_size: self.newest_size, newest_storage: stored, older_storage: self.newest_storage, lookup_id: 0, lookup_found: false)
+        else
+          self.with(bytes: size, storage: stored, count: 1, newest: id, older: 0, newest_size: size, older_size: 0, newest_storage: stored, older_storage: 0, lookup_id: 0, lookup_found: false)
+        end
+      else
+        if self.newest_size + size <= self.capacity
+          self.with(bytes: self.newest_size + size, storage: self.newest_storage + stored, count: 2, newest: id, older: self.newest, newest_size: size, older_size: self.newest_size, newest_storage: stored, older_storage: self.newest_storage, lookup_id: 0, lookup_found: false)
+        else
+          self.with(bytes: size, storage: stored, count: 1, newest: id, older: 0, newest_size: size, older_size: 0, newest_storage: stored, older_storage: 0, lookup_id: 0, lookup_found: false)
+        end
+      end
+    end
+  end
+  on oversize(id: Nat, size: Nat, stored: Nat) do
+    guard id > 0 and id <= 3 and size >= 32 and size <= 128 and stored + 32 == size and size > self.capacity, :oversize
+    self.with(bytes: 0, storage: 0, count: 0, newest: 0, older: 0, newest_size: 0, older_size: 0, newest_storage: 0, older_storage: 0, lookup_id: 0, lookup_found: false)
+  end
+  on resize(size: Nat) do
+    guard size <= 4096, :capacity_bound
+    if self.bytes <= size
+      self.with(capacity: size, lookup_id: 0, lookup_found: false)
+    else
+      if self.count == 2
+        if self.newest_size <= size
+          self.with(capacity: size, bytes: self.newest_size, storage: self.newest_storage, count: 1, older: 0, older_size: 0, older_storage: 0, lookup_id: 0, lookup_found: false)
+        else
+          self.with(capacity: size, bytes: 0, storage: 0, count: 0, newest: 0, older: 0, newest_size: 0, older_size: 0, newest_storage: 0, older_storage: 0, lookup_id: 0, lookup_found: false)
+        end
+      else
+        self.with(capacity: size, bytes: 0, storage: 0, count: 0, newest: 0, older: 0, newest_size: 0, older_size: 0, newest_storage: 0, older_storage: 0, lookup_id: 0, lookup_found: false)
+      end
+    end
+  end
+  on lookup(index: Nat) do
+    if index == 1 and self.count >= 1
+      self.with(lookup_id: self.newest, lookup_found: true)
+    else
+      if index == 2 and self.count == 2
+        self.with(lookup_id: self.older, lookup_found: true)
+      else
+        self.with(lookup_id: 0, lookup_found: false)
+      end
+    end
+  end
+end
+
+proof :oversize_entry_clears do |s, id, size, stored| qed end
+proof :insert_newest_index do |s, id, size, stored| qed end
+proof :insertion_preserves_prior_newest do |s, id, size, stored| qed end
+proof :empty_table_accounts_overhead do |s, id, size, stored| qed end
+proof :insert_keeps_live_bytes_bounded do |s, id, size, stored| qed end
+proof :shrink_bounds_bytes do |s, size| qed end
+proof :newest_relative_lookup do |s, index| qed end

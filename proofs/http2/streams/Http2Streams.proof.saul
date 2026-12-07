@@ -1,0 +1,54 @@
+require "LAWS"
+
+implement Http2Streams
+  def init() : StepResult(Http2Streams)
+    StepResult.accepted(Http2Streams.new(connection_slot: 0, connection_generation: 0, highest_stream_id: 0, owner_active: 0, completion_count: 0, slot0_generation: 0, slot0_stream_id: 0, slot0_phase: 0, slot1_generation: 0, slot1_stream_id: 0, slot1_phase: 0, last_opened: false, last_released: false, last_slot: 2, last_slot_generation: 0))
+  end
+
+  on open(connection_slot: Nat, connection_generation: Nat, stream_id: Nat) do
+    guard connection_slot == 0 and connection_generation > 0 and stream_id > 0 and stream_id <= 2147483647 and stream_id > self.highest_stream_id, :invalid_stream
+    guard self.connection_generation == 0 or self.connection_generation == connection_generation, :stale_connection
+    if self.owner_active == 2
+      self.with(connection_generation: connection_generation, highest_stream_id: stream_id, last_opened: false, last_released: false, last_slot: 2, last_slot_generation: 0)
+    elsif self.owner_active == 0
+      self.with(connection_generation: connection_generation, highest_stream_id: stream_id, owner_active: 1, slot0_generation: self.slot0_generation + 1, slot0_stream_id: stream_id, slot0_phase: 1, last_opened: true, last_released: false, last_slot: 0, last_slot_generation: self.slot0_generation + 1)
+    elsif self.slot0_phase == 0
+      self.with(connection_generation: connection_generation, highest_stream_id: stream_id, owner_active: 2, slot0_generation: self.slot0_generation + 1, slot0_stream_id: stream_id, slot0_phase: 1, last_opened: true, last_released: false, last_slot: 0, last_slot_generation: self.slot0_generation + 1)
+    else
+      self.with(connection_generation: connection_generation, highest_stream_id: stream_id, owner_active: 2, slot1_generation: self.slot1_generation + 1, slot1_stream_id: stream_id, slot1_phase: 1, last_opened: true, last_released: false, last_slot: 1, last_slot_generation: self.slot1_generation + 1)
+    end
+  end
+
+  on release(connection_slot: Nat, connection_generation: Nat, slot: Nat, slot_generation: Nat, stream_id: Nat) do
+    if connection_slot == self.connection_slot and connection_generation == self.connection_generation and slot == 0 and self.slot0_phase != 0 and slot_generation == self.slot0_generation and stream_id == self.slot0_stream_id
+      self.with(owner_active: if self.owner_active == 1 then 0 else 1 end, completion_count: self.completion_count + 1, slot0_phase: 0, last_opened: false, last_released: true, last_slot: slot, last_slot_generation: slot_generation)
+    elsif connection_slot == self.connection_slot and connection_generation == self.connection_generation and slot == 1 and self.slot1_phase != 0 and slot_generation == self.slot1_generation and stream_id == self.slot1_stream_id
+      self.with(owner_active: if self.owner_active == 1 then 0 else 1 end, completion_count: self.completion_count + 1, slot1_phase: 0, last_opened: false, last_released: true, last_slot: slot, last_slot_generation: slot_generation)
+    else
+      self.with(last_opened: false, last_released: false, last_slot: slot, last_slot_generation: slot_generation)
+    end
+  end
+
+  on half_close(connection_slot: Nat, connection_generation: Nat, slot: Nat, slot_generation: Nat, stream_id: Nat, remote: Bool) do
+    if connection_slot == self.connection_slot and connection_generation == self.connection_generation and slot == 0 and self.slot0_generation == slot_generation and self.slot0_stream_id == stream_id and self.slot0_phase == 1
+      self.with(slot0_phase: if remote then 2 else 3 end, last_opened: false, last_released: false, last_slot: slot, last_slot_generation: slot_generation)
+    elsif connection_slot == self.connection_slot and connection_generation == self.connection_generation and slot == 1 and self.slot1_generation == slot_generation and self.slot1_stream_id == stream_id and self.slot1_phase == 1
+      self.with(slot1_phase: if remote then 2 else 3 end, last_opened: false, last_released: false, last_slot: slot, last_slot_generation: slot_generation)
+    elsif connection_slot == self.connection_slot and connection_generation == self.connection_generation and slot == 0 and self.slot0_generation == slot_generation and self.slot0_stream_id == stream_id and ((remote and self.slot0_phase == 3) or (not remote and self.slot0_phase == 2))
+      self.with(owner_active: if self.owner_active == 1 then 0 else 1 end, completion_count: self.completion_count + 1, slot0_phase: 0, last_opened: false, last_released: true, last_slot: slot, last_slot_generation: slot_generation)
+    elsif connection_slot == self.connection_slot and connection_generation == self.connection_generation and slot == 1 and self.slot1_generation == slot_generation and self.slot1_stream_id == stream_id and ((remote and self.slot1_phase == 3) or (not remote and self.slot1_phase == 2))
+      self.with(owner_active: if self.owner_active == 1 then 0 else 1 end, completion_count: self.completion_count + 1, slot1_phase: 0, last_opened: false, last_released: true, last_slot: slot, last_slot_generation: slot_generation)
+    else
+      self.with(last_opened: false, last_released: false, last_slot: slot, last_slot_generation: slot_generation)
+    end
+  end
+end
+
+proof :open_id_is_monotone do |s, connection_slot, connection_generation, stream_id| qed end
+proof :release_increments_completion_at_most_once do |s, connection_slot, connection_generation, slot, slot_generation, stream_id| qed end
+proof :matching_live_key_completes_once do |s, connection_slot, connection_generation, slot, slot_generation, stream_id| qed end
+proof :stale_generation_cannot_change_reused_stream do |stream_id| qed end
+proof :trace_open_increases_high_water do qed end
+proof :trace_capacity_refusal_preserves_slots do qed end
+proof :trace_stale_generation_cannot_release_reuse do qed end
+proof :trace_terminal_event_completes_once do qed end

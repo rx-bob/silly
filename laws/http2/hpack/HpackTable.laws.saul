@@ -1,0 +1,81 @@
+# Finite projection: at most two live entries and identities 1..3.
+# Entry size is name bytes + value bytes + 32; storage excludes the overhead.
+# Projection tracks at most two live entries with identities 1..3. Two-entry inserts are accepted only when insertion forces eviction.
+# Replay assumes valid HPACK fields and no insertion that would leave three live entries.
+machine HpackTable
+  field capacity: Nat
+  field bytes: Nat
+  field storage: Nat
+  field count: Nat
+  field newest: Nat
+  field older: Nat
+  field newest_size: Nat
+  field older_size: Nat
+  field newest_storage: Nat
+  field older_storage: Nat
+  field lookup_id: Nat
+  field lookup_found: Bool
+  init(capacity: Nat)
+  action insert(id: Nat, size: Nat, stored: Nat)
+  action oversize(id: Nat, size: Nat, stored: Nat)
+  action resize(size: Nat)
+  action lookup(index: Nat)
+  law :oversize_entry_clears do |s: HpackTable, id: Nat, size: Nat, stored: Nat|
+    case s.oversize(id, size, stored)
+    when StepResult.accepted(n) then n.count == 0 and n.bytes == 0 and n.storage == 0 and n.newest == 0 and n.older == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :insert_newest_index do |s: HpackTable, id: Nat, size: Nat, stored: Nat|
+    case s.insert(id, size, stored)
+    when StepResult.accepted(n) then n.newest == id and n.newest_size == size and n.newest_storage == stored
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :insertion_preserves_prior_newest do |s: HpackTable, id: Nat, size: Nat, stored: Nat|
+    case s.insert(id, size, stored)
+    when StepResult.accepted(n) then if n.count == 2
+      n.older == s.newest
+    else
+      true
+    end
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :empty_table_accounts_overhead do |s: HpackTable, id: Nat, size: Nat, stored: Nat|
+    case s.insert(id, size, stored)
+    when StepResult.accepted(n) then if s.count == 0 and s.bytes == 0
+      n.bytes == size and n.count == 1 and n.bytes <= n.capacity
+    else
+      true
+    end
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :insert_keeps_live_bytes_bounded do |s: HpackTable, id: Nat, size: Nat, stored: Nat|
+    case s.insert(id, size, stored)
+    when StepResult.accepted(n) then n.bytes <= n.capacity
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :shrink_bounds_bytes do |s: HpackTable, size: Nat|
+    case s.resize(size)
+    when StepResult.accepted(n) then n.capacity == size and n.bytes <= size
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :newest_relative_lookup do |s: HpackTable, index: Nat|
+    case s.lookup(index)
+    when StepResult.accepted(n) then if index == 1 and s.count >= 1
+      n.lookup_found and n.lookup_id == s.newest
+    else
+      if index == 2 and s.count == 2
+        n.lookup_found and n.lookup_id == s.older
+      else
+        not n.lookup_found and n.lookup_id == 0
+      end
+    end
+    when StepResult.rejected(_) then true
+    end
+  end
+end

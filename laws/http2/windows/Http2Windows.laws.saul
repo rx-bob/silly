@@ -1,0 +1,118 @@
+# The replay uses 0..8 credits as a finite scaled abstraction of connection and stream windows.
+# Inputs are valid decoded events; each stream uses separate positive credit or negative debt.
+def low(a: Nat, b: Nat) : Nat
+  if a < b then a else b end
+end
+
+def high(a: Nat, b: Nat) : Nat
+  if a > b then a else b end
+end
+
+def down_send(send: Nat, debt: Nat, delta: Nat) : Nat
+  if debt == 0 and send >= delta then send - delta else 0 end
+end
+
+def down_debt(send: Nat, debt: Nat, delta: Nat) : Nat
+  if debt > 0 then debt + delta else if send < delta then delta - send else 0 end end
+end
+
+def up_send(send: Nat, debt: Nat, delta: Nat) : Nat
+  if debt > 0 and delta >= debt then delta - debt else if debt == 0 then send + delta else 0 end end
+end
+
+def up_debt(debt: Nat, delta: Nat) : Nat
+  if debt > delta then debt - delta else 0 end
+end
+
+machine Http2Windows
+  field connection_send: Nat
+  field stream0_send: Nat
+  field stream0_debt: Nat
+  field stream1_send: Nat
+  field stream1_debt: Nat
+  field initial_size: Nat
+  field offer_open: Bool
+  field offer_bytes: Nat
+  field offer_sent: Nat
+  field payload_sent: Nat
+  field last_selected: Nat
+  field last_accepted: Bool
+
+  init()
+  action rebase(stream: Nat, previous: Nat, next: Nat)
+  action update(scope: Nat, increment: Nat)
+  action reserve(stream: Nat, bytes: Nat)
+  action offer(stream: Nat, pending: Nat, frame_max: Nat)
+  action retry(stream: Nat, bytes: Nat)
+  action progress(count: Nat)
+
+  law :reservation_is_bounded_by_aggregate_and_stream do |s: Http2Windows, stream: Nat(0..1), bytes: Nat(0..8)|
+    case s.reserve(stream, bytes)
+    when StepResult.accepted(n) then n.last_selected == bytes and bytes <= s.connection_send and (if stream == 0 then bytes <= s.stream0_send else bytes <= s.stream1_send end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_update_does_not_credit_connection_or_sibling do |s: Http2Windows, increment: Nat(1..8)|
+    case s.update(1, increment)
+    when StepResult.accepted(n) then n.connection_send == s.connection_send and n.stream1_send == s.stream1_send and n.stream1_debt == s.stream1_debt
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :connection_update_does_not_credit_streams do |s: Http2Windows, increment: Nat(1..8)|
+    case s.update(0, increment)
+    when StepResult.accepted(n) then n.stream0_send == s.stream0_send and n.stream0_debt == s.stream0_debt and n.stream1_send == s.stream1_send and n.stream1_debt == s.stream1_debt
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :retry_never_debits_again do |s: Http2Windows, stream: Nat(0..1), bytes: Nat(0..8)|
+    case s.retry(stream, bytes)
+    when StepResult.accepted(n) then n.connection_send == s.connection_send and n.stream0_send == s.stream0_send and n.stream0_debt == s.stream0_debt and n.stream1_send == s.stream1_send and n.stream1_debt == s.stream1_debt
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :rebases_keep_both_stream_windows_within_31_bits do |s: Http2Windows, previous: Nat(0..2147483648), next: Nat(0..2147483648)|
+    case s.rebase(0, previous, next)
+    when StepResult.accepted(n) then n.initial_size <= 2147483647 and n.stream0_send <= 2147483647 and n.stream0_debt <= 2147483647 and n.stream1_send <= 2147483647 and n.stream1_debt <= 2147483647
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream0_rebase_rejects_credit_overflow do
+    case Http2Windows.new(connection_send: 0, stream0_send: 2147483647, stream0_debt: 0, stream1_send: 0, stream1_debt: 0, initial_size: 0, offer_open: false, offer_bytes: 0, offer_sent: 0, payload_sent: 0, last_selected: 0, last_accepted: true).rebase(0, 0, 1)
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream1_rebase_rejects_credit_overflow do
+    case Http2Windows.new(connection_send: 0, stream0_send: 0, stream0_debt: 0, stream1_send: 2147483647, stream1_debt: 0, initial_size: 0, offer_open: false, offer_bytes: 0, offer_sent: 0, payload_sent: 0, last_selected: 0, last_accepted: true).rebase(0, 0, 1)
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :trace_negative_setting_delta do
+    case Http2Windows.new(connection_send: 5, stream0_send: 2, stream0_debt: 0, stream1_send: 8, stream1_debt: 0, initial_size: 8, offer_open: false, offer_bytes: 0, offer_sent: 0, payload_sent: 0, last_selected: 0, last_accepted: true).rebase(0, 8, 4)
+    when StepResult.accepted(n) then n.stream0_send == 0 and n.stream0_debt == 2 and n.stream1_send == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trace_partial_progress_counts_payload_only do
+    case Http2Windows.new(connection_send: 3, stream0_send: 0, stream0_debt: 0, stream1_send: 8, stream1_debt: 0, initial_size: 8, offer_open: true, offer_bytes: 11, offer_sent: 5, payload_sent: 0, last_selected: 2, last_accepted: true).progress(6)
+    when StepResult.accepted(n) then n.offer_sent == 11 and n.payload_sent == 2 and not n.offer_open
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trace_stream_update_does_not_credit_sibling do
+    case Http2Windows.new(connection_send: 3, stream0_send: 2, stream0_debt: 0, stream1_send: 8, stream1_debt: 0, initial_size: 8, offer_open: false, offer_bytes: 0, offer_sent: 0, payload_sent: 0, last_selected: 0, last_accepted: true).update(1, 5)
+    when StepResult.accepted(n) then n.stream0_send == 7 and n.stream1_send == 8 and n.connection_send == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+end
