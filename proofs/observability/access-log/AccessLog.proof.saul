@@ -1,0 +1,59 @@
+require "LAWS"
+implement AccessLog
+  def init() : StepResult(AccessLog)
+    StepResult.accepted(AccessLog.new(generation: 1, pending: false, scope: 0, payload: 0, first: 0, order: 0, accepted: 0))
+  end
+  on start(scope: Nat) do
+    guard not self.pending and self.order == 0 and scope <= 2, :invalid_scope
+    self.with(pending: true, scope: scope)
+  end
+  on write(payload: Nat, framing: Nat) do
+    if self.pending
+      self.with(payload: self.payload + payload)
+    else
+      self
+    end
+  end
+  on reason(reason: Nat) do
+    guard reason != 0, :invalid_reason
+    if self.pending and self.first == 0
+      self.with(first: reason)
+    else
+      self
+    end
+  end
+  on finish(delivered: Bool, accepts: Bool) do
+    if self.pending
+      if self.scope == 0
+        self.with(pending: false, order: 12, accepted: if accepts then 12 else 0 end)
+      else
+        if self.scope == 1
+          self.with(pending: false, order: 123, accepted: if accepts then 123 else 0 end)
+        else
+          self.with(pending: false, order: 1234, accepted: if accepts then 1234 else 0 end)
+        end
+      end
+    else
+      self
+    end
+  end
+  on reset() do
+    self.with(generation: self.generation + 1, pending: false, scope: 0, payload: 0, first: 0, order: 0, accepted: 0)
+  end
+end
+proof :foreign_never_attempted do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when AccessLogAction.start(scope) then qed
+    when AccessLogAction.write(payload, framing) then qed
+    when AccessLogAction.reason(reason) then qed
+    when AccessLogAction.finish(delivered, accepts) then qed
+    when AccessLogAction.reset then qed
+    end
+  end
+end
+proof :once_ordered_attempts do |s, delivered, accepts| qed end
+proof :only_payload_counts do |s, payload, framing| qed end
+proof :first_reason_wins do |s, reason| qed end
+proof :clean_generation do |s| qed end

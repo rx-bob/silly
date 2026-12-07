@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.routing.router.access_log_declaration;
 import src.routing.types.route_compile;
 import src.routing.types.route_types;
 
@@ -109,6 +110,7 @@ fn retain_route<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R,
             scope: router.current_scope,
             scope_next: -1,
         });
+    router.access_log_route_scopes.push(router.current_access_path_scope);
     let previous = router.host_scopes[scope].last_route;
     if previous >= 0 {
         router.entries[previous].scope_next = route_id;
@@ -158,8 +160,12 @@ fn scope<R, F>(router: Router<R>&, prefix: u8[:]) {
         let previous_execution = router.current_execution;
         router.prefix_start = router.bytes.len;
         router.prefix_bytes = joined.len;
+        let previous_path_scope = router.current_access_path_scope;
         router.bytes.append(joined);
+        router.current_access_path_scope = access_log_new_path_scope(
+            router, previous_path_scope, router.current_scope, router.prefix_start, router.prefix_bytes);
         F(router);
+        router.current_access_path_scope = previous_path_scope;
         router.prefix_start = previous_start;
         router.prefix_bytes = previous_bytes;
         router.policy = previous_policy;
@@ -232,12 +238,16 @@ fn host<R, F>(router: Router<R>&, name: u8[:]) {
     let previous_response_policy = router.current_response_policy;
     let previous_execution = router.current_execution;
     let previous_scope = router.current_scope;
+    let previous_path_scope = router.current_access_path_scope;
     router.host_scopes.push(HostScope {
             name_start: name_start,
             name_bytes: name.len,
         });
     router.current_scope = router.host_scopes.len - 1;
+    router.current_access_path_scope = access_log_new_path_scope(router, 0,
+        router.current_scope, router.prefix_start, 0);
     F(router);
+    router.current_access_path_scope = previous_path_scope;
     router.current_scope = previous_scope;
     router.prefix_start = previous_start;
     router.prefix_bytes = previous_bytes;

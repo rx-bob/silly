@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.observability.access_log.types;
+
 enum ConnectionPhase {
     Free,
     Handshake,
@@ -61,6 +63,17 @@ struct Connection {
     },
     completion_pending: bool = false,
     response_started: bool = false,
+    access_payload_bytes: i64 = 0,
+    access_started_us: i64 = -1,
+    access_method_bytes: i64 = 0,
+    access_line_bytes: i64 = 0,
+    access_authority_start: i64 = 0,
+    access_authority_bytes: i64 = 0,
+    access_header_count: i64 = 0,
+    access_selection: AccessLogSelection = AccessLogSelection {
+    },
+    access_peer: u8[..64] = [],
+    access_timestamp: u8[..64] = [],
     first_request_failure: u8[..40] = [],
     response_policy: ResponsePolicyState = ResponsePolicyState {
     },

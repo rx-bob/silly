@@ -134,19 +134,19 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
         };
         if provider != 0 {
             if timeout_elapsed(now, accepted, options.handshake_timeout_ms) {
-                handshake_failure(options.resolved_error_logger, "timeout", 0);
+                handshake_failure(error_destination(options), "timeout", 0);
                 silly_transport::close(socket);
                 continue;
             }
             if !handshake_slot_available(connections, options.handshakes_max) {
-                handshake_failure(options.resolved_error_logger, "capacity", 0);
+                handshake_failure(error_destination(options), "capacity", 0);
                 silly_transport::close(socket);
                 continue;
             }
             session = silly_transport::silly_native_tls_create(provider,
                 options.listener_tls_context[message.listener_id], socket.fd);
             if session == 0 {
-                handshake_failure(options.resolved_error_logger, "session_create", 0);
+                handshake_failure(error_destination(options), "session_create", 0);
                 silly_transport::close(socket);
                 continue;
             }

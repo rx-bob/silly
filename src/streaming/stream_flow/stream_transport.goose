@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.server.core.server_access_log;
 import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
@@ -104,6 +105,7 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
         };
         slot.chunk_started = true;
     }
+    let payload_before = slot.cursor;
     let result = connection_wire_write(connection, slot.cursor, WireParts {
             prefix: slot.prefix,
             payload: state.chunk[..state.produced],
@@ -114,6 +116,7 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
             },
         }, budget);
 
+    account_access_payload(connection, payload_before, slot.cursor);
     if result.status == WireStatus.Complete {
         if slot.framing == ResponseFraming.Fixed {
             slot.fixed_remaining -= state.produced;
@@ -140,8 +143,9 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         }
     }
     if (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
-        report_request_failure(connection, options.resolved_error_logger, "write_error", false,
-            connection.completion.status);
+        report_request_failure(connection, error_destination(options), "write_error", false,
+            connection.completion.status, RequestFailureCodes {
+            });
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
@@ -150,15 +154,18 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         advance_stream_output(slot, connection, buffers, now, F);
     }
     if producer.render_error {
-        report_request_failure(connection, options.resolved_error_logger, "producer_failure", true, 500);
+        report_request_failure(connection, error_destination(options), "producer_failure", true, 500,
+            RequestFailureCodes {
+            });
         cancel_stream_slot(slot, F);
         render_stream_failure(connection, buffers, options, producer.continuation.failure);
         connection.active_ms = now;
         return;
     }
     if producer.close_required {
-        report_request_failure(connection, options.resolved_error_logger, "producer_failure", true,
-            connection.completion.status);
+        report_request_failure(connection, error_destination(options), "producer_failure", true,
+            connection.completion.status, RequestFailureCodes {
+            });
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
@@ -180,7 +187,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     }
     if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {
         connection.completion.system_error = result.system_error;
-        report_request_failure(connection, options.resolved_error_logger, "write_error", false,
+        report_request_failure(connection, error_destination(options), "write_error", false,
             connection.completion.status, RequestFailureCodes {
                 system_error: result.system_error,
                 transport_code: connection.tls_failure_code,
@@ -191,7 +198,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
 
 fn service_stream_report_timeout(connection: Connection&, options: ServerOptions,
     expired: TimeoutKind, committed: bool) {
-    report_request_failure(connection, options.resolved_error_logger,
+    report_request_failure(connection, error_destination(options),
         if expired == TimeoutKind.Write {
             "write_timeout"
         } else {
@@ -201,6 +208,7 @@ fn service_stream_report_timeout(connection: Connection&, options: ServerOptions
             connection.completion.status
         } else {
             408
+        }, RequestFailureCodes {
         });
 }
 

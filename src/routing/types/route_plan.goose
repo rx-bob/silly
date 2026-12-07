@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.routing.types.access_log_plan;
 import src.routing.types.route_types;
 
 fn host_bytes_less(left: const u8[:], right: const u8[:]) -> bool {
@@ -81,6 +82,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         route_fail(router, RouteError.InvalidLimits);
     }
     router.prepared = true;
+    let access = prepare_access_logs(router);
     host_scope_root(router);
     sort_host_bindings(router);
     let host_listeners = build_host_listeners(router);
@@ -91,6 +93,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         limits: router.limits,
         issue: router.issue,
         response_policies: router.response_policies,
+        access_log: access,
         host_scopes: router.host_scopes[..router.host_scopes.len],
         host_bindings: router.host_bindings[..router.host_bindings.len],
         host_listeners: host_listeners,

@@ -1,0 +1,44 @@
+# One owner, ordered registration identities 1,2 (global), 3 (host), 4 (path).
+# Identity 5 is foreign. Queue acceptance does not affect the attempt set.
+machine AccessLog
+  field generation: Nat
+  field pending: Bool
+  field scope: Nat
+  field payload: Nat
+  field first: Nat
+  field order: Nat
+  field accepted: Nat
+  init()
+  action start(scope: Nat)
+  action write(payload: Nat, framing: Nat)
+  action reason(reason: Nat)
+  action finish(delivered: Bool, accepts: Bool)
+  action reset()
+  invariant :foreign_never_attempted do |s: AccessLog|
+    s.order == 0 or s.order == 12 or s.order == 123 or s.order == 1234
+  end
+  law :once_ordered_attempts do |s: AccessLog, delivered: Bool, accepts: Bool|
+    case s.finish(delivered, accepts)
+    when StepResult.accepted(n) then not n.pending and (if s.pending then (if s.scope == 0 then n.order == 12 else if s.scope == 1 then n.order == 123 else n.order == 1234 end end) and (if accepts then n.accepted == n.order else n.accepted == 0 end) else n.order == s.order and n.accepted == s.accepted end) and n.first == s.first and n.payload == s.payload
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :only_payload_counts do |s: AccessLog, payload: Nat, framing: Nat|
+    case s.write(payload, framing)
+    when StepResult.accepted(n) then (if s.pending then n.payload == s.payload + payload else n.payload == s.payload end) and n.order == s.order
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :first_reason_wins do |s: AccessLog, reason: Nat|
+    case s.reason(reason)
+    when StepResult.accepted(n) then (if s.pending and s.first == 0 then n.first == reason else n.first == s.first end)
+    when StepResult.rejected(_) then reason == 0
+    end
+  end
+  law :clean_generation do |s: AccessLog|
+    case s.reset()
+    when StepResult.accepted(n) then n.generation == s.generation + 1 and not n.pending and n.scope == 0 and n.payload == 0 and n.first == 0 and n.order == 0 and n.accepted == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end

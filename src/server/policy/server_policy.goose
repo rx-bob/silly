@@ -56,12 +56,16 @@ fn prepare_preflight(connection: Connection&, buffers: ConnectionBuffers, option
     };
     let started = begin_response(response, status);
     if started != ResponseError.None || prepare_response(response) != ResponseError.None {
-        report_request_failure(connection, options.resolved_error_logger, "serialization", true, 500);
+        report_request_failure(connection, error_destination(options), "serialization", true, 500,
+            RequestFailureCodes {
+            });
         build_failure(connection, buffers.head, minor);
         return;
     }
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
-        report_request_failure(connection, options.resolved_error_logger, "serialization", true, 500);
+        report_request_failure(connection, error_destination(options), "serialization", true, 500,
+            RequestFailureCodes {
+            });
         build_failure(connection, buffers.head, minor);
         return;
     }
@@ -72,7 +76,9 @@ fn prepare_preflight(connection: Connection&, buffers: ConnectionBuffers, option
             ..
         }, options.response_head_bytes_max);
     if error != ResponseError.None {
-        report_request_failure(connection, options.resolved_error_logger, "serialization", true, 500);
+        report_request_failure(connection, error_destination(options), "serialization", true, 500,
+            RequestFailureCodes {
+            });
         build_failure(connection, buffers.head, minor);
     }
 }

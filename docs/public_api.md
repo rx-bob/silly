@@ -507,9 +507,69 @@ At INFO, WARN and ERROR failure records are visible; Quill's level filter can su
 them. A terminal failure makes one emission attempt, not a delivery guarantee. Quill's
 bounded async queue can drop records when full. A configured async sink that cannot start
 uses Silly's existing stderr notice and disabled-logger fallback; a borrowed logger keeps
-its own configuration. H2O global pipe management and access-only `%{error}x` remain
-rank 6 work; broader extension scope remains rank 60.
+its own configuration. Owned error pipes and access-only `%{error}x` are described
+below; broader extension scope remains rank 60.
 
 Request-error records use WARN for client input, admissions and peer deadlines, and ERROR for internal failures such as missing responses, handler failures, serialization and producer failures. They contain the first observed failure even if the error renderer or its later write fails. The proposed error status can differ from the final access status. An application-prepared 500 and an ordinary route miss do not themselves generate a request-error record.
 
 Configure only request-error emission (not startup, handshake, or access emission) with `router.request_errors(silly::RequestErrorLog.Off)`. The setting is `Inherit`, `On` or `Off` and may appear at global, named host, or literal path scope. The default is On. The nearest explicit literal path setting overrides its host, which overrides the global setting. Until scope selection succeeds, including an invalid head or an unmapped host, the global setting applies. Keep-alive requests select independently; suppression does not change the HTTP response or access logging.
+
+### Formatted access logs
+
+Declare a destination during route setup. It receives the terminal HTTP access records
+independently of the general and error Quill loggers, even when their levels are OFF.
+
+```goose
+fn define(router: silly::Router<Route>&, state: silly::NoState&) {
+    router.access_log("/var/log/silly/access.log");
+    router.get("/", Route.Home);
+}
+```
+
+The default format is Apache combined. The overload accepts an explicit format:
+`router.access_log(silly::AccessLog { path: "common.log", format: "%h %l %u %t \"%r\" %s %b" })`.
+Use `has_format: true` only when intentionally specifying an empty format.
+Choose `AccessLogEscape.JSON` for JSON-compatible escaping with whole quoted missing
+values rendered as JSON null. The supported fields are `%h` numeric peer, `%l` and
+`%u` (unavailable), `%t` local request timestamp, `%r` original request line,
+`%m` method, `%V` received authority, `%s` final status, `%b` accepted body payload
+bytes, `%{name}i` first matching request header, `%{duration}x` monotonic request
+duration in seconds, and `%{error}x` first terminal Silly error reason (empty on
+success). `%%` is a literal percent. Unsupported fields fail during route preparation.
+The error projection is independent of scoped request-error emission; unlike H2O,
+it represents one reason rather than accumulated free-form error messages.
+
+Plain paths append to files; existing Unix stream socket paths connect to them.
+A path beginning with `|` is an operator-defined shell command that receives records
+on stdin. Do not use untrusted input as a destination or command. Destinations are
+owned by the server; the application does not close them. Each registered directive
+gets one best-effort enqueue attempt on terminal transfer. Under backpressure or
+sink failure, records can be dropped without changing the HTTP response. Raw access
+logs are not a durable audit log.
+
+Global declarations precede selected host and lexical path declarations; multiple
+declarations at the same scope preserve definition order and remain independent even
+when they share a destination. Sibling path scopes do not inherit each other. Literal
+matching stops at a segment boundary and ignores the query. Invalid requests before
+host selection use only global declarations.
+
+The prepared configuration bounds registrations to 256, distinct physical destinations
+to 64, format operations to 256, lexical path scopes (with prepared recipient vectors) to 512, and routes to 4096
+when raw logging is enabled. Destination and format text share
+the existing route storage byte limit. Destination names are at most 1023 bytes
+(and Unix paths must also fit the OS limit). Each physical destination has a bounded
+queue (128 records, at most 1 MiB). Its descriptor and byte storage is reserved
+at startup; enqueue does not allocate. Records larger than 64 KiB are dropped whole.
+Each owner reserves 64 KiB per distinct compiled format at setup and reuses the
+same buffers across requests. At completion only selected format slots are rendered,
+at most once each, then the selected directives enqueue in order. When header fields
+are requested, each connection reserves header offset metadata limited by the
+configured header count and head size, with at most 16 MiB header metadata per owner
+(oversized configuration fails startup); the original request bytes remain in the
+existing request-head buffer. No header metadata or render storage is reserved when
+no active format needs it. Larger field/telemetry coverage remains rank 47.
+
+Use `error_log: silly::ErrorLog.Pipe { command: "cat >> /var/log/silly/errors.log" }`
+on ServerOptions or WorkerOptions for an owned diagnostic pipe. It uses the server
+logging severity/format configuration; the command is a trusted operator literal,
+not a per-request action. The inline command storage is bounded to 256 bytes.

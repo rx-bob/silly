@@ -86,7 +86,7 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         } else if read.status != silly_transport::IoStatus.WouldBlock
             && read.status != silly_transport::IoStatus.Interrupted {
             connection.completion.system_error = read.error;
-            report_request_failure(connection, options.resolved_error_logger, "read_error", false,
+            report_request_failure(connection, error_destination(options), "read_error", false,
                 connection.completion.status, RequestFailureCodes {
                     system_error: read.error,
                     transport_code: connection.tls_failure_code,
@@ -112,7 +112,7 @@ fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             body_error: result.status,
             ..
         };
-        report_response_failure(connection, options.resolved_error_logger, failure);
+        report_response_failure(connection, error_destination(options), failure);
         fail_stream_input(slot, connection, now, F);
         return;
     }
@@ -130,7 +130,7 @@ fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             body_error: connection.reader.status,
             ..
         };
-        report_response_failure(connection, options.resolved_error_logger, failure);
+        report_response_failure(connection, error_destination(options), failure);
         fail_stream_input(slot, connection, now, F);
     } else if connection.reader.status == BodyStatus.Complete {
         slot.input_ended = true;

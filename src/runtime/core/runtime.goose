@@ -37,8 +37,13 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     var log_options = worker_server_options(resolved.worker);
     let outer = !log_options.log_resolved;
     let owned_log = resolve_server_log(log_options);
+    let registry_ready = ensure_access_log_registry(log_options);
     resolved.worker.resolved_logger = log_options.resolved_logger;
     resolved.worker.resolved_error_logger = log_options.resolved_error_logger;
+    resolved.worker.access_log_registry = log_options.access_log_registry;
+    resolved.worker.owned_access_log_registry = log_options.owned_access_log_registry;
+    resolved.worker.error_log_sink = log_options.error_log_sink;
+    resolved.worker.error_log_system_error = log_options.error_log_system_error;
     resolved.worker.log_resolved = true;
     var control = wake;
     var result = ServerResult {
@@ -51,7 +56,8 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     var validation = resolved;
     validation.worker.listener_tls_provider = options.listener_tls_provider;
     validation.worker.listener_tls_context = options.listener_tls_context;
-    if valid_runtime_options(validation) && (executor || options.executor.lanes == 0)
+    if registry_ready && log_options.error_log_system_error == 0
+        && valid_runtime_options(validation) && (executor || options.executor.lanes == 0)
         && valid_runtime_listeners(listeners, wake) && valid_runtime_tls(options, listeners.len) {
         if acquire_runtime_lease() {
             result = runtime_owned(resolved, listeners, control, seed, W, S);
@@ -66,22 +72,41 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
             };
             result.message = "runtime ownership is retained or poisoned";
         }
+    } else if log_options.error_log_system_error != 0 || !registry_ready {
+        result.error = ServerError.AccessLogSink;
+        result.system_error = if log_options.error_log_system_error != 0 {
+            log_options.error_log_system_error
+        } else {
+            12
+        };
+        result.message = "cannot initialize access/error log sink";
     }
     close_runtime_inputs(listeners, control);
+    finish_runtime_entry(result, log_options, outer, owned_log);
+    return result;
+}
+
+fn finish_runtime_entry(result: ServerResult&, logs: ServerOptions&, outer: bool, owned_log: bool) {
     if result.drain == DrainStatus.Incomplete {
-        result.pending.logger = resolved.worker.resolved_logger;
-        result.pending.error_logger = resolved.worker.resolved_error_logger;
+        result.pending.logger = logs.resolved_logger;
+        result.pending.error_logger = logs.resolved_error_logger;
         result.pending.owned_log = owned_log;
         result.pending.report_log = outer;
+        result.pending.access_log_registry = logs.access_log_registry;
+        result.pending.owned_access_log_registry = logs.owned_access_log_registry;
+        result.pending.error_log_sink = logs.error_log_sink;
     } else {
         if outer {
-            report_server_failure(resolved.worker.resolved_error_logger, result);
+            report_server_failure(logs.resolved_error_logger,
+                logs.access_log_registry, logs.error_log_sink, result);
         }
         if owned_log {
-            quill::close(resolved.worker.resolved_logger);
+            quill::close(logs.resolved_logger);
+        }
+        if logs.owned_access_log_registry {
+            silly_transport::access_log_registry_close(logs.access_log_registry);
         }
     }
-    return result;
 }
 
 fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::Descriptor[:],
@@ -90,6 +115,9 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
     initialize_executor_mailboxes(options.executor, options.workers);
     qlimit<RuntimeExit>(8);
     var handle = ShutdownHandle {
+        access_log_registry: options.worker.access_log_registry,
+        owned_access_log_registry: false,
+        error_log_sink: options.worker.error_log_sink,
         worker_count: options.workers,
         lane_count: options.executor.lanes,
         accept_capacity: options.accept_queue_max,
@@ -220,21 +248,48 @@ fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions,
     var log_options = worker_server_options(resolved.worker);
     let outer = !log_options.log_resolved;
     let owned = resolve_server_log(log_options);
+    let registry_ready = ensure_access_log_registry(log_options);
     resolved.worker.resolved_logger = log_options.resolved_logger;
     resolved.worker.resolved_error_logger = log_options.resolved_error_logger;
+    resolved.worker.access_log_registry = log_options.access_log_registry;
+    resolved.worker.owned_access_log_registry = false;
+    resolved.worker.error_log_sink = log_options.error_log_sink;
+    resolved.worker.error_log_system_error = log_options.error_log_system_error;
     resolved.worker.log_resolved = true;
-    var result = serve_runtime_resolved(address, port, resolved, seed, W);
+    var result = if registry_ready && log_options.error_log_system_error == 0 {
+        serve_runtime_resolved(address, port, resolved, seed, W)
+    } else {
+        ServerResult {
+            ok: false,
+            error: ServerError.AccessLogSink,
+            stage: ServerStage.Startup,
+            message: "cannot initialize access/error log sink",
+            system_error: if log_options.error_log_system_error != 0 {
+                log_options.error_log_system_error
+            } else {
+                12
+            },
+            ..
+        }
+    };
     if result.drain == DrainStatus.Incomplete {
         result.pending.logger = log_options.resolved_logger;
         result.pending.error_logger = log_options.resolved_error_logger;
         result.pending.owned_log = owned;
         result.pending.report_log = outer;
+        result.pending.access_log_registry = log_options.access_log_registry;
+        result.pending.owned_access_log_registry = log_options.owned_access_log_registry;
+        result.pending.error_log_sink = log_options.error_log_sink;
     } else {
         if outer {
-            report_server_failure(log_options.resolved_error_logger, result);
+            report_server_failure(log_options.resolved_error_logger, log_options.access_log_registry,
+                log_options.error_log_sink, result);
         }
         if owned {
             quill::close(log_options.resolved_logger);
+        }
+        if log_options.owned_access_log_registry {
+            silly_transport::access_log_registry_close(log_options.access_log_registry);
         }
     }
     return result;

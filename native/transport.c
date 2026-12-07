@@ -221,3 +221,41 @@ int64_t silly_native_tls_offer_identity(silly_bytes b) { return (int64_t)(uintpt
 
 int64_t silly_native_tls_context_retain(int64_t p, int64_t c) { return tls_provider(p)->context_retain(c); }
 void silly_native_tls_context_release(int64_t p, int64_t c) { tls_provider(p)->context_release(c); }
+
+int64_t silly_native_access_clock(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) {
+        return -1;
+    }
+    return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+int64_t silly_native_access_timestamp(silly_bytes output) {
+    time_t now = time(NULL);
+    struct tm local;
+    if (now == (time_t)-1 || !localtime_r(&now, &local) || output.len < 1) {
+        return 0;
+    }
+    return (int64_t)strftime((char *)output.data, (size_t)output.len, "[%d/%b/%Y:%H:%M:%S %z]",
+                             &local);
+}
+
+int64_t silly_native_access_peer(int32_t fd, silly_bytes output) {
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof addr;
+    if (getpeername(fd, (struct sockaddr *)&addr, &len) || output.len < 1) {
+        return 0;
+    }
+    const void *source;
+    if (addr.ss_family == AF_INET) {
+        source = &((struct sockaddr_in *)&addr)->sin_addr;
+    } else if (addr.ss_family == AF_INET6) {
+        source = &((struct sockaddr_in6 *)&addr)->sin6_addr;
+    } else {
+        return 0;
+    }
+    if (!inet_ntop(addr.ss_family, source, (char *)output.data, (socklen_t)output.len)) {
+        return 0;
+    }
+    return (int64_t)strlen((char *)output.data);
+}

@@ -85,7 +85,9 @@ fn executable_source(config: Config&, path: u8[:]) -> bool {
 }
 
 fn external_fixture(path: u8[:]) -> bool {
-    return ends_with(path, "/error_log_routing_fixture.goose")
+    return ends_with(path, "/access_log_fixture.goose") || ends_with(path, "/stream_access_fixture.goose")
+        || ends_with(path, "/pending_access_fixture.goose")
+        || ends_with(path, "/error_log_routing_fixture.goose")
         || ends_with(path, "/tls_pending_fixture.goose") || ends_with(path, "/tls_runtime_fixture.goose")
         || ends_with(path, "/general_web/tls/tls_reference.goose")
         || ends_with(path, "/general_web/virtual_hosts/virtual_hosts_fixture.goose")

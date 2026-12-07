@@ -20,6 +20,20 @@ const DISABLED_LOGGER = quill::Logger {
     ..
 };
 
+struct DiagnosticDestination {
+    logger: quill::Logger = DISABLED_LOGGER,
+    registry: i64 = 0,
+    sink: i64 = 0,
+}
+
+fn error_destination(options: ServerOptions) -> DiagnosticDestination {
+    return DiagnosticDestination {
+        logger: options.resolved_error_logger,
+        registry: options.access_log_registry,
+        sink: options.error_log_sink,
+    };
+}
+
 enum ServerLog {
     Configured,
     Borrowed {
@@ -32,6 +46,33 @@ enum ErrorLog {
     Borrowed {
         logger: quill::Logger,
     },
+    Pipe {
+        command: u8[..256] = [],
+    },
+}
+
+fn error_log_pipe(command: const u8[:]) -> ErrorLog {
+    if command.len <= 0 || command.len > 256 {
+        return ErrorLog.Pipe {
+        };
+    }
+    var stored: u8[..256] = [];
+    stored.append(command);
+    return ErrorLog.Pipe {
+        command: stored
+    };
+}
+
+fn error_log_pipe_command_valid(command: const u8[:]) -> bool {
+    if command.len <= 0 || command.len > 256 {
+        return false;
+    }
+    for index in command.len {
+        if command[index] == 0 {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn resolve_error_log(options: ServerOptions&) {
@@ -42,7 +83,38 @@ fn resolve_error_log(options: ServerOptions&) {
         Borrowed borrowed => {
             options.resolved_error_logger = borrowed.logger;
         },
+        Pipe pipe => {
+            options.resolved_error_logger = options.resolved_logger;
+            if options.error_log_sink != 0 || !ensure_access_log_registry(options) {
+                return;
+            }
+            if !error_log_pipe_command_valid(pipe.command) {
+                options.error_log_system_error = 22;
+                return;
+            }
+            var target: u8[>..] = [];
+            target.push('|');
+            target.append(pipe.command);
+            options.error_log_sink = silly_transport::access_log_sink_open(options.access_log_registry, target);
+            if options.error_log_sink == 0 {
+                options.error_log_system_error = silly_transport::access_log_registry_error(
+                    options.access_log_registry);
+            }
+        },
     }
+}
+
+fn ensure_access_log_registry(options: ServerOptions&) -> bool {
+    if options.access_log_registry != 0 {
+        return true;
+    }
+    options.access_log_registry = silly_transport::access_log_registry_create();
+    if options.access_log_registry == 0 {
+        options.error_log_system_error = 12;
+        return false;
+    }
+    options.owned_access_log_registry = true;
+    return true;
 }
 
 fn resolve_server_log(options: ServerOptions&) -> bool {
@@ -86,6 +158,7 @@ fn open_server_log_sink(logger: quill::Logger&, config: quill::Config) -> i64 {
 
 fn resolve_server_log_with<Open>(options: ServerOptions&) -> bool {
     if options.log_resolved {
+        resolve_error_log(options);
         return false;
     }
     options.log_resolved = true;
@@ -150,6 +223,11 @@ struct ServerOptions {
     log_resolved: bool = false,
     error_log: ErrorLog = ErrorLog.Inherit,
     resolved_error_logger: quill::Logger = DISABLED_LOGGER,
+    access_log_registry: i64 = 0,
+    access_sink_ids: i64[256] = [0; 256],
+    owned_access_log_registry: bool = false,
+    error_log_sink: i64 = 0,
+    error_log_system_error: i32 = 0,
     listener_tls_provider: i64[4] = [0; 4],
     listener_tls_context: i64[4] = [0; 4],
     tls_provider: i64 = 0,
@@ -245,6 +323,36 @@ fn server_read_bytes(options: ServerOptions) -> i64 {
 }
 
 fn report_server_failure(logger: const quill::Logger&, result: ServerResult) {
+    report_server_failure_to_destination(DiagnosticDestination {
+            logger: logger
+        }, result);
+}
+
+fn report_server_failure(logger: const quill::Logger&, registry: i64, sink: i64, result: ServerResult) {
+    report_server_failure_to_destination(DiagnosticDestination {
+            logger: logger,
+            registry: registry,
+            sink: sink,
+        }, result);
+}
+
+fn deliver_server_diagnostic(destination: DiagnosticDestination, level: quill::Level,
+    message: const u8[:], fields: const u8[:]) {
+    let logger = destination.logger;
+    if !quill::enabled(logger, level) {
+        return;
+    }
+    if destination.sink == 0 {
+        quill::deliver(logger, level, message, fields);
+        return;
+    }
+    var line: u8[>..] = [];
+    quill::compose_from_parts(line, logger.cfg, level, logger.cfg.time, message, logger.ctx, fields);
+    silly_transport::access_log_sink_enqueue(destination.registry, destination.sink, line);
+}
+
+fn report_server_failure_to_destination(destination: DiagnosticDestination, result: ServerResult) {
+    let logger = destination.logger;
     if result.ok || result.error == ServerError.None || result.error == ServerError.IncompleteDrain
         || !quill::enabled(logger, quill::ERROR) {
         return;
@@ -262,6 +370,7 @@ fn report_server_failure(logger: const quill::Logger&, result: ServerResult) {
         WorkerExited => "worker_exited",
         InvalidShutdownHandle => "invalid_shutdown_handle",
         ShutdownBusy => "shutdown_busy",
+        AccessLogSink => "access_log_sink",
         _ => "unknown",
     };
     let phase = match result.stage {
@@ -269,22 +378,30 @@ fn report_server_failure(logger: const quill::Logger&, result: ServerResult) {
         Service => "runtime",
         Shutdown => "shutdown",
     };
-    logger.error("server failure") {
-        event =>
-        event.text("cause", cause);
-        event.text("phase", phase);
-        event.text("reason", cause);
-        if result.system_error != 0 {
-            event.int("system_error", result.system_error as i64);
-        }
+    var event = quill::Ev {
+        fmt: logger.cfg.format,
+        color: logger.use_color,
+        body: [],
     };
+    event.text("cause", cause);
+    event.text("phase", phase);
+    event.text("reason", cause);
+    if result.system_error != 0 {
+        event.int("system_error", result.system_error);
+    }
+    deliver_server_diagnostic(destination, quill::ERROR, "server failure", event.body);
 }
 
 fn finish_server_log(options: ServerOptions&, result: ServerResult, outer: bool, owned: bool) {
     if outer {
-        report_server_failure(options.resolved_error_logger, result);
+        report_server_failure_to_destination(error_destination(options), result);
     }
     if owned {
         quill::close(options.resolved_logger);
+    }
+    if outer && options.owned_access_log_registry {
+        silly_transport::access_log_registry_close(options.access_log_registry);
+        options.access_log_registry = 0;
+        options.owned_access_log_registry = false;
     }
 }

@@ -6,6 +6,7 @@ import std;
 
 import src.server.connection.connection;
 import src.server.connection.server_errors;
+import src.server.core.server_access_log;
 import src.server.core.server_loop;
 import src.server.core.server_observer;
 import src.server.core.server_options;
@@ -55,20 +56,22 @@ fn run_server_resolved_state_with_observer<D, E, H, O>(options: ServerOptions, l
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
     var owned_listener = listener;
     var owned_wake = wake;
-    if !valid_server_options(options)
+    if options.error_log_system_error != 0 || !valid_server_options(options)
         || silly_transport::silly_native_tls_inventory_fits(options.tls_provider, options.connections_max) == 0
         || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd {
         silly_transport::close(owned_listener);
         if owned_wake.fd != listener.fd {
             silly_transport::close(owned_wake);
         }
-        return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
-            stage: ServerStage.Startup,
-            message: "invalid server options",
-            ..
-        };
+        return startup_server_options_failure(options);
+    }
+    var resolved = options;
+    let access = prepare_direct_access(resolved, driver);
+    defer close_local_access_registry(options.access_log_registry == 0, resolved.access_log_registry);
+    if !access.ok {
+        silly_transport::close(owned_listener);
+        silly_transport::close(owned_wake);
+        return access;
     }
     var hooks = HookState {
     };
@@ -79,7 +82,7 @@ fn run_server_resolved_state_with_observer<D, E, H, O>(options: ServerOptions, l
         silly_transport::close(owned_wake);
         return hook_server_result(hooks);
     }
-    return run_server_storage(options, owned_listener, owned_wake, driver, hooks, E, H, O);
+    return run_server_storage(resolved, owned_listener, owned_wake, driver, hooks, E, H, O);
 }
 
 fn run_server_storage<D, E, H, O>(options: ServerOptions, listener: silly_transport::Descriptor,
@@ -93,8 +96,24 @@ fn run_server_storage<D, E, H, O>(options: ServerOptions, listener: silly_transp
 
 fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
+    return run_owned_server_storage_loop(options, listener, wake, driver, hooks, O, Loop);
+}
+
+fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
+    wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
     var owned_listener = listener;
     var owned_wake = wake;
+    let access = driver_access_plan(driver);
+    var access_render_bytes: u8[>..] = [];
+    access_render_bytes.resize(access.formats.len * ACCESS_LOG_RECORD_MAX, 0);
+    var access_headers: HeaderField[>..] = [];
+    let header_slots = access_header_slots(options, access.fields);
+    access_headers.resize(options.connections_max * header_slots, HeaderField {
+            name_start: 0,
+            name_bytes: 0,
+            value_start: 0,
+            value_bytes: 0,
+        });
     var connections: Connection[>..] = [];
     var input: u8[>..] = [];
     var head: u8[>..] = [];
@@ -114,6 +133,12 @@ fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: s
     fds.resize(options.connections_max + 2, -1);
     interests.resize(options.connections_max + 2, 0);
     events.resize(options.connections_max + 2, 0);
+    var serving_hooks = hooks;
+    serving_hooks.access_input = input;
+    serving_hooks.access_head_stride = options.limits.head_bytes_max;
+    serving_hooks.access_header_fields = access_headers;
+    serving_hooks.access_header_stride = header_slots;
+    serving_hooks.access_render_bytes = access_render_bytes;
     var storage = ServerStorage {
         connections: connections,
         input: input,
@@ -124,24 +149,37 @@ fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: s
         fds: fds,
         interests: interests,
         events: events,
-        hooks: hooks,
+        hooks: serving_hooks,
+        access_headers: access_headers,
+        access_header_slots: header_slots,
         ..
     };
-    hooks.logger = options.resolved_logger;
-    hooks.error_logger = options.resolved_error_logger;
-    hooks.log_owner = log_driver_routes(options.resolved_logger, driver);
+    return run_owner_loop(storage, options, owned_listener, owned_wake, driver, O, Loop);
+}
+
+fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
+    listener: silly_transport::Descriptor, wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
+    var owned_listener = listener;
+    var owned_wake = wake;
+    let serving_hooks .= storage.hooks;
+    serving_hooks.logger = options.resolved_logger;
+    serving_hooks.error_logger = options.resolved_error_logger;
+    serving_hooks.log_owner = log_driver_routes(options.resolved_logger, driver);
+    serving_hooks.access_log_registry = options.access_log_registry;
+    serving_hooks.access_sink_ids = options.access_sink_ids;
+    serving_hooks.error_log_sink = options.error_log_sink;
     let result = Loop(storage, options, owned_listener, owned_wake, driver);
-    for &connection in connections {
-        finish_transfer(connection, driver, hooks, TransferOutcome.Cancelled, O);
+    for &connection in storage.connections {
+        finish_transfer(connection, driver, serving_hooks, TransferOutcome.Cancelled, O);
         release_connection(connection);
     }
-    observe_server(driver, hooks, ServerEvent.Stop, O);
+    observe_server(driver, serving_hooks, ServerEvent.Stop, O);
     silly_transport::close(owned_listener);
     silly_transport::close(owned_wake);
-    return if hooks.failure == HookResult.Ok {
+    return if serving_hooks.failure == HookResult.Ok {
         result
     } else {
-        hook_server_result(hooks)
+        hook_server_result(serving_hooks)
     };
 }
 
@@ -159,14 +197,8 @@ fn serve_buffered_with_errors<H, E>(options: ServerOptions) -> ServerResult {
 }
 
 fn serve_buffered_resolved_with_errors<H, E>(options: ServerOptions) -> ServerResult {
-    if !valid_server_options(options) {
-        return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
-            stage: ServerStage.Startup,
-            message: "invalid server options",
-            ..
-        };
+    if options.error_log_system_error != 0 || !valid_server_options(options) {
+        return startup_server_options_failure(options);
     }
     var listener = silly_transport::listen(options.address, options.port, 128);
     if listener.status != silly_transport::IoStatus.Ready {

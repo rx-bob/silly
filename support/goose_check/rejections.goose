@@ -4,7 +4,7 @@ struct Rejection {
     source: const u8[:],
     diagnostic: const u8[:]
 }
-const REJECTIONS: Rejection[27] = [
+const REJECTIONS: Rejection[28] = [
     Rejection {
         source: "tests/lifetimes/requests/borrowed_queue_rejected.goose",
         diagnostic: "queue elements must be flat"
@@ -95,7 +95,11 @@ const REJECTIONS: Rejection[27] = [
     },
     Rejection {
         source: "tests/lifetimes/requests/response_policy_clear_rejected.goose",
-        diagnostic: "cannot clear router while plan is still used"
+        diagnostic: "cannot clear router.response_policies while plan is still used"
+    },
+    Rejection {
+        source: "tests/lifetimes/requests/access_log_clear_rejected.goose",
+        diagnostic: "cannot clear router.access_logs while plan is still used"
     },
     Rejection {
         source: "tests/lifetimes/query/route_capture_reset_rejected.goose",

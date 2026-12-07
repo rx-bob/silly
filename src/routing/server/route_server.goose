@@ -12,6 +12,7 @@ import src.routing.types.route_match;
 import src.routing.types.route_plan;
 import src.routing.types.route_types;
 import src.server.connection.server_errors;
+import src.server.core.server_access_log;
 
 fn serve<R, D, H>(options: ServerOptions) -> ServerResult {
     return serve_with_errors<R>(options, D, H, default_response_error);
@@ -27,14 +28,8 @@ fn serve_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
 }
 
 fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
-    if !valid_server_options(options) {
-        return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
-            stage: ServerStage.Startup,
-            message: "invalid server options",
-            ..
-        };
+    if options.error_log_system_error != 0 || !valid_server_options(options) {
+        return startup_server_options_failure(options);
     }
     var entries: RouteEntry<R>[>..] = [];
     var segments: RouteSegment[>..] = [];

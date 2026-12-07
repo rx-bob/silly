@@ -10,6 +10,7 @@ import src.routing.server.route_server;
 import src.routing.types.route_plan;
 import src.routing.types.route_types;
 import src.server.connection.server_errors;
+import src.server.core.server_access_log;
 
 fn serve<R, A, D, H>(options: ServerOptions, app: A&) -> ServerResult {
     return serve_with_cleanup_and_errors<R>(options, app, D, H, endpoint_cleanup, default_response_error);
@@ -33,14 +34,8 @@ fn serve_with_cleanup_and_errors<R, A, D, H, C, E>(options: ServerOptions, app: 
 }
 
 fn serve_resolved_with_cleanup_and_errors<R, A, D, H, C, E>(options: ServerOptions, app: A&) -> ServerResult {
-    if !valid_server_options(options) {
-        return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
-            stage: ServerStage.Startup,
-            message: "invalid server options",
-            ..
-        };
+    if options.error_log_system_error != 0 || !valid_server_options(options) {
+        return startup_server_options_failure(options);
     }
     var entries: RouteEntry<R>[>..] = [];
     var segments: RouteSegment[>..] = [];
@@ -82,14 +77,8 @@ fn serve_prepared_with_cleanup_and_errors<R, A, H, C, E>(options: ServerOptions,
 
 fn serve_prepared_resolved_with_cleanup_and_errors<R, A, H, C, E>(options: ServerOptions,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
-    if !valid_server_options(options) {
-        return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
-            stage: ServerStage.Startup,
-            message: "invalid server options",
-            ..
-        };
+    if options.error_log_system_error != 0 || !valid_server_options(options) {
+        return startup_server_options_failure(options);
     }
     if plan.issue.error != RouteError.None {
         return route_failure(plan.issue);
