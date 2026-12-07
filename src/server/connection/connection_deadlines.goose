@@ -59,6 +59,11 @@ fn connection_timeout(connection: Connection&, options: ServerOptions, now: i64)
         && timeout_elapsed(now, connection.active_ms, options.write_timeout_ms) {
         return TimeoutKind.Write;
     }
+    // HTTP/2 idle policy is listener-specific and evaluated with its owner
+    // session by server_poll. Keep the generic HTTP/1 timeout independent.
+    if connection.h2_active {
+        return TimeoutKind.None;
+    }
     return if timeout_elapsed(now, connection.active_ms, options.idle_timeout_ms) {
         TimeoutKind.Idle
     } else {

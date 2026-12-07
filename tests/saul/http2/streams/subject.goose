@@ -207,6 +207,12 @@ fn trace() -> u8[>..] {
         }];
     var requests: silly::H2RequestSlot[2] = [silly::H2RequestSlot {
         }; 2];
+    var stream_slots: silly::H2StreamSlot[..] = [..2];
+    stream_slots.resize(2, silly::H2StreamSlot {
+    });
+    var stream_owner = silly::H2StreamOwner {
+    };
+    silly::h2_stream_owner_init(stream_owner, stream_slots);
     var physical: silly::Connection[0] = [];
     var bytes: u8[0] = [];
     var poll: i32[0] = [];
@@ -214,11 +220,6 @@ fn trace() -> u8[>..] {
     };
     var storage = silly::ServerStorage {
         connections: physical,
-        http2: silly::H2OwnerStorage {
-            connections: connections,
-            requests: requests,
-            ..
-        },
         input: bytes,
         head: bytes,
         body: bytes,
@@ -228,6 +229,12 @@ fn trace() -> u8[>..] {
         interests: poll,
         events: poll,
         hooks: hooks,
+        http2: silly::H2OwnerStorage {
+            connections: connections,
+            requests: requests,
+            streams: copy(stream_owner),
+            ..
+        },
         ..
     };
     var state = TraceState {

@@ -223,10 +223,25 @@ fn resolve_server_log_with<Open>(options: ServerOptions&) -> bool {
 
 let TLS_SESSION_BYTES = 1024 * 1024;
 
+struct Http2Limits {
+    max_streams: i64 = 2,
+    max_running_requests: i64 = 2,
+    max_streaming_requests: i64 = 1,
+    input_window_bytes: i64 = H2_INITIAL_CREDIT,
+    idle_timeout_ms: i64 = 10000,
+}
+
+struct BufferSizeResult {
+    ok: bool,
+    bytes: i64 = 0,
+}
+
 enum ListenerProtocols {
     Http1,
     Http1AndHttp2 {
         tls_provider: i64 = 0,
+        limits: Http2Limits = Http2Limits {
+        },
     },
 }
 
@@ -295,6 +310,143 @@ fn h2_listener(protocols: ListenerProtocols) -> bool {
     };
 }
 
+fn protocol_http2_limits(protocols: ListenerProtocols) -> Http2Limits {
+    return match protocols {
+        Http1 => Http2Limits {
+        },
+        Http1AndHttp2 selected => selected.limits,
+    };
+}
+
+fn valid_http2_limits(limits: Http2Limits) -> bool {
+    return limits.max_streams > 0 && limits.max_streams <= H2_MAX_STREAMS
+        && limits.max_running_requests >= 1 && limits.max_running_requests <= 256
+        && limits.max_streaming_requests >= 1 && limits.max_streaming_requests <= 256
+        && limits.input_window_bytes >= 1 && limits.input_window_bytes <= H2_MAX_CREDIT
+        && limits.idle_timeout_ms > 0;
+}
+
+fn server_http2_stream_capacity(options: ServerOptions) -> i64 {
+    var capacity: i64 = if h2_listener(options.protocols) {
+        protocol_http2_limits(options.protocols).max_streams
+    } else {
+        0
+    };
+    for protocols in options.listener_protocols {
+        if h2_listener(protocols) {
+            capacity = max(capacity, protocol_http2_limits(protocols).max_streams);
+        }
+    }
+    return capacity;
+}
+
+fn server_http2_input_window_capacity(options: ServerOptions) -> i64 {
+    var capacity: i64 = if h2_listener(options.protocols) {
+        protocol_http2_limits(options.protocols).input_window_bytes
+    } else {
+        H2_INITIAL_CREDIT
+    };
+    for protocols in options.listener_protocols {
+        if h2_listener(protocols) {
+            capacity = max(capacity, protocol_http2_limits(protocols).input_window_bytes);
+        }
+    }
+    return max(capacity, H2_INITIAL_CREDIT);
+}
+
+fn server_http2_request_bytes(options: ServerOptions) -> i64 {
+    return max(options.limits.body_bytes_max, server_http2_input_window_capacity(options));
+}
+
+fn checked_buffer_add(left: i64, right: i64) -> BufferSizeResult {
+    if left < 0 || right < 0 || left > 0x7fffffffffffffff - right {
+        return BufferSizeResult {
+            ok: false,
+        };
+    }
+    return BufferSizeResult {
+        ok: true,
+        bytes: left + right,
+    };
+}
+
+fn checked_buffer_mul(left: i64, right: i64) -> BufferSizeResult {
+    if left < 0 || right < 0 || (left > 0 && right > 0x7fffffffffffffff / left) {
+        return BufferSizeResult {
+            ok: false,
+        };
+    }
+    return BufferSizeResult {
+        ok: true,
+        bytes: left * right,
+    };
+}
+
+fn checked_h2_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
+    if !server_http2_enabled(options) {
+        return BufferSizeResult {
+            ok: true,
+            ..
+        };
+    }
+    let per_connection = 131072 + H2_MAX_STREAMS * 128;
+    let stream_base = checked_buffer_add(262144, server_http2_request_bytes(options));
+    if !stream_base.ok {
+        return BufferSizeResult {
+            ok: false,
+        };
+    }
+    let full_stream = checked_buffer_add(stream_base.bytes,
+        max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES));
+    if !full_stream.ok {
+        return BufferSizeResult {
+            ok: false,
+        };
+    }
+    let connection_bytes = checked_buffer_mul(options.connections_max, per_connection);
+    let stream_bytes = checked_buffer_mul(server_http2_stream_capacity(options), full_stream.bytes);
+    if !connection_bytes.ok || !stream_bytes.ok {
+        return BufferSizeResult {
+            ok: false,
+        };
+    }
+    return checked_buffer_add(connection_bytes.bytes, stream_bytes.bytes);
+}
+
+fn server_required_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
+    var per_connection = checked_buffer_add(options.limits.head_bytes_max, options.response_head_bytes_max);
+    if !per_connection.ok {
+        return per_connection;
+    }
+    per_connection = checked_buffer_add(per_connection.bytes, options.limits.output_bytes_max);
+    if !per_connection.ok {
+        return per_connection;
+    }
+    per_connection = checked_buffer_add(per_connection.bytes, options.limits.body_bytes_max);
+    if !per_connection.ok {
+        return per_connection;
+    }
+    per_connection = checked_buffer_add(per_connection.bytes, server_read_bytes(options));
+    if !per_connection.ok {
+        return per_connection;
+    }
+    if server_tls_provider(options) != 0 {
+        per_connection = checked_buffer_add(per_connection.bytes, TLS_SESSION_BYTES);
+        if !per_connection.ok {
+            return per_connection;
+        }
+    }
+    let base = checked_buffer_mul(options.connections_max, per_connection.bytes);
+    if !base.ok {
+        return base;
+    }
+    let h2 = checked_h2_buffer_bytes(options);
+    if !h2.ok {
+        return h2;
+    }
+    return checked_buffer_add(base.bytes, h2.bytes);
+}
+
 fn protocol_tls_provider(protocols: ListenerProtocols, legacy: i64) -> i64 {
     return match protocols {
         Http1 => legacy,
@@ -315,9 +467,12 @@ fn server_http2_enabled(options: ServerOptions) -> bool {
 }
 
 fn h2_buffer_bytes(options: ServerOptions) -> i64 {
-    return options.connections_max * 131072 + H2_STREAMS_PER_OWNER * (262144
-        + max(options.limits.body_bytes_max, H2_INITIAL_CREDIT)
-        + max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES));
+    let size = checked_h2_buffer_bytes(options);
+    return if size.ok {
+        size.bytes
+    } else {
+        -1
+    };
 }
 
 fn server_tls_provider(options: ServerOptions) -> i64 {
@@ -332,6 +487,14 @@ fn valid_server_options(options: ServerOptions) -> bool {
     if !valid(options.limits) || !valid_body_limits(options.body_limits)
         || options.body_read_bytes_max <= 0 || options.port < 0 || options.port > 65535 {
         return false;
+    }
+    if h2_listener(options.protocols) && !valid_http2_limits(protocol_http2_limits(options.protocols)) {
+        return false;
+    }
+    for protocols in options.listener_protocols {
+        if h2_listener(protocols) && !valid_http2_limits(protocol_http2_limits(protocols)) {
+            return false;
+        }
     }
     if options.connections_max <= 0 || options.connections_max > silly_transport::POLL_MAX - 2
         || options.response_head_bytes_max < 128 || options.buffer_bytes_max <= 0 {
@@ -368,16 +531,12 @@ fn valid_server_options(options: ServerOptions) -> bool {
     if server_read_bytes(options) > remaining {
         return false;
     }
-    if server_http2_enabled(options) {
-        if server_read_bytes(options) < 24 || remaining - server_read_bytes(options) < 131072 {
-            return false;
-        }
-        let left = (remaining - server_read_bytes(options) - 131072) * options.connections_max / H2_STREAMS_PER_OWNER;
-        let request_bytes = max(options.limits.body_bytes_max, H2_INITIAL_CREDIT);
-        if left < 262144 || request_bytes > left - 262144
-            || max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES) > left - 262144 - request_bytes {
-            return false;
-        }
+    if server_http2_enabled(options) && server_read_bytes(options) < 24 {
+        return false;
+    }
+    let required = server_required_buffer_bytes(options);
+    if !required.ok || required.bytes > options.buffer_bytes_max {
+        return false;
     }
     return true;
 }

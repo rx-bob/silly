@@ -87,7 +87,7 @@ fn input_pending(connection: Connection&) -> bool {
         && connection.staged_read < connection.staged_bytes);
 }
 
-fn server_poll_timeout(storage: ServerStorage, options: ServerOptions) -> i32 {
+fn server_poll_timeout(storage: ServerStorage&, options: ServerOptions) -> i32 {
     let clock = silly_transport::monotonic_ms();
     if clock.status != silly_transport::IoStatus.Ready {
         return 0;
@@ -95,7 +95,7 @@ fn server_poll_timeout(storage: ServerStorage, options: ServerOptions) -> i32 {
     return server_poll_deadline(storage, options, clock.count);
 }
 
-fn server_poll_deadline(storage: ServerStorage, options: ServerOptions, now: i64) -> i32 {
+fn server_poll_deadline(storage: ServerStorage&, options: ServerOptions, now: i64) -> i32 {
     if storage.service_pending {
         return 0;
     }
@@ -108,15 +108,90 @@ fn server_poll_deadline(storage: ServerStorage, options: ServerOptions, now: i64
         if owner_input_pending(storage, index) || now < connection.active_ms {
             return 0;
         }
-        timeout = min(timeout, connection_wait_ms(connection, options, now));
+        timeout = min(timeout, server_connection_wait_ms(storage, options, index, now));
     }
     return timeout as i32;
+}
+
+fn h2_executor_deadline(owner: H2OwnerStorage&, session: H2ConnectionState&) -> i64 {
+    var deadline = -1;
+    for key in session.live_keys {
+        if key.slot < 0 || key.slot >= owner.requests.len || !h2_stream_current(owner.streams, key) {
+            continue;
+        }
+        let request .= owner.requests[key.slot];
+        if request.completion.execution == ExecutionOutcome.Queued && request.execution_deadline >= 0
+            && (deadline < 0 || request.execution_deadline < deadline) {
+            deadline = request.execution_deadline;
+        }
+    }
+    return deadline;
+}
+
+fn server_connection_timeout(storage: ServerStorage&, options: ServerOptions, index: i64,
+    now: i64) -> TimeoutKind {
+    return server_connection_timeout_with_work(storage, options, index, now, false);
+}
+
+fn server_connection_timeout_with_work(storage: ServerStorage&, options: ServerOptions, index: i64,
+    now: i64, server_work: bool) -> TimeoutKind {
+    let connection .= storage.connections[index];
+    let ordinary = connection_timeout(connection, options, now);
+    if ordinary != TimeoutKind.None || !connection.h2_active {
+        return ordinary;
+    }
+    let session .= storage.http2.connections[index];
+    if session.write_progress_ms >= 0 && h2_output_ready(storage.http2, session)
+        && timeout_elapsed(now, session.write_progress_ms, options.write_timeout_ms) {
+        return TimeoutKind.Write;
+    }
+    if !h2_peer_waiting(storage.http2, session) && (server_work || h2_pending_ready(storage.http2, session)
+        || h2_executor_deadline(storage.http2, session) >= 0) {
+        return TimeoutKind.None;
+    }
+    return if timeout_elapsed(now, connection.active_ms, connection.http2_limits.idle_timeout_ms) {
+        TimeoutKind.Idle
+    } else {
+        TimeoutKind.None
+    };
+}
+
+fn server_connection_wait_ms(storage: ServerStorage&, options: ServerOptions, index: i64,
+    now: i64) -> i64 {
+    return server_connection_wait_ms_with_work(storage, options, index, now, false);
+}
+
+fn server_connection_wait_ms_with_work(storage: ServerStorage&, options: ServerOptions, index: i64,
+    now: i64, server_work: bool) -> i64 {
+    let connection .= storage.connections[index];
+    if !connection.h2_active {
+        return connection_wait_ms(connection, options, now);
+    }
+    let session .= storage.http2.connections[index];
+    if h2_pending_ready(storage.http2, session) {
+        return 0;
+    }
+    var wait: i64 = options.poll_timeout_ms;
+    let execution_deadline = h2_executor_deadline(storage.http2, session);
+    if execution_deadline >= 0 {
+        wait = min(wait, if now >= execution_deadline { 0 } else { execution_deadline - now });
+    }
+    if h2_peer_waiting(storage.http2, session) || (!server_work && execution_deadline < 0) {
+        wait = min(wait, timeout_remaining(now, connection.active_ms, connection.http2_limits.idle_timeout_ms));
+    }
+    if session.write_progress_ms >= 0 && h2_output_ready(storage.http2, session) {
+        wait = min(wait, timeout_remaining(now, session.write_progress_ms, options.write_timeout_ms));
+    }
+    return wait;
 }
 
 fn owner_input_pending(storage: ServerStorage&, index: i64) -> bool {
     let connection .= storage.connections[index];
     if connection.h2_active {
         let session .= storage.http2.connections[index];
+        if h2_pending_ready(storage.http2, session) {
+            return true;
+        }
         if session.failed || session.control_count >= H2_CONTROL_CAP - 4
             || (connection.tls_operation == 2 && connection.tls_want != 0) {
             return false;

@@ -142,17 +142,12 @@ fn worker_options(options: ServerOptions) -> WorkerOptions {
 
 fn worker_buffer_bytes(options: WorkerOptions) -> i64 {
     let server = worker_server_options(options);
-    var per_slot = options.limits.head_bytes_max + options.response_head_bytes_max
-        + options.limits.output_bytes_max + options.limits.body_bytes_max + server_read_bytes(server);
-    if server.tls_provider != 0 {
-        per_slot += TLS_SESSION_BYTES;
-    }
-    let extra = if server_http2_enabled(server) {
-        h2_buffer_bytes(server)
+    let size = server_required_buffer_bytes(server);
+    return if size.ok {
+        size.bytes
     } else {
-        0
+        -1
     };
-    return options.connections_max * per_slot + extra;
 }
 
 fn runtime_connections_reserved(options: RuntimeOptions) -> i64 {

@@ -116,3 +116,128 @@ machine Http2Windows
     end
   end
 end
+
+# Serial receive grant projection. An offer is immutable until complete.
+machine Http2Receive
+  field available: Nat
+  field debt: Nat
+  field sibling: Nat
+  field pending: Nat
+  field offered: Nat
+  field target: Nat
+  field retained: Nat
+
+  init()
+  action receive(bytes: Nat, retained: Nat)
+  action consume(bytes: Nat)
+  action receive_reduce(next: Nat)
+  action receive_offer()
+  action receive_retry()
+  action commit()
+
+  law :offer_does_not_change_available do |s: Http2Receive|
+    case s.receive_offer()
+    when StepResult.accepted(n) then n.available == s.available and n.pending == 0 and n.offered == s.offered + s.pending and n.sibling == s.sibling
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :commit_is_once_only_on_empty_offer do
+    case Http2Receive.new(available: 2, debt: 0, sibling: 4, pending: 0, offered: 0, target: 4, retained: 2).commit()
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :preack_reduction_with_retained_body do
+    case Http2Receive.new(available: 1, debt: 0, sibling: 4, pending: 0, offered: 0, target: 4, retained: 3).receive_reduce(2)
+    when StepResult.accepted(n) then n.available == 0 and n.debt == 1 and n.pending == 0 and n.retained == 3 and n.sibling == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :retry_preserves_pending_credit do |s: Http2Receive|
+    case s.receive_retry()
+    when StepResult.accepted(n) then n.available == s.available and n.debt == s.debt and n.offered == s.offered and n.pending == s.pending and n.sibling == s.sibling
+    when StepResult.rejected(_) then true
+    end
+  end
+end
+
+# Production ingress projection: H2 frames debit flow-control payload bytes,
+# while retained application bytes determine each stream receive target.
+machine Http2Ingress
+  field connection_available: Nat
+  field connection_pending: Nat
+  field connection_offered: Nat
+  field first_available: Nat
+  field first_debt: Nat
+  field first_pending: Nat
+  field first_offered: Nat
+  field first_retained: Nat
+  field second_live: Bool
+  field second_available: Nat
+  field second_debt: Nat
+  field second_pending: Nat
+  field second_offered: Nat
+  field second_retained: Nat
+  field initial_ack: Bool
+
+  init()
+  action preack_data(stream: Nat, payload: Nat, data: Nat)
+  action settings_ack()
+  action padded_data(stream: Nat, payload: Nat, data: Nat)
+  action consume_ingress(stream: Nat, bytes: Nat)
+  action commit_grant(stream_id: Nat, amount: Nat)
+  action normal_data(stream: Nat, payload: Nat, data: Nat, discard: Nat)
+  action reset(stream: Nat, stream_id: Nat)
+
+  law :settings_ack_selects_stream_credit_without_touching_connection do
+    case Http2Ingress.new(connection_available: 65535, connection_pending: 0, connection_offered: 0, first_available: 65535, first_debt: 0, first_pending: 0, first_offered: 0, first_retained: 0, second_live: true, second_available: 65535, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0, initial_ack: false).settings_ack()
+    when StepResult.accepted(n) then n.initial_ack and n.connection_available == 65535 and n.first_available == 4 and n.first_debt == 0 and n.second_available == 4 and n.second_debt == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :preack_data_then_settings_reduction_creates_stream_debt do
+    case Http2Ingress.new(connection_available: 65529, connection_pending: 6, connection_offered: 0, first_available: 65529, first_debt: 0, first_pending: 0, first_offered: 0, first_retained: 6, second_live: true, second_available: 65535, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0, initial_ack: false).settings_ack()
+    when StepResult.accepted(n) then n.connection_available == 65529 and n.connection_pending == 6 and n.first_available == 0 and n.first_debt == 2 and n.first_retained == 6 and n.first_pending == 0 and n.second_available == 4 and n.second_debt == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :padded_payload_consumes_wire_credit_but_retains_only_data do
+    case Http2Ingress.new(connection_available: 65535, connection_pending: 0, connection_offered: 0, first_available: 4, first_debt: 0, first_pending: 0, first_offered: 0, first_retained: 0, second_live: true, second_available: 4, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0, initial_ack: true).padded_data(0, 4, 2)
+    when StepResult.accepted(n) then n.connection_available == 65531 and n.connection_pending == 4 and n.first_available == 0 and n.first_pending == 2 and n.first_retained == 2 and n.second_available == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :consumption_releases_only_stream_credit do
+    case Http2Ingress.new(connection_available: 65531, connection_pending: 4, connection_offered: 0, first_available: 0, first_debt: 0, first_pending: 2, first_offered: 0, first_retained: 2, second_live: true, second_available: 4, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0, initial_ack: true).consume_ingress(0, 1)
+    when StepResult.accepted(n) then n.connection_available == 65531 and n.connection_pending == 4 and n.first_pending == 3 and n.first_retained == 1 and n.second_available == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :grant_commit_restores_only_selected_scope do
+    case Http2Ingress.new(connection_available: 65531, connection_pending: 4, connection_offered: 0, first_available: 0, first_debt: 0, first_pending: 3, first_offered: 0, first_retained: 1, second_live: true, second_available: 4, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0, initial_ack: true).commit_grant(0, 4)
+    when StepResult.accepted(n) then n.connection_available == 65535 and n.connection_pending == 0 and n.first_available == 0 and n.first_pending == 3 and n.second_available == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :discarded_data_is_not_retained_and_connection_grant_remains_committable do
+    case Http2Ingress.new(connection_available: 65535, connection_pending: 0, connection_offered: 0, first_available: 3, first_debt: 0, first_pending: 0, first_offered: 0, first_retained: 1, second_live: true, second_available: 4, second_debt: 0, second_pending: 0, second_offered: 0, second_retained: 0, initial_ack: true).normal_data(1, 2, 2, 1)
+    when StepResult.accepted(n) then n.connection_available == 65533 and n.connection_pending == 2 and n.second_available == 2 and n.second_pending == 2 and n.second_retained == 0 and n.first_available == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :reset_discards_stream_credit_without_recrediting_sibling_or_connection do
+    case Http2Ingress.new(connection_available: 65533, connection_pending: 2, connection_offered: 0, first_available: 3, first_debt: 0, first_pending: 0, first_offered: 0, first_retained: 1, second_live: true, second_available: 2, second_debt: 0, second_pending: 2, second_offered: 0, second_retained: 0, initial_ack: true).reset(1, 3)
+    when StepResult.accepted(n) then not n.second_live and n.second_available == 0 and n.second_pending == 0 and n.connection_available == 65533 and n.connection_pending == 2 and n.first_available == 3 and n.first_retained == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+end

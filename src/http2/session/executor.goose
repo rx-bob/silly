@@ -284,7 +284,7 @@ fn h2_abort_executor_response(owner: H2OwnerStorage&, session: H2ConnectionState
 }
 
 fn expire_h2_executions<E>(storage: ServerStorage&, options: ServerOptions, now: i64) {
-    for index in storage.http2.requests.len {
+    for index in storage.http2.streams.active_slots {
         let stream .= storage.http2.streams.slots[index];
         let request .= storage.http2.requests[index];
         if stream.phase == H2StreamPhase.Free || request.cancelled

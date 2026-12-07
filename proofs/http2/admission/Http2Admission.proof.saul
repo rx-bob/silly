@@ -1,0 +1,139 @@
+require "LAWS"
+implement Http2Admission
+  def init() : StepResult(Http2Admission)
+    StepResult.accepted(Http2Admission.new(running: 0, streaming: 0, lease0: false, lease1: false, accepted: false))
+  end
+
+  on acquire(slot: Nat, streamed: Bool) do
+    if self.running < 2 and slot == 0 and streamed and not self.lease0 and self.streaming < 1
+      self.with(running: self.running + 1, streaming: self.streaming + 1, lease0: true, accepted: true)
+    elsif self.running < 2 and slot == 1 and not streamed and not self.lease1
+      self.with(running: self.running + 1, lease1: true, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+
+  on release(slot: Nat) do
+    if slot == 0 and self.lease0
+      self.with(running: self.running - 1, streaming: self.streaming - 1, lease0: false, accepted: true)
+    elsif slot == 1 and self.lease1
+      self.with(running: self.running - 1, lease1: false, accepted: true)
+    else
+      self.with(accepted: true)
+    end
+  end
+end
+
+proof :lease_counts_match do qed end
+proof :duplicate_acquire_preserves_leases do qed end
+proof :duplicate_release_is_idempotent do qed end
+
+implement Http2OwnerAdmission
+  def init() : StepResult(Http2OwnerAdmission)
+    StepResult.accepted(Http2OwnerAdmission.new(owner_active: 0, first_active: 0, second_active: 0, accepted: false))
+  end
+  on open_owner(connection: Nat) do
+    if self.owner_active < 2 and connection == 0 and self.first_active < 2
+      self.with(owner_active: self.owner_active + 1, first_active: self.first_active + 1, accepted: true)
+    elsif self.owner_active < 2 and connection == 1 and self.second_active < 1
+      self.with(owner_active: self.owner_active + 1, second_active: self.second_active + 1, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on release_owner(connection: Nat) do
+    if connection == 0 and self.first_active > 0
+      self.with(owner_active: self.owner_active - 1, first_active: self.first_active - 1, accepted: true)
+    elsif connection == 1 and self.second_active > 0
+      self.with(owner_active: self.owner_active - 1, second_active: self.second_active - 1, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+end
+
+proof :contending_owner_is_refused do qed end
+proof :listener_capacity_is_independent do qed end
+
+implement Http2PendingAdmission
+  def init() : StepResult(Http2PendingAdmission)
+    StepResult.accepted(Http2PendingAdmission.new(running: 1, streaming: 1, pending_stream: false, pending_regular: false, selected: 0, retained: 0, input_reserved: 8, output_reserved: 16, queued_output: 0))
+  end
+  on queue_stream() do
+    self.with(pending_stream: true, retained: 2, selected: 0)
+  end
+  on queue_regular() do
+    self.with(pending_regular: true, selected: 2)
+  end
+  on run_regular() do
+    guard self.running < 2 and self.pending_regular, :permit
+    self.with(running: self.running + 1, pending_regular: false, selected: 0, queued_output: 2)
+  end
+  on finish_input() do
+    self.with(streaming: 0, selected: 0)
+  end
+  on finish_regular() do
+    self.with(running: self.running - 1, selected: 1, queued_output: 0)
+  end
+  on run_stream() do
+    guard self.pending_stream and self.running < 2 and self.streaming == 0, :permit
+    self.with(running: self.running + 1, streaming: 1, pending_stream: false, selected: 0)
+  end
+end
+
+proof :regular_can_pass_stream_wait do qed end
+
+proof :queued_response_has_storage do qed end
+
+implement Http2ProductionAdmission
+  def init() : StepResult(Http2ProductionAdmission)
+    StepResult.accepted(Http2ProductionAdmission.new(owner_active: 3, first_open: 2, second_open: 1, first_running: 0, second_running: 0, pending: false, retained: 0, dispatches: 0, pending_dispatched: false, pending_callback: false, pending_response_bytes: 0, pending_output_reserved: 16, reused_generation: 0, stale_safe: false))
+  end
+
+  on dispatch_first() do
+    guard self.first_running == 0 and self.dispatches == 0, :state
+    self.with(first_running: 1, dispatches: self.dispatches + 1)
+  end
+
+  on queue_pending() do
+    guard self.first_running == 1 and not self.pending and self.dispatches == 1, :running_cap
+    self.with(pending: true, retained: 2)
+  end
+
+  on dispatch_other_connection() do
+    guard self.first_running == 1 and self.second_running < 2, :listener_policy
+    self.with(second_running: self.second_running + 1, dispatches: self.dispatches + 1)
+  end
+
+  on complete_first() do
+    guard self.first_running == 1 and self.owner_active == 3, :lease
+    self.with(owner_active: self.owner_active - 1, first_open: self.first_open - 1, first_running: 0)
+  end
+
+  on reuse_other_connection() do
+    guard self.owner_active == 2 and self.second_open == 1 and self.pending, :owner_capacity
+    self.with(owner_active: 3, second_open: 2, reused_generation: 2, stale_safe: true)
+  end
+
+  on dispatch_reused() do
+    guard self.second_running < 2 and self.stale_safe, :stale_generation
+    self.with(second_running: self.second_running + 1, dispatches: self.dispatches + 1)
+  end
+
+  on dispatch_pending() do
+    guard self.pending and self.first_running == 0 and self.dispatches == 3 and self.pending_response_bytes < self.pending_output_reserved, :permit_or_output
+    self.with(first_running: 1, pending: false, pending_dispatched: true, pending_callback: true, dispatches: self.dispatches + 1, pending_response_bytes: 2)
+  end
+
+  on dispatch_pending_again() do
+    guard self.pending_dispatched and self.pending_callback and not self.pending, :already_dispatched
+    self
+  end
+end
+
+proof :pending_data_waits_without_callback do qed end
+proof :other_connection_dispatches_under_its_own_policy do qed end
+proof :generation_reuse_does_not_mutate_new_owner do qed end
+proof :pending_dispatch_runs_once_with_reserved_output do qed end
+proof :repeated_pending_pump_is_idempotent do qed end

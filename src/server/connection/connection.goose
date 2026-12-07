@@ -19,6 +19,8 @@ struct Connection {
     h2_allowed: bool = false,
     h2_detecting: bool = false,
     h2_active: bool = false,
+    http2_limits: Http2Limits = Http2Limits {
+    },
     tls_provider: i64 = 0,
     tls_session: i64 = 0,
     tls_protocol: i64 = 0,

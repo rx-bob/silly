@@ -109,19 +109,25 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
             }, O, Loop);
     }
     let h2_connections_count = options.connections_max;
-    let h2_stream_count = H2_STREAMS_PER_OWNER;
+    let h2_stream_count = server_http2_stream_capacity(options);
     var h2_connections: H2ConnectionState[..] = [..h2_connections_count];
     h2_connections.resize(h2_connections_count, H2ConnectionState {
         });
     var h2_requests: H2RequestSlot[..] = [..h2_stream_count];
     h2_requests.resize(h2_stream_count, H2RequestSlot {
         });
-    let h2_request_count = h2_stream_count * max(options.limits.body_bytes_max, H2_INITIAL_CREDIT);
+    let h2_request_count = h2_stream_count * server_http2_request_bytes(options);
     var h2_request: u8[..] = [..h2_request_count];
     h2_request.resize(h2_request_count, 0);
     let h2_response_count = h2_stream_count * max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES);
     var h2_response: u8[..] = [..h2_response_count];
     h2_response.resize(h2_response_count, 0);
+    var h2_stream_slots: H2StreamSlot[..] = [..h2_stream_count];
+    h2_stream_slots.resize(h2_stream_count, H2StreamSlot {
+    });
+    var h2_stream_owner = H2StreamOwner {
+    };
+    h2_stream_owner_init(h2_stream_owner, h2_stream_slots);
     h2_observe_storage(options, h2_connections_count, h2_stream_count, h2_request_count, h2_response_count);
     let http2 = H2OwnerStorage {
         connections: h2_connections,
@@ -133,9 +139,10 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
         } else {
             0
         },
+        streams: copy(h2_stream_owner),
         ..
     };
-    return run_owned_http1_storage(options, listener, wake, driver, hooks, http2, O, Loop);
+    return run_owned_http1_storage(options, listener, wake, driver, hooks, copy(http2), O, Loop);
 }
 
 fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
@@ -189,7 +196,6 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
     serving_hooks.access_render_bytes = access_render_bytes;
     var storage = ServerStorage {
         connections: connections,
-        http2: http2,
         input: input,
         head: head,
         body: body,
@@ -201,6 +207,7 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
         hooks: serving_hooks,
         access_headers: access_headers,
         access_header_slots: header_slots,
+        http2: copy(http2),
         ..
     };
     return run_owner_loop(storage, options, owned_listener, owned_wake, driver, O, Loop);

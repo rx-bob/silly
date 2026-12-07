@@ -16,11 +16,9 @@ fn h2_cancel_connection<D, O>(owner: H2OwnerStorage&, index: i64, driver: D&, ho
     if session.generation == 0 {
         return;
     }
-    for &stream in owner.streams.slots {
-        if stream.phase != H2StreamPhase.Free && stream.key.connection_slot == index
-            && stream.key.connection_generation == session.generation {
-            h2_force_complete_request(owner, session, stream.key, driver, hooks, TransferOutcome.Cancelled, O);
-        }
+    let keys = session.live_keys;
+    for key in keys {
+        h2_force_complete_request(owner, session, key, driver, hooks, TransferOutcome.Cancelled, O);
     }
     session.generation = 0;
 }
@@ -43,7 +41,9 @@ fn h2_detect_preface<D, O>(owner: H2OwnerStorage&, connection: Connection&, stag
         let result = connection_read(connection, staging[connection.staged_bytes..]);
         if result.status == silly_transport::IoStatus.Ready {
             connection.staged_bytes += result.count;
-            connection.active_ms = now;
+            if result.count > 0 {
+                connection.active_ms = now;
+            }
             connection.input_bytes = connection.staged_bytes;
         } else if result.status != silly_transport::IoStatus.WouldBlock
             && result.status != silly_transport::IoStatus.Interrupted {
@@ -67,9 +67,11 @@ fn h2_detect_preface<D, O>(owner: H2OwnerStorage&, connection: Connection&, stag
     let session .= owner.connections[connection.slot];
     session = H2ConnectionState {
         generation: connection.generation,
+        limits: connection.http2_limits,
         streams: H2StreamConnection {
             slot: connection.slot,
             generation: connection.generation,
+            max_streams: connection.http2_limits.max_streams,
             ..
         },
         ..
@@ -83,6 +85,9 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
     turn: H2Turn&, driver: D&) -> bool {
     if !h2_schedule_output(owner, session) {
         return !session.failed || session.control_count > 0;
+    }
+    if session.write_progress_ms < 0 {
+        session.write_progress_ms = turn.now;
     }
     let offer .= session.offer;
     let parts = WireParts {
@@ -112,6 +117,7 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
         let payload = h2_offer_progress(offer, result.count);
         assert(payload >= 0);
         connection.active_ms = turn.now;
+        session.write_progress_ms = turn.now;
         if h2_stream_current(owner.streams, offer.stream) {
             let request .= owner.requests[offer.stream.slot];
             request.response_started = true;
@@ -132,6 +138,10 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
                 h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Delivered, O);
             } else {
                 h2_stream_end(owner.streams, session.streams, offer.stream, false);
+                h2_release_permits(session, request);
+                request.discard_body = true;
+                request.stream_input = false;
+                h2_update_stream_credit(session, stream, request);
             }
         } else {
             h2_mark_ready(owner, session, offer.stream);
@@ -148,11 +158,11 @@ fn h2_commit_control_progress(owner: H2OwnerStorage&, session: H2ConnectionState
         let id = http2_wire::settings_u32(offer.bytes[5..9]) & H2_MAX_CREDIT;
         let amount = http2_wire::settings_u32(offer.bytes[9..13]) & H2_MAX_CREDIT;
         if id == 0 {
-            assert(h2_release_receive(session.window, amount));
+            assert(h2_receive_commit(session.window, amount));
         } else {
             let key = h2_stream_find(owner.streams, session.streams.slot, session.generation, id);
             if key.slot >= 0 {
-                assert(h2_release_receive(owner.streams.slots[key.slot].window, amount));
+                assert(h2_receive_commit(owner.streams.slots[key.slot].window, amount));
             }
         }
     }
@@ -168,7 +178,9 @@ fn h2_read_ready<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&
         if result.status == silly_transport::IoStatus.Ready {
             connection.staged_bytes = result.count;
             connection.staged_read = 0;
-            connection.active_ms = turn.now;
+            if result.count > 0 {
+                connection.active_ms = turn.now;
+            }
         } else {
             return result.status == silly_transport::IoStatus.WouldBlock
                 || result.status == silly_transport::IoStatus.Interrupted;
@@ -209,6 +221,7 @@ fn service_h2_connection<D, H, E, O>(owner: H2OwnerStorage&, connection: Connect
         h2_close_connection(owner, connection, driver, turn.hooks, O);
         return;
     }
+    h2_dispatch_pending(owner, session, turn, driver, H, E, O);
     let writing = connection.tls_operation == 2;
     let read_wants_write = connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE;
     if !writing && !session.failed && (connection.staged_read < connection.staged_bytes
@@ -219,12 +232,43 @@ fn service_h2_connection<D, H, E, O>(owner: H2OwnerStorage&, connection: Connect
         h2_close_connection(owner, connection, driver, turn.hooks, O);
         return;
     }
+    h2_dispatch_pending(owner, session, turn, driver, H, E, O);
     if connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE {
+        h2_update_server_work_wait(owner, session, connection, turn.now);
         return;
     }
     if h2_output_ready(owner, session) || session.failed {
         if !h2_write_ready(owner, session, connection, turn, driver, O) {
             h2_close_connection(owner, connection, driver, turn.hooks, O);
+            return;
         }
     }
+    if !h2_output_ready(owner, session) {
+        session.write_progress_ms = -1;
+    }
+    h2_update_server_work_wait(owner, session, connection, turn.now);
+}
+
+fn h2_executor_waiting(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
+    for key in session.live_keys {
+        if key.slot >= 0 && key.slot < owner.requests.len && h2_stream_current(owner.streams, key) {
+            let request .= owner.requests[key.slot];
+            if request.completion.execution == ExecutionOutcome.Queued {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn h2_update_server_work_wait(owner: H2OwnerStorage&, session: H2ConnectionState&,
+    connection: Connection&, now: i64) {
+    let blocked = !h2_peer_waiting(owner, session)
+        && (h2_pending_ready(owner, session) || h2_executor_waiting(owner, session));
+    if session.server_work_blocked && !blocked {
+        // Server-owned work ended. Start a fresh peer-idle interval only
+        // once the connection returns to waiting on its peer.
+        connection.active_ms = now;
+    }
+    session.server_work_blocked = blocked;
 }
