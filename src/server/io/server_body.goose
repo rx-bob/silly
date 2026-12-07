@@ -5,6 +5,8 @@ import std;
 import src.server.connection.connection;
 import src.server.core.server_options;
 
+var empty_access_header_storage: HeaderField[0] = [];
+
 struct ConnectionBuffers {
     input: u8[:],
     head: u8[:],
@@ -12,6 +14,7 @@ struct ConnectionBuffers {
     request: u8[:],
     staging: u8[:],
     hooks: HookState&,
+    access_headers: HeaderField[:] = empty_access_header_storage,
 }
 struct BodyAdmission {
     streamed: bool = false,

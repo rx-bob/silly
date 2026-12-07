@@ -98,10 +98,21 @@ enum ServerEvent {
     },
     Stop,
 }
+const EMPTY_ACCESS_HEADER_FIELDS: HeaderField[0] = [];
+var empty_access_render_storage: u8[0] = [];
+
 struct HookState {
     logger: quill::Logger = DISABLED_LOGGER,
     error_logger: quill::Logger = DISABLED_LOGGER,
     log_owner: i64 = -1,
+    access_log_registry: i64 = 0,
+    access_sink_ids: i64[ACCESS_LOG_SELECTION_MAX] = [0; ACCESS_LOG_SELECTION_MAX],
+    error_log_sink: i64 = 0,
+    access_input: const u8[:] = "",
+    access_head_stride: i64 = 0,
+    access_header_fields: const HeaderField[:] = EMPTY_ACCESS_HEADER_FIELDS,
+    access_header_stride: i64 = 0,
+    access_render_bytes: u8[:] = empty_access_render_storage,
     failure: HookResult = HookResult.Ok,
     failure_stage: ServerStage = ServerStage.Service,
 }

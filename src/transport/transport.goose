@@ -65,6 +65,16 @@ extern fn silly_native_pair(output: i32[:], send_buffer: i32) -> i64;
 
 extern fn silly_native_port(fd: i32) -> i64;
 
+extern fn silly_access_log_registry_create() -> i64;
+
+extern fn silly_access_log_sink_open(registry: i64, path: const u8[:]) -> i64;
+
+extern fn silly_access_log_registry_error(registry: i64) -> i32;
+
+extern fn silly_access_log_sink_enqueue(registry: i64, sink: i64, record: const u8[:]) -> i32;
+
+extern fn silly_access_log_registry_close(registry: i64);
+
 fn listen(address: u8[:], port: i32, backlog: i32) -> OpenResult {
     return opened(silly_native_listen(address, port, backlog));
 }
@@ -215,3 +225,29 @@ extern fn silly_native_tls_offer_identity(input: const u8[:]) -> i64;
 extern fn silly_native_tls_context_retain(provider: i64, context: i64) -> i64;
 
 extern fn silly_native_tls_context_release(provider: i64, context: i64);
+
+extern fn silly_native_access_clock() -> i64;
+
+extern fn silly_native_access_timestamp(output: u8[:]) -> i64;
+
+extern fn silly_native_access_peer(fd: i32, output: u8[:]) -> i64;
+
+fn access_log_registry_create() -> i64 {
+    return silly_access_log_registry_create();
+}
+
+fn access_log_sink_open(registry: i64, path: const u8[:]) -> i64 {
+    return silly_access_log_sink_open(registry, path);
+}
+
+fn access_log_registry_error(registry: i64) -> i32 {
+    return silly_access_log_registry_error(registry);
+}
+
+fn access_log_sink_enqueue(registry: i64, sink: i64, record: const u8[:]) -> bool {
+    return silly_access_log_sink_enqueue(registry, sink, record) != 0;
+}
+
+fn access_log_registry_close(registry: i64) {
+    silly_access_log_registry_close(registry);
+}

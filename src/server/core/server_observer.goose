@@ -4,6 +4,7 @@ import std;
 
 import src.server.connection.connection;
 import src.server.connection.server_errors;
+import src.server.core.server_access_log;
 import src.server.core.server_options;
 
 fn no_server_observer<D>(driver: D&, event: ServerEvent) -> HookResult {
@@ -24,7 +25,7 @@ fn observe_server<D, O>(driver: D&, hooks: HookState&, event: ServerEvent) {
     }
 }
 
-fn hook_server_result(hooks: HookState) -> ServerResult {
+fn hook_server_result(hooks: HookState&) -> ServerResult {
     return ServerResult {
         ok: false,
         error: ServerError.Hook,
@@ -52,6 +53,10 @@ fn snapshot_request(connection: Connection&, input: u8[:]) {
 }
 
 fn finish_transfer<D, O>(connection: Connection&, driver: D&, hooks: HookState&, outcome: TransferOutcome) {
+    finish_transfer_with(connection, driver, hooks, outcome, O, enqueue_access_record);
+}
+
+fn finish_transfer_with<D, O, Q>(connection: Connection&, driver: D&, hooks: HookState&, outcome: TransferOutcome) {
     if !connection.completion_pending {
         return;
     }
@@ -60,6 +65,7 @@ fn finish_transfer<D, O>(connection: Connection&, driver: D&, hooks: HookState&,
     }
     connection.completion_pending = false;
     connection.completion.transfer = outcome;
+    emit_access_records(connection, driver, hooks, Q);
     access_record(hooks.logger, connection.completion, hooks.log_owner, connection.response_started);
     observe_server(driver, hooks, ServerEvent.TransferFinished {
             completion: connection.completion,

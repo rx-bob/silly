@@ -191,7 +191,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
             connection.active_ms = now;
         }
     } else {
-        read_executing(connection, buffers.staging, events, options.work_bytes_per_turn, options.resolved_error_logger);
+        read_executing(connection, buffers.staging, events, options.work_bytes_per_turn, error_destination(options));
     }
     if connection.phase == ConnectionPhase.Free {
         finish_stream_connection(driver, connection, storage.hooks, TransferOutcome.Cancelled, F, O);

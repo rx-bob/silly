@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.observability.access_log.types;
+
 enum BodyMode {
     Buffered,
     Streamed,
@@ -26,6 +28,8 @@ struct RouteLimits {
     host_scopes_max: i64 = 8,
     host_bindings_max: i64 = 16,
     host_bytes_max: i64 = 255,
+    access_logs_max: i64 = 256,
+    access_log_scopes_max: i64 = 512,
 }
 
 const HOST_SCOPES_MAX = 32;
@@ -52,6 +56,7 @@ enum RouteError {
     UnsupportedOptions,
     AlreadyPrepared,
     InvalidPolicy,
+    InvalidAccessLog,
     PolicyLimit,
     InvalidHost,
     DuplicateHost,
@@ -65,6 +70,9 @@ struct RouteIssue {
     error: RouteError = RouteError.None,
     route_id: i64 = -1,
     conflicting_route_id: i64 = -1,
+    access_log_directive: i64 = -1,
+    access_log_token: u8[..32] = [],
+    access_log_token_bytes: i64 = 0,
 }
 enum RouteSegmentKind {
     Literal,
@@ -90,6 +98,7 @@ struct RouteEntry<R> {
     },
     response_policy: i64 = -1,
     scope: i64 = 0,
+    access_path_scope: i64 = 0,
     scope_next: i64 = -1,
 }
 
@@ -147,7 +156,7 @@ struct HostDeclaration {
 const EMPTY_HOST_DECLARATIONS: HostDeclaration[0] = [];
 const EMPTY_HOST_SCOPES: HostScope[0] = [];
 const EMPTY_HOST_BINDINGS: HostBinding[0] = [];
-struct Router<R> {
+root struct Router<R> {
     entries: RouteEntry<R>[>..]&,
     segments: RouteSegment[>..]&,
     bytes: u8[>..]&,
@@ -163,10 +172,17 @@ struct Router<R> {
     current_response_policy: i64 = -1,
     current_execution: ExecutionClass = ExecutionClass.Inline,
     current_scope: i64 = 0,
+    current_access_path_scope: i64 = 0,
+    access_scope_overflow: bool = false,
     current_listener: i64 = HOST_LISTENER_IMPLICIT,
     host_scopes: HostScope[..HOST_SCOPES_MAX] = [],
     host_bindings: HostBinding[..HOST_BINDINGS_MAX] = [],
     listener_defaults: i64[HOST_LISTENERS_MAX] = [-1; HOST_LISTENERS_MAX],
+    access_logs: AccessLogDeclaration[>..] = [],
+    access_log_formats: AccessLogFormat[>..] = [],
+    access_log_path_scopes: AccessLogPathScope[>..] = [],
+    access_log_route_scopes: i64[>..] = [],
+    access_log_route_selections: AccessLogSelection[>..] = [],
     response_policies: ResponsePolicyEntry[>..] = [],
 }
 struct RoutePlan<R> {
@@ -176,6 +192,8 @@ struct RoutePlan<R> {
     limits: RouteLimits,
     issue: RouteIssue,
     response_policies: const ResponsePolicyEntry[:] = EMPTY_RESPONSE_POLICIES,
+    access_log: AccessLogPlan = AccessLogPlan {
+    },
     host_scopes: const HostScope[:] = EMPTY_HOST_SCOPES,
     host_bindings: const HostBinding[:] = EMPTY_HOST_BINDINGS,
     host_listeners: ListenerHostIndex[HOST_LISTENERS_MAX] = [ListenerHostIndex {
@@ -209,7 +227,9 @@ fn valid_route_limits(limits: RouteLimits) -> bool {
         && limits.compiled_segments_max >= 0 && limits.method_bytes_max > 0 && limits.response_policies_max >= 0
         && limits.host_scopes_max >= 0 && limits.host_scopes_max <= HOST_SCOPES_MAX
         && limits.host_bindings_max >= 0 && limits.host_bindings_max <= HOST_BINDINGS_MAX
-        && limits.host_bytes_max > 0;
+        && limits.host_bytes_max > 0 && limits.access_logs_max >= 0
+        && limits.access_logs_max <= ACCESS_LOG_SELECTION_MAX
+        && limits.access_log_scopes_max >= 1 && limits.access_log_scopes_max <= ACCESS_LOG_PATH_SCOPES_MAX;
 }
 
 fn route_fail<R>(router: Router<R>&, error: RouteError, conflicting: i64 = -1) {

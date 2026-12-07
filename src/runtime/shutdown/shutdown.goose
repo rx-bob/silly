@@ -217,13 +217,23 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         ..
     };
     if handle.report_log {
-        report_server_failure(handle.error_logger, result);
+        report_server_failure(handle.error_logger, handle.access_log_registry,
+            handle.error_log_sink, result);
     }
+    release_runtime_access_logs(handle);
     if handle.owned_log {
         quill::close(handle.logger);
         handle.owned_log = false;
     }
     return result;
+}
+
+fn release_runtime_access_logs(handle: ShutdownHandle&) {
+    if handle.owned_access_log_registry && handle.access_log_registry != 0 {
+        silly_transport::access_log_registry_close(handle.access_log_registry);
+        handle.access_log_registry = 0;
+        handle.owned_access_log_registry = false;
+    }
 }
 
 fn remember_shutdown_result(handle: ShutdownHandle&, result: ServerResult) {

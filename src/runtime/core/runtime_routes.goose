@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.routing.types.route_plan;
 import src.runtime.execution.execution_types;
 import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_driver;
@@ -47,22 +48,17 @@ fn runtime_local_routes<Tag, R, A, D, H, L, E>(options: ServerOptions,
     };
     D(router, app);
     var plan = prepare(router);
-    if plan.issue.error == RouteError.None {
-        plan.issue = runtime_execution_issue(plan, start.executor);
-    }
-    if plan.issue.error == RouteError.None {
-        plan.issue = runtime_host_issue(plan, start.listener_count);
-    }
-    if plan.issue.error != RouteError.None {
+    var settings = options;
+    let prepared = validate_runtime_plan(plan, settings, start);
+    if !prepared.ok {
         var control = silly_transport::Descriptor {
             fd: start.wake
         };
-
-        var result = route_failure(plan.issue);
+        var result = prepared;
         result.hook_failure = L(app, Lifecycle<R>.Stop {
                 owner: Owner {
                     id: start.owner
-                }
+                },
             });
         silly_transport::close(control);
         return result;
@@ -98,9 +94,78 @@ fn runtime_local_routes<Tag, R, A, D, H, L, E>(options: ServerOptions,
         }
         return result;
     }
-    return run_worker_state<Tag>(options, silly_transport::Descriptor {
+    return run_worker_state<Tag>(settings, silly_transport::Descriptor {
             fd: start.wake
         }, driver, E, dispatch, observe);
+}
+
+fn validate_runtime_plan<R>(plan: RoutePlan<R>&, options: ServerOptions&, start: WorkerStart) -> ServerResult {
+    if plan.issue.error == RouteError.None {
+        plan.issue = runtime_execution_issue(plan, start.executor);
+    }
+    if plan.issue.error == RouteError.None {
+        plan.issue = runtime_host_issue(plan, start.listener_count);
+    }
+    if plan.issue.error != RouteError.None {
+        return route_failure(plan.issue);
+    }
+    if !access_owner_storage_valid(options, plan.access_log) {
+        return ServerResult {
+            ok: false,
+            error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
+            message: "access header storage limit exceeded",
+            ..
+        };
+    }
+    return open_access_log_sinks(plan.access_log, options);
+}
+
+fn open_access_log_sinks(plan: const AccessLogPlan&, options: ServerOptions&) -> ServerResult {
+    return open_access_log_sinks_with(plan, options, silly_transport::access_log_sink_open);
+}
+
+fn open_access_log_sinks_with<Open>(plan: const AccessLogPlan&, options: ServerOptions&) -> ServerResult {
+    let registry = options.access_log_registry;
+    if plan.declarations.len == 0 {
+        return ServerResult {
+            ok: true,
+            ..
+        };
+    }
+    if registry == 0 {
+        return ServerResult {
+            ok: false,
+            error: ServerError.AccessLogSink,
+            stage: ServerStage.Startup,
+            message: "access log registry is unavailable",
+            system_error: 12,
+            ..
+        };
+    }
+    for id in plan.declarations.len {
+        let path = access_log_path(plan, id);
+        let sink = Open(registry, path);
+        if sink == 0 {
+            return ServerResult {
+                ok: false,
+                error: ServerError.AccessLogSink,
+                stage: ServerStage.Startup,
+                message: "cannot open access log destination",
+                system_error: silly_transport::access_log_registry_error(registry),
+                route_issue: RouteIssue {
+                    access_log_directive: id,
+                    ..
+                },
+                ..
+            };
+        }
+        options.access_sink_ids[id] = sink;
+    }
+    return ServerResult {
+        ok: true,
+        ..
+    };
 }
 
 fn runtime_execution_issue<R>(plan: RoutePlan<R>, options: ExecutorOptions) -> RouteIssue {

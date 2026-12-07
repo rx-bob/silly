@@ -141,7 +141,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
 
 fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     wire_options: ResponseWireOptions, failure: ResponseFailure) {
-    report_response_failure(connection, options.resolved_error_logger, failure);
+    report_response_failure(connection, error_destination(options), failure);
     var fields: HeaderField[>..] = [];
     var headers: u8[>..] = [];
     var output: u8[>..] = [];

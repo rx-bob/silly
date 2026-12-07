@@ -4,6 +4,7 @@ import std;
 
 import src.policy.response_policy;
 import src.server.connection.connection;
+import src.server.core.server_access_log;
 import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_body;
@@ -46,7 +47,7 @@ fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         && result.status != silly_transport::IoStatus.Interrupted {
         connection.completion.system_error = result.error;
         if connection.completion_pending {
-            report_request_failure(connection, options.resolved_error_logger, "read_error", false, 0,
+            report_request_failure(connection, error_destination(options), "read_error", false, 0,
                 RequestFailureCodes {
                     system_error: result.error,
                     transport_code: connection.tls_failure_code,
@@ -66,6 +67,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     if count > 0 {
         if connection.input_bytes == 0 {
             connection.response_policy.emit_request_errors = global_request_errors(driver);
+            start_access_capture(connection, driver);
         }
         connection.completion_pending = true;
     }
@@ -73,6 +75,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     connection.staged_read += count;
     let scanned = scan_head(connection.scan, buffers.input[..connection.input_bytes], options.limits);
     snapshot_request(connection, buffers.input[..connection.input_bytes]);
+    snapshot_access_line(connection, buffers.input[..connection.input_bytes]);
     if scanned == HeadResult.Complete {
         connection.staged_read -= connection.input_bytes - connection.scan.head_bytes;
         connection.input_bytes = connection.scan.head_bytes;
@@ -110,6 +113,7 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
     connection.completion.route_id = admission.route_id;
     connection.completion.selection = admission.selection;
     connection.host_selection = admission.host;
+    select_access_capture(connection, driver, parsed, index, buffers, admission);
     if admission.status == 421 || admission.status == 400 {
         let policy = resolve_response_policy(driver, parsed, fields, admission);
         connection.response_policy = ResponsePolicyState {
@@ -241,6 +245,11 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         connection.response_started = true;
     }
     connection.completion.wire_bytes += result.count;
+    account_access_payload(connection, WireCursor {
+            prefix_sent: connection.head_sent,
+            payload_sent: connection.body_sent,
+            ..
+        }, cursor);
     connection.head_sent = cursor.prefix_sent;
     connection.body_sent = cursor.payload_sent;
     if result.status == WireStatus.Complete {
@@ -258,7 +267,11 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         }
     } else if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {
         connection.completion.system_error = result.system_error;
-        report_request_failure(connection, hooks.error_logger, "write_error", false,
+        report_request_failure(connection, DiagnosticDestination {
+                logger: hooks.error_logger,
+                registry: hooks.access_log_registry,
+                sink: hooks.error_log_sink,
+            }, "write_error", false,
             if connection.response_started {
                 connection.completion.status
             } else {

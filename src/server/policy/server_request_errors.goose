@@ -91,7 +91,7 @@ fn request_eof<E>(connection: Connection&, buffers: ConnectionBuffers, options: 
 
 fn request_timeout<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) {
     if connection.completion.timeout == TimeoutKind.Handshake {
-        handshake_failure(options.resolved_error_logger, "timeout", 0);
+        handshake_failure(error_destination(options), "timeout", 0);
     }
     if connection.phase == ConnectionPhase.Executing {
         connection.completion.execution = ExecutionOutcome.Deadline;
@@ -111,14 +111,16 @@ fn request_timeout<E>(connection: Connection&, buffers: ConnectionBuffers, optio
             }, E);
     } else {
         if connection.completion.timeout == TimeoutKind.Write && connection.completion_pending {
-            report_request_failure(connection, options.resolved_error_logger, "write_timeout", false,
-                connection.completion.status);
+            report_request_failure(connection, error_destination(options), "write_timeout", false,
+                connection.completion.status, RequestFailureCodes {
+                });
         }
         release_connection(connection);
     }
 }
 
-fn report_response_failure(connection: Connection&, logger: const quill::Logger&, failure: const ResponseFailure&) {
+fn report_response_failure(connection: Connection&, destination: DiagnosticDestination,
+    failure: const ResponseFailure&) {
     if failure.kind == ResponseFailureKind.Admission && failure.status == 404
         && connection.completion.selection == CompletionSelection.NotFound {
         return;
@@ -176,7 +178,7 @@ fn report_response_failure(connection: Connection&, logger: const quill::Logger&
     let internal = failure.kind == ResponseFailureKind.MissingResponse
         || failure.kind == ResponseFailureKind.HandlerFailure || failure.kind == ResponseFailureKind.Serialization
         || failure.status == 500;
-    report_request_failure(connection, logger, reason, internal, failure.status, RequestFailureCodes {
+    report_request_failure(connection, destination, reason, internal, failure.status, RequestFailureCodes {
             system_error: failure.system_error,
             ..
         });
@@ -187,6 +189,15 @@ fn report_request_failure(connection: Connection&, logger: const quill::Logger&,
     }) {
     report_request_failure_with(connection, logger, reason, internal, status, codes,
         format_request_failure, deliver_request_failure);
+}
+
+fn report_request_failure(connection: Connection&, destination: DiagnosticDestination, reason: const u8[:],
+    internal: bool, status: i32, codes: RequestFailureCodes) {
+    fn deliver(logger: const quill::Logger&, level: quill::Level, fields: const u8[:]) {
+        deliver_server_diagnostic(destination, level, "request failure", fields);
+    }
+    report_request_failure_with(connection, destination.logger, reason, internal, status, codes,
+        format_request_failure, deliver);
 }
 
 fn report_request_failure_with<F, D>(connection: Connection&, logger: const quill::Logger&, reason: const u8[:],

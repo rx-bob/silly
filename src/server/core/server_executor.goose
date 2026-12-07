@@ -65,10 +65,12 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connectio
 }
 
 fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: i64,
-    logger: const quill::Logger&) {
+    destination: DiagnosticDestination) {
     if (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
         if connection.completion_pending {
-            report_request_failure(connection, logger, "read_error", false, connection.completion.status);
+            report_request_failure(connection, destination, "read_error", false, connection.completion.status,
+                RequestFailureCodes {
+                });
         }
         release_connection(connection);
         return;
@@ -101,7 +103,7 @@ fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: 
         && result.status != silly_transport::IoStatus.Interrupted {
         connection.completion.system_error = result.error;
         if connection.completion_pending {
-            report_request_failure(connection, logger, "read_error", false, connection.completion.status,
+            report_request_failure(connection, destination, "read_error", false, connection.completion.status,
                 RequestFailureCodes {
                     system_error: result.error,
                     transport_code: connection.tls_failure_code,

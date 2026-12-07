@@ -15,6 +15,7 @@ enum ServerError {
     WorkerExited,
     InvalidShutdownHandle,
     ShutdownBusy,
+    AccessLogSink,
 }
 
 enum ServerStage {

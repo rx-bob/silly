@@ -5,6 +5,7 @@ import quill from "../../../vendors/quill";
 import std;
 
 import src.server.connection.server_errors;
+import src.server.core.server_access_log;
 import src.streaming.core.stream_context;
 import src.streaming.core.stream_contract;
 import src.streaming.core.stream_driver;
@@ -21,14 +22,8 @@ fn serve<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
 }
 
 fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
-    if !valid_server_options(options) {
-        return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
-            stage: ServerStage.Startup,
-            message: "invalid server options",
-            ..
-        };
+    if options.error_log_system_error != 0 || !valid_server_options(options) {
+        return startup_server_options_failure(options);
     }
     var entries: RouteEntry<R>[>..] = [];
     var segments: RouteSegment[>..] = [];
@@ -89,21 +84,9 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var owned_listener = listener;
     var owned_wake = wake;
-    if !valid_server_options(options)
-        || silly_transport::silly_native_tls_inventory_fits(options.tls_provider, options.connections_max) == 0
-        || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd
-        || plan.issue.error != RouteError.None {
-        silly_transport::close(owned_listener);
-        if listener.fd != wake.fd {
-            silly_transport::close(owned_wake);
-        }
-        return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
-            stage: ServerStage.Startup,
-            message: "invalid stream server",
-            ..
-        };
+    let ready = validate_stream_entry(options, owned_listener, owned_wake, plan.issue);
+    if !ready.ok {
+        return ready;
     }
     var slots: StreamSlot<S>[>..] = [];
     slots.resize(options.connections_max, StreamSlot<S> {
@@ -134,6 +117,14 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
         }
         return result;
     }
+    var resolved = options;
+    let access = prepare_direct_access(resolved, driver);
+    defer close_local_access_registry(options.access_log_registry == 0, resolved.access_log_registry);
+    if !access.ok {
+        silly_transport::close(owned_listener);
+        silly_transport::close(owned_wake);
+        return access;
+    }
     var hooks = HookState {
     };
     observe_server(driver, hooks, ServerEvent.Start, observe);
@@ -143,8 +134,42 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
         silly_transport::close(owned_wake);
         return hook_server_result(hooks);
     }
-    return run_server_storage_loop(options, owned_listener, owned_wake, driver, hooks,
+    return run_server_storage_loop(resolved, owned_listener, owned_wake, driver, hooks,
         default_response_error, dispatch, observe, drive_loop);
+}
+
+fn validate_stream_entry(options: ServerOptions, listener: silly_transport::Descriptor,
+    wake: silly_transport::Descriptor, issue: RouteIssue) -> ServerResult {
+    var owned_listener = listener;
+    var owned_wake = wake;
+    if options.error_log_system_error != 0 || !valid_server_options(options)
+        || silly_transport::silly_native_tls_inventory_fits(options.tls_provider, options.connections_max) == 0
+        || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd
+        || issue.error != RouteError.None {
+        silly_transport::close(owned_listener);
+        if listener.fd != wake.fd {
+            silly_transport::close(owned_wake);
+        }
+        return ServerResult {
+            ok: false,
+            error: if options.error_log_system_error != 0 {
+                ServerError.AccessLogSink
+            } else if issue.error != RouteError.None {
+                ServerError.Routes
+            } else {
+                ServerError.InvalidOptions
+            },
+            stage: ServerStage.Startup,
+            message: "invalid stream server or route declarations",
+            system_error: options.error_log_system_error,
+            route_issue: issue,
+            ..
+        };
+    }
+    return ServerResult {
+        ok: true,
+        ..
+    };
 }
 
 fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: BufferedContext&) {
