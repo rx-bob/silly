@@ -1,10 +1,3 @@
-"""Run the client-auth Phase 1 gate from the repository root with OpenSSL 3 and Saul installed.
-
-One-command gate (set `SAUL_DIR` and `SAUL_GOOSE_DIR` to the local Saul checkouts):
-`check_dir="$(mktemp -d)"; export GOOSE_HOME="$check_dir/goose-home" CPATH=/opt/homebrew/opt/openssl@3/include LIBRARY_PATH=/opt/homebrew/opt/openssl@3/lib OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl PYTHON_TLS13=/opt/homebrew/bin/python3 SAUL_DIR=/Users/bob/repos/libsaul SAUL_GOOSE_DIR=/Users/bob/repos/saul.goose; goose build tests/support/goose_check/check.goose --offline -o "$check_dir/silly-check" && "$check_dir/silly-check" --group all --mode both`
-The scoped TLS 1.3 phase script uses `PYTHON_TLS13`, a Homebrew Python linked to OpenSSL 3. Other existing suites keep the default `python3`. `OPENSSL` selects the local OpenSSL 3 command-line tool. The runner creates disposable local server and client PKI.
-"""
-
 import hashlib
 import http.client
 from pathlib import Path
@@ -47,12 +40,9 @@ class Fixture:
 
 
 def open_tls(port, ca_file, hostname, version, client=None):
-    context = ssl.create_default_context(cafile=ca_file)
+    context = virtual_hosts_test.make_mtls_client_context(ca_file, client)
     context.minimum_version = version
     context.maximum_version = version
-    context.set_alpn_protocols(['http/1.1'])
-    if client:
-        context.load_cert_chain(client[0], client[1])
     raw = socket.create_connection(('127.0.0.1', port), timeout=5)
     return context.wrap_socket(raw, server_hostname=hostname)
 
@@ -79,8 +69,7 @@ def request(tls, host, path, close=False):
 
 def raw_response(tls, request_bytes):
     reader = virtual_hosts_test.BufferedReader(tls)
-    tls.sendall(request_bytes)
-    return virtual_hosts_test.read_http_response(reader)
+    return virtual_hosts_test.send_and_read(reader, tls, request_bytes)
 
 
 def expect_handshake_rejection(port, server_ca, hostname, version, client):
@@ -225,8 +214,14 @@ def reference_app_check(binary, directory):
             ssl.TLSVersion.TLSv1_2) as tls:
             assert hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest() == web[2]
             assert request(tls, 'web.service.silly.test', '/healthz') == (200, b'ok')
-            assert request(tls, 'web.service.silly.test', '/stream/reference', close=True) == (
+            assert request(tls, 'web.service.silly.test', '/stream/reference') == (
                 200, b'web-stream|id=reference')
+            prefix = b'web-stream|id='
+            stream_id = 'x' * (128 - len(prefix))
+            assert request(tls, 'web.service.silly.test', '/stream/' + stream_id) == (
+                200, prefix + stream_id.encode('ascii'))
+            assert request(tls, 'web.service.silly.test', '/stream/' + stream_id + 'x', close=True) == (
+                400, b'stream id too long')
         with open_tls(port, server_ca, 'api.service.silly.test', ssl.TLSVersion.TLSv1_3, client_a) as tls:
             assert hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest() == api[2]
             assert request(tls, 'api.service.silly.test', '/api/workspaces', close=True) == (

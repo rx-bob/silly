@@ -250,11 +250,11 @@ const TLS_HOST_CREDENTIALS_MAX = 8;
 const TLS_HOST_SCOPES_MAX = 32;
 
 struct HostAuthProjection {
-    credentials:  silly_tls::Certificate[..TLS_HOST_CREDENTIALS_MAX],
-    policies:     silly_tls::ClientAuth[..TLS_HOST_CREDENTIALS_MAX],
-    identities:   silly_tls::HostIdentity[..TLS_HOST_SCOPES_MAX],
-    originals:    i64[..TLS_HOST_CREDENTIALS_MAX],
-    sources:      i64[..TLS_HOST_SCOPES_MAX],
+    credentials: silly_tls::Certificate[..TLS_HOST_CREDENTIALS_MAX],
+    policies: silly_tls::ClientAuth[..TLS_HOST_CREDENTIALS_MAX],
+    identities: silly_tls::HostIdentity[..TLS_HOST_SCOPES_MAX],
+    originals: i64[..TLS_HOST_CREDENTIALS_MAX],
+    sources: i64[..TLS_HOST_SCOPES_MAX],
     default_slot: i64 = -1,
     assigned: bool[TLS_HOST_CREDENTIALS_MAX] = [false; TLS_HOST_CREDENTIALS_MAX],
 }
@@ -291,10 +291,12 @@ fn repeated_identity(projection: HostAuthProjection&, identity: silly_tls::HostI
             };
         }
         if earlier.scope == identity.scope {
-            return true, silly_tls::MapError {};
+            return true, silly_tls::MapError {
+            };
         }
     }
-    return false, silly_tls::MapError {};
+    return false, silly_tls::MapError {
+    };
 }
 
 fn project_auth_slot(options: HostCertificateOptions, projection: HostAuthProjection&,
@@ -304,17 +306,20 @@ fn project_auth_slot(options: HostCertificateOptions, projection: HostAuthProjec
         if original == projection.default_slot {
             projection.policies[original] = effective;
         }
-        return original, silly_tls::MapError {};
+        return original, silly_tls::MapError {
+        };
     }
     if !projection.assigned[original] {
         projection.assigned[original] = true;
         projection.policies[original] = effective;
-        return original, silly_tls::MapError {};
+        return original, silly_tls::MapError {
+        };
     }
     for candidate in projection.policies.len {
         if projection.assigned[candidate] && projection.originals[candidate] == original
             && silly_tls::equal_client_auth(projection.policies[candidate], effective) {
-            return candidate, silly_tls::MapError {};
+            return candidate, silly_tls::MapError {
+            };
         }
     }
     if projection.credentials.len >= TLS_HOST_CREDENTIALS_MAX {
@@ -328,14 +333,16 @@ fn project_auth_slot(options: HostCertificateOptions, projection: HostAuthProjec
     projection.credentials.push(options.certificates.credentials[original]);
     projection.policies.push(effective);
     projection.originals.push(original);
-    return slot, silly_tls::MapError {};
+    return slot, silly_tls::MapError {
+    };
 }
 
 fn append_auth_identity(options: HostCertificateOptions, projection: HostAuthProjection&,
     inherited: silly_tls::ClientAuth, index: i64) -> silly_tls::MapError {
     let identity = options.identities[index];
     if identity.listener_id != options.listener_id {
-        return silly_tls::MapError {};
+        return silly_tls::MapError {
+        };
     }
     let effective = silly_tls::effective_client_auth(identity.client_auth, inherited);
     let duplicate, conflict = repeated_identity(projection, identity, effective, index);
@@ -353,19 +360,20 @@ fn append_auth_identity(options: HostCertificateOptions, projection: HostAuthPro
         return error;
     }
     projection.identities.push(silly_tls::HostIdentity {
-        listener_id: options.listener_id,
-        scope: identity.scope,
-        certificate: slot,
-        client_auth: effective,
-    });
+            listener_id: options.listener_id,
+            scope: identity.scope,
+            certificate: slot,
+            client_auth: effective,
+        });
     projection.sources.push(index);
-    return silly_tls::MapError {};
+    return silly_tls::MapError {
+    };
 }
 
 fn project_host_auth(options: HostCertificateOptions, projection: HostAuthProjection&) -> silly_tls::MapError {
     let count = options.certificates.credentials.len;
     if count == 0 || count > TLS_HOST_CREDENTIALS_MAX
-        || options.certificates.default < -1 || options.certificates.default >= count {
+        || options.certificates.default < - 1 || options.certificates.default >= count {
         return silly_tls::MapError {
             field: silly_tls::PolicyField.Limit,
             index: options.certificates.default,
@@ -388,7 +396,8 @@ fn project_host_auth(options: HostCertificateOptions, projection: HostAuthProjec
             return error;
         }
     }
-    return silly_tls::MapError {};
+    return silly_tls::MapError {
+    };
 }
 
 fn prepare_host_certificates(
@@ -400,18 +409,23 @@ fn prepare_host_certificates(
         }, validation_error;
     }
     var projection = HostAuthProjection {
-        credentials: [], policies: [], identities: [], originals: [], sources: [],
+        credentials: [],
+        policies: [],
+        identities: [],
+        originals: [],
+        sources: [],
     };
     let auth_error = project_host_auth(options, projection);
     if auth_error.field != silly_tls::PolicyField.None {
-        return silly_tls::Context {}, auth_error;
+        return silly_tls::Context {
+        }, auth_error;
     }
     var name_storage: u8[TLS_HOST_BINDINGS_MAX * 255] = [0; TLS_HOST_BINDINGS_MAX * 255];
     let binding_options = HostBindingOptions {
-        declarations:     options.declarations,
-        identities:       projection.identities,
-        listener_id:      options.listener_id,
-        local_port:       options.local_port,
+        declarations: options.declarations,
+        identities: projection.identities,
+        listener_id: options.listener_id,
+        local_port: options.local_port,
         credential_count: projection.credentials.len,
     };
     let bindings, sources, projection_error = compile_host_bindings(binding_options, name_storage);
@@ -421,8 +435,8 @@ fn prepare_host_certificates(
     }
     let projected = silly_tls::Certificates {
         credentials: projection.credentials,
-        bindings:    bindings,
-        default:     projection.default_slot,
+        bindings: bindings,
+        default: projection.default_slot,
     };
     var needs_guard = silly_tls::requires_client_auth(options.policy.client_auth);
     for identity in projection.identities {
@@ -432,12 +446,13 @@ fn prepare_host_certificates(
     }
     let auth = if needs_guard {
         silly_tls::MapClientAuth {
-            slots:       projection.policies,
-            scopes:      projection.identities,
+            slots: projection.policies,
+            scopes: projection.identities,
             listener_id: options.listener_id,
         }
     } else {
-        silly_tls::MapClientAuth {}
+        silly_tls::MapClientAuth {
+        }
     };
     let context, error = silly_tls::prepare_certificate_map(projected, options.policy, auth);
     if error.field == silly_tls::PolicyField.Name || error.field == silly_tls::PolicyField.Duplicate {

@@ -20,8 +20,7 @@ struct silly_tls_dispatch {
     int64_t (*context_retain)(int64_t context);
     void (*context_release)(int64_t context);
     int (*inventory_fits)(int64_t slots);
-    int64_t (*scope_guard)(int64_t session, int64_t listener_id,
-        const uint8_t *scope, int64_t len);
+    int64_t (*scope_guard)(int64_t session, int64_t listener_id, const uint8_t *scope, int64_t len);
 };
 
 typedef struct {
@@ -83,10 +82,10 @@ int64_t silly_tls_map_add_member(
 int64_t silly_tls_map_add_alternate(int64_t map, int64_t policy, int64_t certificate,
     tls_bytes chain, tls_bytes key, tls_map_error *error);
 int64_t silly_tls_map_add_rpk(int64_t map, int64_t policy, tls_bytes key, tls_map_error *error);
-int64_t silly_tls_map_scope(int64_t map, int64_t listener_id, tls_bytes scope,
-    int64_t policy, tls_map_error *error);
-int64_t silly_tls_map_set_fallback(int64_t map, int64_t listener_id,
-    int64_t policy, tls_map_error *error);
+int64_t silly_tls_map_scope(
+    int64_t map, int64_t listener_id, tls_bytes scope, int64_t policy, tls_map_error *error);
+int64_t silly_tls_map_set_fallback(
+    int64_t map, int64_t listener_id, int64_t policy, tls_map_error *error);
 
 int64_t silly_tls_map_seal(int64_t map, int64_t default_certificate, tls_map_error *error);
 
@@ -99,8 +98,8 @@ int64_t silly_tls_map_client_ca_store_shared(int64_t context, int64_t certificat
 int64_t silly_tls_map_default(int64_t context);
 
 int64_t silly_tls_map_lookup(int64_t context, tls_bytes name);
-int64_t silly_tls_session_scope_guard(int64_t session, int64_t listener_id,
-    const uint8_t *scope, int64_t len);
+int64_t silly_tls_session_scope_guard(
+    int64_t session, int64_t listener_id, const uint8_t *scope, int64_t len);
 int64_t silly_tls_session_client_policy(int64_t session);
 int64_t silly_tls_session_selected_client_policy(int64_t session);
 #endif

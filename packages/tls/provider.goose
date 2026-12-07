@@ -35,7 +35,9 @@ enum Preference {
 enum ClientAuth {
     Inherit,
     Disabled,
-    Require { ca_file: const u8[:] }
+    Require {
+        ca_file: const u8[:]
+    }
 }
 
 enum PolicyField {

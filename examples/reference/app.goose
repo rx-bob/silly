@@ -81,6 +81,7 @@ fn tls_routes(router: silly::Router<Route>&) {
 }
 
 fn parse_port(value: const u8[:]) -> i32 {
+    assert(value.len <= 5);
     var port: i32 = 0;
     for digit in value {
         assert(digit >= '0');
@@ -105,9 +106,15 @@ fn handle_tls(ctx: silly::Context<silly::NoState, StreamState> & , route: Route)
         },
         Stream => {
             let id = ctx.param("id");
+            let prefix = "web-stream|id=";
+            if id.value.len > 128 - prefix.len {
+                ctx.respond_text(400, "stream id too long");
+                return;
+            }
             var state = StreamState {
             };
-            state.payload.append(str("web-stream|id=", id.value));
+            state.payload.append(prefix);
+            state.payload.append(id.value);
             assert(ctx.stream(200, state, silly::StreamOptions {
                     content_type: "text/plain",
                     pending_bytes_max: 128,
@@ -146,7 +153,7 @@ fn step_tls(state: StreamState&, event: silly::StreamEvent, out: silly::ChunkWri
 }
 
 fn tls_context(plan: silly::RoutePlan<Route>, argv: u8[:][:]) -> silly_tls::Context {
-    var credentials: silly_tls::Certificate[2] = [
+    let credentials: silly_tls::Certificate[2] = [
         silly_tls::Certificate {
             chain: argv[5],
             key: argv[6],
@@ -230,7 +237,6 @@ fn run_tls_plan(plan: silly::RoutePlan<Route>, app: silly::NoState&, argv: u8[:]
 
 fn run_tls(argv: u8[:][:]) {
     assert(argv.len == 8);
-    let port = basic_app::parse_port(argv[2]);
     var app = silly::NoState {
     };
     var entries: silly::RouteEntry<Route>[>..] = [];

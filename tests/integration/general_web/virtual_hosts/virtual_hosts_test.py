@@ -270,13 +270,7 @@ def make_mtls_client_context(server_ca, client=None, check_hostname=True):
 
 
 def https_once(port, ca_cert, sni, raw_req, check_hostname=True):
-    ctx = make_tls_context(ca_cert, check_hostname=check_hostname)
-    with socket.create_connection(('127.0.0.1', port), timeout=5) as raw:
-        with ctx.wrap_socket(raw, server_hostname=sni) as tls:
-            fp = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
-            reader = BufferedReader(tls)
-            status, headers, body = send_and_read(reader, tls, raw_req.encode('ascii'))
-            return fp, status, headers, body
+    return https_client_once(port, ca_cert, sni, None, raw_req, check_hostname)
 
 
 def https_client_once(port, server_ca, sni, client, raw_req, check_hostname=True):
@@ -630,7 +624,7 @@ def test_client_auth_scopes(binary, server_ca, leaf0, clients):
                 assert status == 421, (status, body)
 
         denied_heads = [
-            f'GET /health HTTP/1.1\r\nHost: node.private.silly.test\r\n\r\n',
+            'GET /health HTTP/1.1\r\nHost: node.private.silly.test\r\n\r\n',
             f'GET /health HTTP/1.1\r\nHost: port.silly.test:{port}\r\n\r\n',
             'GET https://api.silly.test/health HTTP/1.1\r\nHost: api.silly.test\r\n\r\n',
             'OPTIONS /health HTTP/1.1\r\nHost: api.silly.test\r\n\r\n',
@@ -647,7 +641,7 @@ def test_client_auth_scopes(binary, server_ca, leaf0, clients):
         print('auth-enabled public scope, wildcard/port/absolute, OPTIONS and Expect guards passed with CA files hidden')
 
         def request_case(case):
-            sni, client, host, expected = case
+            sni, client, host, _ = case
             return https_client_once(port, server_ca, sni, client,
                 f'GET /health HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n')
 

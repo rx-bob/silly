@@ -403,7 +403,8 @@ static int serve_map(int argc, char **argv) {
     int64_t connections = -1;
     for (int i = 11; status && i < argc;) {
         if (i + 1 < argc && strcmp(argv[i], "client-auth") == 0) {
-            silly_tls_policy_client_auth(builder, SILLY_TLS_CLIENT_AUTH_REQUIRE, bytes(argv[i + 1]));
+            silly_tls_policy_client_auth(
+                builder, SILLY_TLS_CLIENT_AUTH_REQUIRE, bytes(argv[i + 1]));
             i += 2;
         } else if (strcmp(argv[i], "auth-fallback") == 0) {
             status = silly_tls_map_set_fallback(map, 1, builder, &error);

@@ -99,24 +99,22 @@ static X509_STORE *load_client_ca_store(const char *ca_file) {
     int ca_count = 0;
     X509 *certificate = NULL;
     while ((certificate = PEM_read_bio_X509(bio, NULL, NULL, NULL)) != NULL) {
-        if (X509_check_ca(certificate) > 0) {
-            if (X509_STORE_add_cert(store, certificate) == 1) {
-                ca_count++;
-            } else {
-                unsigned long last_error = ERR_peek_last_error();
-                if (ERR_GET_LIB(last_error) == ERR_LIB_X509 &&
-                    ERR_GET_REASON(last_error) == X509_R_CERT_ALREADY_IN_HASH_TABLE) {
-                    ERR_clear_error();
-                } else {
-                    X509_free(certificate);
-                    BIO_free(bio);
-                    X509_STORE_free(store);
-                    ERR_clear_error();
-                    return NULL;
-                }
-            }
+        if (X509_check_ca(certificate) <= 0) {
+            X509_free(certificate);
+            continue;
         }
+        int added = X509_STORE_add_cert(store, certificate);
         X509_free(certificate);
+        if (added == 1) {
+            ca_count++;
+            continue;
+        }
+        unsigned long last_error = ERR_peek_last_error();
+        if (ERR_GET_LIB(last_error) != ERR_LIB_X509 ||
+            ERR_GET_REASON(last_error) != X509_R_CERT_ALREADY_IN_HASH_TABLE) {
+            goto fail;
+        }
+        ERR_clear_error();
     }
     ERR_clear_error();
     BIO_free(bio);
@@ -126,6 +124,12 @@ static X509_STORE *load_client_ca_store(const char *ca_file) {
         return NULL;
     }
     return store;
+
+fail:
+    BIO_free(bio);
+    X509_STORE_free(store);
+    ERR_clear_error();
+    return NULL;
 }
 
 static int disable_client_auth_resumption(SSL_CTX *ctx) {
@@ -135,7 +139,10 @@ static int disable_client_auth_resumption(SSL_CTX *ctx) {
 }
 
 static int configure_client_auth(SSL_CTX *ctx, tls_policy *policy) {
-    int64_t mode = policy ? policy->client_auth_mode : SILLY_TLS_CLIENT_AUTH_INHERIT;
+    int64_t mode = SILLY_TLS_CLIENT_AUTH_INHERIT;
+    if (policy) {
+        mode = policy->client_auth_mode;
+    }
     if (mode == SILLY_TLS_CLIENT_AUTH_INHERIT || mode == SILLY_TLS_CLIENT_AUTH_DISABLED) {
         return 1;
     }
@@ -261,7 +268,10 @@ void silly_tls_policy_client_auth(int64_t handle, int64_t mode, tls_bytes ca_fil
     if (!policy) {
         return;
     }
-    char *new_ca_file = mode == SILLY_TLS_CLIENT_AUTH_REQUIRE ? path_copy(ca_file) : NULL;
+    char *new_ca_file = NULL;
+    if (mode == SILLY_TLS_CLIENT_AUTH_REQUIRE) {
+        new_ca_file = path_copy(ca_file);
+    }
     int same_path = new_ca_file && policy->client_ca_file &&
                     ca_file.len == policy->client_ca_file_length &&
                     memcmp(new_ca_file, policy->client_ca_file, (size_t)ca_file.len) == 0;
@@ -271,7 +281,10 @@ void silly_tls_policy_client_auth(int64_t handle, int64_t mode, tls_bytes ca_fil
     }
     free(policy->client_ca_file);
     policy->client_ca_file = new_ca_file;
-    policy->client_ca_file_length = new_ca_file ? ca_file.len : 0;
+    policy->client_ca_file_length = 0;
+    if (new_ca_file) {
+        policy->client_ca_file_length = ca_file.len;
+    }
     policy->client_auth_mode = mode;
 }
 
@@ -757,7 +770,6 @@ typedef struct {
 #define SILLY_TLS_SCOPES_MAX 32
 #define SILLY_TLS_SCOPE_MAX 255
 #define SILLY_TLS_CA_STORES_MAX (SILLY_TLS_SCOPES_MAX + 1)
-#define SILLY_TLS_CA_STORES_MAX (SILLY_TLS_SCOPES_MAX + 1)
 
 typedef struct {
     int64_t mode;
@@ -840,8 +852,8 @@ static void tls_map_auth_clear(tls_auth_policy *policy) {
     memset(policy, 0, sizeof(*policy));
 }
 
-static void tls_context_auth_free(void *parent, void *item, CRYPTO_EX_DATA *ad, int index,
-    long argl, void *argp) {
+static void tls_context_auth_free(
+    void *parent, void *item, CRYPTO_EX_DATA *ad, int index, long argl, void *argp) {
     (void)parent;
     (void)ad;
     (void)index;
@@ -856,15 +868,27 @@ static void tls_context_auth_free(void *parent, void *item, CRYPTO_EX_DATA *ad, 
 
 static CRYPTO_ONCE tls_context_auth_once = CRYPTO_ONCE_STATIC_INIT;
 static int tls_context_auth_index = -1;
+
 static void tls_context_auth_init(void) {
     tls_context_auth_index = SSL_CTX_get_ex_new_index(0, NULL, NULL, NULL, tls_context_auth_free);
 }
-static int tls_context_auth_slot(int create) {
-    (void)create;
+
+static int tls_context_auth_slot(void) {
     if (CRYPTO_THREAD_run_once(&tls_context_auth_once, tls_context_auth_init) != 1) {
         return -1;
     }
     return tls_context_auth_index;
+}
+
+static tls_auth_policy *tls_context_auth_get(SSL_CTX *ctx) {
+    if (!ctx) {
+        return NULL;
+    }
+    int slot = tls_context_auth_slot();
+    if (slot < 0) {
+        return NULL;
+    }
+    return SSL_CTX_get_ex_data(ctx, slot);
 }
 
 static int tls_context_auth_set(SSL_CTX *ctx, const tls_policy *source) {
@@ -876,7 +900,7 @@ static int tls_context_auth_set(SSL_CTX *ctx, const tls_policy *source) {
         free(auth);
         return 0;
     }
-    int slot = tls_context_auth_slot(1);
+    int slot = tls_context_auth_slot();
     if (slot < 0 || SSL_CTX_set_ex_data(ctx, slot, auth) != 1) {
         tls_map_auth_clear(auth);
         free(auth);
@@ -988,6 +1012,15 @@ static void tls_identity_set_fail(tls_identity_set *set, int64_t field, int64_t 
     set->failure_member = member;
 }
 
+static void tls_map_free_storage(tls_cert_map *map) {
+    tls_map_auth_clear(&map->fallback_policy);
+    for (int64_t i = 0; i < map->scopes; ++i) {
+        tls_map_auth_clear(&map->scope_policies[i].policy);
+    }
+    tls_map_clear_ca_stores(map);
+    free(map);
+}
+
 static void tls_map_detach(
     void *parent, void *item, CRYPTO_EX_DATA *ad, int index, long argl, void *argp) {
     (void)ad;
@@ -1003,21 +1036,17 @@ static void tls_map_detach(
             SSL_CTX_free(map->contexts[i]);
         }
     }
-    tls_map_auth_clear(&map->fallback_policy);
-    for (int64_t i = 0; i < map->scopes; ++i) {
-        tls_map_auth_clear(&map->scope_policies[i].policy);
-    }
-    tls_map_clear_ca_stores(map);
-    free(map);
+    tls_map_free_storage(map);
 }
 
 static CRYPTO_ONCE tls_map_once = CRYPTO_ONCE_STATIC_INIT;
 static int tls_map_index = -1;
+
 static void tls_map_init(void) {
     tls_map_index = SSL_CTX_get_ex_new_index(0, NULL, NULL, NULL, tls_map_detach);
 }
-static int tls_map_slot(int create) {
-    (void)create;
+
+static int tls_map_slot(void) {
     if (CRYPTO_THREAD_run_once(&tls_map_once, tls_map_init) != 1) {
         return -1;
     }
@@ -1026,11 +1055,12 @@ static int tls_map_slot(int create) {
 
 static CRYPTO_ONCE tls_ssl_map_once = CRYPTO_ONCE_STATIC_INIT;
 static int tls_ssl_map_index = -1;
+
 static void tls_ssl_map_init(void) {
     tls_ssl_map_index = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
 }
-static int tls_ssl_map_slot(int create) {
-    (void)create;
+
+static int tls_ssl_map_slot(void) {
     if (CRYPTO_THREAD_run_once(&tls_ssl_map_once, tls_ssl_map_init) != 1) {
         return -1;
     }
@@ -1039,11 +1069,12 @@ static int tls_ssl_map_slot(int create) {
 
 static CRYPTO_ONCE tls_ssl_selected_policy_once = CRYPTO_ONCE_STATIC_INIT;
 static int tls_ssl_selected_policy_index = -1;
+
 static void tls_ssl_selected_policy_init(void) {
     tls_ssl_selected_policy_index = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
 }
-static int tls_ssl_selected_policy_slot(int create) {
-    (void)create;
+
+static int tls_ssl_selected_policy_slot(void) {
     if (CRYPTO_THREAD_run_once(&tls_ssl_selected_policy_once, tls_ssl_selected_policy_init) != 1) {
         return -1;
     }
@@ -1054,7 +1085,7 @@ static tls_cert_map *tls_map_of(int64_t context) {
     SSL_CTX *ctx = (SSL_CTX *)(intptr_t)context;
     int index = -1;
     if (ctx) {
-        index = tls_map_slot(0);
+        index = tls_map_slot();
     }
     if (index < 0) {
         return NULL;
@@ -1069,12 +1100,7 @@ static void tls_map_release(tls_cert_map *map) {
     for (int64_t i = 0; i < map->count; ++i) {
         SSL_CTX_free(map->contexts[i]);
     }
-    tls_map_auth_clear(&map->fallback_policy);
-    for (int64_t i = 0; i < map->scopes; ++i) {
-        tls_map_auth_clear(&map->scope_policies[i].policy);
-    }
-    tls_map_clear_ca_stores(map);
-    free(map);
+    tls_map_free_storage(map);
 }
 
 void silly_tls_map_free(int64_t handle) {
@@ -1097,42 +1123,47 @@ int64_t silly_tls_map_new(void) {
     return (int64_t)(intptr_t)map;
 }
 
-int64_t silly_tls_map_set_fallback(
-    int64_t handle, int64_t listener_id, int64_t builder, tls_map_error *error) {
-    tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
-    tls_policy *policy = (tls_policy *)(intptr_t)builder;
+static void tls_map_error_init(tls_map_error *error) {
     if (error) {
         error->field = POLICY_FIELD_NONE;
         error->index = -1;
         error->detail = -1;
     }
+}
+
+static int tls_map_error_fail(tls_map_error *error, int64_t field) {
+    if (error) {
+        error->field = field;
+    }
+    return 0;
+}
+
+static int tls_map_auth_copy_fail(tls_map_error *error, const tls_policy *policy) {
+    if (policy->client_auth_mode == SILLY_TLS_CLIENT_AUTH_REQUIRE) {
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_CLIENT_CA);
+    }
+    return tls_map_error_fail(error, POLICY_FIELD_INTERNAL);
+}
+
+int64_t silly_tls_map_set_fallback(
+    int64_t handle, int64_t listener_id, int64_t builder, tls_map_error *error) {
+    tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
+    tls_policy *policy = (tls_policy *)(intptr_t)builder;
+    tls_map_error_init(error);
     if (!map || !policy || map->sealed || listener_id < 0 ||
         (map->listener_id >= 0 && map->listener_id != listener_id)) {
-        if (error) {
-            error->field = SILLY_TLS_FIELD_CLIENT_CA;
-        }
-        return 0;
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_CLIENT_CA);
     }
     if (!tls_map_prepare_ca_store(map, policy)) {
-        if (error) {
-            error->field = SILLY_TLS_FIELD_CLIENT_CA;
-        }
-        return 0;
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_CLIENT_CA);
     }
     tls_auth_policy candidate = { 0 };
     if (!tls_map_auth_copy(&candidate, policy)) {
-        if (error) {
-            error->field = policy->client_auth_mode == SILLY_TLS_CLIENT_AUTH_REQUIRE
-                ? SILLY_TLS_FIELD_CLIENT_CA : POLICY_FIELD_INTERNAL;
-        }
-        return 0;
+        return tls_map_auth_copy_fail(error, policy);
     }
     if (map->has_fallback_policy && !tls_map_auth_equal(&map->fallback_policy, &candidate)) {
         tls_map_auth_clear(&candidate);
-        if (error) {
-            error->field = SILLY_TLS_FIELD_DUPLICATE;
-        }
-        return 0;
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_DUPLICATE);
     }
     map->listener_id = listener_id;
     if (!map->has_fallback_policy) {
@@ -1147,54 +1178,43 @@ int64_t silly_tls_map_set_fallback(
     return 1;
 }
 
+static int tls_map_scope_matches(const tls_auth_policy *existing, const tls_policy *source,
+    tls_map_error *error, int64_t index) {
+    tls_auth_policy candidate = { 0 };
+    if (!tls_map_auth_copy(&candidate, source)) {
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_CLIENT_CA);
+    }
+    int equal = tls_map_auth_equal(existing, &candidate);
+    tls_map_auth_clear(&candidate);
+    if (!equal && error) {
+        error->field = SILLY_TLS_FIELD_DUPLICATE;
+        error->index = index;
+    }
+    return equal;
+}
+
 int64_t silly_tls_map_scope(
     int64_t handle, int64_t listener_id, tls_bytes scope, int64_t builder, tls_map_error *error) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
     tls_policy *policy = (tls_policy *)(intptr_t)builder;
-    if (error) {
-        error->field = POLICY_FIELD_NONE;
-        error->index = -1;
-        error->detail = -1;
-    }
+    tls_map_error_init(error);
     if (!map || !policy || map->sealed || listener_id < 0 || !scope.data || scope.len <= 0 ||
         scope.len >= SILLY_TLS_SCOPE_MAX || memchr(scope.data, 0, (size_t)scope.len) ||
         (map->listener_id >= 0 && map->listener_id != listener_id)) {
-        if (error) {
-            error->field = SILLY_TLS_FIELD_CLIENT_CA;
-        }
-        return 0;
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_CLIENT_CA);
     }
     if (!tls_map_prepare_ca_store(map, policy)) {
-        if (error) {
-            error->field = SILLY_TLS_FIELD_CLIENT_CA;
-        }
-        return 0;
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_CLIENT_CA);
     }
     for (int64_t i = 0; i < map->scopes; ++i) {
         tls_scope_policy *existing = &map->scope_policies[i];
         if (existing->listener_id == listener_id && existing->length == scope.len &&
             memcmp(existing->scope, scope.data, (size_t)scope.len) == 0) {
-            tls_auth_policy candidate = { 0 };
-            if (!tls_map_auth_copy(&candidate, policy)) {
-                if (error) {
-                    error->field = SILLY_TLS_FIELD_CLIENT_CA;
-                }
-                return 0;
-            }
-            int equal = tls_map_auth_equal(&existing->policy, &candidate);
-            tls_map_auth_clear(&candidate);
-            if (!equal && error) {
-                error->field = SILLY_TLS_FIELD_DUPLICATE;
-                error->index = i;
-            }
-            return equal;
+            return tls_map_scope_matches(&existing->policy, policy, error, i);
         }
     }
     if (map->scopes >= SILLY_TLS_SCOPES_MAX) {
-        if (error) {
-            error->field = SILLY_TLS_FIELD_LIMIT;
-        }
-        return 0;
+        return tls_map_error_fail(error, SILLY_TLS_FIELD_LIMIT);
     }
     tls_scope_policy *entry = &map->scope_policies[map->scopes];
     entry->listener_id = listener_id;
@@ -1202,11 +1222,7 @@ int64_t silly_tls_map_scope(
     memcpy(entry->scope, scope.data, (size_t)scope.len);
     if (!tls_map_auth_copy(&entry->policy, policy)) {
         memset(entry, 0, sizeof(*entry));
-        if (error) {
-            error->field = policy->client_auth_mode == SILLY_TLS_CLIENT_AUTH_REQUIRE
-                ? SILLY_TLS_FIELD_CLIENT_CA : POLICY_FIELD_INTERNAL;
-        }
-        return 0;
+        return tls_map_auth_copy_fail(error, policy);
     }
     map->listener_id = listener_id;
     if (entry->policy.mode == SILLY_TLS_CLIENT_AUTH_REQUIRE) {
@@ -1288,6 +1304,24 @@ static int64_t tls_map_choose(const tls_cert_map *map, const uint8_t *name, size
     return chosen;
 }
 
+static int tls_switch_client_auth(SSL *ssl, SSL_CTX *target) {
+    tls_auth_policy *auth = tls_context_auth_get(target);
+    if (!auth) {
+        return 0;
+    }
+    if (auth->mode == SILLY_TLS_CLIENT_AUTH_REQUIRE) {
+        X509_STORE *verify_store = NULL;
+        if (SSL_CTX_get0_verify_cert_store(target, &verify_store) != 1 || !verify_store ||
+            SSL_set1_verify_cert_store(ssl, verify_store) != 1 ||
+            SSL_set1_param(ssl, SSL_CTX_get0_param(target)) != 1) {
+            return 0;
+        }
+    }
+    SSL_set_verify(ssl, SSL_CTX_get_verify_mode(target), SSL_CTX_get_verify_callback(target));
+    SSL_set_verify_depth(ssl, SSL_CTX_get_verify_depth(target));
+    return 1;
+}
+
 static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map, const uint8_t *name,
     size_t name_length, int *alert, int set_live_cert_type) {
     int64_t chosen = tls_map_choose(map, name, name_length);
@@ -1305,28 +1339,11 @@ static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map, const uint8_t
         }
         return 0;
     }
-    if (context_changed) {
-        int auth_slot = tls_context_auth_slot(0);
-        tls_auth_policy *auth = auth_slot >= 0 ? SSL_CTX_get_ex_data(target, auth_slot) : NULL;
-        if (!auth) {
-            if (alert) {
-                *alert = SSL_AD_INTERNAL_ERROR;
-            }
-            return 0;
+    if (context_changed && !tls_switch_client_auth(ssl, target)) {
+        if (alert) {
+            *alert = SSL_AD_INTERNAL_ERROR;
         }
-        if (auth->mode == SILLY_TLS_CLIENT_AUTH_REQUIRE) {
-            X509_STORE *verify_store = NULL;
-            if (SSL_CTX_get0_verify_cert_store(target, &verify_store) != 1 || !verify_store ||
-                SSL_set1_verify_cert_store(ssl, verify_store) != 1 ||
-                SSL_set1_param(ssl, SSL_CTX_get0_param(target)) != 1) {
-                if (alert) {
-                    *alert = SSL_AD_INTERNAL_ERROR;
-                }
-                return 0;
-            }
-        }
-        SSL_set_verify(ssl, SSL_CTX_get_verify_mode(target), SSL_CTX_get_verify_callback(target));
-        SSL_set_verify_depth(ssl, SSL_CTX_get_verify_depth(target));
+        return 0;
     }
     if (set_live_cert_type) {
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) &&                  \
@@ -1352,9 +1369,8 @@ static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map, const uint8_t
         }
 #endif
     }
-    int selected_slot = tls_ssl_selected_policy_slot(1);
-    int auth_slot = tls_context_auth_slot(0);
-    tls_auth_policy *auth = auth_slot >= 0 ? SSL_CTX_get_ex_data(target, auth_slot) : NULL;
+    int selected_slot = tls_ssl_selected_policy_slot();
+    tls_auth_policy *auth = tls_context_auth_get(target);
     if (selected_slot < 0 || !auth ||
         SSL_set_ex_data(ssl, selected_slot, (void *)(intptr_t)(auth->token + 1)) != 1) {
         if (alert) {
@@ -1738,6 +1754,32 @@ static int64_t tls_map_token_for_policy(tls_cert_map *map, tls_auth_policy *poli
     return -1;
 }
 
+static int tls_map_assign_context_tokens(tls_cert_map *map, tls_map_error *error) {
+    for (int64_t i = 0; i < map->count; ++i) {
+        SSL_CTX *ctx = map->contexts[i];
+        tls_auth_policy *auth = tls_context_auth_get(ctx);
+        if (!auth) {
+            if (error) {
+                error->field = POLICY_FIELD_INTERNAL;
+                error->index = i;
+            }
+            return 0;
+        }
+        if (auth->mode != SILLY_TLS_CLIENT_AUTH_REQUIRE) {
+            continue;
+        }
+        auth->token = tls_map_token_for_policy(map, auth);
+        if (auth->token <= 0) {
+            if (error) {
+                error->field = SILLY_TLS_FIELD_CLIENT_CA;
+                error->index = i;
+            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int tls_map_assign_tokens(tls_cert_map *map, tls_map_error *error) {
     if (!map || !map->auth_enabled) {
         return 1;
@@ -1758,29 +1800,7 @@ static int tls_map_assign_tokens(tls_cert_map *map, tls_map_error *error) {
             entry->policy.token = entry->token;
         }
     }
-    int auth_slot = tls_context_auth_slot(0);
-    for (int64_t i = 0; i < map->count; ++i) {
-        SSL_CTX *ctx = map->contexts[i];
-        tls_auth_policy *auth = auth_slot >= 0 ? SSL_CTX_get_ex_data(ctx, auth_slot) : NULL;
-        if (!auth) {
-            if (error) {
-                error->field = POLICY_FIELD_INTERNAL;
-                error->index = i;
-            }
-            return 0;
-        }
-        if (auth->mode == SILLY_TLS_CLIENT_AUTH_REQUIRE) {
-            auth->token = tls_map_token_for_policy(map, auth);
-            if (auth->token <= 0) {
-                if (error) {
-                    error->field = SILLY_TLS_FIELD_CLIENT_CA;
-                    error->index = i;
-                }
-                return 0;
-            }
-        }
-    }
-    return 1;
+    return tls_map_assign_context_tokens(map, error);
 }
 
 int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_error *error) {
@@ -1867,7 +1887,7 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
         published_index = 0;
     }
     SSL_CTX *published = map->contexts[published_index];
-    int slot = tls_map_slot(1);
+    int slot = tls_map_slot();
     if (slot < 0 || SSL_CTX_set_ex_data(published, slot, map) != 1) {
         map->fallback = -1;
         if (error) {
@@ -1939,8 +1959,7 @@ int64_t silly_tls_map_client_ca_store_shared(int64_t context, int64_t certificat
         return 0;
     }
     SSL_CTX *ctx = map->contexts[certificate];
-    int auth_slot = tls_context_auth_slot(0);
-    tls_auth_policy *auth = auth_slot >= 0 ? SSL_CTX_get_ex_data(ctx, auth_slot) : NULL;
+    tls_auth_policy *auth = tls_context_auth_get(ctx);
     if (!auth || auth->mode != SILLY_TLS_CLIENT_AUTH_REQUIRE) {
         return 0;
     }
@@ -2041,7 +2060,7 @@ static int64_t create_ssl(int64_t context, int32_t fd) {
         return 0;
     }
     tls_cert_map *map = tls_map_of(context);
-    int map_slot = tls_ssl_map_slot(1);
+    int map_slot = tls_ssl_map_slot();
     if (map_slot < 0 || SSL_set_ex_data(s, map_slot, map) != 1) {
         SSL_free(s);
         return 0;
@@ -2268,18 +2287,25 @@ int64_t silly_tls_alpn(int64_t h) {
 
 static SSL *tls_session_ssl(int64_t handle) {
     tls_session *session = (tls_session *)(intptr_t)handle;
-    return session ? (SSL *)(intptr_t)session->ssl : NULL;
+    if (!session) {
+        return NULL;
+    }
+    return (SSL *)(intptr_t)session->ssl;
 }
 
 static tls_cert_map *tls_session_map(SSL *ssl) {
-    int slot = tls_ssl_map_slot(0);
-    return ssl && slot >= 0 ? (tls_cert_map *)SSL_get_ex_data(ssl, slot) : NULL;
+    int slot = tls_ssl_map_slot();
+    if (!ssl || slot < 0) {
+        return NULL;
+    }
+    return SSL_get_ex_data(ssl, slot);
 }
 
 static tls_auth_policy *tls_ssl_auth_policy(SSL *ssl) {
-    SSL_CTX *ctx = ssl ? SSL_get_SSL_CTX(ssl) : NULL;
-    int slot = tls_context_auth_slot(0);
-    return ctx && slot >= 0 ? SSL_CTX_get_ex_data(ctx, slot) : NULL;
+    if (!ssl) {
+        return NULL;
+    }
+    return tls_context_auth_get(SSL_get_SSL_CTX(ssl));
 }
 
 static int64_t tls_session_auth_token(SSL *ssl) {
@@ -2298,12 +2324,15 @@ static int64_t tls_session_auth_token(SSL *ssl) {
 
 int64_t silly_tls_session_client_policy(int64_t handle) {
     tls_session *session = (tls_session *)(intptr_t)handle;
-    return session ? session->verified_auth_token : 0;
+    if (!session) {
+        return 0;
+    }
+    return session->verified_auth_token;
 }
 
 int64_t silly_tls_session_selected_client_policy(int64_t handle) {
     SSL *ssl = tls_session_ssl(handle);
-    int slot = tls_ssl_selected_policy_slot(0);
+    int slot = tls_ssl_selected_policy_slot();
     if (!ssl || slot < 0) {
         return -1;
     }
@@ -2338,8 +2367,8 @@ int64_t silly_tls_session_scope_guard(
         expected = &entry->policy;
         break;
     }
-    if (!expected) {
-        expected = map->has_fallback_policy ? &map->fallback_policy : NULL;
+    if (!expected && map->has_fallback_policy) {
+        expected = &map->fallback_policy;
     }
     if (!expected || expected->mode != SILLY_TLS_CLIENT_AUTH_REQUIRE) {
         return 1;
@@ -2356,10 +2385,15 @@ static int64_t table_write(int64_t h, const uint8_t *p, int64_t n) {
 }
 
 static int64_t table_protocol(int64_t h) {
-    int64_t protocol = silly_tls_alpn(h) == 1
-        ? SILLY_TLS_PROTOCOL_NEGOTIATED : SILLY_TLS_PROTOCOL_FALLBACK;
+    int64_t protocol = SILLY_TLS_PROTOCOL_FALLBACK;
+    if (silly_tls_alpn(h) == 1) {
+        protocol = SILLY_TLS_PROTOCOL_NEGOTIATED;
+    }
     tls_cert_map *map = tls_session_map(tls_session_ssl(h));
-    return protocol | (map && map->auth_enabled ? SILLY_TLS_PROTOCOL_SCOPE_GUARD : 0);
+    if (map && map->auth_enabled) {
+        protocol |= SILLY_TLS_PROTOCOL_SCOPE_GUARD;
+    }
+    return protocol;
 }
 
 static int64_t context_retain(int64_t context) {
@@ -2373,7 +2407,7 @@ static int64_t context_retain(int64_t context) {
 int64_t silly_tls_dispatch(void) {
     static const struct silly_tls_dispatch table = { silly_tls_session_create,
         silly_tls_session_free, silly_tls_handshake, table_read, table_write, silly_tls_pending,
-        table_protocol, silly_tls_close, context_retain, silly_tls_context_free,
-        tls_inventory_fits, silly_tls_session_scope_guard };
+        table_protocol, silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
+        silly_tls_session_scope_guard };
     return (int64_t)(intptr_t)&table;
 }
