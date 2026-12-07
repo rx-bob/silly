@@ -173,32 +173,22 @@ fn check_direct_admission() {
     let port = silly_transport::local_port(listener.descriptor).count as i32;
     var slots: silly::Connection[2] = [silly::Connection {
         }; 2];
-    var first = body_socket::connect(port);
-    assert(silly::accept_connections(slots, listener.descriptor, options, 10).status
-        == silly_transport::IoStatus.Ready);
+    var first = check_direct_admission_offer(slots, listener.descriptor, port, options);
     assert(slots[0].phase == silly::ConnectionPhase.Handshake);
-    var second = body_socket::connect(port);
-    assert(silly::accept_connections(slots, listener.descriptor, options, 10).status
-        == silly_transport::IoStatus.Ready);
+    var second = check_direct_admission_offer(slots, listener.descriptor, port, options);
     assert(slots[1].phase == silly::ConnectionPhase.Free);
     silly::release_connection(slots[0]);
     var failure_options = options;
     failure_options.tls_context = FAILING_TLS_CONTEXT;
-    var third = body_socket::connect(port);
-    assert(silly::accept_connections(slots, listener.descriptor, failure_options, 10).status
-        == silly_transport::IoStatus.Ready);
+    var third = check_direct_admission_offer(slots, listener.descriptor, port, failure_options);
     assert(slots[0].phase == silly::ConnectionPhase.Free);
-    var fourth = body_socket::connect(port);
-    assert(silly::accept_connections(slots, listener.descriptor, options, 10).status
-        == silly_transport::IoStatus.Ready);
+    var fourth = check_direct_admission_offer(slots, listener.descriptor, port, options);
     assert(slots[0].phase == silly::ConnectionPhase.Handshake);
     silly::release_connection(slots[0]);
-    var plain = body_socket::connect(port);
     var plain_options = options;
     plain_options.tls_context = 0;
     plain_options.tls_provider = 0;
-    assert(silly::accept_connections(slots, listener.descriptor, plain_options, 10).status
-        == silly_transport::IoStatus.Ready);
+    var plain = check_direct_admission_offer(slots, listener.descriptor, port, plain_options);
     assert(slots[0].phase == silly::ConnectionPhase.Reading);
     silly::release_connection(slots[0]);
     silly_transport::close(plain);
@@ -208,6 +198,22 @@ fn check_direct_admission() {
     silly_transport::close(fourth);
     silly_transport::close(listener.descriptor);
     quill::close(logger);
+}
+
+fn check_direct_admission_offer(slots: silly::Connection[:], listener: silly_transport::Descriptor,
+    port: i32, options: silly::ServerOptions) -> silly_transport::Descriptor {
+    let client = body_socket::connect(port);
+    let deadline = body_socket::now() + body_socket::DEADLINE_MS;
+    while body_socket::now() < deadline {
+        body_socket::ready(listener, silly_transport::READ, deadline);
+        let result = silly::accept_connections(slots, listener, options, 10);
+        if result.status == silly_transport::IoStatus.Ready {
+            return client;
+        }
+        assert(result.status == silly_transport::IoStatus.WouldBlock
+            || result.status == silly_transport::IoStatus.Interrupted);
+    }
+    abort("direct admission timed out");
 }
 
 fn check_runtime_failure() {
