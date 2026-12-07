@@ -698,3 +698,67 @@ The E2.S2 provider replay was exercised with OpenSSL 3.6.4. On hosts whose Pytho
 binding cannot pin TLS 1.3, the routed TLS 1.3 cases use that build's `openssl s_client`
 with `-verify_hostname`, `-verify_return_error`, and the fixture CA; Python still checks
 the routed TLS 1.2 cases and HTTP Host switching.
+
+## Opt-in HTTP/2 listeners
+
+HTTP/1 is still the default. A direct listener can accept both protocols without
+changing its router or handler:
+
+```goose
+let result = silly::serve<routed::Route>(silly::ServerOptions {
+    port: 8443,
+    tls_context: context.handle,
+    protocols: silly::ListenerProtocols.Http1AndHttp2 {
+        tls_provider: silly_tls::dispatch_http2(),
+    },
+    ..
+}, routed::routes, routed::handle);
+```
+
+The caller retains ownership of the prepared TLS context. The opt-in variant
+supplies the provider instead of `ServerOptions.tls_provider`; supplying both
+is a configuration error. For a cleartext listener use
+`protocols: silly::ListenerProtocols.Http1AndHttp2 {}` with no TLS context.
+Cleartext listens for the exact HTTP/2 client preface and passes an unmatched
+prefix intact to the HTTP/1 parser. TLS prefers `h2` when offered, otherwise
+selects `http/1.1` or retains HTTP/1 when ALPN is absent.
+
+Runtime listeners use the existing four-entry mapping:
+`RuntimeOptions.listener_protocols` selects the mode for each listener, while
+`listener_tls_context` retains its existing meaning. An HTTP/1-only listener
+can share an OpenSSL context with an opted-in listener without negotiating
+HTTP/2. The builtin providers keep the same dispatch-table layout; only the
+per-session creation selection changes. The core package has no TLS or native
+HTTP/2 dependency.
+
+Each HTTP/2 connection owns its descriptor, TLS session, inbound HPACK table,
+frame cursor, flow windows and immutable committed write offer. An opted-in
+owner reserves two stream slots and their bounded request and response
+storage, independent of its connection count. Startup rejects a budget that
+cannot contain these slabs. A stream owns its request selection, body, response,
+continuation and generation-checked executor work. A reset releases only that
+request and does not reset the connection's compression state. Flow control is
+applied to connection and stream windows separately. HTTP/1-only owners do not
+allocate HTTP/2 slabs.
+
+The independent reference verifier runs in both build modes:
+
+```sh
+sh tests/http2/interop/verify.sh
+sh tests/saul/http2/streams/verify.sh
+sh tests/saul/http2/windows/verify.sh
+sh tests/saul/http2/hpack/verify.sh
+```
+
+It covers prior knowledge, TLS negotiation, overlap, response credit, stream
+reset, shared-context listener isolation, per-stream authority and client-auth
+selection, and persistent HTTP/1 on the same addresses. The reference app also
+accepts `http2 PORT`, `http2-runtime PORT`, and the optional certificate/key
+arguments for TLS.
+
+Legacy HTTP/1 `Upgrade: h2c` remains an ordinary HTTP/1 request here; the
+compatibility decision and coordinated shutdown/default change are later
+checkpoints. Configurable admission, idle and queued-output policies are also
+later work. This is not the full phase-two release gate; coordinated GOAWAY,
+response trailers, public interim APIs, dashboard integration and Server-Timing
+remain in their respective planned slices.

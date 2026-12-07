@@ -32,6 +32,7 @@ fn functional_checks(config: Config&, mode: u8[:]) {
     if found == 0 {
         report(config, "empty-executable-inventory", false);
     }
+    command(config, str("http2-interop-", mode), ["sh", "tests/http2/interop/verify.sh", mode]);
 }
 
 fn reference_checks(config: Config&, mode: u8[:]) {

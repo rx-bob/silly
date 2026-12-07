@@ -47,6 +47,12 @@ fn external_core(config: Config&, directory: u8[:], mode: u8[:]) {
     let tls = replace_import(core, "\"../../packages/tls\"", str(config.root, "/packages/tls"));
     let source = replace_import(tls, "\"../../vendors/quill\"", str(config.root, "/vendors/quill"));
     let path = str(directory, "/core.goose");
+    var scenarios: u8[>..] = [];
+    if !read_file(str(config.root, "/examples/reference/http2_scenarios.goose"), scenarios)
+        || !write_file(str(directory, "/http2_scenarios.goose"), scenarios) {
+        report(config, "external-core-scenarios", false);
+        return;
+    }
     if !write_file(path, source) {
         report(config, "external-core-write", false);
         return;

@@ -36,7 +36,7 @@ fn handle(ctx: silly::Context<State, silly::NoStream> & , route: Route) {
     ctx.text(200, "ok");
 }
 
-fn serve(off: bool) {
+fn serve(off: bool, http2: bool = false) {
     var listener = silly_transport::listen("127.0.0.1", 0, 8);
     var wake = silly_transport::wake_pair();
     assert(listener.status == silly_transport::IoStatus.Ready);
@@ -53,6 +53,10 @@ fn serve(off: bool) {
         },
         ..
     };
+    if http2 {
+        options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
+        };
+    }
     if off {
         options.log_selection = silly::ServerLog.Configured;
         options.log_config.level = quill::OFF;
@@ -84,7 +88,7 @@ fn serve(off: bool) {
 fn::main() {
     let argv = args();
     if argv.len == 2 {
-        consumer_import::serve(argv[1] == "--off");
+        consumer_import::serve(argv[1] == "--off", argv[1] == "--http2");
         return;
     }
     let app = consumer_import::Application {
