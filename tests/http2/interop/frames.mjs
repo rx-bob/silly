@@ -4,6 +4,9 @@ import tls from 'node:tls';
 import { setTimeout as delay } from 'node:timers/promises';
 import { EventEmitter, once } from 'node:events';
 
+const FRAME_CAPTURE_BYTES_MAX = 16 * 1024 * 1024;
+const FRAME_CAPTURE_COUNT_MAX = 1024;
+
 function u32(value) {
   const bytes = Buffer.alloc(4);
   bytes.writeUInt32BE(value);
@@ -50,11 +53,22 @@ class Peer {
     this.events = new EventEmitter();
     this.pending = Buffer.alloc(0);
     this.received = [];
+    this.receivedBytes = 0;
+    this.failure = null;
     socket.on('data', bytes => {
+      if (bytes.length > FRAME_CAPTURE_BYTES_MAX - this.pending.length - this.receivedBytes) {
+        socket.destroy(new Error('fixture frame byte limit exceeded'));
+        return;
+      }
       this.pending = Buffer.concat([this.pending, bytes]);
       while (this.pending.length >= 9) {
         const length = this.pending.readUIntBE(0, 3);
         if (this.pending.length < length + 9) break;
+        if (this.received.length >= FRAME_CAPTURE_COUNT_MAX) {
+          socket.destroy(new Error('fixture frame count limit exceeded'));
+          return;
+        }
+        this.receivedBytes += length + 9;
         this.received.push({
           type: this.pending[3], flags: this.pending[4],
           stream: this.pending.readUInt32BE(5) & 0x7fffffff,
@@ -64,8 +78,14 @@ class Peer {
       }
       this.events.emit('frame');
     });
-    socket.on('error', error => this.events.emit('failure', error));
-    socket.on('close', () => this.events.emit('failure', new Error('peer disconnected')));
+    socket.on('error', error => this.fail(error));
+    socket.on('close', () => this.fail(new Error('peer disconnected')));
+  }
+
+  fail(error) {
+    if (this.failure !== null) return;
+    this.failure = error;
+    this.events.emit('failure', error);
   }
 
   send(type, flags, stream, payload) {
@@ -74,6 +94,7 @@ class Peer {
 
   async next() {
     while (this.received.length === 0) {
+      if (this.failure !== null) throw this.failure;
       await new Promise((resolve, reject) => {
         const cleanup = () => {
           clearTimeout(deadline);
@@ -87,7 +108,9 @@ class Peer {
         this.events.once('failure', onFailure);
       });
     }
-    return this.received.shift();
+    const item = this.received.shift();
+    this.receivedBytes -= item.payload.length + 9;
+    return item;
   }
 
   async until(predicate, observe = () => {}) {
@@ -117,9 +140,14 @@ class Peer {
 
   async body(id) {
     const parts = [];
+    let bytes = 0;
     await this.until(item => item.stream === id && (item.type === 0 || item.type === 1) && (item.flags & 1) !== 0,
       item => {
-        if (item.type === 0 && item.stream === id) parts.push(item.payload);
+        if (item.type === 0 && item.stream === id) {
+          bytes += item.payload.length;
+          assert(bytes <= FRAME_CAPTURE_BYTES_MAX, 'fixture body capture limit exceeded');
+          parts.push(item.payload);
+        }
       });
     return Buffer.concat(parts);
   }
@@ -251,8 +279,6 @@ export async function configuredCredit(port) {
       if (item.type === 0 && item.stream === 1) received.push(item.payload);
     });
     assert.equal(Buffer.concat(received).toString(), 'abcd');
-    // The first response stream has no remaining send credit. A sibling still
-    // receives its own regular response, and the upload can continue normally.
     peer.headers(3, request(port, '/healthz'));
     assert.equal((await peer.body(3)).toString(), 'ok');
     peer.send(0, 1, 1, Buffer.from('gh'));

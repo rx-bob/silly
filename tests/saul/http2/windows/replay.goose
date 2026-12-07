@@ -6,6 +6,7 @@ import silly from "../../../../";
 import os;
 import std;
 
+import.ingress_subject;
 import.subject;
 
 let EXPECTED_OBSERVATIONS = 16;

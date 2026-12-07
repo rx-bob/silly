@@ -7,7 +7,7 @@ fn::main() {
     var owner = silly::H2StreamOwner {
     };
     var slots: silly::H2StreamSlot[2] = [silly::H2StreamSlot {
-    }; 2];
+        }; 2];
     silly::h2_stream_owner_init(owner, slots);
     var connection = silly::H2StreamConnection {
     };
@@ -32,6 +32,11 @@ fn::main() {
     assert(!silly::h2_stream_release(owner, replacement, first));
     assert(silly::h2_stream_release(owner, replacement, new_key));
 
+    h2_streams_test::default_limits();
+    h2_streams_test::custom_limits();
+}
+
+fn default_limits() {
     var options = silly::ServerOptions {
         protocols: silly::ListenerProtocols.Http1AndHttp2 {
         },
@@ -46,6 +51,9 @@ fn::main() {
     assert(silly::valid_server_options(options));
     assert(!silly::server_http2_enabled(options));
 
+}
+
+fn custom_limits() {
     var sizing = silly::ServerOptions {
         protocols: silly::ListenerProtocols.Http1,
         limits: silly::Limits {

@@ -209,7 +209,7 @@ fn trace() -> u8[>..] {
         }; 2];
     var stream_slots: silly::H2StreamSlot[..] = [..2];
     stream_slots.resize(2, silly::H2StreamSlot {
-    });
+        });
     var stream_owner = silly::H2StreamOwner {
     };
     silly::h2_stream_owner_init(stream_owner, stream_slots);

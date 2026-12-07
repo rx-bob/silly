@@ -174,7 +174,11 @@ fn server_connection_wait_ms_with_work(storage: ServerStorage&, options: ServerO
     var wait: i64 = options.poll_timeout_ms;
     let execution_deadline = h2_executor_deadline(storage.http2, session);
     if execution_deadline >= 0 {
-        wait = min(wait, if now >= execution_deadline { 0 } else { execution_deadline - now });
+        wait = min(wait, if now >= execution_deadline {
+                0
+            } else {
+                execution_deadline - now
+            });
     }
     if h2_peer_waiting(storage.http2, session) || (!server_work && execution_deadline < 0) {
         wait = min(wait, timeout_remaining(now, connection.active_ms, connection.http2_limits.idle_timeout_ms));

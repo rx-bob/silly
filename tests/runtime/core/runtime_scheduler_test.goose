@@ -52,9 +52,9 @@ fn fixture() {
         }; 3];
     var input: u8[192] = [0; 192];
     var h2_connections: silly::H2ConnectionState[3] = [silly::H2ConnectionState {
-    }; 3];
+        }; 3];
     var h2_requests: silly::H2RequestSlot[2] = [silly::H2RequestSlot {
-    }; 2];
+        }; 2];
     var head: u8[384] = [0; 384];
     var body: u8[768] = [0; 768];
     var request: u8[0] = [];
@@ -82,7 +82,8 @@ fn fixture() {
         },
         ..
     };
-    var h2_slots: silly::H2StreamSlot[2] = [silly::H2StreamSlot {}; 2];
+    var h2_slots: silly::H2StreamSlot[2] = [silly::H2StreamSlot {
+        }; 2];
     silly::h2_stream_owner_init(storage.http2.streams, h2_slots);
     exercise(storage, options);
 }
@@ -156,19 +157,20 @@ fn h2_idle_deadlines(storage: silly::ServerStorage&, options: silly::ServerOptio
     assert(silly::server_poll_deadline(storage, options, 210) == 0);
     assert(silly::server_connection_timeout(storage, options, 0, 211) == silly::TimeoutKind.Idle);
 
-    // Positive wire progress starts a new idle interval.
     storage.connections[0].active_ms = 205;
     assert(silly::server_connection_timeout(storage, options, 0, 214) == silly::TimeoutKind.None);
     assert(silly::server_poll_deadline(storage, options, 214) == 1);
 
-    // A server-owned operation returning to peer wait also rearms the timer.
     storage.http2.connections[0].server_work_blocked = true;
     silly::h2_update_server_work_wait(storage.http2, storage.http2.connections[0], storage.connections[0], 215);
     assert(storage.connections[0].active_ms == 215);
     assert(silly::server_connection_timeout(storage, options, 0, 224) == silly::TimeoutKind.None);
     assert(silly::server_connection_timeout(storage, options, 0, 225) == silly::TimeoutKind.Idle);
 
-    // An executor owns the wait until its earlier deadline; idle cannot close it.
+    h2_idle_work_deadlines(storage, options);
+}
+
+fn h2_idle_work_deadlines(storage: silly::ServerStorage&, options: silly::ServerOptions) {
     let key = silly::H2StreamKey {
         connection_slot: 0,
         connection_generation: 1,
@@ -197,14 +199,12 @@ fn h2_idle_deadlines(storage: silly::ServerStorage&, options: silly::ServerOptio
     assert(silly::server_connection_timeout(storage, options, 0, 218) == silly::TimeoutKind.None);
     assert(silly::server_poll_deadline(storage, options, 218) == 0);
 
-    // Waiting for request input is peer-blocked, even while a running permit is held.
     storage.http2.requests[0].completion.execution = silly::ExecutionOutcome.None;
     storage.http2.requests[0].running_permit = true;
     storage.connections[0].active_ms = 300;
     assert(silly::server_connection_timeout(storage, options, 0, 309) == silly::TimeoutKind.None);
     assert(silly::server_connection_timeout(storage, options, 0, 310) == silly::TimeoutKind.Idle);
 
-    // Ready output uses write deadline, which can expire before H2 idle.
     var write_options = options;
     write_options.write_timeout_ms = 5;
     storage.http2.connections[0].failed = true;

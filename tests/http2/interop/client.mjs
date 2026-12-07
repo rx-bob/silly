@@ -596,13 +596,21 @@ await configuredIdle();
 
 async function configuredRuntime(mode, secure = false) {
   const port = await reservePort();
-  const child = spawn(binary, [mode, String(port), ...(secure ? [certificate, key] : [])], {
+  const args = [mode, String(port)];
+  let scheme = 'http';
+  let clientOptions = {};
+  if (secure) {
+    args.push(certificate, key);
+    scheme = 'https';
+    clientOptions = { rejectUnauthorized: false };
+  }
+  const child = spawn(binary, args, {
     env: { ...process.env, SILLY_H2_TEST_LIMITS: '1' },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   try {
     await awaitListener(port, child);
-    const session = http2.connect(`${secure ? 'https' : 'http'}://127.0.0.1:${port}`, secure ? { rejectUnauthorized: false } : {});
+    const session = http2.connect(`${scheme}://127.0.0.1:${port}`, clientOptions);
     session.setTimeout(4000, () => session.destroy());
     try {
       const [settings] = await once(session, 'remoteSettings');

@@ -74,7 +74,7 @@ fn h2_stream_producer_active(owner: H2StreamOwner&, index: i64) -> bool {
 
 fn h2_stream_owner_init(owner: H2StreamOwner&, slots: H2StreamSlot[:]) {
     owner.slots.resize(slots.len, H2StreamSlot {
-    });
+        });
     for index in slots.len {
         owner.slots[index] = slots[index];
     }
@@ -167,7 +167,8 @@ fn h2_stream_release(owner: H2StreamOwner&, connection: H2StreamConnection&, key
     }
     owner.slots[key.slot].phase = H2StreamPhase.Free;
     let active_index = owner.slots[key.slot].active_index;
-    assert(active_index >= 0 && active_index < owner.active_slots.len);
+    assert(active_index >= 0);
+    assert(active_index < owner.active_slots.len);
     let last_index = owner.active_slots.len - 1;
     let moved = owner.active_slots[last_index];
     owner.active_slots[active_index] = moved;

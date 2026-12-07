@@ -44,7 +44,8 @@ fn test_http2_limits() -> silly::Http2Limits {
             ..
         };
     }
-    return silly::Http2Limits {};
+    return silly::Http2Limits {
+    };
 }
 
 fn initialize_http2(seed: i64, owner: silly::Owner) -> silly::NoState {
@@ -279,26 +280,7 @@ fn run_http2(argv: u8[:][:]) {
                 ..
             }, 0, http2_worker)
     } else {
-        var options = silly::ServerOptions {
-            protocols: protocols,
-            http2_test_observations: test_h2_observations(),
-            tls_context: context.handle,
-            port: port,
-            handshakes_max: 4,
-            poll_timeout_ms: 1000,
-            ..
-        };
-        var budget_mode: u8[>..] = [];
-        env("SILLY_H2_TEST_LIMITS", budget_mode);
-        if budget_mode == "6" || budget_mode == "7" {
-            let required = silly::server_required_buffer_bytes(options);
-            assert(required.ok);
-            options.buffer_bytes_max = required.bytes;
-            if budget_mode == "6" {
-                options.buffer_bytes_max -= 1;
-            }
-        }
-        silly::serve<Route>(options, http2_routes, http2_handle)
+        run_http2_direct(port, protocols, context)
     };
     if secure {
         silly_tls::free_context(context);
@@ -306,6 +288,30 @@ fn run_http2(argv: u8[:][:]) {
     if !result.ok {
         exit(1);
     }
+}
+
+fn run_http2_direct(port: i32, protocols: silly::ListenerProtocols,
+    context: silly_tls::Context) -> silly::ServerResult {
+    var options = silly::ServerOptions {
+        protocols: protocols,
+        http2_test_observations: test_h2_observations(),
+        tls_context: context.handle,
+        port: port,
+        handshakes_max: 4,
+        poll_timeout_ms: 1000,
+        ..
+    };
+    var budget_mode: u8[>..] = [];
+    env("SILLY_H2_TEST_LIMITS", budget_mode);
+    if budget_mode == "6" || budget_mode == "7" {
+        let required = silly::server_required_buffer_bytes(options);
+        assert(required.ok);
+        options.buffer_bytes_max = required.bytes;
+        if budget_mode == "6" {
+            options.buffer_bytes_max -= 1;
+        }
+    }
+    return silly::serve<Route>(options, http2_routes, http2_handle);
 }
 
 fn run_http2_shared(argv: u8[:][:]) {
@@ -341,7 +347,11 @@ fn run_http2_shared(argv: u8[:][:]) {
                 tls_provider: silly_tls::dispatch_http2()
             },
             second, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1],
-            listener_tls_provider: [0, if mixed { 0 } else { silly_tls::dispatch() }, 0, 0],
+            listener_tls_provider: [0, if mixed {
+                0
+            } else {
+                silly_tls::dispatch()
+            }, 0, 0],
             listener_tls_context: [context.handle, context.handle, 0, 0],
             worker: silly::WorkerOptions {
                 http2_test_observations: test_h2_observations(),

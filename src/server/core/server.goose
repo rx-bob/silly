@@ -124,7 +124,7 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
     h2_response.resize(h2_response_count, 0);
     var h2_stream_slots: H2StreamSlot[..] = [..h2_stream_count];
     h2_stream_slots.resize(h2_stream_count, H2StreamSlot {
-    });
+        });
     var h2_stream_owner = H2StreamOwner {
     };
     h2_stream_owner_init(h2_stream_owner, h2_stream_slots);

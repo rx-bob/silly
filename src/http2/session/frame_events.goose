@@ -32,7 +32,8 @@ fn h2_deliver_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionS
         return;
     }
     h2_stream_end(owner.streams, session.streams, key, true);
-    if !request.stream_dispatched && !request.pending && !h2_dispatch_request(owner, session, key, turn, driver, H, E, O) {
+    if !request.stream_dispatched && !request.pending
+        && !h2_dispatch_request(owner, session, key, turn, driver, H, E, O) {
         h2_reset_request(owner, session, key.stream_id, 1, driver, turn.hooks, O);
     }
 }

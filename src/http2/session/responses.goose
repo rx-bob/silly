@@ -4,6 +4,7 @@ import std;
 
 import src.http.response.response_wire_plan;
 import src.http2.hpack.hpack;
+import src.http2.session.admission.permits;
 import src.http2.session.requests;
 import src.request.headers.headers;
 import src.response.response;
@@ -255,90 +256,19 @@ struct H2ApplicationRequest {
     queued_outcome: ExecutionOutcome,
 }
 
-
-fn h2_acquire_permits(session: H2ConnectionState&, request: H2RequestSlot&, streaming: bool) -> bool {
-    if request.running_permit || request.streaming_permit || session.running_requests >= session.limits.max_running_requests
-        || (streaming && session.streaming_requests >= session.limits.max_streaming_requests) {
-        return false;
-    }
-    request.running_permit = true;
-    session.running_requests += 1;
-    if streaming {
-        request.streaming_permit = true;
-        session.streaming_requests += 1;
-    }
-    return true;
-}
-
-fn h2_release_streaming_permit(session: H2ConnectionState&, request: H2RequestSlot&) {
-    if request.streaming_permit {
-        request.streaming_permit = false;
-        session.streaming_requests -= 1;
-    }
-}
-
-fn h2_release_permits(session: H2ConnectionState&, request: H2RequestSlot&) {
-    h2_release_streaming_permit(session, request);
-    if request.running_permit {
-        request.running_permit = false;
-        session.running_requests -= 1;
-    }
-    request.pending = false;
-    request.pending_streaming = false;
-}
-
-fn h2_dispatch_pending<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,
-    driver: D&) {
-    while turn.dispatched < turn.options.dispatches_per_turn && owner.dispatches_left != 0 {
-        let next = h2_next_pending(owner, session);
-        if next.slot < 0 {
-            return;
-        }
-        if !h2_dispatch_request(owner, session, next, turn, driver, owner.requests[next.slot].pending_streaming, H, E, O) {
-            h2_reset_request(owner, session, next.stream_id, 1, driver, turn.hooks, O);
-        }
-    }
-}
-
-fn h2_enqueue_pending(session: H2ConnectionState&, request: H2RequestSlot&, key: H2StreamKey,
-    streaming: bool) {
-    if !request.pending {
-        assert(session.pending_keys.len < session.pending_keys.cap);
-        session.pending_keys.push(key);
-    }
-    request.pending = true;
-    request.pending_streaming = streaming;
-}
-
-fn h2_dequeue_pending(session: H2ConnectionState&, request: H2RequestSlot&, key: H2StreamKey) {
-    h2_remove_key(session.pending_keys, key);
-    request.pending = false;
-    request.pending_streaming = false;
-}
-
 fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     turn: H2Turn&, driver: D&, streaming_input: bool = false) -> bool {
     let request .= owner.requests[key.slot];
     if request.stream_dispatched {
         return true;
     }
-    if !request.pending && h2_pending_ready(owner, session) {
-        h2_enqueue_pending(session, request, key, streaming_input);
+    if !h2_reserve_dispatch(owner, session, key, turn, streaming_input) {
         return true;
     }
-    if turn.dispatched >= turn.options.dispatches_per_turn || owner.dispatches_left == 0 || !h2_acquire_permits(session, request, streaming_input) {
-        h2_enqueue_pending(session, request, key, streaming_input);
-        return true;
-    }
-    h2_dequeue_pending(session, request, key);
-    turn.dispatched += 1;
-    if owner.dispatches_left > 0 {
-        owner.dispatches_left -= 1;
-    }
-    h2_observe_admission(owner, session, key, turn.hooks);
     let head = h2_request_head(request.headers);
     let parsed = head.parsed;
-    if !streaming_input && !request.discard_body && head.has_length && parsed.content_length != request.request_received {
+    if !streaming_input && !request.discard_body && head.has_length
+        && parsed.content_length != request.request_received {
         return false;
     }
     var cookie: u8[>..] = [];

@@ -64,7 +64,10 @@ fn h2_release_receive(window: H2Window&, bytes: i64) -> bool {
 }
 
 fn h2_receive_rebase(window: H2Window&, previous: i64, next: i64) {
-    assert(previous >= 0 && previous <= H2_MAX_CREDIT && next >= 0 && next <= previous);
+    assert(previous >= 0);
+    assert(previous <= H2_MAX_CREDIT);
+    assert(next >= 0);
+    assert(next <= previous);
     window.receive += next - previous;
 }
 

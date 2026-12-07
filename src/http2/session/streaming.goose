@@ -147,7 +147,9 @@ fn h2_producer_ready<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: H
     let pending = stream_pending_bytes(producer);
     if request.stream_input && (pending == 0 || producer.duplex)
         && ((request.input_delivered < request.request_count
-        && stream_event_ready(producer, StreamEvent.Input { bytes: "" }, now))
+        && stream_event_ready(producer, StreamEvent.Input {
+            bytes: ""
+        }, now))
         || (stream.phase == H2StreamPhase.HalfClosedRemote && !request.input_end_delivered
         && stream_event_ready(producer, StreamEvent.InputEnd, now))) {
         return true;
