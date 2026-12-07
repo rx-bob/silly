@@ -17,6 +17,7 @@ struct Connection {
     tls_provider: i64 = 0,
     tls_session: i64 = 0,
     tls_protocol: i64 = 0,
+    tls_failure_code: i64 = 0,
     tls_want: i32 = 0,
     tls_operation: i32 = 0,
     tls_write_len: i64 = 0,
@@ -60,6 +61,7 @@ struct Connection {
     },
     completion_pending: bool = false,
     response_started: bool = false,
+    first_request_failure: u8[..40] = [],
     response_policy: ResponsePolicyState = ResponsePolicyState {
     },
 }
@@ -75,7 +77,6 @@ fn release_connection(connection: Connection&) {
     }
     silly_transport::close(connection.socket);
     connection.phase = ConnectionPhase.Free;
-
 }
 
 fn available_connection(connections: Connection[:]) -> i64 {

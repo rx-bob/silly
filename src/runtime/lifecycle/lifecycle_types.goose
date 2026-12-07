@@ -2,6 +2,7 @@ namespace silly;
 
 import src.runtime.execution.execution_types;
 import src.runtime.lifecycle.timeout_types;
+import src.server.connection.server_errors;
 
 struct Owner {
     id: i64 = 0,
@@ -16,7 +17,7 @@ fn is_serialized(owner: Owner, lane: u8[:]) -> bool {
 enum HookResult {
     Ok,
     Failed {
-        message: u8[..128]
+        message: u8[..128],
     },
 }
 
@@ -63,7 +64,7 @@ struct CompletionData {
 enum CompletionRoute<R> {
     Unavailable,
     Application {
-        route: R
+        route: R,
     },
     Generated,
     NotFound,
@@ -74,31 +75,33 @@ struct Completion<R> {
 }
 enum Lifecycle<R> {
     Start {
-        owner: Owner
+        owner: Owner,
     },
     HandlerFinished {
-        completion: Completion<R>
+        completion: Completion<R>,
     },
     TransferFinished {
-        completion: Completion<R>
+        completion: Completion<R>,
     },
     Stop {
-        owner: Owner
+        owner: Owner,
     },
 }
 
 enum ServerEvent {
     Start,
     HandlerFinished {
-        completion: CompletionData
+        completion: CompletionData,
     },
     TransferFinished {
-        completion: CompletionData
+        completion: CompletionData,
     },
     Stop,
 }
 struct HookState {
     logger: quill::Logger = DISABLED_LOGGER,
+    error_logger: quill::Logger = DISABLED_LOGGER,
     log_owner: i64 = -1,
     failure: HookResult = HookResult.Ok,
+    failure_stage: ServerStage = ServerStage.Service,
 }

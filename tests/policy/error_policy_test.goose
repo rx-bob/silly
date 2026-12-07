@@ -153,7 +153,7 @@ fn retained(plan: silly::RoutePlan<Action>) {
     assert(plan.response_policies[0].cors.origins == "https://one.test");
     let fields = [silly::HeaderView {
             name: "Origin",
-            value: "https://one.test"
+            value: "https://one.test",
         }];
     let result = silly::response_policy(plan, "GET", "/", fields);
     assert(result.cors.allowed);
@@ -177,6 +177,40 @@ fn prepared() {
     assert(router.response_policies.len == 1);
 }
 
+fn error_scope(router: silly::Router<Action>&) {
+    silly::request_errors(router, silly::RequestErrorLog.Off);
+    silly::get(router, "/", route_test::Action.Root);
+    silly::host(router, "api") {
+        api =>
+        silly::request_errors(api, silly::RequestErrorLog.On);
+        silly::get(api, "/", route_test::Action.Root);
+        silly::scope(api, "/quiet") {
+            quiet =>
+            silly::request_errors(quiet, silly::RequestErrorLog.Off);
+            silly::scope(quiet, "/loud") {
+                loud =>
+                silly::request_errors(loud, silly::RequestErrorLog.On);
+                silly::get(loud, "/", route_test::Action.Root);
+            };
+        };
+    };
+    silly::host(router, "web") {
+        web =>
+        silly::request_errors(web, silly::RequestErrorLog.Inherit);
+        silly::get(web, "/", route_test::Action.Root);
+    };
+}
+
+fn verify_error_scope(plan: silly::RoutePlan<Action>) {
+    assert(plan.issue.error == silly::RouteError.None);
+    assert(!silly::global_request_errors(plan));
+    assert(silly::selected_request_errors(plan, 1, "/"));
+    assert(!silly::selected_request_errors(plan, 1, "/quiet"));
+    assert(silly::selected_request_errors(plan, 1, "/quiet/loud"));
+    assert(silly::selected_request_errors(plan, 1, "/quietly"));
+    assert(!silly::selected_request_errors(plan, 2, "/quiet/loud"));
+}
+
 fn::main() {
     route_test::with_plan(silly::RouteLimits {
         }, error_policy_test::define, error_policy_test::verify);
@@ -195,6 +229,8 @@ fn::main() {
         error_policy_test::policy_limit, error_policy_test::limited);
     route_test::with_plan(silly::RouteLimits {
         }, error_policy_test::ephemeral_config, error_policy_test::retained);
+    route_test::with_plan(silly::RouteLimits {
+        }, error_policy_test::error_scope, error_policy_test::verify_error_scope);
     error_policy_test::prepared();
     print("scoped immutable response policies passed");
 }

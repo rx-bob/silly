@@ -80,6 +80,54 @@ fn error_policy<R>(router: Router<R>&, tag: i64) {
     router.response_policies.push(entry);
 }
 
+fn request_errors<R>(router: Router<R>&, setting: RequestErrorLog) {
+    if !response_policy_ready(router) {
+        return;
+    }
+    var entry = inherited_response_policy(router);
+    entry.request_errors = setting;
+    router.current_response_policy = router.response_policies.len;
+    router.response_policies.push(entry);
+}
+
+fn global_request_errors<R>(plan: RoutePlan<R>) -> bool {
+    var emit = true;
+    for entry in plan.response_policies {
+        if entry.scope == 0 && entry.prefix_bytes == 0 && entry.request_errors != RequestErrorLog.Inherit {
+            emit = entry.request_errors == RequestErrorLog.On;
+        }
+    }
+    return emit;
+}
+
+fn selected_request_errors<R>(plan: RoutePlan<R>, scope: i64, path: u8[:]) -> bool {
+    var emit = global_request_errors(plan);
+    var length: i64 = -1;
+    for entry in plan.response_policies {
+        if entry.scope != scope || entry.request_errors == RequestErrorLog.Inherit {
+            continue;
+        }
+        let prefix = plan.bytes[entry.prefix_start..entry.prefix_start + entry.prefix_bytes];
+        if entry.prefix_bytes >= length && (entry.prefix_bytes == 0 || response_policy_prefix(prefix, path)) {
+            emit = entry.request_errors == RequestErrorLog.On;
+            length = entry.prefix_bytes;
+        }
+    }
+    return emit;
+}
+
+fn global_request_errors(driver: NoState&) -> bool {
+    return true;
+}
+
+fn global_request_errors<R, A>(driver: RouteDriver<R, A> & ) -> bool {
+    return global_request_errors(driver.plan);
+}
+
+fn global_request_errors<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
+    return global_request_errors(driver.plan);
+}
+
 fn response_policy_prefix(prefix: u8[:], path: u8[:]) -> bool {
     if prefix.len == 0 || prefix == "/" {
         return path.len > 0 && path[0] == '/';
@@ -108,6 +156,8 @@ fn scoped_response_policy<R>(plan: RoutePlan<R>, scope: i64, path: u8[:]) -> i64
 fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
     method: u8[:], target: u8[:], fields: HeaderView[:]) -> ResponsePolicyState {
     var state = ResponsePolicyState {
+        emit_request_errors: global_request_errors(plan),
+        ..
     };
     if selected.result == RouteMatchResult.InvalidPlan {
         state.error = ResponseError.InvalidState;
@@ -115,8 +165,10 @@ fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
     }
     let path = route_request_path(target);
     if route_request_check(path, plan.limits) != RouteMatchResult.Matched {
+        state.emit_request_errors = selected_request_errors(plan, selected.scope, "");
         return state;
     }
+    state.emit_request_errors = selected_request_errors(plan, selected.scope, path);
     let index = if selected.route_id >= 0 {
         plan.entries[selected.route_id].response_policy
     } else {
@@ -173,6 +225,8 @@ fn resolve_response_policy<R>(driver: RoutePlan<R>&, parsed: ParsedHead,
     fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
     if admission.host.status == HostSelectStatus.Unmatched {
         return ResponsePolicyState {
+            emit_request_errors: global_request_errors(driver),
+            ..
         };
     }
     return response_policy_for_match(driver, RouteMatch {

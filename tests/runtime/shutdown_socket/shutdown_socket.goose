@@ -13,7 +13,7 @@ import examples.promptnook_contract.native_bindings;
 
 enum Route {
     Inline,
-    Blocking
+    Blocking,
 }
 
 struct App {
@@ -30,13 +30,13 @@ struct ForeignResource {
 }
 
 struct Started {
-    lane: i64
+    lane: i64,
 }
 struct Stopped {
-    lane: i64
+    lane: i64,
 }
 struct Began {
-    value: bool = true
+    value: bool = true,
 }
 struct RuntimeReturned {
     ok: bool,
@@ -78,7 +78,7 @@ fn define(router: silly::Router<Route>&, app: App&) {
     router.get("/inline", Route.Inline);
     router.get("/blocking", Route.Blocking, silly::RouteOptions {
             execution: silly::Execution.Serialized {
-                lane: "native_shutdown"
+                lane: "native_shutdown",
             },
             ..
         });
@@ -110,7 +110,7 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
                 assert(promptnook_native_example::promptnook_contract_open() == 0);
             }
             assert(qput(Started {
-                    lane: app.owner.lane
+                    lane: app.owner.lane,
                 }));
         },
         Stop stop => {
@@ -121,11 +121,16 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
                 assert(silly_transport::close(app.resource).status == silly_transport::IoStatus.Ready);
             }
             assert(qput(Stopped {
-                    lane: app.owner.lane
+                    lane: app.owner.lane,
                 }));
         },
         _ => {
         },
+    }
+    if app.mode == 3 && app.owner.lane == 0 && app.stopped {
+        return silly::HookResult.Failed {
+            message: "injected terminal stop failure",
+        };
     }
     return silly::HookResult.Ok;
 }
@@ -159,18 +164,19 @@ fn options(timeout: i64) -> silly::RuntimeOptions {
     };
 }
 
-thread_fn supervisor(listener: i32, wake: i32, mode: i64, selection: silly::ServerLog) {
+thread_fn supervisor(listener: i32, wake: i32, mode: i64, selection: silly::ServerLog, error_log: silly::ErrorLog) {
     var settings = options(if mode == 2 {
             5000
         } else {
             50
         });
     settings.worker.log_selection = selection;
+    settings.worker.error_log = error_log;
     let result = silly::run_runtime_with_executor(settings, silly_transport::Descriptor {
-            fd: listener
+            fd: listener,
         },
         silly_transport::Descriptor {
-            fd: wake
+            fd: wake,
         }, mode, io_worker, lane_worker);
     assert(qput(RuntimeReturned {
             ok: result.ok,
@@ -181,7 +187,8 @@ thread_fn supervisor(listener: i32, wake: i32, mode: i64, selection: silly::Serv
         }));
 }
 
-fn start(mode: i64 = 0, selection: silly::ServerLog = silly::ServerLog.Configured) -> Running {
+fn start(mode: i64 = 0, selection: silly::ServerLog = silly::ServerLog.Configured,
+    error_log: silly::ErrorLog = silly::ErrorLog.Inherit) -> Running {
     assert(native_control::native_test_reset(0) == 0);
     qlimit<ForeignResource>(1);
     qlimit<Started>(2);
@@ -194,7 +201,7 @@ fn start(mode: i64 = 0, selection: silly::ServerLog = silly::ServerLog.Configure
     assert(port.status == silly_transport::IoStatus.Ready);
     var wake = silly_transport::wake_pair();
     assert(wake.status == silly_transport::IoStatus.Ready);
-    let thread = thread_spawn(supervisor, listener.descriptor.fd, wake.reader.fd, mode, selection);
+    let thread = thread_spawn(supervisor, listener.descriptor.fd, wake.reader.fd, mode, selection, error_log);
     listener.descriptor.fd = -1;
     wake.reader.fd = -1;
     let first, has_first = qget<Started>(10000);
@@ -208,7 +215,7 @@ fn start(mode: i64 = 0, selection: silly::ServerLog = silly::ServerLog.Configure
         thread: thread,
         port: port.count as i32,
         wake: wake.writer,
-        foreign: foreign
+        foreign: foreign,
     };
 }
 
@@ -222,14 +229,14 @@ fn returned(running: Running&) -> RuntimeReturned {
 fn resource_open(resource: ForeignResource) {
     var byte: u8[1] = [0];
     assert(silly_transport::read(silly_transport::Descriptor {
-            fd: resource.peer_fd
+            fd: resource.peer_fd,
         }, byte).status
         == silly_transport::IoStatus.WouldBlock);
 }
 
 fn close_peer(resource: ForeignResource) {
     var peer = silly_transport::Descriptor {
-        fd: resource.peer_fd
+        fd: resource.peer_fd,
     };
     var byte: u8[1] = [0];
     assert(silly_transport::read(peer, byte).status == silly_transport::IoStatus.Closed);

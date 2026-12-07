@@ -4,6 +4,7 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.server.connection.server_errors;
 import src.streaming.core.stream_context;
 import src.streaming.core.stream_contract;
 import src.streaming.core.stream_driver;
@@ -24,6 +25,7 @@ fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> Serve
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -48,6 +50,7 @@ fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> Serve
         return ServerResult {
             ok: false,
             error: ServerError.Listen,
+            stage: ServerStage.Startup,
             message: "listen failed",
             system_error: listener.error,
             ..
@@ -59,6 +62,7 @@ fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> Serve
         return ServerResult {
             ok: false,
             error: ServerError.Wake,
+            stage: ServerStage.Startup,
             message: "wake failed",
             system_error: wake.error,
             ..
@@ -96,6 +100,7 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid stream server",
             ..
         };

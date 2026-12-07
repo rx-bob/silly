@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.policy.response_policy;
 import src.server.connection.connection;
 import src.server.core.server_observer;
 import src.server.core.server_options;
@@ -44,6 +45,13 @@ fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     } else if result.status != silly_transport::IoStatus.WouldBlock
         && result.status != silly_transport::IoStatus.Interrupted {
         connection.completion.system_error = result.error;
+        if connection.completion_pending {
+            report_request_failure(connection, options.resolved_error_logger, "read_error", false, 0,
+                RequestFailureCodes {
+                    system_error: result.error,
+                    transport_code: connection.tls_failure_code,
+                });
+        }
         release_connection(connection);
     }
     return false;
@@ -56,6 +64,9 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     copy_server_bytes(buffers.input[connection.input_bytes..],
         buffers.staging[connection.staged_read..connection.staged_read + count]);
     if count > 0 {
+        if connection.input_bytes == 0 {
+            connection.response_policy.emit_request_errors = global_request_errors(driver);
+        }
         connection.completion_pending = true;
     }
     connection.input_bytes += count;
@@ -63,7 +74,6 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     let scanned = scan_head(connection.scan, buffers.input[..connection.input_bytes], options.limits);
     snapshot_request(connection, buffers.input[..connection.input_bytes]);
     if scanned == HeadResult.Complete {
-
         connection.staged_read -= connection.input_bytes - connection.scan.head_bytes;
         connection.input_bytes = connection.scan.head_bytes;
         begin_request_body(connection, buffers, options, driver, H, E, O);
@@ -101,8 +111,10 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
     connection.completion.selection = admission.selection;
     connection.host_selection = admission.host;
     if admission.status == 421 || admission.status == 400 {
-
+        let policy = resolve_response_policy(driver, parsed, fields, admission);
         connection.response_policy = ResponsePolicyState {
+            emit_request_errors: policy.emit_request_errors,
+            ..
         };
     } else {
         connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
@@ -122,7 +134,6 @@ fn continue_request_body<D, H, E, O>(connection: Connection&, buffers: Connectio
     let parsed = head.parsed;
     let admission = head.admission;
     if admission.complete_response {
-
         if parsed.framing == BodyFraming.Chunked || parsed.content_length > 0 {
             connection.close_after_reply = true;
         }
@@ -247,6 +258,16 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         }
     } else if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {
         connection.completion.system_error = result.system_error;
+        report_request_failure(connection, hooks.error_logger, "write_error", false,
+            if connection.response_started {
+                connection.completion.status
+            } else {
+                0
+            },
+            RequestFailureCodes {
+                system_error: result.system_error,
+                transport_code: connection.tls_failure_code,
+            });
         finish_transfer(connection, driver, hooks, TransferOutcome.Cancelled, O);
         release_connection(connection);
     }
@@ -254,6 +275,11 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
 
 fn tls_result(connection: Connection&, raw: i64) -> silly_transport::IoResult {
     connection.tls_ready = false;
+    connection.tls_failure_code = if raw < - 3 {
+        raw
+    } else {
+        0
+    };
     if raw >= 0 {
         connection.tls_want = 0;
         return silly_transport::IoResult {

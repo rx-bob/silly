@@ -12,6 +12,7 @@ import src.runtime.shutdown.signals;
 import src.runtime.worker.work_message;
 import src.runtime.worker.worker_message;
 import src.runtime.worker.worker_options;
+import src.server.connection.server_errors;
 
 fn runtime_supervise(options: RuntimeOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, handle: ShutdownHandle&) -> ServerResult {
@@ -158,18 +159,16 @@ struct RuntimeHealth {
 fn runtime_report_health(workers: RuntimeWorker[:], lanes: RuntimeWorker[:]) -> RuntimeHealth {
     let report, present = qpoll<WorkerReport>();
     if present {
-        if !report.ready {
-            if report.owner >= 0 && report.owner < workers.len {
-                workers[report.owner].terminal_reported = true;
-            }
-            return RuntimeHealth {
-                stopped: true,
-                result: unexpected_owner_result(worker_result(report)),
-                ..
-            };
-        }
         if report.owner < 0 || report.owner >= workers.len {
             return invalid_runtime_report();
+        }
+        if !report.ready {
+            workers[report.owner].terminal_reported = true;
+            return RuntimeHealth {
+                stopped: true,
+                result: unexpected_owner_result(worker_result(report), workers[report.owner].ready),
+                ..
+            };
         }
         workers[report.owner].ready = true;
         return RuntimeHealth {
@@ -179,18 +178,16 @@ fn runtime_report_health(workers: RuntimeWorker[:], lanes: RuntimeWorker[:]) -> 
     }
     let lane_report, lane_present = qpoll<ExecutorReport>();
     if lane_present {
-        if !lane_report.ready {
-            if lane_report.lane >= 0 && lane_report.lane < lanes.len {
-                lanes[lane_report.lane].terminal_reported = true;
-            }
-            return RuntimeHealth {
-                stopped: true,
-                result: unexpected_owner_result(executor_result(lane_report)),
-                ..
-            };
-        }
         if lane_report.lane < 0 || lane_report.lane >= lanes.len {
             return invalid_runtime_report();
+        }
+        if !lane_report.ready {
+            lanes[lane_report.lane].terminal_reported = true;
+            return RuntimeHealth {
+                stopped: true,
+                result: unexpected_owner_result(executor_result(lane_report), lanes[lane_report.lane].ready),
+                ..
+            };
         }
         lanes[lane_report.lane].ready = true;
         return RuntimeHealth {
@@ -232,6 +229,17 @@ fn runtime_check_reports(workers: RuntimeWorker[:], lanes: RuntimeWorker[:]) -> 
         result: ServerResult {
             ok: false,
             error: ServerError.WorkerAborted,
+            stage: if event.lane {
+                if lanes[event.index].ready {
+                    ServerStage.Service
+                } else {
+                    ServerStage.Startup
+                }
+            } else if workers[event.index].ready {
+                ServerStage.Service
+            } else {
+                ServerStage.Startup
+            },
             ..
         },
         ..
@@ -250,13 +258,18 @@ fn invalid_runtime_report() -> RuntimeHealth {
     };
 }
 
-fn unexpected_owner_result(result: ServerResult) -> ServerResult {
+fn unexpected_owner_result(result: ServerResult, ready: bool) -> ServerResult {
     if !result.ok {
         return result;
     }
     return ServerResult {
         ok: false,
         error: ServerError.WorkerExited,
+        stage: if ready {
+            ServerStage.Service
+        } else {
+            ServerStage.Startup
+        },
         message: "owner stopped before shutdown",
         ..
     };

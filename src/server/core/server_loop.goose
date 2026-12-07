@@ -44,7 +44,7 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
                 ok: false,
                 error: ServerError.Poll,
                 message: "poll failed",
-                system_error: ready.error
+                system_error: ready.error,
             };
         }
         let clock = silly_transport::monotonic_ms();
@@ -53,7 +53,7 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
                 ok: false,
                 error: ServerError.Clock,
                 message: "clock failed",
-                system_error: clock.error
+                system_error: clock.error,
             };
         }
         if storage.events[1] != 0 {
@@ -77,7 +77,7 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
                     ok: false,
                     error: ServerError.Accept,
                     message: "accept failed",
-                    system_error: accepted.error
+                    system_error: accepted.error,
                 };
             }
         }
@@ -177,6 +177,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             };
         }
         if options.tls_provider != 0 && !handshake_slot_available(connections, options.handshakes_max) {
+            handshake_failure(options.resolved_error_logger, "capacity", 0);
             var excess = result.descriptor;
             silly_transport::close(excess);
             continue;
@@ -187,6 +188,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             session = silly_transport::silly_native_tls_create(options.tls_provider, options.tls_context,
                 result.descriptor.fd);
             if session == 0 {
+                handshake_failure(options.resolved_error_logger, "session_create", 0);
                 var failed = result.descriptor;
                 silly_transport::close(failed);
                 continue;
@@ -271,6 +273,10 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     }
     let events = storage.events[index + 2];
     if connection.tls_operation == 2 && (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        if connection.completion_pending {
+            report_request_failure(connection, options.resolved_error_logger, "write_error", false,
+                connection.completion.status);
+        }
         finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
         release_connection(connection);
         return;
@@ -282,11 +288,12 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     if connection.phase == ConnectionPhase.Handshake {
-        service_tls_handshake(connection, now, options.resolved_logger);
+        service_tls_handshake(connection, now, options.resolved_error_logger);
         return;
     }
     if connection.phase == ConnectionPhase.Executing {
-        read_executing(connection, buffers.staging, storage.events[index + 2], options.work_bytes_per_turn);
+        read_executing(connection, buffers.staging, events, options.work_bytes_per_turn,
+            options.resolved_error_logger);
         if connection.phase == ConnectionPhase.Free {
             finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
         }
@@ -294,9 +301,16 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     }
     if connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE
         && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue) {
-        read_executing(connection, buffers.staging, storage.events[index + 2], options.work_bytes_per_turn);
+        read_executing(connection, buffers.staging, events, options.work_bytes_per_turn,
+            options.resolved_error_logger);
         return;
     }
+    service_connection_http(storage, options, now, driver, index, buffers, H, E, O);
+}
+
+fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
+    now: i64, driver: D&, index: i64, buffers: ConnectionBuffers) {
+    let connection .= storage.connections[index];
     let input_before = connection.input_bytes;
     let received_before = connection.received_bytes;
     let staged_before = connection.staged_read;
@@ -342,11 +356,25 @@ fn service_tls_handshake(connection: Connection&, now: i64, logger: const quill:
 }
 
 fn handshake_failure(logger: const quill::Logger&, cause: const u8[:], code: i64) {
-    guard quill::enabled(logger, quill::DEBUG)else {
+    if cause == "session_create" {
+        guard quill::enabled(logger, quill::ERROR)else {
+            return;
+        }
+        logger.error("tls handshake failed") {
+            event =>
+            event.text("phase", "handshake");
+            event.text("reason", cause);
+            event.text("cause", cause);
+        };
         return;
     }
-    logger.debug("tls handshake failed") {
+    guard quill::enabled(logger, quill::WARN)else {
+        return;
+    }
+    logger.warn("tls handshake failed") {
         event =>
+        event.text("phase", "handshake");
+        event.text("reason", cause);
         event.text("cause", cause);
         if code != 0 {
             event.int("transport_code", code);

@@ -8,13 +8,14 @@ import src.routing.router.router;
 import src.routing.server.route_server;
 import src.routing.types.route_plan;
 import src.routing.types.route_types;
+import src.server.connection.server_errors;
 
 fn route_completion<R, A>(driver: LifecycleDriver<R, A> & , data: CompletionData) -> Completion<R> {
     var route: CompletionRoute<R> = CompletionRoute<R>.Unavailable {
     };
     if data.selection == CompletionSelection.Matched && data.route_id >= 0 && data.route_id < driver.plan.entries.len {
         route = CompletionRoute<R>.Application {
-            route: driver.plan.entries[data.route_id].action
+            route: driver.plan.entries[data.route_id].action,
         };
     } else if data.selection == CompletionSelection.Generated {
         route = CompletionRoute<R>.Generated {
@@ -25,7 +26,7 @@ fn route_completion<R, A>(driver: LifecycleDriver<R, A> & , data: CompletionData
     }
     return Completion<R> {
         route: route,
-        data: data
+        data: data,
     };
 }
 
@@ -33,22 +34,22 @@ fn observe_lifecycle<R, A, L>(driver: LifecycleDriver<R, A> & , event: ServerEve
     match event {
         Start => {
             return L(driver.app, Lifecycle<R>.Start {
-                    owner: driver.owner
+                    owner: driver.owner,
                 });
         },
         HandlerFinished done => {
             return L(driver.app, Lifecycle<R>.HandlerFinished {
-                    completion: route_completion(driver, done.completion)
+                    completion: route_completion(driver, done.completion),
                 });
         },
         TransferFinished done => {
             return L(driver.app, Lifecycle<R>.TransferFinished {
-                    completion: route_completion(driver, done.completion)
+                    completion: route_completion(driver, done.completion),
                 });
         },
         Stop => {
             return L(driver.app, Lifecycle<R>.Stop {
-                    owner: driver.owner
+                    owner: driver.owner,
                 });
         },
     }
@@ -130,6 +131,7 @@ fn serve_resolved_with_lifecycle_and_errors<R, A, D, H, L, E>(options: ServerOpt
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -169,6 +171,7 @@ fn serve_prepared_resolved_with_lifecycle_and_errors<R, A, H, L, E>(options: Ser
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -181,6 +184,7 @@ fn serve_prepared_resolved_with_lifecycle_and_errors<R, A, H, L, E>(options: Ser
         return ServerResult {
             ok: false,
             error: ServerError.Listen,
+            stage: ServerStage.Startup,
             message: "listen failed",
             system_error: listener.error,
             ..
@@ -192,6 +196,7 @@ fn serve_prepared_resolved_with_lifecycle_and_errors<R, A, H, L, E>(options: Ser
         return ServerResult {
             ok: false,
             error: ServerError.Wake,
+            stage: ServerStage.Startup,
             message: "wake failed",
             system_error: wake.error,
             ..

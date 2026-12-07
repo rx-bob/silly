@@ -6,6 +6,7 @@ import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.work_message;
 import src.runtime.worker.worker_options;
+import src.server.connection.server_errors;
 
 struct WorkerStart {
     control_epoch: i64 = 0,
@@ -43,6 +44,7 @@ struct WorkerReport {
     ready: bool = false,
     ok: bool,
     error: ServerError = ServerError.None,
+    stage: ServerStage = ServerStage.Service,
     system_error: i32 = 0,
     route_issue: RouteIssue = RouteIssue {
     },
@@ -69,7 +71,7 @@ fn publish_accept<Tag>(wake: silly_transport::Descriptor, socket: silly_transpor
     if !qput(AcceptMessage<Tag> {
             listener_id: listener_id,
             accepted_ms: accepted_ms,
-            fd: socket.fd
+            fd: socket.fd,
         }) {
         return PublishResult.Full;
     }
@@ -85,7 +87,7 @@ fn discard_accepts<Tag>(capacity: i64) -> i64 {
             break;
         }
         var socket = silly_transport::Descriptor {
-            fd: accepted.fd
+            fd: accepted.fd,
         };
         silly_transport::close(socket);
         count += 1;
@@ -98,6 +100,7 @@ fn worker_report(owner: i64, result: ServerResult) -> WorkerReport {
         owner: owner,
         ok: result.ok,
         error: result.error,
+        stage: result.stage,
         system_error: result.system_error,
         route_issue: result.route_issue,
         hook_failure: result.hook_failure,
@@ -109,6 +112,7 @@ fn worker_result(report: WorkerReport) -> ServerResult {
     return ServerResult {
         ok: report.ok,
         error: report.error,
+        stage: report.stage,
         message: if report.ok {
             ""
         } else {
@@ -124,6 +128,6 @@ fn publish_worker_report(wake: i32, report: WorkerReport) {
     assert(qput(report));
 
     silly_transport::notify(silly_transport::Descriptor {
-            fd: wake
+            fd: wake,
         });
 }

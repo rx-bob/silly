@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_contract;
@@ -22,7 +23,7 @@ fn cancel_stream_slot<S, F>(slot: StreamSlot<S>&) {
                 owner: 0,
                 slot: 0,
                 connection_generation: 1,
-                request_generation: 1
+                request_generation: 1,
             },
             state: slot.start.state,
             ..
@@ -130,6 +131,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     let expired = stream_timeout(slot, connection, options, now);
     if expired != TimeoutKind.None {
         connection.completion.timeout = expired;
+        service_stream_report_timeout(connection, options, expired, producer.committed);
         if slot.input_enabled && !slot.input_ended && !producer.committed {
             fail_stream_input(slot, connection, now, F);
         } else {
@@ -138,6 +140,8 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         }
     }
     if (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        report_request_failure(connection, options.resolved_error_logger, "write_error", false,
+            connection.completion.status);
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
@@ -146,29 +150,20 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         advance_stream_output(slot, connection, buffers, now, F);
     }
     if producer.render_error {
+        report_request_failure(connection, options.resolved_error_logger, "producer_failure", true, 500);
         cancel_stream_slot(slot, F);
         render_stream_failure(connection, buffers, options, producer.continuation.failure);
         connection.active_ms = now;
         return;
     }
     if producer.close_required {
+        report_request_failure(connection, options.resolved_error_logger, "producer_failure", true,
+            connection.completion.status);
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
-    if terminal(producer.continuation) && stream_pending_bytes(producer) == 0 {
-        producer.commit_requested = true;
-        if connection.head_sent == connection.head_bytes {
-            if slot.framing != ResponseFraming.Chunked || slot.ending {
-                if !slot.ending || slot.cursor.status == WireStatus.Complete {
-                    finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Delivered, F, O);
-                    return;
-                }
-            } else {
-                slot.ending = true;
-                slot.cursor = WireCursor {
-                };
-            }
-        }
+    if service_stream_commit(driver, connection, buffers.hooks, F, O) {
+        return;
     }
     if !was_writable && stream_wants_write(slot, connection) {
         connection.active_ms = now;
@@ -185,8 +180,50 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     }
     if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {
         connection.completion.system_error = result.system_error;
+        report_request_failure(connection, options.resolved_error_logger, "write_error", false,
+            connection.completion.status, RequestFailureCodes {
+                system_error: result.system_error,
+                transport_code: connection.tls_failure_code,
+            });
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
     }
+}
+
+fn service_stream_report_timeout(connection: Connection&, options: ServerOptions,
+    expired: TimeoutKind, committed: bool) {
+    report_request_failure(connection, options.resolved_error_logger,
+        if expired == TimeoutKind.Write {
+            "write_timeout"
+        } else {
+            "body_timeout"
+        }, false,
+        if committed {
+            connection.completion.status
+        } else {
+            408
+        });
+}
+
+fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: Connection&,
+    hooks: HookState&) -> bool {
+    let slot .= driver.slots[driver.current];
+    let producer .= slot.producer;
+    if terminal(producer.continuation) && stream_pending_bytes(producer) == 0 {
+        producer.commit_requested = true;
+        if connection.head_sent == connection.head_bytes {
+            if slot.framing != ResponseFraming.Chunked || slot.ending {
+                if !slot.ending || slot.cursor.status == WireStatus.Complete {
+                    finish_stream_connection(driver, connection, hooks, TransferOutcome.Delivered, F, O);
+                    return true;
+                }
+            } else {
+                slot.ending = true;
+                slot.cursor = WireCursor {
+                };
+            }
+        }
+    }
+    return false;
 }
 
 fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,

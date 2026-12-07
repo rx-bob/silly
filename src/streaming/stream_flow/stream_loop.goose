@@ -191,7 +191,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
             connection.active_ms = now;
         }
     } else {
-        read_executing(connection, buffers.staging, events, options.work_bytes_per_turn);
+        read_executing(connection, buffers.staging, events, options.work_bytes_per_turn, options.resolved_error_logger);
     }
     if connection.phase == ConnectionPhase.Free {
         finish_stream_connection(driver, connection, storage.hooks, TransferOutcome.Cancelled, F, O);
@@ -199,7 +199,6 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
     }
     var serviced_events = events;
     if slot.input_enabled {
-
         serviced_events &= ~silly_transport::CLOSED;
         if (events & silly_transport::CLOSED) != 0 && stream_wants_write(slot, connection) {
             serviced_events |= silly_transport::WRITE;

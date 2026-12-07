@@ -3,6 +3,7 @@ namespace silly;
 import quill from "../../../vendors/quill";
 
 import src.runtime.lifecycle.lifecycle_types;
+import src.server.connection.server_errors;
 
 enum DrainStatus {
     None,
@@ -35,6 +36,7 @@ struct ShutdownHandle {
     owned_log: bool = false,
     report_log: bool = false,
     logger: quill::Logger = DISABLED_LOGGER,
+    error_logger: quill::Logger = DISABLED_LOGGER,
     tls_provider: i64[4] = [0; 4],
     tls_context: i64[4] = [0; 4],
     active: bool = false,
@@ -56,6 +58,7 @@ struct ShutdownHandle {
     unrecovered_owners: u8 = 0,
     prior_ok: bool = true,
     prior_error: ServerError = ServerError.None,
+    prior_stage: ServerStage = ServerStage.Service,
     prior_system_error: i32 = 0,
     prior_route_issue: RouteIssue = RouteIssue {
     },

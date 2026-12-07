@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.policy.response_policy;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_contract;
@@ -28,7 +29,7 @@ struct StreamSlot<S> {
                 owner: 0,
                 slot: 0,
                 connection_generation: 1,
-                request_generation: 1
+                request_generation: 1,
             },
             state: default<S>(),
             ..
@@ -75,4 +76,8 @@ fn driver_control_epoch<R, A, S>(driver: StreamDriver<R, A, S> & ) -> i64 {
 
 fn permit_inline<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
     return true;
+}
+
+fn global_request_errors<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
+    return global_request_errors(driver.lifecycle);
 }

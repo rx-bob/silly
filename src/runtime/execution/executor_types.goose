@@ -3,6 +3,7 @@ namespace silly;
 import src.runtime.execution.execution_types;
 import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.worker_options;
+import src.server.connection.server_errors;
 
 struct ExecutorOptions {
     serialized_name: u8[..64] = [],
@@ -49,10 +50,10 @@ struct ExecutorLane2 {
 struct ExecutorLane3 {
 }
 struct LaneTask<Tag> {
-    work: ExecWork
+    work: ExecWork,
 }
 struct LaneStop<Tag> {
-    stop: bool = true
+    stop: bool = true,
 }
 struct ExecutorOwner {
     control_epoch: i64 = 0,
@@ -76,6 +77,7 @@ struct ExecutorReport {
     ready: bool = false,
     ok: bool,
     error: ServerError = ServerError.None,
+    stage: ServerStage = ServerStage.Service,
     route_issue: RouteIssue = RouteIssue {
     },
     hook_failure: HookResult = HookResult.Ok,

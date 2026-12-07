@@ -17,7 +17,10 @@ find "$root/laws" -type f -name '*.laws.saul' -print | sort | while IFS= read -r
         printf 'missing proof for %s: %s\n' "$law" "$proof" >&2
         exit 1
     fi
-    "$saul" check "$law" "$proof"
+    if ! "$saul" check "$law" "$proof"; then
+        printf 'model check failed for %s\n' "$stem" >&2
+        exit 1
+    fi
 done
 
 find "$root/proofs" -type f -name '*.proof.saul' -print | sort | while IFS= read -r proof; do
@@ -31,5 +34,8 @@ find "$root/proofs" -type f -name '*.proof.saul' -print | sort | while IFS= read
 done
 
 find "$root/tests/saul" -mindepth 2 -type f -name verify.sh -print | sort | while IFS= read -r verifier; do
-    sh "$verifier"
+    if ! sh "$verifier"; then
+        printf 'replay verification failed: %s\n' "${verifier#"$root/tests/saul/"}" >&2
+        exit 1
+    fi
 done

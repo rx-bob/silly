@@ -6,7 +6,7 @@ import silly from "../../..";
 import std;
 
 enum Route {
-    Value
+    Value,
 }
 
 struct App {
@@ -69,7 +69,7 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     }
     if app.fail_stop {
         return silly::HookResult.Failed {
-            message: "cleanup hook failed after resource release"
+            message: "cleanup hook failed after resource release",
         };
     }
     return silly::HookResult.Ok;
@@ -96,7 +96,7 @@ fn verify_released() {
         assert(owners[peer.owner]);
         owners[peer.owner] = false;
         var socket = silly_transport::Descriptor {
-            fd: peer.fd
+            fd: peer.fd,
         };
         var bytes: u8[1] = [0];
         assert(silly_transport::read(socket, bytes).status == silly_transport::IoStatus.Closed);
@@ -113,10 +113,30 @@ fn run(fail_stop: bool) {
     assert(listener.status == silly_transport::IoStatus.Ready);
     var wake = silly_transport::wake_pair();
     assert(wake.status == silly_transport::IoStatus.Ready);
+    let error_path = str("/tmp/silly-startup-error-", clock_ns(), ".log");
+    let regular_path = str("/tmp/silly-startup-regular-", clock_ns(), ".log");
+    var errors = quill::new(quill::Config {
+            output: quill::Output.File {
+                path: error_path,
+            },
+            ..
+        });
+    var regular = quill::new(quill::Config {
+            output: quill::Output.File {
+                path: regular_path,
+            },
+            ..
+        });
     let options = silly::RuntimeOptions {
         workers: 2,
         accept_queue_max: 2,
         worker: silly::WorkerOptions {
+            log_selection: silly::ServerLog.Borrowed {
+                logger: regular,
+            },
+            error_log: silly::ErrorLog.Borrowed {
+                logger: errors,
+            },
             connections_max: 2,
             accepts_per_turn: 2,
             ..
@@ -129,6 +149,23 @@ fn run(fail_stop: bool) {
     wake.reader.fd = -1;
     assert(!result.ok);
     assert(result.error == silly::ServerError.Routes);
+    assert(result.stage == silly::ServerStage.Startup);
+    quill::info(errors, "caller remains live");
+    quill::close(errors);
+    quill::close(regular);
+    var records: u8[>..] = [];
+    assert(read_file(error_path, records));
+    assert(find(records, "reason=routes") >= 0);
+    assert(find(records, "phase=startup") >= 0);
+    let first = find(records, "server failure");
+    assert(first >= 0);
+    assert(find(records[first + 1..], "server failure") < 0);
+    assert(find(records, "caller remains live") >= 0);
+    records.clear();
+    assert(read_file(regular_path, records));
+    assert(find(records, "server failure") < 0);
+    delete_file(error_path);
+    delete_file(regular_path);
     assert(result.route_issue.error == silly::RouteError.DuplicateRoute);
     assert((result.hook_failure != silly::HookResult.Ok) == fail_stop);
     verify_released();

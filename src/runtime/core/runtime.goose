@@ -15,6 +15,7 @@ import src.runtime.shutdown.shutdown;
 import src.runtime.shutdown.shutdown_types;
 import src.runtime.worker.worker_message;
 import src.runtime.worker.worker_options;
+import src.server.connection.server_errors;
 
 fn run_runtime<C, W>(options: RuntimeOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, seed: C) -> ServerResult {
@@ -37,11 +38,13 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     let outer = !log_options.log_resolved;
     let owned_log = resolve_server_log(log_options);
     resolved.worker.resolved_logger = log_options.resolved_logger;
+    resolved.worker.resolved_error_logger = log_options.resolved_error_logger;
     resolved.worker.log_resolved = true;
     var control = wake;
     var result = ServerResult {
         ok: false,
         error: ServerError.InvalidOptions,
+        stage: ServerStage.Startup,
         message: "invalid runtime options",
         ..
     };
@@ -67,11 +70,12 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     close_runtime_inputs(listeners, control);
     if result.drain == DrainStatus.Incomplete {
         result.pending.logger = resolved.worker.resolved_logger;
+        result.pending.error_logger = resolved.worker.resolved_error_logger;
         result.pending.owned_log = owned_log;
         result.pending.report_log = outer;
     } else {
         if outer {
-            report_server_failure(resolved.worker.resolved_logger, result);
+            report_server_failure(resolved.worker.resolved_error_logger, result);
         }
         if owned_log {
             quill::close(resolved.worker.resolved_logger);
@@ -98,7 +102,9 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
             if silly_transport::silly_native_tls_context_retain(options.listener_tls_provider[index],
                 options.listener_tls_context[index]) == 0 {
                 release_runtime_tls(handle);
-                return invalid_shutdown_result(ServerError.InvalidOptions);
+                var result = invalid_shutdown_result(ServerError.InvalidOptions);
+                result.stage = ServerStage.Startup;
+                return result;
             }
             handle.tls_provider[index] = options.listener_tls_provider[index];
             handle.tls_context[index] = options.listener_tls_context[index];
@@ -116,7 +122,9 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
         silly_transport::close(handle.reports_reader);
         silly_transport::close(handle.reports_writer);
         release_runtime_tls(handle);
-        return invalid_shutdown_result(ServerError.ShutdownBusy);
+        var result = invalid_shutdown_result(ServerError.ShutdownBusy);
+        result.stage = ServerStage.Startup;
+        return result;
     }
     handle.active = true;
     let epoch = handle.epoch;
@@ -141,6 +149,7 @@ fn open_shutdown_owners(handle: ShutdownHandle&) -> ServerResult {
         return ServerResult {
             ok: false,
             error: ServerError.Wake,
+            stage: ServerStage.Startup,
             system_error: reports.error,
             ..
         };
@@ -191,6 +200,7 @@ fn open_runtime_workers(workers: RuntimeWorker[:]) -> ServerResult {
             return ServerResult {
                 ok: false,
                 error: ServerError.Wake,
+                stage: ServerStage.Startup,
                 message: "worker wake creation failed",
                 system_error: pair.error,
                 ..
@@ -211,15 +221,17 @@ fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions,
     let outer = !log_options.log_resolved;
     let owned = resolve_server_log(log_options);
     resolved.worker.resolved_logger = log_options.resolved_logger;
+    resolved.worker.resolved_error_logger = log_options.resolved_error_logger;
     resolved.worker.log_resolved = true;
     var result = serve_runtime_resolved(address, port, resolved, seed, W);
     if result.drain == DrainStatus.Incomplete {
         result.pending.logger = log_options.resolved_logger;
+        result.pending.error_logger = log_options.resolved_error_logger;
         result.pending.owned_log = owned;
         result.pending.report_log = outer;
     } else {
         if outer {
-            report_server_failure(log_options.resolved_logger, result);
+            report_server_failure(log_options.resolved_error_logger, result);
         }
         if owned {
             quill::close(log_options.resolved_logger);
@@ -233,6 +245,7 @@ fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: Runtim
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             ..
         };
     }
@@ -241,6 +254,7 @@ fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: Runtim
         return ServerResult {
             ok: false,
             error: ServerError.Listen,
+            stage: ServerStage.Startup,
             system_error: listener.error,
             ..
         };
@@ -251,6 +265,7 @@ fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: Runtim
         return ServerResult {
             ok: false,
             error: ServerError.Wake,
+            stage: ServerStage.Startup,
             system_error: wake.error,
             ..
         };

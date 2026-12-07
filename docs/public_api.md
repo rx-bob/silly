@@ -472,4 +472,44 @@ credential lookup, audit logger or business route is installed by the framework.
 
 Successful startup emits `http route` at INFO with the registered method, `route_id` and `route_path` template. At completion, `http access` contains the bounded HTTP method, committed status, actual `wire_bytes` and a `delivered` or `cancelled` outcome. Status is zero when no final response bytes reached the transport. Partial writes and informational responses count toward wire bytes. A match carries `route_id`. Other requests carry a `selection` of `generated`, `not_found` or `unavailable`. Only explicitly assigned audit IDs appear as `request_id`. Request targets, path captures, headers and body snapshots are excluded.
 
-Core startup and terminal server failures use ERROR with a bounded cause and any applicable `system_error`. An HTTP 500 is an INFO access record. A handler can log the underlying application error through `ctx.logger`.
+Core startup and terminal server failures use ERROR with the existing bounded `cause`, a `phase` (startup, runtime, or shutdown), the matching `reason`, and any applicable `system_error`. By default they use the regular server logger. Set `ServerOptions.error_log` to `ErrorLog.Borrowed { logger: errors }` to route them to a caller-owned Quill logger. A borrowed OFF logger suppresses these records. Silly never closes the error logger. An HTTP 500 is an INFO access record. A handler can log the underlying application error through `ctx.logger`.
+
+A separate error file can be supplied through the public options. Open the logger before
+calling Silly, keep it live until the call and any resumed shutdown finish, and close it
+in the caller:
+
+```goose
+var errors = quill::new(quill::Config {
+    format: quill::Format.Json,
+    output: quill::Output.File { path: "errors.jsonl" },
+    async: true,
+    ..
+});
+let options = silly::ServerOptions {
+    error_log: silly::ErrorLog.Borrowed { logger: errors },
+    ..
+};
+let result = silly::serve<Route>(options, app, routes, handle);
+quill::close(errors);
+```
+
+Omit `error_log` to inherit the regular server logger. For a worker runtime, set
+`RuntimeOptions.worker.error_log` and keep the logger live through the final
+`resume_shutdown`. TLS context and credential preparation before entry into Silly
+returns errors directly to the application. Silly records its own startup, handshake,
+request, runtime and shutdown failures. Handshake reasons include `transport`, `closed`,
+`timeout`, `capacity`, and `session_create`; request reasons include `head_truncated`,
+`body_truncated`, `body_bad_framing`, `body_limit`, `head_timeout`, `body_timeout`,
+`execution_timeout`, `write_timeout`, and `write_error`. Existing `msg`, `cause`,
+`system_error`, and handshake `transport_code` fields remain available when applicable.
+
+At INFO, WARN and ERROR failure records are visible; Quill's level filter can suppress
+them. A terminal failure makes one emission attempt, not a delivery guarantee. Quill's
+bounded async queue can drop records when full. A configured async sink that cannot start
+uses Silly's existing stderr notice and disabled-logger fallback; a borrowed logger keeps
+its own configuration. H2O global pipe management and access-only `%{error}x` remain
+rank 6 work; broader extension scope remains rank 60.
+
+Request-error records use WARN for client input, admissions and peer deadlines, and ERROR for internal failures such as missing responses, handler failures, serialization and producer failures. They contain the first observed failure even if the error renderer or its later write fails. The proposed error status can differ from the final access status. An application-prepared 500 and an ordinary route miss do not themselves generate a request-error record.
+
+Configure only request-error emission (not startup, handshake, or access emission) with `router.request_errors(silly::RequestErrorLog.Off)`. The setting is `Inherit`, `On` or `Off` and may appear at global, named host, or literal path scope. The default is On. The nearest explicit literal path setting overrides its host, which overrides the global setting. Until scope selection succeeds, including an invalid head or an unmapped host, the global setting applies. Keep-alive requests select independently; suppression does not change the HTTP response or access logging.

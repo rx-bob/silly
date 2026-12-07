@@ -1,0 +1,58 @@
+# Ordered events from one request owner. Scope selection precedes terminal events;
+# a reset opens another generation. Settings: 0 inherit, 1 on, 2 off.
+# Reasons are nonzero opaque IDs. Delivery means an attempt, not a durable record.
+# Host/path settings describe the already selected host and matching path.
+# foreign is the setting on any non-selected host/path, deliberately irrelevant.
+machine ErrorLog
+  field generation: Nat
+  field emit: Bool
+  field first: Nat
+  field attempts: Nat
+  init()
+  action select(global: Bool, host: Nat, path: Nat, foreign: Nat)
+  action terminal(reason: Nat, enabled: Bool)
+  action retry()
+  action success()
+  action cancel()
+  action reset()
+
+  invariant :one_attempt do |s: ErrorLog|
+    s.attempts <= 1 and (implies s.first == 0, s.attempts == 0)
+  end
+  law :nearest_explicit_scope_without_foreign_leak do |s: ErrorLog, global: Bool, host: Nat, path: Nat, foreign: Nat|
+    case s.select(global, host, path, foreign)
+    when StepResult.accepted(n) then n.generation == s.generation and n.first == s.first and n.attempts == s.attempts and (implies path == 1, n.emit) and (implies path == 2, not n.emit) and (implies path == 0 and host == 1, n.emit) and (implies path == 0 and host == 2, not n.emit) and (implies path == 0 and host == 0, n.emit == global)
+    when StepResult.rejected(_) then not (s.first == 0 and host <= 2 and path <= 2)
+    end
+  end
+  law :first_terminal_reason_and_attempt do |s: ErrorLog, reason: Nat, enabled: Bool|
+    case s.terminal(reason, enabled)
+    when StepResult.accepted(n) then n.generation == s.generation and n.emit == s.emit and (if s.first == 0 then n.first == reason and (if s.emit and enabled then n.attempts == 1 else n.attempts == s.attempts end) else n.first == s.first and n.attempts == s.attempts end)
+    when StepResult.rejected(_) then reason == 0
+    end
+  end
+  law :retry_inert do |s: ErrorLog|
+    case s.retry()
+    when StepResult.accepted(n) then n.generation == s.generation and n.emit == s.emit and n.first == s.first and n.attempts == s.attempts
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :success_inert do |s: ErrorLog|
+    case s.success()
+    when StepResult.accepted(n) then n.generation == s.generation and n.emit == s.emit and n.first == s.first and n.attempts == s.attempts
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :cancel_inert do |s: ErrorLog|
+    case s.cancel()
+    when StepResult.accepted(n) then n.generation == s.generation and n.emit == s.emit and n.first == s.first and n.attempts == s.attempts
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :reset_opens_next_generation do |s: ErrorLog|
+    case s.reset()
+    when StepResult.accepted(n) then n.generation == s.generation + 1 and n.emit and n.first == 0 and n.attempts == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end

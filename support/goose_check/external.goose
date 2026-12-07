@@ -225,6 +225,15 @@ fn runtime_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     }
 }
 
+fn error_log_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let source = "tests/runtime/fixtures/tls/error_log/error_log_routing_fixture.goose";
+    if compile(config, source, mode) {
+        command(config, str("run-error-log-routing-", mode), ["python3",
+            "tests/runtime/fixtures/tls/error_log/error_log_routing.py", binary(config, source, mode),
+            str(directory, "/server.pem"), str(directory, "/server.key"), str(directory, "/ca.pem")]);
+    }
+}
+
 fn pending_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     let source = "tests/runtime/fixtures/tls/tls_pending_fixture.goose";
     if compile(config, source, mode) {
@@ -242,6 +251,7 @@ fn external_checks(config: Config&, mode: u8[:]) {
         buffered_tls_fixture(config, mode, directory);
         sni_tls_fixture(config, mode);
         runtime_tls_fixture(config, mode, directory);
+        error_log_fixture(config, mode, directory);
         pending_tls_fixture(config, mode, directory);
         let reference = "tests/integration/general_web/tls/tls_reference.goose";
         if compile(config, reference, mode) {

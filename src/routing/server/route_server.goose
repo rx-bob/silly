@@ -11,6 +11,7 @@ import src.routing.types.route_captures;
 import src.routing.types.route_match;
 import src.routing.types.route_plan;
 import src.routing.types.route_types;
+import src.server.connection.server_errors;
 
 fn serve<R, D, H>(options: ServerOptions) -> ServerResult {
     return serve_with_errors<R>(options, D, H, default_response_error);
@@ -30,6 +31,7 @@ fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResul
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -56,6 +58,7 @@ fn route_failure(issue: RouteIssue) -> ServerResult {
     return ServerResult {
         ok: false,
         error: ServerError.Routes,
+        stage: ServerStage.Startup,
         message: "invalid route declarations; see route_issue",
         route_issue: issue,
         ..

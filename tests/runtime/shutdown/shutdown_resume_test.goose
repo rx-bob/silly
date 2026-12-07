@@ -23,14 +23,14 @@ fn run(borrowed: bool = false) {
     let path = str("/tmp/silly-resume-", clock_ns(), ".log");
     var logger = quill::new(quill::Config {
             output: quill::Output.File {
-                path: path
+                path: path,
             },
             async: true,
             ..
         });
     let selection: silly::ServerLog = if borrowed {
         silly::ServerLog.Borrowed {
-            logger: logger
+            logger: logger,
         }
     } else {
         silly::ServerLog.Configured
@@ -129,7 +129,7 @@ fn queue_and_partial(port: i32) -> PendingClients {
     return PendingClients {
         queued: queued,
         partial: partial,
-        idle: idle
+        idle: idle,
     };
 }
 
@@ -170,10 +170,75 @@ fn graceful_before_deadline() {
     silly_transport::close(running.wake);
 }
 
+fn deferred_error_log() {
+    let path = str("/tmp/silly-resume-errors-", clock_ns(), ".log");
+    let regular_path = str("/tmp/silly-resume-access-", clock_ns(), ".log");
+    var errors = quill::new(quill::Config {
+            output: quill::Output.File {
+                path: path,
+            },
+            ..
+        });
+    var regular = quill::new(quill::Config {
+            output: quill::Output.File {
+                path: regular_path,
+            },
+            ..
+        });
+    var running = shutdown_socket::start(3, silly::ServerLog.Borrowed {
+            logger: regular,
+        },
+        silly::ErrorLog.Borrowed {
+            logger: errors,
+        });
+    assert(native_control::native_test_arm(1) == 0);
+    var client = body_socket::connect(running.port);
+    body_socket::send_bytes(client, connection_socket::request("GET", "/blocking"));
+    assert(native_control::native_test_wait(10000) == 0);
+    assert(silly_transport::notify(running.wake).status == silly_transport::IoStatus.Ready);
+    let returned = shutdown_socket::returned(running);
+    assert(returned.error == silly::ServerError.IncompleteDrain);
+    assert(returned.pending.error_logger.fd == errors.fd);
+    quill::info(errors, "pending error destination live");
+    var records: u8[>..] = [];
+    assert(read_file(path, records));
+    assert(find(records, "server failure") < 0);
+    assert(find(records, "request failure") < 0);
+    assert(native_control::native_test_release() == 0);
+    var pending = returned.pending;
+    let final = silly::resume_shutdown(pending, 10000);
+    assert(final.error == silly::ServerError.Hook);
+    assert(final.stage == silly::ServerStage.Shutdown);
+    assert(final.drain == silly::DrainStatus.Complete);
+    quill::info(errors, "caller final write");
+    quill::close(errors);
+    quill::close(regular);
+    records.clear();
+    assert(read_file(path, records));
+    assert(find(records, "request failure") < 0);
+    assert(find(records, "reason=hook") >= 0);
+    assert(find(records, "phase=shutdown") >= 0);
+    assert(find(records, "caller final write") >= 0);
+    let first = find(records, "server failure");
+    assert(first >= 0);
+    assert(find(records[first + 1..], "server failure") < 0);
+    records.clear();
+    assert(read_file(regular_path, records));
+    assert(find(records, "server failure") < 0);
+    assert(find(records, "http route") >= 0);
+    shutdown_socket::stopped();
+    shutdown_socket::close_peer(running.foreign);
+    silly_transport::close(client);
+    silly_transport::close(running.wake);
+    delete_file(path);
+    delete_file(regular_path);
+}
+
 fn::main() {
     shutdown_resume_test::run();
     shutdown_resume_test::graceful_before_deadline();
 
     shutdown_resume_test::run(true);
+    shutdown_resume_test::deferred_error_log();
     print("bounded incomplete shutdown retains native ownership until resumed drain completes");
 }

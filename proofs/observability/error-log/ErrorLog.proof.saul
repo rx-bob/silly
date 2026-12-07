@@ -1,0 +1,61 @@
+require "LAWS"
+implement ErrorLog
+  def init() : StepResult(ErrorLog)
+    StepResult.accepted(ErrorLog.new(generation: 0, emit: true, first: 0, attempts: 0))
+  end
+  on select(global: Bool, host: Nat, path: Nat, foreign: Nat) do
+    guard self.first == 0 and host <= 2 and path <= 2, :invalid_scope
+    if path == 0
+      if host == 0
+        self.with(emit: global)
+      else
+        self.with(emit: host == 1)
+      end
+    else
+      self.with(emit: path == 1)
+    end
+  end
+  on terminal(reason: Nat, enabled: Bool) do
+    guard reason != 0, :invalid_reason
+    if self.first == 0
+      if self.emit and enabled
+        self.with(first: reason, attempts: 1)
+      else
+        self.with(first: reason)
+      end
+    else
+      self
+    end
+  end
+  on retry() do
+    self
+  end
+  on success() do
+    self
+  end
+  on cancel() do
+    self
+  end
+  on reset() do
+    self.with(generation: self.generation + 1, emit: true, first: 0, attempts: 0)
+  end
+end
+proof :one_attempt do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorLogAction.select(global, host, path, foreign) then qed
+    when ErrorLogAction.terminal(reason, enabled) then qed
+    when ErrorLogAction.retry then qed
+    when ErrorLogAction.success then qed
+    when ErrorLogAction.cancel then qed
+    when ErrorLogAction.reset then qed
+    end
+  end
+end
+proof :nearest_explicit_scope_without_foreign_leak do |s, global, host, path, foreign| qed end
+proof :first_terminal_reason_and_attempt do |s, reason, enabled| qed end
+proof :retry_inert do |s| qed end
+proof :success_inert do |s| qed end
+proof :cancel_inert do |s| qed end
+proof :reset_opens_next_generation do |s| qed end

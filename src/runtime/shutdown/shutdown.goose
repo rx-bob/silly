@@ -11,6 +11,7 @@ import src.runtime.core.runtime_monitor;
 import src.runtime.execution.executor;
 import src.runtime.shutdown.shutdown_types;
 import src.runtime.worker.worker_message;
+import src.server.connection.server_errors;
 
 fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
     if !handle.active || timeout_ms < 0 {
@@ -31,8 +32,11 @@ fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
     handle.active = false;
     let clock = silly_transport::monotonic_ms();
     if clock.status != silly_transport::IoStatus.Ready || timeout_ms > 0x7fffffffffffffff - clock.count {
-        owned.prior_ok = false;
-        owned.prior_error = ServerError.Clock;
+        if owned.prior_ok {
+            owned.prior_ok = false;
+            owned.prior_error = ServerError.Clock;
+            owned.prior_stage = ServerStage.Shutdown;
+        }
         return retain_shutdown(owned);
     }
     let deadline = clock.count + timeout_ms;
@@ -50,9 +54,12 @@ fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
         var events: i32[1] = [0];
         let ready = silly_transport::poll(fds, interests, events, min(100, deadline - now.count)as i32);
         if ready.status != silly_transport::IoStatus.Ready && ready.status != silly_transport::IoStatus.Interrupted {
-            owned.prior_ok = false;
-            owned.prior_error = ServerError.Poll;
-            owned.prior_system_error = ready.error;
+            if owned.prior_ok {
+                owned.prior_ok = false;
+                owned.prior_error = ServerError.Poll;
+                owned.prior_stage = ServerStage.Shutdown;
+                owned.prior_system_error = ready.error;
+            }
             return retain_shutdown(owned);
         }
     }
@@ -93,7 +100,6 @@ fn retain_shutdown(handle: ShutdownHandle&) -> ServerResult {
 }
 
 fn collect_shutdown_reports(handle: ShutdownHandle&) {
-
     silly_transport::drain_wake(handle.reports_reader);
     collect_shutdown_owner_reports(handle);
     for index in 8 {
@@ -194,6 +200,11 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         } else {
             ""
         },
+        stage: if poisoned && handle.prior_ok {
+            ServerStage.Shutdown
+        } else {
+            handle.prior_stage
+        },
         system_error: handle.prior_system_error,
         route_issue: handle.prior_route_issue,
         hook_failure: handle.prior_hook_failure,
@@ -206,7 +217,7 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         ..
     };
     if handle.report_log {
-        report_server_failure(handle.logger, result);
+        report_server_failure(handle.error_logger, result);
     }
     if handle.owned_log {
         quill::close(handle.logger);
@@ -219,6 +230,7 @@ fn remember_shutdown_result(handle: ShutdownHandle&, result: ServerResult) {
     if handle.prior_ok && !result.ok {
         handle.prior_ok = false;
         handle.prior_error = result.error;
+        handle.prior_stage = result.stage;
         handle.prior_system_error = result.system_error;
         handle.prior_route_issue = result.route_issue;
         handle.prior_hook_failure = result.hook_failure;
@@ -229,6 +241,7 @@ fn invalid_shutdown_result(error: ServerError) -> ServerResult {
     return ServerResult {
         ok: false,
         error: error,
+        stage: ServerStage.Shutdown,
         message: "invalid, stale or busy shutdown handle",
         ..
     };

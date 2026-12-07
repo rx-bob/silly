@@ -323,7 +323,23 @@ multi-chunk response. The retry replay covers offsets 0–2, positive short writ
 both readiness orders, cancellation and provider failure; it is finite test
 evidence alongside the separate model proof and real socket fixtures.
 
-A terminal inbound handshake failure emits a single DEBUG record with cause `closed`, `transport` or `timeout` and a provider return code when available. Pre-HTTP failures have no access record. Retryable readiness has no logging side effect.
+A terminal inbound handshake failure makes one logging attempt on the selected
+error logger. Its record has phase `handshake`, a reason and legacy cause
+(`closed`, `transport`, `timeout`, `capacity` or `session_create`), and
+the provider return code when available. These records use WARN (visible at
+the default INFO threshold), except session creation failures which use ERROR.
+A generic provider failure is reported as `transport`, not a speculative TLS
+diagnosis. Timeout takes precedence over handshake capacity when an accepted
+socket ages in a worker mailbox. Neither deferring an accept nor ordinary
+readiness retries produce a failure record. Pre-HTTP failures have no access
+record. Administrative drain cancellation is not a handshake failure.
+
+The split-file error-log integration fixture exercises the public server bind
+and runtime entry points with the same caller-owned loggers. It keeps a silent
+TLS peer pending while a verified TLS connection completes a request, then
+checks timeout and request truncation records after final drain. Delivery is
+best-effort: one eligible terminal attempt does not guarantee a record in a
+full queue or unavailable destination.
 
 ## Virtual hosts and SNI
 

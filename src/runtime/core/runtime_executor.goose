@@ -88,6 +88,7 @@ fn executor_result(report: ExecutorReport) -> ServerResult {
     return ServerResult {
         ok: report.ok,
         error: report.error,
+        stage: report.stage,
         message: if report.ok {
             ""
         } else {

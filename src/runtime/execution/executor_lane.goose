@@ -8,6 +8,7 @@ import src.runtime.execution.executor;
 import src.runtime.execution.executor_delivery;
 import src.runtime.execution.executor_response;
 import src.runtime.lifecycle.lifecycle_driver;
+import src.server.connection.server_errors;
 
 fn run_executor_lane<R, C, I, D, H, L>(start: LaneStart, seed: C) {
     run_executor_lane_with_errors<R>(start, seed, I, D, H, L, default_response_error);
@@ -36,7 +37,7 @@ fn run_executor_lane_with_errors<R, C, I, D, H, L, E>(start: LaneStart, seed: C)
 
 fn run_prepared_executor_lane<R, A, H, L, E>(start: LaneStart, plan: RoutePlan<R>, app: A&) {
     var control = silly_transport::Descriptor {
-        fd: start.wake
+        fd: start.wake,
     };
     var hooks = HookState {
     };
@@ -51,6 +52,7 @@ fn run_prepared_executor_lane<R, A, H, L, E>(start: LaneStart, plan: RoutePlan<R
         ..
     };
     var error = ServerError.None;
+    var stage = ServerStage.Startup;
     let issue = if plan.issue.error != RouteError.None {
         plan.issue
     } else {
@@ -68,12 +70,16 @@ fn run_prepared_executor_lane<R, A, H, L, E>(start: LaneStart, plan: RoutePlan<R
                     ok: true,
                     ..
                 });
+            stage = ServerStage.Service;
             error = drive_executor_lane(start, driver, hooks, H, L, E);
         }
     }
     let stopped = observe_lifecycle(driver, ServerEvent.Stop, L);
     if hooks.failure == HookResult.Ok {
         hooks.failure = stopped;
+        if stopped != HookResult.Ok && error == ServerError.None {
+            stage = ServerStage.Shutdown;
+        }
     }
     silly_transport::close(control);
     publish_executor_report(start.report_wake, ExecutorReport {
@@ -84,6 +90,7 @@ fn run_prepared_executor_lane<R, A, H, L, E>(start: LaneStart, plan: RoutePlan<R
             } else {
                 ServerError.Hook
             },
+            stage: stage,
             route_issue: issue,
             hook_failure: hooks.failure,
             ..
@@ -107,7 +114,7 @@ fn drive_executor_lane<R, A, H, L, E>(start: LaneStart, driver: LifecycleDriver<
 fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDriver<R, A> & ,
     hooks: HookState&) -> ServerError {
     let control = silly_transport::Descriptor {
-        fd: start.wake
+        fd: start.wake,
     };
     let fds: i32[1] = [start.wake];
     let interests: i32[1] = [silly_transport::READ];

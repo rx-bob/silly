@@ -7,6 +7,7 @@ import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.worker_drain;
 import src.runtime.worker.worker_executor;
 import src.runtime.worker.worker_message;
+import src.server.connection.server_errors;
 
 fn run_worker_state<Tag, D, E, H, O>(options: ServerOptions,
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
@@ -16,6 +17,7 @@ fn run_worker_state<Tag, D, E, H, O>(options: ServerOptions,
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid worker options",
             ..
         };
@@ -116,7 +118,7 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             return false;
         }
         var socket = silly_transport::Descriptor {
-            fd: message.fd
+            fd: message.fd,
         };
         let index = available_connection(connections);
         if index < 0 || runtime_control_stage(epoch) != 0 || message.listener_id < 0 || message.listener_id >= 4 {
@@ -131,14 +133,20 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             message.accepted_ms
         };
         if provider != 0 {
-            if timeout_elapsed(now, accepted, options.handshake_timeout_ms)
-                || !handshake_slot_available(connections, options.handshakes_max) {
+            if timeout_elapsed(now, accepted, options.handshake_timeout_ms) {
+                handshake_failure(options.resolved_error_logger, "timeout", 0);
+                silly_transport::close(socket);
+                continue;
+            }
+            if !handshake_slot_available(connections, options.handshakes_max) {
+                handshake_failure(options.resolved_error_logger, "capacity", 0);
                 silly_transport::close(socket);
                 continue;
             }
             session = silly_transport::silly_native_tls_create(provider,
                 options.listener_tls_context[message.listener_id], socket.fd);
             if session == 0 {
+                handshake_failure(options.resolved_error_logger, "session_create", 0);
                 silly_transport::close(socket);
                 continue;
             }

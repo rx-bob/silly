@@ -1,9 +1,12 @@
 namespace silly;
 
+import quill from "../../../vendors/quill";
+
 import std;
 
 import src.server.connection.connection;
 import src.server.io.server_body;
+import src.server.policy.server_request_errors;
 
 fn execution_status(outcome: ExecutionOutcome) -> i32 {
     return match outcome {
@@ -61,8 +64,12 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connectio
     return submit_executor(executor, work);
 }
 
-fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: i64) {
+fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: i64,
+    logger: const quill::Logger&) {
     if (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        if connection.completion_pending {
+            report_request_failure(connection, logger, "read_error", false, connection.completion.status);
+        }
         release_connection(connection);
         return;
     }
@@ -93,6 +100,13 @@ fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: 
     } else if result.status != silly_transport::IoStatus.WouldBlock
         && result.status != silly_transport::IoStatus.Interrupted {
         connection.completion.system_error = result.error;
+        if connection.completion_pending {
+            report_request_failure(connection, logger, "read_error", false, connection.completion.status,
+                RequestFailureCodes {
+                    system_error: result.error,
+                    transport_code: connection.tls_failure_code,
+                });
+        }
         release_connection(connection);
     }
 }
@@ -126,6 +140,5 @@ fn permit_inline<R, A>(driver: RouteDriver<R, A> & ) -> bool {
 }
 
 fn permit_inline<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
-
     return driver.owner.lane >= 0 || runtime_control_admit(driver.control_epoch);
 }

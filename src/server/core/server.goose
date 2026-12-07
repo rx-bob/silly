@@ -5,6 +5,7 @@ import quill from "../../../vendors/quill";
 import std;
 
 import src.server.connection.connection;
+import src.server.connection.server_errors;
 import src.server.core.server_loop;
 import src.server.core.server_observer;
 import src.server.core.server_options;
@@ -64,6 +65,7 @@ fn run_server_resolved_state_with_observer<D, E, H, O>(options: ServerOptions, l
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -126,6 +128,7 @@ fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: s
         ..
     };
     hooks.logger = options.resolved_logger;
+    hooks.error_logger = options.resolved_error_logger;
     hooks.log_owner = log_driver_routes(options.resolved_logger, driver);
     let result = Loop(storage, options, owned_listener, owned_wake, driver);
     for &connection in connections {
@@ -160,6 +163,7 @@ fn serve_buffered_resolved_with_errors<H, E>(options: ServerOptions) -> ServerRe
         return ServerResult {
             ok: false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -169,8 +173,9 @@ fn serve_buffered_resolved_with_errors<H, E>(options: ServerOptions) -> ServerRe
         return ServerResult {
             ok: false,
             error: ServerError.Listen,
+            stage: ServerStage.Startup,
             message: "listen failed",
-            system_error: listener.error
+            system_error: listener.error,
         };
     }
     var wake = silly_transport::wake_pair();
@@ -179,8 +184,9 @@ fn serve_buffered_resolved_with_errors<H, E>(options: ServerOptions) -> ServerRe
         return ServerResult {
             ok: false,
             error: ServerError.Wake,
+            stage: ServerStage.Startup,
             message: "wake failed",
-            system_error: wake.error
+            system_error: wake.error,
         };
     }
     let result = run_server_with_errors(options, listener.descriptor, wake.reader, H, E);

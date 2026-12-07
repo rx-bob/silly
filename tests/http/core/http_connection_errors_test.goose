@@ -14,14 +14,17 @@ struct Stopped {
 }
 
 fn handle(ctx: silly::Context<silly::NoState, silly::NoStream> & ) {
-    ctx.respond_text(200, "ok");
+    if ctx.request.target == "/prepared" {
+        ctx.respond_text(500, "prepared");
+    } else {
+        ctx.respond_text(200, "ok");
+    }
 }
 
 fn render(response: silly::Response&, failure: silly::ResponseFailure) {
     assert(qput(failure));
     assert(response.phase == silly::ResponsePhase.Empty);
     if failure.kind == silly::ResponseFailureKind.Admission {
-
         return;
     }
     assert(silly::begin_response(response, failure.status) == silly::ResponseError.None);
@@ -31,6 +34,12 @@ fn render(response: silly::Response&, failure: silly::ResponseFailure) {
 
 thread_fn serve(listener: i32, wake: i32) {
     let options = silly::ServerOptions {
+        log_config: quill::Config {
+            output: quill::Output.Stderr,
+            format: quill::Format.Json,
+            async: true,
+            ..
+        },
         limits: silly::Limits {
             head_bytes_max: 512,
             body_bytes_max: 32,
@@ -48,13 +57,13 @@ thread_fn serve(listener: i32, wake: i32) {
     };
     let result = silly::run_server_with_errors(options,
         silly_transport::Descriptor {
-            fd: listener
+            fd: listener,
         },
         silly_transport::Descriptor {
-            fd: wake
+            fd: wake,
         }, handle, render);
     assert(qput(Stopped {
-            ok: result.ok
+            ok: result.ok,
         }));
 }
 
@@ -99,6 +108,10 @@ fn quiet(port: i32) {
     connection_socket::exact(response, 1, 200, "ok");
     connection_socket::closed(socket);
     silly_transport::close(socket);
+    socket = body_socket::connect(port);
+    body_socket::send_bytes(socket, "GET /prepared HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    connection_socket::exact(body_socket::receive_closed(socket), 1, 500, "prepared");
+    silly_transport::close(socket);
     let event, present = qpoll<silly::ResponseFailure>();
     assert(!present);
 }
@@ -116,6 +129,29 @@ fn fallback(port: i32) {
     silly_transport::close(socket);
 }
 
+fn body_limit_vs_framing(port: i32) {
+    var socket = body_socket::connect(port);
+    body_socket::send_bytes(socket, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 33\r\n\r\n");
+    let response = body_socket::receive_closed(socket);
+    connection_socket::exact(response, 1, 413, "classified");
+    let oversized, admitted = qget<silly::ResponseFailure>(1000);
+    assert(admitted);
+    assert(oversized.kind == silly::ResponseFailureKind.RequestBody);
+    assert(oversized.body_error == silly::BodyStatus.Limit);
+    silly_transport::close(socket);
+
+    socket = body_socket::connect(port);
+    body_socket::send_bytes(socket,
+        "GET / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nZ\r\n\r\n");
+    let malformed = body_socket::receive_closed(socket);
+    connection_socket::exact(malformed, 1, 400, "classified");
+    let framing, parsed = qget<silly::ResponseFailure>(1000);
+    assert(parsed);
+    assert(framing.kind == silly::ResponseFailureKind.RequestBody);
+    assert(framing.body_error == silly::BodyStatus.BadFraming);
+    silly_transport::close(socket);
+}
+
 fn run() {
     qlimit<silly::ResponseFailure>(16);
     qlimit<Stopped>(1);
@@ -129,13 +165,14 @@ fn run() {
     listener.descriptor.fd = -1;
     wake.reader.fd = -1;
     let number = port.count as i32;
-    failure(number, "GET / HTTP/1.0\r\nX-Partial: yes", true, false, 0);
+    failure(number, "GET / HTTP/1.0\r\nX-Partial: private-head-marker", true, false, 0);
     failure(number, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\na", true, true, 1);
     failure(number, "GET / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\na", true, true, 1);
-    failure(number, "GET / HTTP/1.0\r\nX-Partial: yes", false, false, 0);
+    failure(number, "GET / HTTP/1.0\r\nX-Partial: private-head-marker", false, false, 0);
     failure(number, "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\na", false, true, 1);
     quiet(number);
     fallback(number);
+    body_limit_vs_framing(number);
     assert(silly_transport::notify(wake.writer).status == silly_transport::IoStatus.Ready);
     let stopped, present = qget<Stopped>(1000);
     assert(present);

@@ -41,7 +41,7 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     var index: HeaderIndexEntry[>..] = [];
     let parsed = parse_head(input, fields, index, options.limits);
     if parsed.result != HeadResult.Complete {
-        build_head_error(connection, buffers.head, parsed.result);
+        request_head_error(connection, buffers, options, parsed.result, E);
         return;
     }
     let request = Request {
@@ -58,7 +58,7 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
             RequestBody.Streamed
         } else {
             RequestBody.Buffered {
-                bytes: buffers.request[..connection.request_bytes]
+                bytes: buffers.request[..connection.request_bytes],
             }
         },
         ..
@@ -141,6 +141,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
 
 fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     wire_options: ResponseWireOptions, failure: ResponseFailure) {
+    report_response_failure(connection, options.resolved_error_logger, failure);
     var fields: HeaderField[>..] = [];
     var headers: u8[>..] = [];
     var output: u8[>..] = [];
@@ -163,7 +164,6 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     }
     let error = stage_reply(connection, buffers, response, wire_options, options.response_head_bytes_max);
     if error != ResponseError.None {
-
         build_failure(connection, buffers.head, minor);
     }
 }

@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.server.connection.connection;
+import src.server.connection.server_errors;
 import src.server.core.server_options;
 
 fn no_server_observer<D>(driver: D&, event: ServerEvent) -> HookResult {
@@ -13,6 +14,13 @@ fn observe_server<D, O>(driver: D&, hooks: HookState&, event: ServerEvent) {
     let result = O(driver, event);
     if hooks.failure == HookResult.Ok && result != HookResult.Ok {
         hooks.failure = result;
+        hooks.failure_stage = if event == ServerEvent.Start {
+            ServerStage.Startup
+        } else if event == ServerEvent.Stop {
+            ServerStage.Shutdown
+        } else {
+            ServerStage.Service
+        };
     }
 }
 
@@ -20,6 +28,7 @@ fn hook_server_result(hooks: HookState) -> ServerResult {
     return ServerResult {
         ok: false,
         error: ServerError.Hook,
+        stage: hooks.failure_stage,
         message: "lifecycle hook failed",
         hook_failure: hooks.failure,
         ..

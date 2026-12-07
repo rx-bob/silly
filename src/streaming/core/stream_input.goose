@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.response.response_errors;
+import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_contract;
@@ -84,6 +86,11 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         } else if read.status != silly_transport::IoStatus.WouldBlock
             && read.status != silly_transport::IoStatus.Interrupted {
             connection.completion.system_error = read.error;
+            report_request_failure(connection, options.resolved_error_logger, "read_error", false,
+                connection.completion.status, RequestFailureCodes {
+                    system_error: read.error,
+                    transport_code: connection.tls_failure_code,
+                });
             slot.input_eof = true;
         }
     }
@@ -99,6 +106,13 @@ fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         decoded[..capacity], options.work_bytes_per_turn);
     connection.staged_read += result.consumed;
     if body_terminal(result.status) && result.status != BodyStatus.Complete {
+        var failure = ResponseFailure {
+            kind: ResponseFailureKind.RequestBody,
+            status: body_status_code(result.status),
+            body_error: result.status,
+            ..
+        };
+        report_response_failure(connection, options.resolved_error_logger, failure);
         fail_stream_input(slot, connection, now, F);
         return;
     }
@@ -110,6 +124,13 @@ fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
     } else if slot.input_eof && connection.staged_read == connection.staged_bytes
         && connection.reader.status != BodyStatus.Complete {
         finish_body(connection.reader);
+        var failure = ResponseFailure {
+            kind: ResponseFailureKind.RequestBody,
+            status: body_status_code(connection.reader.status),
+            body_error: connection.reader.status,
+            ..
+        };
+        report_response_failure(connection, options.resolved_error_logger, failure);
         fail_stream_input(slot, connection, now, F);
     } else if connection.reader.status == BodyStatus.Complete {
         slot.input_ended = true;
