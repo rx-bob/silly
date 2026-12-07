@@ -1,0 +1,81 @@
+# One serialized connection owner with monotonic time and odd peer request IDs.
+machine Http2Drain
+  field phase: Nat(0..5)
+  field timeout: Nat
+  field acted: Nat
+  field parsed: Nat
+  field cutoff: Nat
+  field last_advertised: Nat
+  field frozen: Bool
+  field announcement_at: Nat
+  field half_close_at: Nat
+  field announcements: Nat
+  field finals: Nat
+  field terminal: Bool
+  field now: Nat
+
+  init()
+  action begin()
+  action accept(stream_id: Nat, now: Nat)
+  action commit_announcement(now: Nat)
+  action tick(now: Nat)
+  action commit_final(now: Nat)
+  action close()
+  action force()
+
+  law :one_announcement_per_drain do
+    case Http2Drain.new(phase: 0, timeout: 5000, acted: 3, parsed: 3, cutoff: 0, last_advertised: 0, frozen: false, announcement_at: 0, half_close_at: 0, announcements: 0, finals: 0, terminal: false, now: 0).begin()
+    when StepResult.accepted(n) then n.phase == 1 and n.announcements == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :final_cutoff_covers_acted_streams do
+    case Http2Drain.new(phase: 2, timeout: 5000, acted: 7, parsed: 9, cutoff: 0, last_advertised: 2147483647, frozen: false, announcement_at: 10, half_close_at: 0, announcements: 1, finals: 0, terminal: false, now: 10).tick(1010)
+    when StepResult.accepted(n) then n.frozen and n.cutoff == 7 and n.cutoff <= 2147483647
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_cutoff_id_is_not_acted do
+    case Http2Drain.new(phase: 3, timeout: 5000, acted: 7, parsed: 7, cutoff: 7, last_advertised: 2147483647, frozen: true, announcement_at: 10, half_close_at: 0, announcements: 1, finals: 0, terminal: false, now: 1010).accept(9, 1011)
+    when StepResult.accepted(n) then n.acted == 7 and n.parsed == 9
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :final_write_starts_half_close_wait do
+    case Http2Drain.new(phase: 3, timeout: 50, acted: 5, parsed: 5, cutoff: 5, last_advertised: 2147483647, frozen: true, announcement_at: 0, half_close_at: 0, announcements: 1, finals: 0, terminal: false, now: 1000).commit_final(1000)
+    when StepResult.accepted(n) then n.phase == 4 and n.finals == 1 and n.half_close_at == 1000
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :zero_timeout_never_forces_expiry do
+    case Http2Drain.new(phase: 4, timeout: 0, acted: 1, parsed: 1, cutoff: 1, last_advertised: 1, frozen: true, announcement_at: 0, half_close_at: 10, announcements: 1, finals: 1, terminal: false, now: 10).tick(9223372036854775807)
+    when StepResult.accepted(n) then n.phase == 4 and not n.terminal
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :terminal_transition_is_idempotent do
+    case Http2Drain.new(phase: 5, timeout: 10, acted: 1, parsed: 1, cutoff: 1, last_advertised: 1, frozen: true, announcement_at: 0, half_close_at: 10, announcements: 1, finals: 1, terminal: true, now: 20).close()
+    when StepResult.accepted(n) then n.terminal and n.announcements == 1 and n.finals == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :advertised_cutoffs_never_increase do
+    case Http2Drain.new(phase: 3, timeout: 50, acted: 5, parsed: 5, cutoff: 5, last_advertised: 2147483647, frozen: true, announcement_at: 0, half_close_at: 0, announcements: 1, finals: 0, terminal: false, now: 1000).commit_final(1000)
+    when StepResult.accepted(n) then n.last_advertised <= 2147483647 and n.last_advertised == n.cutoff
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :half_close_deadline_does_not_extend do
+    case Http2Drain.new(phase: 4, timeout: 50, acted: 1, parsed: 1, cutoff: 1, last_advertised: 1, frozen: true, announcement_at: 0, half_close_at: 100, announcements: 1, finals: 1, terminal: false, now: 100).tick(149)
+    when StepResult.accepted(n) then n.phase == 4 and n.half_close_at == 100
+    when StepResult.rejected(_) then false
+    end
+  end
+end

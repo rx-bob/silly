@@ -8,9 +8,37 @@ fn test_h2_observations() -> bool {
     return env("SILLY_H2_TEST_OBSERVATIONS", value) && value == "1";
 }
 
+fn h2_test_drain_mode() -> i64 {
+    var value: u8[>..] = [];
+    if env("SILLY_H2_TEST_DRAIN", value) {
+        return if value == "positive" {
+            1
+        } else {
+            2
+        };
+    }
+    return 0;
+}
+
+fn h2_test_upgrade_enabled() -> bool {
+    var value: u8[>..] = [];
+    return !(env("SILLY_H2_TEST_UPGRADE", value) && value == "off");
+}
+
+fn h2_test_short_upgrade() -> bool {
+    var value: u8[>..] = [];
+    return env("SILLY_H2_TEST_UPGRADE", value) && value == "short";
+}
+
 fn test_http2_limits() -> silly::Http2Limits {
     var value: u8[>..] = [];
     env("SILLY_H2_TEST_LIMITS", value);
+    if h2_test_drain_mode() == 1 {
+        return silly::Http2Limits {
+            graceful_shutdown_timeout_ms: 250,
+            ..
+        };
+    }
     if value == "2" {
         return silly::Http2Limits {
             idle_timeout_ms: 250,
@@ -206,12 +234,13 @@ thread_fn http2_lane(start: silly::LaneStart, seed: i64) {
 }
 
 fn run_http2_executor(port: i32, protocols: silly::ListenerProtocols,
-    context: silly_tls::Context) -> silly::ServerResult {
+    context: silly_tls::Context, signal_token: i64 = 0) -> silly::ServerResult {
     var listener = silly_transport::listen("127.0.0.1", port, 128);
     var wake = silly_transport::wake_pair();
     assert(listener.status == silly_transport::IoStatus.Ready);
     assert(wake.status == silly_transport::IoStatus.Ready);
     let result = silly::run_runtime_with_executor(silly::RuntimeOptions {
+            signal_token: signal_token,
             listener_protocols: [protocols, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1,
             silly::ListenerProtocols.Http1],
             listener_tls_context: [context.handle, 0, 0, 0],
@@ -241,6 +270,12 @@ fn run_http2(argv: u8[:][:]) {
         }
     };
     assert(!secure || context.handle != 0);
+    var signals = silly::SignalAdapter {
+    };
+    if h2_test_drain_mode() != 0 {
+        signals = silly::install_shutdown_signals();
+        assert(signals.ok);
+    }
     let protocols: silly::ListenerProtocols = if argv[1] == "http2-test-h1" {
         silly::ListenerProtocols.Http1
     } else {
@@ -250,6 +285,7 @@ fn run_http2(argv: u8[:][:]) {
             } else {
                 0
             },
+            allow_h2c_upgrade: h2_test_upgrade_enabled(),
             limits: test_http2_limits(),
         }
     };
@@ -266,9 +302,10 @@ fn run_http2(argv: u8[:][:]) {
                 ..
             }, app, http2_stream_routes, http2_stream_handle, http2_stream_step, lifecycle_tls)
     } else if argv[1] == "http2-runtime-executor" {
-        run_http2_executor(port, protocols, context)
+        run_http2_executor(port, protocols, context, signals.token)
     } else if argv[1] == "http2-runtime" {
         silly::serve_runtime("127.0.0.1", port, silly::RuntimeOptions {
+                signal_token: signals.token,
                 listener_protocols: [protocols, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1,
                 silly::ListenerProtocols.Http1],
                 listener_tls_context: [context.handle, 0, 0, 0],
@@ -280,8 +317,11 @@ fn run_http2(argv: u8[:][:]) {
                 ..
             }, 0, http2_worker)
     } else {
-        run_http2_direct(port, protocols, context)
+        run_http2_direct(port, protocols, context, signals.token)
     };
+    if signals.ok {
+        assert(silly::uninstall_shutdown_signals(signals));
+    }
     if secure {
         silly_tls::free_context(context);
     }
@@ -291,7 +331,7 @@ fn run_http2(argv: u8[:][:]) {
 }
 
 fn run_http2_direct(port: i32, protocols: silly::ListenerProtocols,
-    context: silly_tls::Context) -> silly::ServerResult {
+    context: silly_tls::Context, signal_token: i64 = 0) -> silly::ServerResult {
     var options = silly::ServerOptions {
         protocols: protocols,
         http2_test_observations: test_h2_observations(),
@@ -301,6 +341,9 @@ fn run_http2_direct(port: i32, protocols: silly::ListenerProtocols,
         poll_timeout_ms: 1000,
         ..
     };
+    if h2_test_short_upgrade() {
+        options.work_bytes_per_turn = 24;
+    }
     var budget_mode: u8[>..] = [];
     env("SILLY_H2_TEST_LIMITS", budget_mode);
     if budget_mode == "6" || budget_mode == "7" {
@@ -310,6 +353,9 @@ fn run_http2_direct(port: i32, protocols: silly::ListenerProtocols,
         if budget_mode == "6" {
             options.buffer_bytes_max -= 1;
         }
+    }
+    if signal_token != 0 {
+        return run_http2_direct_signal(options, signal_token);
     }
     return silly::serve<Route>(options, http2_routes, http2_handle);
 }
@@ -365,4 +411,42 @@ fn run_http2_shared(argv: u8[:][:]) {
     if !result.ok {
         exit(1);
     }
+}
+
+thread_fn test_direct_signal(token: i64, wake: i32) {
+    let fds: i32[1] = [-1];
+    let interests: i32[1] = [0];
+    var events: i32[1] = [0];
+    while !silly::shutdown_signal_requested(token) {
+        silly_transport::poll(fds, interests, events, 20);
+    }
+    silly_transport::notify(silly_transport::Descriptor {
+            fd: wake
+        });
+}
+
+fn run_http2_direct_signal(options: silly::ServerOptions, signal_token: i64) -> silly::ServerResult {
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        limits: options.route_limits,
+        ..
+    };
+    http2_routes(router);
+    let plan = silly::prepare(router);
+    var listener = silly_transport::listen("127.0.0.1", options.port, 128);
+    var wake = silly_transport::wake_pair();
+    assert(listener.status == silly_transport::IoStatus.Ready);
+    assert(wake.status == silly_transport::IoStatus.Ready);
+    let monitor = thread_spawn(test_direct_signal, signal_token, wake.writer.fd);
+    let result = silly::run_prepared_server(options, listener.descriptor, wake.reader, plan, http2_handle);
+    if result.ok {
+        assert(thread_wait(monitor));
+    }
+    silly_transport::close(wake.writer);
+    return result;
 }

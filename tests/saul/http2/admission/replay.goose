@@ -7,6 +7,7 @@ import silly from "../../../../";
 import os;
 import std;
 
+import.delay_subject;
 import.subject;
 
 let EXPECTED_OBSERVATIONS = 7;
@@ -77,4 +78,23 @@ fn::main() {
     assert(observations::replay_observations(production_bundle, production_spec,
         production_data, true) < 9);
     print("http2 production admission dispatches=4 pending_handler=1 rows=9 negative controls=1");
+    replay_delay();
+}
+
+fn replay_delay() {
+    let spec = observations::ReplaySpec {
+        machine: "Http2DelayAdmission",
+        contract: "http2/admission/Http2Admission",
+        control_label: "early",
+        control_field: "active",
+        control_expected: "true",
+        control_replacement: "false",
+        control_name: "http2_delay_early_wake",
+    };
+    let bundle = observations::open_bundle(spec);
+    defer saul::bundle_free(bundle);
+    let data = http2_delay_subject::trace();
+    assert(observations::replay_observations(bundle, spec, data, false) == 9);
+    assert(observations::replay_observations(bundle, spec, data, true) < 9);
+    print("http2 delay admission rows=9 negative controls=1");
 }

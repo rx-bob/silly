@@ -4,10 +4,12 @@ import std;
 
 import src.http.response.response_wire_plan;
 import src.http2.hpack.hpack;
+import src.http2.session.admission.delay;
 import src.http2.session.admission.permits;
 import src.http2.session.requests;
 import src.request.headers.headers;
 import src.response.response;
+import src.runtime.core.runtime_control;
 
 fn h2_add_response_field(fields: hpack::HpackFields&, name: u8[:], value: u8[:]) -> bool {
     if fields.fields.len >= fields.fields.cap || name.len + value.len > fields.bytes.cap - fields.bytes.len {
@@ -230,6 +232,9 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
     }
     let request .= owner.requests[key.slot];
     request.cancelled = outcome == TransferOutcome.Cancelled;
+    if outcome == TransferOutcome.Delivered && request.head_valid {
+        h2_delay_note_delivery(session);
+    }
     if request.head_valid {
         if outcome == TransferOutcome.Cancelled && request.completion.execution == ExecutionOutcome.Queued {
             request.completion.execution = ExecutionOutcome.Abandoned;
@@ -396,7 +401,8 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
             audit: request.completion,
             logger: turn.options.resolved_logger,
         };
-        if !permit_inline(driver) {
+        let stage = runtime_control_stage(driver_control_epoch(driver));
+        if stage < 0 || stage >= 2 {
             return false, failure;
         }
         h2_select_stream_slot(driver, turn.options, app.key);

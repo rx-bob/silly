@@ -30,6 +30,9 @@ fn h2_queue_execution<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2OwnerS
 
 fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStorage&, session: H2ConnectionState&,
     key: H2StreamKey) -> ExecutionOutcome {
+    if !h2_stream_current(owner.streams, key) || key.connection_generation != session.generation {
+        return ExecutionOutcome.Abandoned;
+    }
     let request .= owner.requests[key.slot];
     let executor .= driver.executor;
     if request.headers.bytes.len > executor.options.head_bytes_max
@@ -49,6 +52,7 @@ fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStor
     request.execution_deadline = clock.count + executor.options.task_timeout_ms;
     let body = h2_request_payload(owner, key.slot);
     let work = ExecWork {
+        accepted_h2: true,
         listener_id: request.completion.listener_id,
         host_selection: request.admission.host,
         key: TransferKey {

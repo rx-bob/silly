@@ -1,6 +1,9 @@
 namespace silly;
 
+import src.http2.session.admission.delay;
 import src.http2.session.connection;
+import src.http2.session.drain.lifecycle;
+import src.http2.session.drain.types;
 import src.http2.session.frame_events;
 import src.http2.session.output;
 import src.http2.wire.frames;
@@ -126,7 +129,7 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
     }
     h2_observe_offer(owner, connection, offer, result, trace, turn.hooks);
     if result.count > 0 && h2_offer_empty(offer) {
-        h2_commit_control_progress(owner, session, offer);
+        h2_commit_control_progress(owner, session, offer, turn.now);
     }
     if h2_offer_empty(offer) && h2_stream_current(owner.streams, offer.stream) {
         let request .= owner.requests[offer.stream.slot];
@@ -150,7 +153,22 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
     return !session.failed || session.control_count > 0 || !h2_offer_empty(offer);
 }
 
-fn h2_commit_control_progress(owner: H2OwnerStorage&, session: H2ConnectionState&, offer: H2WriteOffer&) {
+fn h2_commit_control_progress(owner: H2OwnerStorage&, session: H2ConnectionState&, offer: H2WriteOffer&,
+    now: i64) {
+    if offer.bytes[3] == 7 {
+        let advertised = http2_wire::settings_u32(offer.bytes[9..13]) & H2_MAX_CREDIT;
+        session.last_goaway_stream_id = advertised;
+    }
+    if offer.bytes[3] == 7 && offer.bytes[13] == 0 && offer.bytes[14] == 0
+        && offer.bytes[15] == 0 && offer.bytes[16] == 0 {
+        if session.drain_phase == H2DrainPhase.AnnouncementQueued {
+            session.drain_announcement_ms = now;
+            session.drain_phase = H2DrainPhase.AnnouncementWait;
+        } else if session.drain_phase == H2DrainPhase.FinalQueued {
+            session.drain_half_close_ms = now;
+            session.drain_phase = H2DrainPhase.HalfClosed;
+        }
+    }
     if offer.bytes[3] == 4 && (offer.bytes[4] & 1) == 0 {
         session.settings.local_settings_outstanding += 1;
     }
@@ -211,6 +229,8 @@ fn h2_read_ready<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&
 fn service_h2_connection<D, H, E, O>(owner: H2OwnerStorage&, connection: Connection&, turn: H2Turn&,
     driver: D&) {
     let session .= owner.connections[connection.slot];
+    h2_drain_tick(session, turn.now);
+    h2_queue_drain_control(session);
     let live = session.live_keys;
     for key in live {
         if owner.requests[key.slot].cancelled {
@@ -221,6 +241,7 @@ fn service_h2_connection<D, H, E, O>(owner: H2OwnerStorage&, connection: Connect
         h2_close_connection(owner, connection, driver, turn.hooks, O);
         return;
     }
+    h2_delay_tick(session, turn.now);
     h2_dispatch_pending(owner, session, turn, driver, H, E, O);
     let writing = connection.tls_operation == 2;
     let read_wants_write = connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE;
@@ -264,7 +285,8 @@ fn h2_executor_waiting(owner: H2OwnerStorage&, session: H2ConnectionState&) -> b
 fn h2_update_server_work_wait(owner: H2OwnerStorage&, session: H2ConnectionState&,
     connection: Connection&, now: i64) {
     let blocked = !h2_peer_waiting(owner, session)
-        && (h2_pending_ready(owner, session) || h2_executor_waiting(owner, session));
+        && (h2_pending_ready(owner, session) || (h2_delay_active(session) && session.pending_keys.len > 0)
+        || h2_executor_waiting(owner, session));
     if session.server_work_blocked && !blocked {
         // Server-owned work ended. Start a fresh peer-idle interval only
         // once the connection returns to waiting on its peer.

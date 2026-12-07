@@ -1,0 +1,79 @@
+namespace silly;
+
+import std;
+
+import src.policy.response_policy;
+import src.server.connection.connection;
+import src.server.core.server_access_log;
+import src.server.core.server_observer;
+import src.server.core.server_options;
+import src.server.io.server_body;
+import src.server.io.server_buffers;
+import src.server.io.server_io;
+import src.server.policy.server_policy;
+import src.server.policy.server_request_errors;
+
+struct H1ParsedHead {
+    parsed: ParsedHead,
+    fields: HeaderView[:],
+    index: HeaderIndexEntry[:],
+}
+
+fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, head: H1ParsedHead, driver: D&) {
+    let parsed = head.parsed;
+    let fields = head.fields;
+    let index = head.index;
+    let host = effective_host_context(parsed, connection.listener_id, connection.tls_provider != 0);
+    var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
+    let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
+    if auth_denied {
+        admission = BodyAdmission {
+            status: 421,
+            cap: options.body_limits.bytes_max,
+            host: admission.host,
+            ..
+        };
+    }
+    if !admission.streamed {
+        admission.cap = min(admission.cap, options.limits.body_bytes_max);
+    } else if !driver_streaming(driver) {
+        admission.status = 501;
+    }
+    connection.execution_lane = admission.execution_lane;
+    connection.completion.listener_id = connection.listener_id;
+    connection.completion.scope = admission.host.scope;
+    connection.completion.route_id = admission.route_id;
+    connection.completion.selection = admission.selection;
+    connection.host_selection = admission.host;
+    select_access_capture(connection, driver, parsed, index, buffers, admission);
+    if auth_denied {
+        connection.response_policy = ResponsePolicyState {
+            emit_request_errors: global_request_errors(driver),
+            ..
+        };
+        request_error(connection, buffers, options, ResponseFailure {
+                kind: ResponseFailureKind.Admission,
+                status: 421,
+                ..
+            }, default_response_error);
+        return;
+    }
+    if admission.status == 421 || admission.status == 400 {
+        let policy = resolve_response_policy(driver, parsed, fields, admission);
+        connection.response_policy = ResponsePolicyState {
+            emit_request_errors: policy.emit_request_errors,
+            ..
+        };
+    } else {
+        connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
+        if finish_policy_request(connection, buffers, options, parsed, E) {
+            return;
+        }
+    }
+    continue_request_body(connection, buffers, options, AdmittedHead {
+            parsed: parsed,
+            fields: fields,
+            admission: admission,
+        }, driver, H, E, O);
+}

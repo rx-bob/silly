@@ -144,7 +144,7 @@ fn check_drain() {
     };
     var driver = silly::NoState {
     };
-    silly::drain_worker_connections(storage, driver, silly::no_server_observer);
+    silly::drain_worker_connections(storage, driver, 0, silly::no_server_observer);
     assert(phases[0].phase == silly::ConnectionPhase.Free);
     assert(phases[1].phase == silly::ConnectionPhase.Free);
     assert(phases[2].phase == silly::ConnectionPhase.Writing);

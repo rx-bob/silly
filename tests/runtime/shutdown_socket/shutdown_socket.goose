@@ -165,12 +165,17 @@ fn options(timeout: i64) -> silly::RuntimeOptions {
     };
 }
 
-thread_fn supervisor(listener: i32, wake: i32, mode: i64, selection: silly::ServerLog, error_log: silly::ErrorLog) {
+thread_fn supervisor(listener: i32, wake: i32, mode: i64, selection: silly::ServerLog,
+    error_log: silly::ErrorLog, h2: bool) {
     var settings = options(if mode == 2 {
             5000
         } else {
             50
         });
+    if h2 {
+        settings.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        };
+    }
     settings.worker.log_selection = selection;
     settings.worker.error_log = error_log;
     let result = silly::run_runtime_with_executor(settings, silly_transport::Descriptor {
@@ -189,7 +194,7 @@ thread_fn supervisor(listener: i32, wake: i32, mode: i64, selection: silly::Serv
 }
 
 fn start(mode: i64 = 0, selection: silly::ServerLog = silly::ServerLog.Configured,
-    error_log: silly::ErrorLog = silly::ErrorLog.Inherit) -> Running {
+    error_log: silly::ErrorLog = silly::ErrorLog.Inherit, h2: bool = false) -> Running {
     assert(native_control::native_test_reset(0) == 0);
     qlimit<ForeignResource>(1);
     qlimit<Started>(2);
@@ -202,7 +207,7 @@ fn start(mode: i64 = 0, selection: silly::ServerLog = silly::ServerLog.Configure
     assert(port.status == silly_transport::IoStatus.Ready);
     var wake = silly_transport::wake_pair();
     assert(wake.status == silly_transport::IoStatus.Ready);
-    let thread = thread_spawn(supervisor, listener.descriptor.fd, wake.reader.fd, mode, selection, error_log);
+    let thread = thread_spawn(supervisor, listener.descriptor.fd, wake.reader.fd, mode, selection, error_log, h2);
     listener.descriptor.fd = -1;
     wake.reader.fd = -1;
     let first, has_first = qget<Started>(10000);

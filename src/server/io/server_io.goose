@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.http2.session.upgrade;
 import src.policy.response_policy;
 import src.server.connection.connection;
 import src.server.core.server_access_log;
@@ -9,6 +10,7 @@ import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_body;
 import src.server.io.server_buffers;
+import src.server.io.server_head;
 import src.server.policy.server_policy;
 import src.server.policy.server_request_errors;
 
@@ -19,7 +21,7 @@ struct AdmittedHead {
 }
 
 fn read_connection<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
-    options: ServerOptions, driver: D&) {
+    options: ServerOptions, driver: D&, owner: H2OwnerStorage&) {
     if connection.phase == ConnectionPhase.ReadingBody {
         read_request_body(connection, buffers, options, driver, H, E, O);
         return;
@@ -27,7 +29,7 @@ fn read_connection<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffe
     if !read_staging(connection, buffers, options, E) {
         return;
     }
-    consume_request_head(connection, buffers, options, driver, H, E, O);
+    consume_request_head(connection, buffers, options, driver, owner, H, E, O);
 }
 
 fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) -> bool {
@@ -59,7 +61,7 @@ fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options:
 }
 
 fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
-    options: ServerOptions, driver: D&) {
+    options: ServerOptions, driver: D&, owner: H2OwnerStorage&) {
     let space = buffers.input.len - connection.input_bytes;
     let count = min(space, connection.staged_bytes - connection.staged_read);
     copy_server_bytes(buffers.input[connection.input_bytes..],
@@ -79,7 +81,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     if scanned == HeadResult.Complete {
         connection.staged_read -= connection.input_bytes - connection.scan.head_bytes;
         connection.input_bytes = connection.scan.head_bytes;
-        begin_request_body(connection, buffers, options, driver, H, E, O);
+        begin_request_body(connection, buffers, options, driver, owner, H, E, O);
         if connection.phase == ConnectionPhase.ReadingBody {
             consume_request_body(connection, buffers, options, driver, H, E, O);
         }
@@ -89,7 +91,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
 }
 
 fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
-    options: ServerOptions, driver: D&) {
+    options: ServerOptions, driver: D&, owner: H2OwnerStorage&) {
     var fields: HeaderView[>..] = [];
     var index: HeaderIndexEntry[>..] = [];
     let parsed = parse_head(buffers.input[..connection.scan.head_bytes], fields, index, options.limits);
@@ -99,58 +101,22 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
     }
     connection.http_minor = parsed.http_minor;
     connection.close_after_reply = !request_persistent(fields, parsed.http_minor);
-
-    let host = effective_host_context(parsed, connection.listener_id, connection.tls_provider != 0);
-    var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
-    let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
-    if auth_denied {
-        admission = BodyAdmission {
-            status: 421,
-            cap: options.body_limits.bytes_max,
-            host: admission.host,
-            ..
-        };
-    }
-    if !admission.streamed {
-        admission.cap = min(admission.cap, options.limits.body_bytes_max);
-    } else if !driver_streaming(driver) {
-        admission.status = 501;
-    }
-    connection.execution_lane = admission.execution_lane;
-    connection.completion.listener_id = connection.listener_id;
-    connection.completion.scope = admission.host.scope;
-    connection.completion.route_id = admission.route_id;
-    connection.completion.selection = admission.selection;
-    connection.host_selection = admission.host;
-    select_access_capture(connection, driver, parsed, index, buffers, admission);
-    if auth_denied {
-        connection.response_policy = ResponsePolicyState {
-            emit_request_errors: global_request_errors(driver),
-            ..
-        };
-        request_error(connection, buffers, options, ResponseFailure {
-                kind: ResponseFailureKind.Admission,
-                status: 421,
-                ..
-            }, default_response_error);
+    let upgrade = h2c_reserve(owner, connection, buffers, options, H2UpgradeHead {
+            parsed: parsed,
+            fields: fields
+        }, driver);
+    if upgrade == H2UpgradeResult.Reserved {
         return;
     }
-    if admission.status == 421 || admission.status == 400 {
-        let policy = resolve_response_policy(driver, parsed, fields, admission);
-        connection.response_policy = ResponsePolicyState {
-            emit_request_errors: policy.emit_request_errors,
-            ..
-        };
-    } else {
-        connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
-        if finish_policy_request(connection, buffers, options, parsed, E) {
-            return;
-        }
+    if upgrade == H2UpgradeResult.Invalid {
+        request_head_error(connection, buffers, options, HeadResult.BadRequest, E);
+        return;
     }
-    continue_request_body(connection, buffers, options, AdmittedHead {
+
+    begin_http1_body(connection, buffers, options, H1ParsedHead {
             parsed: parsed,
             fields: fields,
-            admission: admission,
+            index: index
         }, driver, H, E, O);
 }
 

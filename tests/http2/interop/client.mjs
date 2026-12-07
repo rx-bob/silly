@@ -7,7 +7,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { readFileSync } from 'node:fs';
-import { aggregateCredit, configuredCredit, configuredExecutorSerial, configuredInputPause, continuationAndRefusal, tlsPressure } from './frames.mjs';
+import { aggregateCredit, configuredCredit, configuredExecutorSerial, configuredInputPause, continuationAndRefusal, tlsPressure, legacyUpgrade, gracefulDrain } from './frames.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [binary, certificate, key, scopeDirectory] = process.argv.slice(2);
@@ -257,7 +257,7 @@ async function streaming(url) {
   }
 }
 
-async function persistentHttp1(url) {
+async function persistentHttp1(url, fallbackUpgrade = false) {
   const secure = url.startsWith('https:');
   const transport = secure ? https : http;
   const agent = new transport.Agent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false,
@@ -282,7 +282,11 @@ async function persistentHttp1(url) {
     assert.equal(first.body, 'ok');
     assert.equal(second.body, 'ok');
     assert.equal(first.socket, second.socket);
-    if (!secure) {
+    const framed = await request({ Connection: 'Upgrade, HTTP2-Settings', Upgrade: 'h2c',
+      'HTTP2-Settings': 'AAQAAP__', 'Content-Length': '0' });
+    assert.equal(framed.status, 200);
+    assert.equal(framed.body, 'ok');
+    if (secure || fallbackUpgrade) {
       const upgrade = await request({ Connection: 'Upgrade, HTTP2-Settings', Upgrade: 'h2c',
         'HTTP2-Settings': 'AAQAAP__' });
       assert.equal(upgrade.status, 200);
@@ -717,3 +721,64 @@ async function configuredBudget() {
   } finally { await stopChild(accepted); }
 }
 await configuredBudget();
+
+async function upgradeScenario(mode, short = false) {
+  const port = await reservePort();
+  const child = spawn(binary, [mode, String(port)], {
+    env: { ...process.env, ...(short ? { SILLY_H2_TEST_UPGRADE: 'short' } : {}) },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(port, child);
+    await legacyUpgrade(port, false, true, true);
+    await legacyUpgrade(port);
+    await legacyUpgrade(port, true, true);
+    console.log(`${mode}: legacy upgrade, persisted H1 and stream-one handoff passed`);
+  } finally {
+    await stopChild(child);
+  }
+}
+
+async function drainScenario(mode, positive, secure = false) {
+  const port = await reservePort();
+  const args = [mode, String(port), ...(secure ? [certificate, key] : [])];
+  const child = spawn(binary, args, {
+    env: { ...process.env, SILLY_H2_TEST_DRAIN: positive ? 'positive' : 'zero' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(port, child);
+    const exit = once(child, 'exit');
+    await gracefulDrain(port, () => child.kill('SIGTERM'), positive, secure);
+    let timer;
+    const [code] = await Promise.race([exit, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('graceful drain exit deadline')), 5000);
+    })]).finally(() => clearTimeout(timer));
+    assert.equal(code, 0);
+    console.log(`${mode}: graceful ${positive ? 'positive timeout' : 'peer closure'} passed`);
+  } finally {
+    await stopChild(child);
+  }
+}
+
+await upgradeScenario('http2');
+await upgradeScenario('http2-runtime');
+await upgradeScenario('http2', true);
+
+async function disabledUpgradeScenario() {
+  const port = await reservePort();
+  const child = spawn(binary, ['http2', String(port)], {
+    env: { ...process.env, SILLY_H2_TEST_UPGRADE: 'off' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(port, child);
+    await persistentHttp1(`http://127.0.0.1:${port}`, true);
+    const session = http2.connect(`http://127.0.0.1:${port}`);
+    try { assertHealth(await get(session)); } finally { session.destroy(); }
+  } finally { await stopChild(child); }
+}
+await disabledUpgradeScenario();
+await drainScenario('http2', true);
+await drainScenario('http2-runtime', false);
+await drainScenario('http2-runtime-executor', true, true);

@@ -161,3 +161,73 @@ machine Http2ProductionAdmission
     end
   end
 end
+
+# A seeded allowance near its boundary represents abstract classified events,
+# not a wire traffic pattern. Time is monotonic and the delay is 100 ms.
+machine Http2DelayAdmission
+  field enabled: Bool
+  field allowance: Nat(0..4)
+  field active: Bool
+  field deadline: Nat
+  field pending: Bool
+  field running: Nat(0..1)
+  field sibling_allowance: Nat(0..4)
+  field now: Nat
+
+  init()
+  action signal(now: Nat)
+  action queue()
+  action tick(now: Nat)
+  action dispatch()
+  action deliver()
+
+  law :delay_fixed_recovery do
+    case Http2DelayAdmission.new(enabled: true, allowance: 0, active: true, deadline: 110, pending: true, running: 0, sibling_allowance: 4, now: 10).signal(20)
+    when StepResult.accepted(n) then n.active and n.deadline == 110 and n.sibling_allowance == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :delay_early_tick_keeps_pending do
+    case Http2DelayAdmission.new(enabled: true, allowance: 0, active: true, deadline: 110, pending: true, running: 0, sibling_allowance: 4, now: 10).tick(109)
+    when StepResult.accepted(n) then n.active and n.pending and n.running == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :delay_exact_deadline_recovers do
+    case Http2DelayAdmission.new(enabled: true, allowance: 0, active: true, deadline: 110, pending: true, running: 0, sibling_allowance: 4, now: 109).tick(110)
+    when StepResult.accepted(n) then not n.active and n.pending and n.allowance == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :delay_disabled_identity do
+    case Http2DelayAdmission.new(enabled: false, allowance: 1, active: false, deadline: 0, pending: false, running: 0, sibling_allowance: 4, now: 0).signal(10)
+    when StepResult.accepted(n) then not n.active and n.allowance == 1 and n.deadline == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :delay_single_ordinary_signal do
+    case Http2DelayAdmission.new(enabled: true, allowance: 4, active: false, deadline: 0, pending: false, running: 0, sibling_allowance: 4, now: 0).signal(10)
+    when StepResult.accepted(n) then not n.active and n.allowance == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :delay_delivery_saturates do
+    case Http2DelayAdmission.new(enabled: true, allowance: 4, active: false, deadline: 0, pending: false, running: 1, sibling_allowance: 4, now: 110).deliver()
+    when StepResult.accepted(n) then n.allowance == 4 and n.running == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :delay_active_deadline_is_invariant do |now: Nat, later: Nat|
+    case Http2DelayAdmission.new(enabled: true, allowance: 0, active: true, deadline: now + 100, pending: true, running: 0, sibling_allowance: 4, now: now).signal(later)
+    when StepResult.accepted(n) then n.active and n.deadline == now + 100 and n.allowance == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :delay_prevents_dispatch do |now: Nat|
+    case Http2DelayAdmission.new(enabled: true, allowance: 0, active: true, deadline: now + 100, pending: true, running: 0, sibling_allowance: 4, now: now).dispatch()
+    when StepResult.accepted(n) then n.running == 0 and n.pending
+    when StepResult.rejected(_) then true
+    end
+  end
+
+end

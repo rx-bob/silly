@@ -231,6 +231,8 @@ struct Http2Limits {
     max_streaming_requests: i64 = 1,
     input_window_bytes: i64 = H2_INITIAL_CREDIT,
     idle_timeout_ms: i64 = 10000,
+    graceful_shutdown_timeout_ms: i64 = 0,
+    dos_delay_ms: i64 = 100,
 }
 
 struct BufferSizeResult {
@@ -242,6 +244,7 @@ enum ListenerProtocols {
     Http1,
     Http1AndHttp2 {
         tls_provider: i64 = 0,
+        allow_h2c_upgrade: bool = true,
         limits: Http2Limits = Http2Limits {
         },
     },

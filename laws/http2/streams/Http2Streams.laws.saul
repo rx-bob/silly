@@ -84,3 +84,58 @@ machine Http2Streams
     end
   end
 end
+
+# One connection slot and one reserved upgrade lease. The handoff event
+# denotes a complete 101 and full client preface, not a partial write.
+machine Http2UpgradeLease
+  field generation: Nat
+  field lease: Bool
+  field phase: Nat(0..2)
+  field dispatches: Nat
+  field completions: Nat
+
+  init()
+  action reserve()
+  action handoff()
+  action complete()
+  action reuse()
+  action stale_release(generation: Nat)
+
+  law :upgrade_reservation_no_dispatch do
+    case Http2UpgradeLease.new(generation: 1, lease: false, phase: 0, dispatches: 0, completions: 0).reserve()
+    when StepResult.accepted(n) then n.lease and n.phase == 1 and n.dispatches == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :upgrade_duplicate_handoff_idempotent do
+    case Http2UpgradeLease.new(generation: 1, lease: true, phase: 2, dispatches: 1, completions: 0).handoff()
+    when StepResult.accepted(n) then n.dispatches == 1 and n.lease
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :upgrade_abort_no_dispatch do
+    case Http2UpgradeLease.new(generation: 1, lease: true, phase: 1, dispatches: 0, completions: 0).complete()
+    when StepResult.accepted(n) then not n.lease and n.dispatches == 0 and n.completions == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :upgrade_stale_generation_identity do
+    case Http2UpgradeLease.new(generation: 2, lease: true, phase: 1, dispatches: 1, completions: 1).stale_release(1)
+    when StepResult.accepted(n) then n.lease and n.completions == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :upgrade_stale_key_cannot_release do |count: Nat|
+    case Http2UpgradeLease.new(generation: 2, lease: true, phase: 1, dispatches: count, completions: count).stale_release(1)
+    when StepResult.accepted(n) then n.lease and n.completions == count
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :upgrade_no_lease_no_completion do |s: Http2UpgradeLease|
+    case s.complete()
+    when StepResult.accepted(n) then s.lease or n.completions == s.completions
+    when StepResult.rejected(_) then true
+    end
+  end
+
+end

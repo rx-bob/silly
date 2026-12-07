@@ -137,3 +137,54 @@ proof :other_connection_dispatches_under_its_own_policy do qed end
 proof :generation_reuse_does_not_mutate_new_owner do qed end
 proof :pending_dispatch_runs_once_with_reserved_output do qed end
 proof :repeated_pending_pump_is_idempotent do qed end
+
+implement Http2DelayAdmission
+  def init() : StepResult(Http2DelayAdmission)
+    StepResult.accepted(Http2DelayAdmission.new(enabled: true, allowance: 1, active: false, deadline: 0, pending: false, running: 0, sibling_allowance: 4, now: 0))
+  end
+  on signal(now: Nat) do
+    guard now >= self.now, :clock
+    if not self.enabled or self.active
+      self.with(now: now)
+    elsif self.allowance <= 1
+      self.with(now: now, active: true, allowance: 0, deadline: now + 100)
+    else
+      self.with(now: now, allowance: self.allowance - 1)
+    end
+  end
+  on queue() do
+    self.with(pending: true)
+  end
+  on tick(now: Nat) do
+    guard now >= self.now, :clock
+    if self.active and now >= self.deadline
+      self.with(now: now, active: false, deadline: 0, allowance: 4)
+    else
+      self.with(now: now)
+    end
+  end
+  on dispatch() do
+    if self.active or not self.pending or self.running > 0
+      self
+    else
+      self.with(pending: false, running: 1)
+    end
+  end
+  on deliver() do
+    if self.enabled and not self.active and self.allowance < 4
+      self.with(running: 0, allowance: self.allowance + 1)
+    else
+      self.with(running: 0)
+    end
+  end
+end
+
+proof :delay_fixed_recovery do qed end
+proof :delay_early_tick_keeps_pending do qed end
+proof :delay_exact_deadline_recovers do qed end
+proof :delay_disabled_identity do qed end
+proof :delay_single_ordinary_signal do qed end
+proof :delay_delivery_saturates do qed end
+
+proof :delay_active_deadline_is_invariant do |now, later| qed end
+proof :delay_prevents_dispatch do |now| qed end

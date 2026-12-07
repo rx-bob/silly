@@ -18,6 +18,7 @@ struct ExecutorOptions {
     task_timeout_ms: i64 = 30000,
 }
 struct ExecWork {
+    accepted_h2: bool = false,
     listener_id: i64 = 0,
     host_selection: HostSelection = HostSelection {
     },

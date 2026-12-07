@@ -1,0 +1,74 @@
+require "LAWS"
+
+implement Http2Drain
+  def init() : StepResult(Http2Drain)
+    StepResult.accepted(Http2Drain.new(phase: 0, timeout: 50, acted: 3, parsed: 3, cutoff: 0, last_advertised: 0, frozen: false, announcement_at: 0, half_close_at: 0, announcements: 0, finals: 0, terminal: false, now: 0))
+  end
+
+  on begin() do
+    if self.phase == 0 and not self.terminal
+      self.with(phase: 1, announcements: self.announcements + 1)
+    else
+      self
+    end
+  end
+
+  on accept(stream_id: Nat, now: Nat) do
+    guard now >= self.now, :clock
+    if stream_id > self.parsed and stream_id <= 2147483647
+      if not self.frozen or stream_id <= self.cutoff
+        self.with(acted: if self.frozen then self.acted else stream_id end, parsed: stream_id, now: now)
+      else
+        self.with(parsed: stream_id, now: now)
+      end
+    else
+      self.with(now: now)
+    end
+  end
+
+  on commit_announcement(now: Nat) do
+    guard now >= self.now, :clock
+    if self.phase == 1
+      self.with(phase: 2, announcement_at: now, last_advertised: 2147483647, now: now)
+    else
+      self.with(now: now)
+    end
+  end
+
+  on tick(now: Nat) do
+    guard now >= self.now, :clock
+    if self.phase == 2 and now >= self.announcement_at + 1000
+      self.with(phase: 3, cutoff: self.acted, frozen: true, now: now)
+    elsif self.phase == 4 and self.timeout > 0 and now >= self.half_close_at + self.timeout
+      self.with(phase: 5, terminal: true, now: now)
+    else
+      self.with(now: now)
+    end
+  end
+
+  on commit_final(now: Nat) do
+    guard now >= self.now, :clock
+    if self.phase == 3
+      self.with(phase: 4, finals: self.finals + 1, half_close_at: now, last_advertised: self.cutoff, now: now)
+    else
+      self.with(now: now)
+    end
+  end
+
+  on close() do
+    self.with(phase: 5, terminal: true)
+  end
+
+  on force() do
+    self.with(phase: 5, terminal: true)
+  end
+end
+
+proof :one_announcement_per_drain do qed end
+proof :final_cutoff_covers_acted_streams do qed end
+proof :post_cutoff_id_is_not_acted do qed end
+proof :final_write_starts_half_close_wait do qed end
+proof :zero_timeout_never_forces_expiry do qed end
+proof :terminal_transition_is_idempotent do qed end
+proof :advertised_cutoffs_never_increase do qed end
+proof :half_close_deadline_does_not_extend do qed end

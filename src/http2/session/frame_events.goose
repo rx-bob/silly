@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.http2.hpack.hpack;
+import src.http2.session.admission.delay;
 import src.http2.session.connection;
 import src.http2.session.requests;
 import src.http2.session.responses;
@@ -99,11 +100,22 @@ fn h2_open_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
         h2_control_code(session, 3, id, 5);
         return;
     }
+    if h2_drain_refuses(session, id) {
+        session.streams.highest = id;
+        h2_control_code(session, 3, id, 7);
+        return;
+    }
+    if h2_delay_active(session) && owner.streams.free_slots.len <= 1 {
+        session.streams.highest = id;
+        h2_control_code(session, 3, id, 7);
+        return;
+    }
     let key = h2_stream_open(owner.streams, session.streams, connection.slot, connection.generation, id);
     if key.slot < 0 {
         h2_control_code(session, 3, id, 7);
         return;
     }
+    h2_drain_accept(session, id);
     h2_track_open(session, key);
     if session.initial_ack {
         owner.streams.slots[key.slot].window.receive = min(H2_INITIAL_CREDIT, session.limits.input_window_bytes);
@@ -387,6 +399,7 @@ fn h2_handle_frame<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
             } else {
                 let key = h2_stream_find(owner.streams, session.streams.slot, session.generation, header.stream_id);
                 if key.slot >= 0 {
+                    h2_delay_peer_cancel(session, owner.requests[key.slot], turn.now);
                     h2_complete_request(owner, session, key, driver, turn.hooks, TransferOutcome.Cancelled, O);
                 }
             }

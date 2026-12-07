@@ -48,19 +48,27 @@ function request(port, path, post = false, extra = Buffer.alloc(0), secure = fal
 }
 
 class Peer {
-  constructor(socket) {
+  constructor(socket, expectSwitch = false) {
     this.socket = socket;
     this.events = new EventEmitter();
     this.pending = Buffer.alloc(0);
     this.received = [];
     this.receivedBytes = 0;
     this.failure = null;
+    this.switchReply = expectSwitch ? null : "";
     socket.on('data', bytes => {
       if (bytes.length > FRAME_CAPTURE_BYTES_MAX - this.pending.length - this.receivedBytes) {
         socket.destroy(new Error('fixture frame byte limit exceeded'));
         return;
       }
       this.pending = Buffer.concat([this.pending, bytes]);
+      if (this.switchReply === null) {
+        const end = this.pending.indexOf("\r\n\r\n");
+        if (end === -1) return;
+        this.switchReply = this.pending.subarray(0, end + 4).toString();
+        this.pending = this.pending.subarray(end + 4);
+        this.events.emit('switch');
+      }
       while (this.pending.length >= 9) {
         const length = this.pending.readUIntBE(0, 3);
         if (this.pending.length < length + 9) break;
@@ -343,4 +351,97 @@ export async function configuredInputPause(port) {
     assert.deepEqual(Buffer.concat(second), Buffer.concat([body, Buffer.from('tail')]));
     console.log('Pending upload held request credit while a regular sibling completed; refill resumed upload');
   } finally { peer.socket.destroy(); }
+}
+
+async function eventDeadline(emitter, name, milliseconds = 5000) {
+  let timer;
+  return await Promise.race([
+    once(emitter, name),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${name} fixture deadline`)), milliseconds);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function readHttp1Health(socket) {
+  let bytes = Buffer.alloc(0);
+  return await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => finish(new Error('HTTP/1 fixture deadline')), 3000);
+    const finish = error => {
+      clearTimeout(timeout);
+      socket.off('data', read);
+      socket.off('error', finish);
+      if (error) reject(error);
+      else resolve(bytes.toString());
+    };
+    const read = chunk => {
+      bytes = Buffer.concat([bytes, chunk]);
+      if (bytes.length > 4096) return finish(new Error('HTTP/1 fixture size'));
+      const end = bytes.indexOf('\r\n\r\n');
+      if (end >= 0 && bytes.length >= end + 6) finish();
+    };
+    socket.on('data', read);
+    socket.once('error', finish);
+  });
+}
+
+export async function legacyUpgrade(port, later = false, empty = false, interrupted = false) {
+  const socket = net.connect(port, '127.0.0.1');
+  await once(socket, 'connect');
+  try {
+    if (later) {
+      const first = readHttp1Health(socket);
+      socket.write('GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n');
+      assert.match(await first, /^HTTP\/1\.1 200[\s\S]*\r\n\r\nok$/);
+    }
+    const peer = new Peer(socket, true);
+    const settings = empty ? '' : setting(4, 32768).toString('base64url');
+    const preface = Buffer.concat([Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n'), frame(4, 0, 0)]);
+    const head = Buffer.from('GET /healthz HTTP/1.1\r\nHost: localhost\r\n' +
+      'Connection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: ' + settings + '\r\n\r\n');
+    if (later || interrupted) {
+      socket.write(head);
+      if (peer.switchReply === null) await eventDeadline(peer.events, 'switch');
+      assert.match(peer.switchReply, /^HTTP\/1\.1 101 /);
+      if (interrupted) return;
+      socket.write(preface.subarray(0, 7));
+      socket.write(preface.subarray(7));
+    } else {
+      socket.write(Buffer.concat([head, preface]));
+    }
+    const first = await peer.next();
+    assert.match(peer.switchReply, /^HTTP\/1\.1 101 /);
+    assert.equal(first.type, 4);
+    assert.equal(first.flags, 0);
+    peer.send(4, 1, 0);
+    assert.equal((await peer.body(1)).toString(), 'ok');
+    peer.headers(3, request(port, '/healthz'));
+    assert.equal((await peer.body(3)).toString(), 'ok');
+  } finally {
+    socket.destroy();
+  }
+}
+
+export async function gracefulDrain(port, signal, positive, secure = false) {
+  const peer = await connect(port, 65535, secure);
+  try {
+    peer.headers(1, request(port, '/api/workspaces', true), false);
+    peer.headers(3, request(port, '/api/workspaces', true), false);
+    await peer.ping();
+    signal();
+    const first = await peer.until(item => item.type === 7);
+    assert.equal(first.payload.readUInt32BE(), 0x7fffffff);
+    assert.equal(first.payload.readUInt32BE(4), 0);
+    peer.send(3, 0, 1, u32(8));
+    peer.send(0, 1, 3, Buffer.from('{"name":"sibling"}'));
+    assert.equal(JSON.parse(await peer.body(3)).name, 'sibling');
+    const final = await peer.until(item => item.type === 7);
+    assert.equal(final.payload.readUInt32BE(), 3);
+    assert.equal(final.payload.readUInt32BE(4), 0);
+    if (positive) {
+      if (!peer.socket.destroyed) await eventDeadline(peer.socket, 'close');
+    }
+  } finally {
+    peer.socket.destroy();
+  }
 }

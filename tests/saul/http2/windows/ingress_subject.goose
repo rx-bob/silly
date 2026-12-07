@@ -107,7 +107,7 @@ fn commit_ingress_grant(state: IngressState&, label: u8[:], stream_id: i64) {
     assert(silly::h2_offer_start(offer, 8, 0, stream_id, payload));
     assert(silly::h2_offer_progress(offer, offer.length) == 0);
     assert(silly::h2_offer_empty(offer));
-    silly::h2_commit_control_progress(owner, session, offer);
+    silly::h2_commit_control_progress(owner, session, offer, 0);
     append_ingress(state, label, str("{\"name\":\"commit_grant\",\"args\":[", stream_id, ",", amount, "]}"));
 }
 

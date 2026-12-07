@@ -54,6 +54,7 @@ import src.http2.session.requests;
 import src.http2.session.responses;
 import src.http2.session.streaming;
 import src.http2.session.streams;
+import src.http2.session.upgrade;
 import src.http2.session.windows;
 import src.http2.wire.frames;
 import src.http2.wire.settings;
