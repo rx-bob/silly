@@ -10,15 +10,15 @@ enum Route {
 }
 
 struct App {
-    owner:     i64,
-    socket:    silly_transport::Descriptor,
+    owner: i64,
+    socket: silly_transport::Descriptor,
     fail_stop: bool,
-    stops:     i64 = 0,
+    stops: i64 = 0,
 }
 
 struct ResourcePeer {
     owner: i64,
-    fd:    i32,
+    fd: i32,
 }
 
 struct Stopped {
@@ -30,13 +30,13 @@ fn initialize(fail_stop: bool, owner: silly::Owner) -> App {
     var pair = silly_transport::wake_pair();
     assert(pair.status == silly_transport::IoStatus.Ready);
     assert(qput(ResourcePeer {
-        owner: owner.id,
-        fd:    pair.writer.fd,
-    }));
+            owner: owner.id,
+            fd: pair.writer.fd,
+        }));
     pair.writer.fd = -1;
     return App {
-        owner:     owner.id,
-        socket:    pair.reader,
+        owner: owner.id,
+        socket: pair.reader,
         fail_stop: fail_stop,
         ..
     };
@@ -47,7 +47,7 @@ fn define(router: silly::Router<Route>&, app: App&) {
     router.get("/same", Route.Value);
 }
 
-fn handle(ctx: silly::Context<App, silly::NoStream>&, route: Route) {
+fn handle(ctx: silly::Context<App, silly::NoStream> & , route: Route) {
     abort("invalid route plan reached endpoint");
 }
 
@@ -59,9 +59,9 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
             assert(silly_transport::close(app.socket).status == silly_transport::IoStatus.Ready);
             app.stops += 1;
             assert(qput(Stopped {
-                owner: app.owner,
-                count: app.stops,
-            }));
+                    owner: app.owner,
+                    count: app.stops,
+                }));
         },
         _ => {
             abort("invalid route plan emitted an event other than Stop");
@@ -116,19 +116,19 @@ fn run(fail_stop: bool) {
     let error_path = str("/tmp/silly-startup-error-", clock_ns(), ".log");
     let regular_path = str("/tmp/silly-startup-regular-", clock_ns(), ".log");
     var errors = quill::new(quill::Config {
-        output: quill::Output.File {
-            path: error_path,
-        },
-        ..
-    });
+            output: quill::Output.File {
+                path: error_path,
+            },
+            ..
+        });
     var regular = quill::new(quill::Config {
-        output: quill::Output.File {
-            path: regular_path,
-        },
-        ..
-    });
+            output: quill::Output.File {
+                path: regular_path,
+            },
+            ..
+        });
     let options = silly::RuntimeOptions {
-        workers:          2,
+        workers: 2,
         accept_queue_max: 2,
         worker: silly::WorkerOptions {
             log_selection: silly::ServerLog.Borrowed {
@@ -137,7 +137,7 @@ fn run(fail_stop: bool) {
             error_log: silly::ErrorLog.Borrowed {
                 logger: errors,
             },
-            connections_max:  2,
+            connections_max: 2,
             accepts_per_turn: 2,
             ..
         },
@@ -172,7 +172,7 @@ fn run(fail_stop: bool) {
     silly_transport::close(wake.writer);
 }
 
-fn ::main() {
+fn::main() {
     runtime_startup_test::run(false);
     runtime_startup_test::run(true);
     print("invalid worker routes release initializer resources exactly once");

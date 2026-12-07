@@ -7,6 +7,7 @@ import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.worker_drain;
 import src.runtime.worker.worker_executor;
 import src.runtime.worker.worker_message;
+import src.server.connection.server_errors;
 
 fn run_worker_state<Tag, D, E, H, O>(options: ServerOptions,
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
@@ -14,9 +15,9 @@ fn run_worker_state<Tag, D, E, H, O>(options: ServerOptions,
     if !valid_server_options(options) || wake.fd < 0 {
         silly_transport::close(owned_wake);
         return ServerResult {
-            ok:      false,
-            error:   ServerError.InvalidOptions,
-            stage:   ServerStage.Startup,
+            ok: false,
+            error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid worker options",
             ..
         };
@@ -34,7 +35,7 @@ fn run_worker_state<Tag, D, E, H, O>(options: ServerOptions,
         return worker_loop<Tag>(storage, settings, control, state, E, H, O);
     }
     return run_server_storage_loop(options, silly_transport::Descriptor {
-    }, owned_wake, driver, hooks, E, H, O, drive_loop);
+        }, owned_wake, driver, hooks, E, H, O, drive_loop);
 }
 
 fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
@@ -73,7 +74,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
         let exhausted = drain_worker_tls_accepts<Tag>(storage.connections, options, clock.count,
             driver_control_epoch(driver));
         prepare_poll(storage, silly_transport::Descriptor {
-        }, wake);
+            }, wake);
         let timeout = if exhausted || completed {
             0
         } else {
@@ -152,18 +153,18 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
         }
         let generation = connections[index].generation + 1;
         connections[index] = Connection {
-            listener_id:  message.listener_id,
-            accepted_ms:  accepted,
+            listener_id: message.listener_id,
+            accepted_ms: accepted,
             tls_provider: provider,
-            tls_session:  session,
-            socket:       socket,
-            generation:   generation,
+            tls_session: session,
+            socket: socket,
+            generation: generation,
             phase: if session == 0 {
                 ConnectionPhase.Reading
             } else {
                 ConnectionPhase.Handshake
             },
-            active_ms:        now,
+            active_ms: now,
             phase_started_ms: now,
             ..
         };
@@ -173,9 +174,9 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
 
 fn worker_io_failure(error: ServerError, io: silly_transport::IoResult) -> ServerResult {
     return ServerResult {
-        ok:           false,
-        error:        error,
-        message:      "worker transport failed",
+        ok: false,
+        error: error,
+        message: "worker transport failed",
         system_error: io.error,
         ..
     };

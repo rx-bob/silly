@@ -3,8 +3,8 @@ namespace silly_check;
 import os;
 import std;
 
-import .config;
-import .process;
+import.config;
+import.process;
 
 fn binary(config: Config, source: u8[:], mode: u8[:]) -> u8[>..] {
     return str(config.output, "/", safe_name(source), "-", mode);

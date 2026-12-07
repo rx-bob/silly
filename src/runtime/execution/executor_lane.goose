@@ -8,6 +8,7 @@ import src.runtime.execution.executor;
 import src.runtime.execution.executor_delivery;
 import src.runtime.execution.executor_response;
 import src.runtime.lifecycle.lifecycle_driver;
+import src.server.connection.server_errors;
 
 fn run_executor_lane<R, C, I, D, H, L>(start: LaneStart, seed: C) {
     run_executor_lane_with_errors<R>(start, seed, I, D, H, L, default_response_error);
@@ -15,18 +16,18 @@ fn run_executor_lane<R, C, I, D, H, L>(start: LaneStart, seed: C) {
 
 fn run_executor_lane_with_errors<R, C, I, D, H, L, E>(start: LaneStart, seed: C) {
     var app = I(seed, Owner {
-        id:              start.lane,
-        lane:            start.lane,
-        serialized_name: serialized_owner_name(start),
-    });
-    var entries:  RouteEntry<R>[>..] = [];
-    var segments: RouteSegment[>..]  = [];
-    var bytes:    u8[>..]            = [];
+            id: start.lane,
+            lane: start.lane,
+            serialized_name: serialized_owner_name(start),
+        });
+    var entries: RouteEntry<R>[>..] = [];
+    var segments: RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
     var router = Router<R> {
-        entries:  entries,
+        entries: entries,
         segments: segments,
-        bytes:    bytes,
-        limits:   start.server.route_limits,
+        bytes: bytes,
+        limits: start.server.route_limits,
         ..
     };
     D(router, app);
@@ -42,10 +43,10 @@ fn run_prepared_executor_lane<R, A, H, L, E>(start: LaneStart, plan: RoutePlan<R
     };
     var driver = LifecycleDriver<R, A> {
         plan: plan,
-        app:  app,
+        app: app,
         owner: Owner {
-            id:              start.lane,
-            lane:            start.lane,
+            id: start.lane,
+            lane: start.lane,
             serialized_name: serialized_owner_name(start),
         },
         ..
@@ -64,11 +65,11 @@ fn run_prepared_executor_lane<R, A, H, L, E>(start: LaneStart, plan: RoutePlan<R
         hooks.failure = started;
         if started == HookResult.Ok {
             publish_executor_report(start.report_wake, ExecutorReport {
-                lane:  start.lane,
-                ready: true,
-                ok:    true,
-                ..
-            });
+                    lane: start.lane,
+                    ready: true,
+                    ok: true,
+                    ..
+                });
             stage = ServerStage.Service;
             error = drive_executor_lane(start, driver, hooks, H, L, E);
         }
@@ -82,21 +83,21 @@ fn run_prepared_executor_lane<R, A, H, L, E>(start: LaneStart, plan: RoutePlan<R
     }
     silly_transport::close(control);
     publish_executor_report(start.report_wake, ExecutorReport {
-        lane: start.lane,
-        ok:   error == ServerError.None && hooks.failure == HookResult.Ok,
-        error: if error != ServerError.None || hooks.failure == HookResult.Ok {
-            error
-        } else {
-            ServerError.Hook
-        },
-        stage:        stage,
-        route_issue:  issue,
-        hook_failure: hooks.failure,
-        ..
-    });
+            lane: start.lane,
+            ok: error == ServerError.None && hooks.failure == HookResult.Ok,
+            error: if error != ServerError.None || hooks.failure == HookResult.Ok {
+                error
+            } else {
+                ServerError.Hook
+            },
+            stage: stage,
+            route_issue: issue,
+            hook_failure: hooks.failure,
+            ..
+        });
 }
 
-fn drive_executor_lane<R, A, H, L, E>(start: LaneStart, driver: LifecycleDriver<R, A>&,
+fn drive_executor_lane<R, A, H, L, E>(start: LaneStart, driver: LifecycleDriver<R, A> & ,
     hooks: HookState&) -> ServerError {
     if start.lane == 0 {
         return executor_lane_loop<ExecutorLane0>(start, driver, hooks, H, L, E);
@@ -110,12 +111,12 @@ fn drive_executor_lane<R, A, H, L, E>(start: LaneStart, driver: LifecycleDriver<
     return executor_lane_loop<ExecutorLane3>(start, driver, hooks, H, L, E);
 }
 
-fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDriver<R, A>&,
+fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDriver<R, A> & ,
     hooks: HookState&) -> ServerError {
     let control = silly_transport::Descriptor {
         fd: start.wake,
     };
-    let fds:       i32[1] = [start.wake];
+    let fds: i32[1] = [start.wake];
     let interests: i32[1] = [silly_transport::READ];
     var events: i32[1] = [0];
     while true {
@@ -137,28 +138,28 @@ fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDri
             let now = silly_transport::monotonic_ms();
             if now.status != silly_transport::IoStatus.Ready {
                 deliver_lane_reply(start, LaneReply {
-                    key:        task.work.key,
-                    outcome:    ExecutionOutcome.Unavailable,
-                    completion: task.work.completion,
-                    ..
-                });
+                        key: task.work.key,
+                        outcome: ExecutionOutcome.Unavailable,
+                        completion: task.work.completion,
+                        ..
+                    });
                 abandon_lane_tasks<Tag>(start);
                 return ServerError.Clock;
             }
             if now.count >= task.work.deadline_ms {
                 deliver_lane_reply(start, LaneReply {
-                    key:        task.work.key,
-                    outcome:    ExecutionOutcome.Deadline,
-                    completion: task.work.completion,
-                    ..
-                });
+                        key: task.work.key,
+                        outcome: ExecutionOutcome.Deadline,
+                        completion: task.work.completion,
+                        ..
+                    });
             } else if !runtime_control_admit(start.control_epoch) {
                 deliver_lane_reply(start, LaneReply {
-                    key:        task.work.key,
-                    outcome:    ExecutionOutcome.Abandoned,
-                    completion: task.work.completion,
-                    ..
-                });
+                        key: task.work.key,
+                        outcome: ExecutionOutcome.Abandoned,
+                        completion: task.work.completion,
+                        ..
+                    });
             } else {
                 let reply = execute_lane_work(start, task.work, driver, hooks, H, L, E);
                 deliver_lane_reply(start, reply);
@@ -175,7 +176,7 @@ fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDri
 }
 
 fn quiesce_lane_submissions(start: LaneStart) {
-    let fds:       i32[1] = [-1];
+    let fds: i32[1] = [-1];
     let interests: i32[1] = [0];
     var events: i32[1] = [0];
     while runtime_control_submissions(start.control_epoch) > 0
@@ -191,11 +192,11 @@ fn abandon_lane_tasks<Tag>(start: LaneStart) {
             break;
         }
         deliver_lane_reply(start, LaneReply {
-            key:        task.work.key,
-            outcome:    ExecutionOutcome.Abandoned,
-            completion: task.work.completion,
-            ..
-        });
+                key: task.work.key,
+                outcome: ExecutionOutcome.Abandoned,
+                completion: task.work.completion,
+                ..
+            });
     }
 }
 

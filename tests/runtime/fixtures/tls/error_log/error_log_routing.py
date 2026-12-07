@@ -1,4 +1,3 @@
-"""Drive the two public server entry points with one pair of borrowed loggers."""
 import json
 import pathlib
 import select
@@ -28,19 +27,20 @@ def check(binary, certificate, key, ca):
                 port, system_error = map(int, server.stdout.readline().split())
                 address = ("127.0.0.1", port)
                 with socket.create_connection(address, timeout=10) as stalled:
-                    # Keep one handshake pending while a second connection completes.
                     with socket.create_connection(address, timeout=10) as sock:
                         with context.wrap_socket(sock, server_hostname="localhost") as tls:
                             tls.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
                             response = b""
-                            while b"\r\n\r\n" not in response or not response.endswith(b"ok"):
+                            for _ in range(16):
+                                if b"\r\n\r\n" in response and response.endswith(b"ok"):
+                                    break
                                 chunk = tls.recv(4096)
                                 assert chunk, response
                                 response += chunk
+                            assert b"\r\n\r\n" in response and response.endswith(b"ok"), response
                             assert response.startswith(b"HTTP/1.1 200"), response
                     assert not select.select([stalled], [], [], 0)[0], "control completed after stalled handshake"
                     assert stalled.recv(1) == b"", "pending handshake did not time out"
-                # A TLS close notification during a body is an ordinary peer EOF.
                 with socket.create_connection(address, timeout=10) as sock:
                     tls = context.wrap_socket(sock, server_hostname="localhost")
                     try:
@@ -49,8 +49,6 @@ def check(binary, certificate, key, ca):
                         try:
                             tls.unwrap().close()
                         except ssl.SSLError:
-                            # OpenSSL may reject response bytes following our close notification.
-                            # The drained access capture checks the actual proposed response.
                             pass
                     finally:
                         tls.close()

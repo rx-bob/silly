@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.response.response_errors;
+import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_contract;
@@ -85,7 +87,10 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             && read.status != silly_transport::IoStatus.Interrupted {
             connection.completion.system_error = read.error;
             report_request_failure(connection, options.resolved_error_logger, "read_error", false,
-                connection.completion.status, read.error, connection.tls_failure_code);
+                connection.completion.status, RequestFailureCodes {
+                    system_error: read.error,
+                    transport_code: connection.tls_failure_code,
+                });
             slot.input_eof = true;
         }
     }

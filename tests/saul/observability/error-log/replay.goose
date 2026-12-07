@@ -44,7 +44,8 @@ fn select(replay: i64, connection: silly::Connection&, global: bool, host: i64, 
     } else {
         path
     };
-    let action = str("{\"name\":\"select\",\"args\":[", global, ",", selected_host, ",", selected_path, ",", foreign, "]}");
+    let action = str("{\"name\":\"select\",\"args\":[", global, ",", selected_host, ",",
+        selected_path, ",", foreign, "]}");
     begin(replay, action);
     error_log_subject::select(connection, global, host, path, scope);
     finish(replay, action, connection, 0);
@@ -53,7 +54,6 @@ fn select(replay: i64, connection: silly::Connection&, global: bool, host: i64, 
 fn inert(replay: i64, connection: silly::Connection&, name: u8[:], attempts: i64) {
     let action = str("{\"name\":\"", name, "\",\"args\":[]}");
     begin(replay, action);
-    // Ordered owner dispatches no reporting operation for these events.
     finish(replay, action, connection, attempts);
 }
 

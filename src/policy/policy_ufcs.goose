@@ -1,5 +1,5 @@
-import .cors_types;
-import .response_policy;
+import.cors_types;
+import.response_policy;
 
 fn cors<R>(router: silly::Router<R>&, policy: silly::CorsPolicy) {
     silly::cors(router, policy);

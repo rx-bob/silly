@@ -15,6 +15,7 @@ import src.runtime.shutdown.shutdown;
 import src.runtime.shutdown.shutdown_types;
 import src.runtime.worker.worker_message;
 import src.runtime.worker.worker_options;
+import src.server.connection.server_errors;
 
 fn run_runtime<C, W>(options: RuntimeOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, seed: C) -> ServerResult {
@@ -41,9 +42,9 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     resolved.worker.log_resolved = true;
     var control = wake;
     var result = ServerResult {
-        ok:      false,
-        error:   ServerError.InvalidOptions,
-        stage:   ServerStage.Startup,
+        ok: false,
+        error: ServerError.InvalidOptions,
+        stage: ServerStage.Startup,
         message: "invalid runtime options",
         ..
     };
@@ -89,11 +90,11 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
     initialize_executor_mailboxes(options.executor, options.workers);
     qlimit<RuntimeExit>(8);
     var handle = ShutdownHandle {
-        worker_count:    options.workers,
-        lane_count:      options.executor.lanes,
+        worker_count: options.workers,
+        lane_count: options.executor.lanes,
         accept_capacity: options.accept_queue_max,
-        task_capacity:   options.executor.queue_max,
-        reply_capacity:  options.executor.outstanding_per_owner,
+        task_capacity: options.executor.queue_max,
+        reply_capacity: options.executor.outstanding_per_owner,
         ..
     };
     for index in listeners.len {
@@ -146,9 +147,9 @@ fn open_shutdown_owners(handle: ShutdownHandle&) -> ServerResult {
     var reports = silly_transport::wake_pair();
     if reports.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok:           false,
-            error:        ServerError.Wake,
-            stage:        ServerStage.Startup,
+            ok: false,
+            error: ServerError.Wake,
+            stage: ServerStage.Startup,
             system_error: reports.error,
             ..
         };
@@ -174,15 +175,15 @@ fn spawn_runtime_workers<C, W>(options: RuntimeOptions, handle: ShutdownHandle&,
     worker_settings.listener_tls_context = options.listener_tls_context;
     for owner in workers.len {
         workers[owner].thread = thread_spawn_contained(W, WorkerStart {
-            control_epoch:  handle.epoch,
-            options:        worker_settings,
-            owner:          owner,
-            wake:           workers[owner].reader.fd,
-            report_wake:    handle.reports_writer.fd,
-            executor:       options.executor,
-            lane_writers:   writers,
-            listener_count: listener_count,
-        }, seed);
+                control_epoch: handle.epoch,
+                options: worker_settings,
+                owner: owner,
+                wake: workers[owner].reader.fd,
+                report_wake: handle.reports_writer.fd,
+                executor: options.executor,
+                lane_writers: writers,
+                listener_count: listener_count,
+            }, seed);
         workers[owner].reader.fd = -1;
         start_runtime_monitor(workers[owner], false, owner, handle.reports_writer.fd);
     }
@@ -197,10 +198,10 @@ fn open_runtime_workers(workers: RuntimeWorker[:]) -> ServerResult {
                 silly_transport::close(worker.writer);
             }
             return ServerResult {
-                ok:           false,
-                error:        ServerError.Wake,
-                stage:        ServerStage.Startup,
-                message:      "worker wake creation failed",
+                ok: false,
+                error: ServerError.Wake,
+                stage: ServerStage.Startup,
+                message: "worker wake creation failed",
                 system_error: pair.error,
                 ..
             };
@@ -242,7 +243,7 @@ fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions,
 fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: RuntimeOptions, seed: C) -> ServerResult {
     if !valid_runtime_options(options) || port < 0 || port > 65535 {
         return ServerResult {
-            ok:    false,
+            ok: false,
             error: ServerError.InvalidOptions,
             stage: ServerStage.Startup,
             ..
@@ -251,9 +252,9 @@ fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: Runtim
     var listener = silly_transport::listen(address, port, 128);
     if listener.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok:           false,
-            error:        ServerError.Listen,
-            stage:        ServerStage.Startup,
+            ok: false,
+            error: ServerError.Listen,
+            stage: ServerStage.Startup,
             system_error: listener.error,
             ..
         };
@@ -262,9 +263,9 @@ fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: Runtim
     if wake.status != silly_transport::IoStatus.Ready {
         silly_transport::close(listener.descriptor);
         return ServerResult {
-            ok:           false,
-            error:        ServerError.Wake,
-            stage:        ServerStage.Startup,
+            ok: false,
+            error: ServerError.Wake,
+            stage: ServerStage.Startup,
             system_error: wake.error,
             ..
         };

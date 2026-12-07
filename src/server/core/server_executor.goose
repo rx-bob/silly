@@ -1,10 +1,12 @@
 namespace silly;
 
-import std;
 import quill from "../../../vendors/quill";
+
+import std;
 
 import src.server.connection.connection;
 import src.server.io.server_body;
+import src.server.policy.server_request_errors;
 
 fn execution_status(outcome: ExecutionOutcome) -> i32 {
     return match outcome {
@@ -24,12 +26,12 @@ fn queue_execution<R>(driver: RoutePlan<R>&, connection: Connection&,
     return ExecutionOutcome.Unavailable;
 }
 
-fn queue_execution<R, A>(driver: RouteDriver<R, A>&, connection: Connection&,
+fn queue_execution<R, A>(driver: RouteDriver<R, A> & , connection: Connection&,
     buffers: ConnectionBuffers) -> ExecutionOutcome {
     return ExecutionOutcome.Unavailable;
 }
 
-fn queue_execution<R, A>(driver: LifecycleDriver<R, A>&, connection: Connection&,
+fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connection&,
     buffers: ConnectionBuffers) -> ExecutionOutcome {
     let executor .= driver.executor;
     if connection.scan.head_bytes > executor.options.head_bytes_max
@@ -43,20 +45,20 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A>&, connection: Connection&
     }
     connection.execution_deadline = clock.count + executor.options.task_timeout_ms;
     let work = ExecWork {
-        listener_id:    connection.listener_id,
+        listener_id: connection.listener_id,
         host_selection: connection.host_selection,
         key: TransferKey {
-            owner:                 executor.owner,
-            slot:                  connection.slot,
+            owner: executor.owner,
+            slot: connection.slot,
             connection_generation: connection.generation,
-            request_generation:    connection.request_generation,
+            request_generation: connection.request_generation,
         },
-        lane:              connection.execution_lane,
-        deadline_ms:       connection.execution_deadline,
-        head:              buffers.input[..connection.scan.head_bytes],
-        body:              buffers.request[..connection.request_bytes],
-        completion:        connection.completion,
-        response_policy:   connection.response_policy,
+        lane: connection.execution_lane,
+        deadline_ms: connection.execution_deadline,
+        head: buffers.input[..connection.scan.head_bytes],
+        body: buffers.request[..connection.request_bytes],
+        completion: connection.completion,
+        response_policy: connection.response_policy,
         close_after_reply: connection.close_after_reply,
     };
     return submit_executor(executor, work);
@@ -100,7 +102,10 @@ fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: 
         connection.completion.system_error = result.error;
         if connection.completion_pending {
             report_request_failure(connection, logger, "read_error", false, connection.completion.status,
-                result.error, connection.tls_failure_code);
+                RequestFailureCodes {
+                    system_error: result.error,
+                    transport_code: connection.tls_failure_code,
+                });
         }
         release_connection(connection);
     }
@@ -114,11 +119,11 @@ fn driver_control_epoch<R>(driver: RoutePlan<R>&) -> i64 {
     return 0;
 }
 
-fn driver_control_epoch<R, A>(driver: RouteDriver<R, A>&) -> i64 {
+fn driver_control_epoch<R, A>(driver: RouteDriver<R, A> & ) -> i64 {
     return 0;
 }
 
-fn driver_control_epoch<R, A>(driver: LifecycleDriver<R, A>&) -> i64 {
+fn driver_control_epoch<R, A>(driver: LifecycleDriver<R, A> & ) -> i64 {
     return driver.control_epoch;
 }
 
@@ -130,10 +135,10 @@ fn permit_inline<R>(driver: RoutePlan<R>&) -> bool {
     return true;
 }
 
-fn permit_inline<R, A>(driver: RouteDriver<R, A>&) -> bool {
+fn permit_inline<R, A>(driver: RouteDriver<R, A> & ) -> bool {
     return true;
 }
 
-fn permit_inline<R, A>(driver: LifecycleDriver<R, A>&) -> bool {
+fn permit_inline<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
     return driver.owner.lane >= 0 || runtime_control_admit(driver.control_epoch);
 }

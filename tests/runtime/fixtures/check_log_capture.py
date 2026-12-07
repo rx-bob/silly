@@ -1,4 +1,5 @@
 """Run a native fixture and check its structured stderr after shutdown."""
+from collections import Counter
 import json
 import subprocess
 import sys
@@ -28,7 +29,6 @@ def check_lifecycle(records):
     errors = [row for row in records if row["level"] == "error"]
     assert len(errors) == 7
     assert sum(row.get("cause") == "hook" for row in errors) == 4
-    from collections import Counter
     assert Counter(row["phase"] for row in errors if row.get("cause") == "hook") == {
         "startup": 1, "runtime": 2, "shutdown": 1
     }
@@ -48,7 +48,6 @@ def check_lifecycle(records):
 
 
 def check_http_errors(records):
-    from collections import Counter
     errors = [row for row in records if row["msg"] == "request failure"]
     accesses = [row for row in records if row["msg"] == "http access"]
     assert Counter(row["reason"] for row in errors) == {
@@ -74,7 +73,7 @@ def check_tls(records):
         assert row["level"] == "warn"
         assert row["cause"] == row["reason"]
     for offset in (0, 3):
-        transport, timeout, closed = records[offset:offset+3]
+        transport, timeout, closed = records[offset:offset + 3]
         assert transport["reason"] == "transport" and transport["transport_code"] == -4
         assert timeout["reason"] == "timeout" and "transport_code" not in timeout
         assert closed["reason"] == "closed" and closed["transport_code"] == -3
@@ -113,7 +112,6 @@ def check_executor(records):
     app = [row for row in records if row["msg"] == "executor application"]
     accesses = [row for row in records if row["msg"] == "http access"]
     assert {row["lane"] for row in app} == {False, True}
-    from collections import Counter
     expected = Counter((row["request_id"], "/first" if row["lane"] else "/inline") for row in app)
     actual = Counter((row["request_id"], maps[row["inventory_id"], row["route_id"]])
                      for row in accesses if "request_id" in row)

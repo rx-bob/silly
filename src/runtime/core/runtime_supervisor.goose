@@ -12,6 +12,7 @@ import src.runtime.shutdown.signals;
 import src.runtime.worker.work_message;
 import src.runtime.worker.worker_message;
 import src.runtime.worker.worker_options;
+import src.server.connection.server_errors;
 
 fn runtime_supervise(options: RuntimeOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, handle: ShutdownHandle&) -> ServerResult {

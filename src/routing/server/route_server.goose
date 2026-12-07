@@ -11,6 +11,7 @@ import src.routing.types.route_captures;
 import src.routing.types.route_match;
 import src.routing.types.route_plan;
 import src.routing.types.route_types;
+import src.server.connection.server_errors;
 
 fn serve<R, D, H>(options: ServerOptions) -> ServerResult {
     return serve_with_errors<R>(options, D, H, default_response_error);
@@ -28,21 +29,21 @@ fn serve_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
 fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
-            ok:      false,
-            error:   ServerError.InvalidOptions,
-            stage:   ServerStage.Startup,
+            ok: false,
+            error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
     }
-    var entries:  RouteEntry<R>[>..] = [];
-    var segments: RouteSegment[>..]  = [];
-    var bytes:    u8[>..]            = [];
+    var entries: RouteEntry<R>[>..] = [];
+    var segments: RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
     var router = Router<R> {
-        entries:  entries,
+        entries: entries,
         segments: segments,
-        bytes:    bytes,
-        limits:   options.route_limits,
+        bytes: bytes,
+        limits: options.route_limits,
         ..
     };
     D(router);
@@ -55,10 +56,10 @@ fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResul
 
 fn route_failure(issue: RouteIssue) -> ServerResult {
     return ServerResult {
-        ok:          false,
-        error:       ServerError.Routes,
-        stage:       ServerStage.Startup,
-        message:     "invalid route declarations; see route_issue",
+        ok: false,
+        error: ServerError.Routes,
+        stage: ServerStage.Startup,
+        message: "invalid route declarations; see route_issue",
         route_issue: issue,
         ..
     };
@@ -92,17 +93,17 @@ fn run_prepared_server_with_errors<R, H, E>(options: ServerOptions, listener: si
         H, endpoint_cleanup, E);
 }
 
-fn dispatch_route<R, A, S, H>(plan: RoutePlan<R>&, ctx: Context<A, S>&) {
+fn dispatch_route<R, A, S, H>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
     dispatch_route_with_cleanup(plan, ctx, H, endpoint_cleanup);
 }
 
-fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S>&) -> RouteMatch {
+fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) -> RouteMatch {
     if ctx.request.route_id >= 0 && ctx.request.route_id < plan.entries.len
         && plan.issue.error == RouteError.None {
         return RouteMatch {
-            result:   RouteMatchResult.Matched,
+            result: RouteMatchResult.Matched,
             route_id: ctx.request.route_id,
-            scope:    plan.entries[ctx.request.route_id].scope,
+            scope: plan.entries[ctx.request.route_id].scope,
         };
     }
     let audit = ctx.audit;
@@ -116,21 +117,21 @@ fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S>&) -
                     RouteMatchResult.MethodNotAllowed
                 },
                 route_id: -1,
-                scope:    ctx.request.host_selection.scope,
+                scope: ctx.request.host_selection.scope,
             };
         }
         if audit && audit.selection == CompletionSelection.NotFound {
             return RouteMatch {
-                result:   RouteMatchResult.NotFound,
+                result: RouteMatchResult.NotFound,
                 route_id: -1,
-                scope:    ctx.request.host_selection.scope,
+                scope: ctx.request.host_selection.scope,
             };
         }
         if audit {
             return RouteMatch {
-                result:   RouteMatchResult.InvalidMethod,
+                result: RouteMatchResult.InvalidMethod,
                 route_id: -1,
-                scope:    ctx.request.host_selection.scope,
+                scope: ctx.request.host_selection.scope,
             };
         }
         return match_scoped_route(plan, ctx.request.host_selection.scope,
@@ -139,12 +140,12 @@ fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S>&) -
 
     let host = HostContext {
         listener_id: ctx.request.listener_id,
-        authority:   request_authority(ctx.request.target, ctx.request.headers),
+        authority: request_authority(ctx.request.target, ctx.request.headers),
     };
     return match_host_route(plan, host, ctx.request.method, ctx.request.target);
 }
 
-fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>&) {
+fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
     let selected = resolve_dispatched_match(plan, ctx);
     let audit = ctx.audit;
     if audit {
@@ -162,12 +163,12 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
     }
     if selected.result == RouteMatchResult.Matched {
         var routed = Context<A, S> {
-            request:        ctx.request,
-            response:       ctx.response,
-            app:            ctx.app,
-            stream_start:   ctx.stream_start,
-            audit:          ctx.audit,
-            logger:         ctx.logger,
+            request: ctx.request,
+            response: ctx.response,
+            app: ctx.app,
+            stream_start: ctx.stream_start,
+            audit: ctx.audit,
+            logger: ctx.logger,
             route_captures: route_captures(plan, selected.route_id, ctx.request.target),
             ..
         };
@@ -184,7 +185,7 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
     }
 }
 
-fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S>&, selected: RouteMatch) {
+fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , selected: RouteMatch) {
     var allow: u8[>..] = [];
     let error = route_allow_scoped(allow, plan, selected.scope, ctx.request.target,
         ctx.response.limits.header_bytes_max);
@@ -206,7 +207,7 @@ fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S>&, selected
     prepare_response(ctx.response);
 }
 
-fn route_empty_reply<A, S>(ctx: Context<A, S>&, status: i32) {
+fn route_empty_reply<A, S>(ctx: Context<A, S> & , status: i32) {
     if begin_response(ctx.response, status) == ResponseError.None {
         prepare_response(ctx.response);
     }

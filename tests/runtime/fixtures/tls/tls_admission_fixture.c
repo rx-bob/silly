@@ -1,7 +1,13 @@
 #include "../../../../native/tls_provider.h"
 #include <stdint.h>
-static int created, released, retained, contexts_released, fail_creation;
-static int64_t create(int64_t c, int32_t fd) { (void)c; (void)fd; if (fail_creation) return 0; ++created; return created; }
+static int created, released, retained, contexts_released;
+enum { FAILING_TLS_CONTEXT = 2 };
+static int64_t create(int64_t c, int32_t fd) {
+    (void)fd;
+    if (c == FAILING_TLS_CONTEXT) return 0;
+    ++created;
+    return created;
+}
 static void release(int64_t s) { (void)s; ++released; }
 static int64_t retain(int64_t c) { ++retained; return c; }
 static void context_release(int64_t c) { (void)c; ++contexts_released; }
@@ -15,5 +21,3 @@ int64_t tls_admission_released(void) { return released; }
 
 int64_t tls_admission_retained(void) { return retained; }
 int64_t tls_admission_contexts_released(void) { return contexts_released; }
-
-void tls_admission_fail_creation(int enabled) { fail_creation = enabled; }

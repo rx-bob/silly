@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.policy.response_policy;
 import src.server.connection.connection;
 import src.server.core.server_observer;
 import src.server.core.server_options;
@@ -11,8 +12,8 @@ import src.server.policy.server_policy;
 import src.server.policy.server_request_errors;
 
 struct AdmittedHead {
-    parsed:    ParsedHead,
-    fields:    const HeaderView[:],
+    parsed: ParsedHead,
+    fields: const HeaderView[:],
     admission: BodyAdmission,
 }
 
@@ -46,7 +47,10 @@ fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         connection.completion.system_error = result.error;
         if connection.completion_pending {
             report_request_failure(connection, options.resolved_error_logger, "read_error", false, 0,
-                result.error, connection.tls_failure_code);
+                RequestFailureCodes {
+                    system_error: result.error,
+                    transport_code: connection.tls_failure_code,
+                });
         }
         release_connection(connection);
     }
@@ -83,8 +87,8 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
 
 fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
     options: ServerOptions, driver: D&) {
-    var fields: HeaderView[>..]       = [];
-    var index:  HeaderIndexEntry[>..] = [];
+    var fields: HeaderView[>..] = [];
+    var index: HeaderIndexEntry[>..] = [];
     let parsed = parse_head(buffers.input[..connection.scan.head_bytes], fields, index, options.limits);
     if parsed.result != HeadResult.Complete {
         request_head_error(connection, buffers, options, parsed.result, E);
@@ -119,10 +123,10 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
         }
     }
     continue_request_body(connection, buffers, options, AdmittedHead {
-        parsed:    parsed,
-        fields:    fields,
-        admission: admission,
-    }, driver, H, E, O);
+            parsed: parsed,
+            fields: fields,
+            admission: admission,
+        }, driver, H, E, O);
 }
 
 fn continue_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers,
@@ -153,10 +157,10 @@ fn continue_request_body<D, H, E, O>(connection: Connection&, buffers: Connectio
             request_body_error(connection, buffers, options, connection.reader.status, E);
         } else {
             request_error(connection, buffers, options, ResponseFailure {
-                kind:   ResponseFailureKind.Admission,
-                status: status,
-                ..
-            }, E);
+                    kind: ResponseFailureKind.Admission,
+                    status: status,
+                    ..
+                }, E);
         }
         return;
     }
@@ -219,12 +223,12 @@ fn write_connection(connection: Connection&, head: u8[:], body: u8[:], budget: i
 fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u8[:], budget: i64,
     driver: D&, hooks: HookState&) {
     var cursor = WireCursor {
-        prefix_sent:  connection.head_sent,
+        prefix_sent: connection.head_sent,
         payload_sent: connection.body_sent,
         ..
     };
     let parts = WireParts {
-        prefix:  head[..connection.head_bytes],
+        prefix: head[..connection.head_bytes],
         payload: body[..connection.body_bytes],
         ..
     };
@@ -255,8 +259,15 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
     } else if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {
         connection.completion.system_error = result.system_error;
         report_request_failure(connection, hooks.error_logger, "write_error", false,
-            if connection.response_started { connection.completion.status } else { 0 },
-            result.system_error, connection.tls_failure_code);
+            if connection.response_started {
+                connection.completion.status
+            } else {
+                0
+            },
+            RequestFailureCodes {
+                system_error: result.system_error,
+                transport_code: connection.tls_failure_code,
+            });
         finish_transfer(connection, driver, hooks, TransferOutcome.Cancelled, O);
         release_connection(connection);
     }
@@ -264,12 +275,16 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
 
 fn tls_result(connection: Connection&, raw: i64) -> silly_transport::IoResult {
     connection.tls_ready = false;
-    connection.tls_failure_code = if raw < -3 { raw } else { 0 };
+    connection.tls_failure_code = if raw < - 3 {
+        raw
+    } else {
+        0
+    };
     if raw >= 0 {
         connection.tls_want = 0;
         return silly_transport::IoResult {
             status: silly_transport::IoStatus.Ready,
-            count:  raw,
+            count: raw,
             ..
         };
     }
@@ -312,7 +327,7 @@ fn connection_read(connection: Connection&, output: u8[:]) -> silly_transport::I
 fn write_tls_wire(connection: Connection&, cursor: WireCursor&, parts: WireParts, budget: i64) -> WireWrite {
     if wire_terminal(cursor.status) {
         return WireWrite {
-            status:       cursor.status,
+            status: cursor.status,
             system_error: cursor.system_error,
             ..
         };
@@ -394,10 +409,10 @@ fn prepare_tls_write(connection: Connection&, cursor: WireCursor, parts: WirePar
         return false;
     }
     let offer = wire_offer(cursor, parts, if connection.tls_write_len > 0 {
-        connection.tls_write_len
-    } else {
-        budget
-    });
+            connection.tls_write_len
+        } else {
+            budget
+        });
     let size = if connection.tls_write_len > 0 {
         connection.tls_write_len
     } else {

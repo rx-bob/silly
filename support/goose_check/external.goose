@@ -4,9 +4,9 @@ import json;
 import os;
 import std;
 
-import .build;
-import .config;
-import .process;
+import.build;
+import.config;
+import.process;
 
 fn tls_files(config: Config&, directory: u8[:], mode: u8[:]) -> bool {
     if !make_dir(directory) {
@@ -26,10 +26,10 @@ fn tls_files(config: Config&, directory: u8[:], mode: u8[:]) -> bool {
     return command(config, str("tls-ca-", mode), ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
         "-keyout", ca_key, "-out", ca, "-days", "1", "-subj", "/CN=silly-disposable-test-ca"])
         && command(config, str("tls-request-", mode), ["openssl", "req", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", key, "-out", request, "-subj", "/CN=localhost"])
+        "-keyout", key, "-out", request, "-subj", "/CN=localhost"])
         && command(config, str("tls-certificate-", mode), ["openssl", "x509", "-req", "-in", request,
-            "-CA", ca, "-CAkey", ca_key, "-CAcreateserial", "-out", certificate,
-            "-days", "1", "-extfile", extensions]);
+        "-CA", ca, "-CAkey", ca_key, "-CAcreateserial", "-out", certificate,
+        "-days", "1", "-extfile", extensions]);
 }
 
 fn ready_port(path: u8[:], key: u8[:]) -> u8[>..] {
@@ -37,8 +37,8 @@ fn ready_port(path: u8[:], key: u8[:]) -> u8[>..] {
     if !read_file(path, text) {
         return [];
     }
-    var nodes:   json::Node[>..] = [];
-    var scratch: u8[>..]         = [];
+    var nodes: json::Node[>..] = [];
+    var scratch: u8[>..] = [];
     let root, error = json::parse(text, nodes, scratch);
     let value = json::member(root, key);
     guard value else {
@@ -85,10 +85,10 @@ fn client_fixture(config: Config&, mode: u8[:], tls: bool, directory: u8[:]) {
         return;
     }
     let ready = str(config.output, "/ready-", mode, if tls {
-        "-transport.json"
-    } else {
-        "-http.json"
-    });
+            "-transport.json"
+        } else {
+            "-http.json"
+        });
     if file_exists(ready) {
         delete_file(ready);
     }
@@ -134,7 +134,7 @@ fn proxy_fixture(config: Config&, mode: u8[:], consumer: bool, directory: u8[:])
     if consumer {
         command(config, str("run-", source, "-", mode),
             [argument(config.ruby[..]),
-                "tests/integration/promptnook/proxy/promptnook_proxy_fixture.rb", executable, directory]);
+            "tests/integration/promptnook/proxy/promptnook_proxy_fixture.rb", executable, directory]);
     } else {
         command(config, str("run-", source, "-", mode),
             [argument(config.ruby[..]), "tests/client/proxy/proxy_fixture.rb", executable]);
@@ -150,8 +150,8 @@ fn native_files(config: Config&, mode: u8[:]) {
     };
     if command(config, str("build-native-files-", mode),
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
-            "-g", "-pthread", "-DSILLY_FILES_TEST", "tests/files/core/files_native_test.c", "native/files.c", "-o",
-            executable]) {
+        "-g", "-pthread", "-DSILLY_FILES_TEST", "tests/files/core/files_native_test.c", "native/files.c", "-o",
+        executable]) {
         command(config, str("run-native-files-", mode), [argument(executable[..])]);
     }
 }
@@ -165,7 +165,7 @@ fn client_receipt_exhaustion(config: Config&, mode: u8[:]) {
     };
     if command(config, str("build-client-receipt-exhaustion-", mode),
         ["cc", "-std=c11", flag, "-pthread",
-            "tests/client/shared/receipt_exhaustion.c", "-lcurl", "-lz", "-o", executable]) {
+        "tests/client/shared/receipt_exhaustion.c", "-lcurl", "-lz", "-o", executable]) {
         command(config, str("run-client-receipt-exhaustion-", mode), [argument(executable[..])]);
     }
 }
@@ -185,16 +185,16 @@ fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     }
     if compile(config, "tests/transport/tls_smoke.goose", mode)
         && command(config, str("build-tls-provider-", mode),
-            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
-                "tests/transport/tls_provider_fixture.c", "tls/native/server_tls.c",
-                "tls/native/test_accessors.c",
-                "-lssl", "-lcrypto", "-o", executable])
+        ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
+        "tests/transport/tls_provider_fixture.c", "tls/native/server_tls.c",
+        "tls/native/test_accessors.c",
+        "-lssl", "-lcrypto", "-o", executable])
         && command(config, str("build-tls-policy-client-", mode),
-            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
-                "tests/transport/tls_policy_client.c", "-lssl", "-lcrypto", "-o", policy_client]) {
-            command(config, str("run-tls-provider-", mode),
-                ["python3", "tests/transport/tls_provider_test.py", executable, directory, policy_client]);
-        }
+        ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
+        "tests/transport/tls_policy_client.c", "-lssl", "-lcrypto", "-o", policy_client]) {
+        command(config, str("run-tls-provider-", mode),
+            ["python3", "tests/transport/tls_provider_test.py", executable, directory, policy_client]);
+    }
 }
 
 fn sni_tls_fixture(config: Config&, mode: u8[:]) {
@@ -226,10 +226,10 @@ fn runtime_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
 }
 
 fn error_log_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
-    let source = "tests/runtime/fixtures/tls/error_log_routing_fixture.goose";
+    let source = "tests/runtime/fixtures/tls/error_log/error_log_routing_fixture.goose";
     if compile(config, source, mode) {
         command(config, str("run-error-log-routing-", mode), ["python3",
-            "tests/runtime/fixtures/tls/error_log_routing.py", binary(config, source, mode),
+            "tests/runtime/fixtures/tls/error_log/error_log_routing.py", binary(config, source, mode),
             str(directory, "/server.pem"), str(directory, "/server.key"), str(directory, "/ca.pem")]);
     }
 }

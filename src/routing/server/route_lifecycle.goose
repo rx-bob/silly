@@ -8,8 +8,9 @@ import src.routing.router.router;
 import src.routing.server.route_server;
 import src.routing.types.route_plan;
 import src.routing.types.route_types;
+import src.server.connection.server_errors;
 
-fn route_completion<R, A>(driver: LifecycleDriver<R, A>&, data: CompletionData) -> Completion<R> {
+fn route_completion<R, A>(driver: LifecycleDriver<R, A> & , data: CompletionData) -> Completion<R> {
     var route: CompletionRoute<R> = CompletionRoute<R>.Unavailable {
     };
     if data.selection == CompletionSelection.Matched && data.route_id >= 0 && data.route_id < driver.plan.entries.len {
@@ -25,43 +26,43 @@ fn route_completion<R, A>(driver: LifecycleDriver<R, A>&, data: CompletionData) 
     }
     return Completion<R> {
         route: route,
-        data:  data,
+        data: data,
     };
 }
 
-fn observe_lifecycle<R, A, L>(driver: LifecycleDriver<R, A>&, event: ServerEvent) -> HookResult {
+fn observe_lifecycle<R, A, L>(driver: LifecycleDriver<R, A> & , event: ServerEvent) -> HookResult {
     match event {
         Start => {
             return L(driver.app, Lifecycle<R>.Start {
-                owner: driver.owner,
-            });
+                    owner: driver.owner,
+                });
         },
         HandlerFinished done => {
             return L(driver.app, Lifecycle<R>.HandlerFinished {
-                completion: route_completion(driver, done.completion),
-            });
+                    completion: route_completion(driver, done.completion),
+                });
         },
         TransferFinished done => {
             return L(driver.app, Lifecycle<R>.TransferFinished {
-                completion: route_completion(driver, done.completion),
-            });
+                    completion: route_completion(driver, done.completion),
+                });
         },
         Stop => {
             return L(driver.app, Lifecycle<R>.Stop {
-                owner: driver.owner,
-            });
+                    owner: driver.owner,
+                });
         },
     }
 }
 
-fn dispatch_lifecycle_route<R, A, H>(driver: LifecycleDriver<R, A>&, ctx: BufferedContext&) {
+fn dispatch_lifecycle_route<R, A, H>(driver: LifecycleDriver<R, A> & , ctx: BufferedContext&) {
     var typed = Context<A, NoStream> {
-        request:        ctx.request,
-        response:       ctx.response,
-        app:            driver.app,
-        stream_start:   ctx.stream_start,
-        audit:          ctx.audit,
-        logger:         ctx.logger,
+        request: ctx.request,
+        response: ctx.response,
+        app: driver.app,
+        stream_start: ctx.stream_start,
+        audit: ctx.audit,
+        logger: ctx.logger,
         route_captures: ctx.route_captures,
     };
     dispatch_route(driver.plan, typed, H);
@@ -99,14 +100,14 @@ fn run_prepared_resolved_server_with_lifecycle_and_errors<R, A, H, L, E>(options
     }
     var driver = LifecycleDriver<R, A> {
         plan: plan,
-        app:  app,
+        app: app,
         ..
     };
-    fn dispatch(routes: LifecycleDriver<R, A>&, ctx: BufferedContext&) {
+    fn dispatch(routes: LifecycleDriver<R, A> & , ctx: BufferedContext&) {
         dispatch_lifecycle_route(routes, ctx, H);
     }
 
-    fn observe(routes: LifecycleDriver<R, A>&, event: ServerEvent) -> HookResult {
+    fn observe(routes: LifecycleDriver<R, A> & , event: ServerEvent) -> HookResult {
         return observe_lifecycle(routes, event, L);
     }
     return run_server_state_with_observer(options, listener, wake, driver, E, dispatch, observe);
@@ -128,21 +129,21 @@ fn serve_with_lifecycle_and_errors<R, A, D, H, L, E>(options: ServerOptions, app
 fn serve_resolved_with_lifecycle_and_errors<R, A, D, H, L, E>(options: ServerOptions, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
-            ok:      false,
-            error:   ServerError.InvalidOptions,
-            stage:   ServerStage.Startup,
+            ok: false,
+            error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
     }
-    var entries:  RouteEntry<R>[>..] = [];
-    var segments: RouteSegment[>..]  = [];
-    var bytes:    u8[>..]            = [];
+    var entries: RouteEntry<R>[>..] = [];
+    var segments: RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
     var router = Router<R> {
-        entries:  entries,
+        entries: entries,
         segments: segments,
-        bytes:    bytes,
-        limits:   options.route_limits,
+        bytes: bytes,
+        limits: options.route_limits,
         ..
     };
     D(router, app);
@@ -168,9 +169,9 @@ fn serve_prepared_resolved_with_lifecycle_and_errors<R, A, H, L, E>(options: Ser
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
-            ok:      false,
-            error:   ServerError.InvalidOptions,
-            stage:   ServerStage.Startup,
+            ok: false,
+            error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -181,10 +182,10 @@ fn serve_prepared_resolved_with_lifecycle_and_errors<R, A, H, L, E>(options: Ser
     var listener = silly_transport::listen(options.address, options.port, 128);
     if listener.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok:           false,
-            error:        ServerError.Listen,
-            stage:        ServerStage.Startup,
-            message:      "listen failed",
+            ok: false,
+            error: ServerError.Listen,
+            stage: ServerStage.Startup,
+            message: "listen failed",
             system_error: listener.error,
             ..
         };
@@ -193,10 +194,10 @@ fn serve_prepared_resolved_with_lifecycle_and_errors<R, A, H, L, E>(options: Ser
     if wake.status != silly_transport::IoStatus.Ready {
         silly_transport::close(listener.descriptor);
         return ServerResult {
-            ok:           false,
-            error:        ServerError.Wake,
-            stage:        ServerStage.Startup,
-            message:      "wake failed",
+            ok: false,
+            error: ServerError.Wake,
+            stage: ServerStage.Startup,
+            message: "wake failed",
             system_error: wake.error,
             ..
         };

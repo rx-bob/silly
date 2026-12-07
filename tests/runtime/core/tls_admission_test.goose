@@ -6,11 +6,11 @@ import silly from "../../..";
 
 import std;
 
+let FAILING_TLS_CONTEXT = 2;
+
 extern fn tls_admission_provider() -> i64;
 
 extern fn tls_admission_created() -> i64;
-
-extern fn tls_admission_fail_creation(enabled: i32);
 
 extern fn tls_admission_released() -> i64;
 
@@ -23,14 +23,14 @@ thread_fn failing_worker(start: silly::WorkerStart, seed: i64) {
     };
     silly_transport::close(wake);
     silly::publish_worker_report(start.report_wake, silly::WorkerReport {
-        owner: start.owner,
-        ok:    false,
-        error: silly::ServerError.InvalidOptions,
-        ..
-    });
+            owner: start.owner,
+            ok: false,
+            error: silly::ServerError.InvalidOptions,
+            ..
+        });
 }
 
-fn ::main() {
+fn::main() {
     tls_admission_test::check_admission();
     tls_admission_test::check_drain();
     tls_admission_test::check_direct_admission();
@@ -40,7 +40,7 @@ fn ::main() {
 
 fn check_admission() {
     var budget = silly::WorkerOptions {
-        connections_max:  1,
+        connections_max: 1,
         accepts_per_turn: 1,
         ..
     };
@@ -52,21 +52,21 @@ fn check_admission() {
     assert(charged - silly::worker_buffer_bytes(budget) == silly::TLS_SESSION_BYTES);
     qlimit<silly::AcceptMessage<silly::IoOwner0>>(4);
     var slots: silly::Connection[2] = [silly::Connection {
-    }; 2];
+        }; 2];
     var logger = quill::new(quill::Config {
-        level:  quill::INFO,
-        format: quill::Format.Json,
-        output: quill::Output.Stderr,
-        ..
-    });
+            level: quill::INFO,
+            format: quill::Format.Json,
+            output: quill::Output.Stderr,
+            ..
+        });
     let options = silly::ServerOptions {
         resolved_error_logger: logger,
         listener_tls_provider: [tls_admission_test::tls_admission_provider(), 0, 0, 0],
-        listener_tls_context:  [1, 0, 0, 0],
-        connections_max:       2,
-        accepts_per_turn:      2,
-        handshake_timeout_ms:  10,
-        handshakes_max:        1,
+        listener_tls_context: [1, 0, 0, 0],
+        connections_max: 2,
+        accepts_per_turn: 2,
+        handshake_timeout_ms: 10,
+        handshakes_max: 1,
         ..
     };
     offer_worker(slots, options, 10);
@@ -83,11 +83,11 @@ fn check_admission() {
     silly::release_connection(slots[0]);
     assert(tls_admission_test::tls_admission_released() == 1);
 
-    tls_admission_fail_creation(1);
-    offer_worker(slots, options, 20);
+    var failure_options = options;
+    failure_options.listener_tls_context[0] = FAILING_TLS_CONTEXT;
+    offer_worker(slots, failure_options, 20);
     assert(tls_admission_test::tls_admission_created() == 1);
     assert(slots[0].phase == silly::ConnectionPhase.Free);
-    tls_admission_fail_creation(0);
     offer_worker(slots, options, 20);
     assert(tls_admission_test::tls_admission_created() == 2);
     assert(slots[0].phase == silly::ConnectionPhase.Handshake);
@@ -102,11 +102,11 @@ fn check_admission() {
 fn offer_worker(slots: silly::Connection[:], options: silly::ServerOptions, accepted: i64, listener: i64 = 0) {
     var pair = silly_transport::wake_pair();
     assert(qput(silly::AcceptMessage<silly::IoOwner0> {
-        listener_id: listener,
-        accepted_ms: accepted,
-        fd:          pair.reader.fd,
-        ..
-    }));
+            listener_id: listener,
+            accepted_ms: accepted,
+            fd: pair.reader.fd,
+            ..
+        }));
     pair.reader.fd = -1;
     silly::drain_worker_tls_accepts<silly::IoOwner0>(slots, options, 20);
     silly_transport::close(pair.writer);
@@ -114,7 +114,7 @@ fn offer_worker(slots: silly::Connection[:], options: silly::ServerOptions, acce
 
 fn check_drain() {
     var phases: silly::Connection[4] = [silly::Connection {
-    }; 4];
+        }; 4];
     phases[0].phase = silly::ConnectionPhase.Handshake;
     phases[0].tls_provider = tls_admission_test::tls_admission_provider();
     phases[0].tls_session = 11;
@@ -123,21 +123,21 @@ fn check_drain() {
     phases[1].tls_session = 12;
     phases[2].phase = silly::ConnectionPhase.Writing;
     phases[3].phase = silly::ConnectionPhase.Closing;
-    var bytes:   u8[0]  = [];
+    var bytes: u8[0] = [];
     var numbers: i32[0] = [];
     var hooks = silly::HookState {
     };
     var storage = silly::ServerStorage {
         connections: phases,
-        input:       bytes,
-        head:        bytes,
-        body:        bytes,
-        request:     bytes,
-        staging:     bytes,
-        fds:         numbers,
-        interests:   numbers,
-        events:      numbers,
-        hooks:       hooks,
+        input: bytes,
+        head: bytes,
+        body: bytes,
+        request: bytes,
+        staging: bytes,
+        fds: numbers,
+        interests: numbers,
+        events: numbers,
+        hooks: hooks,
         ..
     };
     var driver = silly::NoState {
@@ -154,25 +154,25 @@ fn check_drain() {
 
 fn check_direct_admission() {
     var logger = quill::new(quill::Config {
-        level:  quill::INFO,
-        format: quill::Format.Json,
-        output: quill::Output.Stderr,
-        ..
-    });
+            level: quill::INFO,
+            format: quill::Format.Json,
+            output: quill::Output.Stderr,
+            ..
+        });
     let options = silly::ServerOptions {
         resolved_error_logger: logger,
-        tls_provider:          tls_admission_provider(),
-        tls_context:           1,
-        connections_max:       2,
-        accepts_per_turn:      1,
-        handshakes_max:        1,
+        tls_provider: tls_admission_provider(),
+        tls_context: 1,
+        connections_max: 2,
+        accepts_per_turn: 1,
+        handshakes_max: 1,
         ..
     };
     var listener = silly_transport::listen("127.0.0.1", 0, 8);
     assert(listener.status == silly_transport::IoStatus.Ready);
     let port = silly_transport::local_port(listener.descriptor).count as i32;
     var slots: silly::Connection[2] = [silly::Connection {
-    }; 2];
+        }; 2];
     var first = body_socket::connect(port);
     assert(silly::accept_connections(slots, listener.descriptor, options, 10).status
         == silly_transport::IoStatus.Ready);
@@ -182,12 +182,12 @@ fn check_direct_admission() {
         == silly_transport::IoStatus.Ready);
     assert(slots[1].phase == silly::ConnectionPhase.Free);
     silly::release_connection(slots[0]);
-    tls_admission_fail_creation(1);
+    var failure_options = options;
+    failure_options.tls_context = FAILING_TLS_CONTEXT;
     var third = body_socket::connect(port);
-    assert(silly::accept_connections(slots, listener.descriptor, options, 10).status
+    assert(silly::accept_connections(slots, listener.descriptor, failure_options, 10).status
         == silly_transport::IoStatus.Ready);
     assert(slots[0].phase == silly::ConnectionPhase.Free);
-    tls_admission_fail_creation(0);
     var fourth = body_socket::connect(port);
     assert(silly::accept_connections(slots, listener.descriptor, options, 10).status
         == silly_transport::IoStatus.Ready);
@@ -215,7 +215,7 @@ fn check_runtime_failure() {
     var wake = silly_transport::wake_pair();
     let runtime = silly::RuntimeOptions {
         listener_tls_provider: [tls_admission_test::tls_admission_provider(), 0, 0, 0],
-        listener_tls_context:  [1, 0, 0, 0],
+        listener_tls_context: [1, 0, 0, 0],
         worker: silly::WorkerOptions {
             log_config: quill::Config {
                 level: quill::OFF,

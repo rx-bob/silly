@@ -3,7 +3,7 @@ namespace silly_check;
 import os;
 import std;
 
-import .config;
+import.config;
 
 fn append_sources(out: u8[>..]&, root: u8[:], directory: u8[:]) -> bool {
     var listing: u8[>..] = [];
@@ -113,7 +113,7 @@ fn ffi_fixture(path: u8[:]) -> bool {
         "tests/server/io/tls_dispatch_test.goose",
         "tests/runtime/core/tls_admission_test.goose",
         "tests/runtime/fixtures/tls/tls_runtime_fixture.goose",
-        "tests/runtime/fixtures/tls/error_log_routing_fixture.goose",
+        "tests/runtime/fixtures/tls/error_log/error_log_routing_fixture.goose",
         "tests/runtime/fixtures/tls/tls_pending_fixture.goose",
         "tests/server/connection/tls_close_state_test.goose",
         "tests/client/shared/client_fixture.goose",

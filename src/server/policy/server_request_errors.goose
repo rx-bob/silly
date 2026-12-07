@@ -1,17 +1,30 @@
 namespace silly;
 
 import quill from "../../../vendors/quill";
+
+import src.http.body.body_types;
+import src.http.parser.http_head_types;
+import src.http.parser.http_request_line;
+import src.http.response.response_wire_types;
+import src.response.response_errors;
+import src.runtime.lifecycle.timeout_types;
 import src.server.connection.connection;
+import src.server.core.server_loop;
 import src.server.core.server_options;
 import src.server.io.server_body;
 import src.server.io.server_buffers;
+
+struct RequestFailureCodes {
+    system_error: i32 = 0,
+    transport_code: i64 = 0,
+}
 
 fn request_error<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     failure: ResponseFailure) {
     connection.close_after_reply = true;
     var wire = ResponseWireOptions {
         http_minor: connection.http_minor,
-        close:      true,
+        close: true,
         ..
     };
     if connection.scan.request_line_end >= 0 {
@@ -27,25 +40,25 @@ fn request_error<E>(connection: Connection&, buffers: ConnectionBuffers, options
 fn request_head_error<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     result: HeadResult) {
     request_error(connection, buffers, options, ResponseFailure {
-        kind:       ResponseFailureKind.RequestHead,
-        status:     head_status(result),
-        head_error: result,
-        ..
-    }, E);
+            kind: ResponseFailureKind.RequestHead,
+            status: head_status(result),
+            head_error: result,
+            ..
+        }, E);
 }
 
 fn request_body_error<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     result: BodyStatus) {
     request_error(connection, buffers, options, ResponseFailure {
-        kind: ResponseFailureKind.RequestBody,
-        status: if result == BodyStatus.NeedOutput {
-            413
-        } else {
-            body_status_code(result)
-        },
-        body_error: result,
-        ..
-    }, E);
+            kind: ResponseFailureKind.RequestBody,
+            status: if result == BodyStatus.NeedOutput {
+                413
+            } else {
+                body_status_code(result)
+            },
+            body_error: result,
+            ..
+        }, E);
 }
 
 fn request_eof<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) {
@@ -55,25 +68,25 @@ fn request_eof<E>(connection: Connection&, buffers: ConnectionBuffers, options: 
     }
     let body = connection.phase == ConnectionPhase.ReadingBody;
     request_error(connection, buffers, options, ResponseFailure {
-        kind: if body {
-            ResponseFailureKind.RequestBody
-        } else {
-            ResponseFailureKind.RequestHead
-        },
-        status: 400,
-        head_error: if body {
-            HeadResult.Complete
-        } else {
-            HeadResult.Truncated
-        },
-        body_error: if body {
-            BodyStatus.Truncated
-        } else {
-            BodyStatus.Complete
-        },
-        transport_status: silly_transport::IoStatus.Closed,
-        ..
-    }, E);
+            kind: if body {
+                ResponseFailureKind.RequestBody
+            } else {
+                ResponseFailureKind.RequestHead
+            },
+            status: 400,
+            head_error: if body {
+                HeadResult.Complete
+            } else {
+                HeadResult.Truncated
+            },
+            body_error: if body {
+                BodyStatus.Truncated
+            } else {
+                BodyStatus.Complete
+            },
+            transport_status: silly_transport::IoStatus.Closed,
+            ..
+        }, E);
 }
 
 fn request_timeout<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) {
@@ -83,19 +96,19 @@ fn request_timeout<E>(connection: Connection&, buffers: ConnectionBuffers, optio
     if connection.phase == ConnectionPhase.Executing {
         connection.completion.execution = ExecutionOutcome.Deadline;
         request_error(connection, buffers, options, ResponseFailure {
-            timeout: connection.completion.timeout,
-            kind:    ResponseFailureKind.Timeout,
-            status:  504,
-            ..
-        }, E);
+                timeout: connection.completion.timeout,
+                kind: ResponseFailureKind.Timeout,
+                status: 504,
+                ..
+            }, E);
     } else if (connection.phase == ConnectionPhase.Reading && connection.input_bytes > 0)
         || connection.phase == ConnectionPhase.ReadingBody {
         request_error(connection, buffers, options, ResponseFailure {
-            timeout: connection.completion.timeout,
-            kind:    ResponseFailureKind.Timeout,
-            status:  408,
-            ..
-        }, E);
+                timeout: connection.completion.timeout,
+                kind: ResponseFailureKind.Timeout,
+                status: 408,
+                ..
+            }, E);
     } else {
         if connection.completion.timeout == TimeoutKind.Write && connection.completion_pending {
             report_request_failure(connection, options.resolved_error_logger, "write_timeout", false,
@@ -147,7 +160,13 @@ fn report_response_failure(connection: Connection&, logger: const quill::Logger&
             Body => "body_timeout",
             Execution => "execution_timeout",
             Write => "write_timeout",
-            _ => if connection.phase == ConnectionPhase.Reading { "head_timeout" } else if connection.phase == ConnectionPhase.ReadingBody { "body_timeout" } else { "request_timeout" },
+            _ => if connection.phase == ConnectionPhase.Reading {
+                "head_timeout"
+            } else if connection.phase == ConnectionPhase.ReadingBody {
+                "body_timeout"
+            } else {
+                "request_timeout"
+            },
         },
         _ => "",
     };
@@ -157,35 +176,44 @@ fn report_response_failure(connection: Connection&, logger: const quill::Logger&
     let internal = failure.kind == ResponseFailureKind.MissingResponse
         || failure.kind == ResponseFailureKind.HandlerFailure || failure.kind == ResponseFailureKind.Serialization
         || failure.status == 500;
-    report_request_failure(connection, logger, reason, internal, failure.status, failure.system_error, 0);
+    report_request_failure(connection, logger, reason, internal, failure.status, RequestFailureCodes {
+            system_error: failure.system_error,
+            ..
+        });
 }
 
 fn report_request_failure(connection: Connection&, logger: const quill::Logger&, reason: const u8[:],
-    internal: bool, status: i32 = 0, system_error: i32 = 0, transport_code: i64 = 0) {
-    report_request_failure_with(connection, logger, reason, internal, status, system_error,
-        transport_code, format_request_failure, deliver_request_failure);
+    internal: bool, status: i32 = 0, codes: RequestFailureCodes = RequestFailureCodes {
+    }) {
+    report_request_failure_with(connection, logger, reason, internal, status, codes,
+        format_request_failure, deliver_request_failure);
 }
 
 fn report_request_failure_with<F, D>(connection: Connection&, logger: const quill::Logger&, reason: const u8[:],
-    internal: bool, status: i32, system_error: i32, transport_code: i64) {
+    internal: bool, status: i32, codes: RequestFailureCodes) {
     if connection.first_request_failure.len != 0 {
         return;
     }
     connection.first_request_failure.append(reason);
-    let level = if internal { quill::ERROR } else { quill::WARN };
+    let level = if internal {
+        quill::ERROR
+    } else {
+        quill::WARN
+    };
     if !connection.response_policy.emit_request_errors || !quill::enabled(logger, level) {
         return;
     }
-    let event = F(logger, reason, status, system_error, transport_code, connection.completion.audit.request_id);
+    let event = F(logger, reason, status, codes.system_error, codes.transport_code,
+        connection.completion.audit.request_id);
     D(logger, level, event.body);
 }
 
 fn format_request_failure(logger: const quill::Logger&, reason: const u8[:], status: i32,
     system_error: i32, transport_code: i64, request_id: const u8[:]) -> quill::Ev {
     var event = quill::Ev {
-        fmt:   logger.cfg.format,
+        fmt: logger.cfg.format,
         color: logger.use_color,
-        body:  [],
+        body: [],
     };
     event.text("phase", "request");
     event.text("reason", reason);

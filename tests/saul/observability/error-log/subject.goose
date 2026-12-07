@@ -116,13 +116,15 @@ fn terminal(connection: silly::Connection&, reason: i64, enabled: bool, attempts
         } else {
             "write_error"
         },
-        false, 400, 0, 0, formatted, enqueued);
+        false, 400, silly::RequestFailureCodes {
+        }, formatted, enqueued);
     let form, did_form = qpoll<Formatted>();
     let send, did_send = qpoll<Enqueued>();
     assert(did_form == did_send);
     let extra_form, extra_formatted = qpoll<Formatted>();
     let extra_send, extra_sent = qpoll<Enqueued>();
-    assert(!extra_formatted && !extra_sent);
+    assert(!extra_formatted);
+    assert(!extra_sent);
     if did_send {
         attempts += 1;
     }

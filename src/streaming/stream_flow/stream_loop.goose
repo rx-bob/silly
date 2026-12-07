@@ -10,7 +10,7 @@ import src.streaming.core.stream_input;
 import src.streaming.stream_flow.stream_transport;
 
 fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
-    driver: StreamDriver<R, A, S>&, now: i64) -> i32 {
+    driver: StreamDriver<R, A, S> & , now: i64) -> i32 {
     var timeout: i64 = if storage.service_pending {
         0
     } else {
@@ -64,7 +64,7 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
 
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
     listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
-    driver: StreamDriver<R, A, S>&) -> ServerResult {
+    driver: StreamDriver<R, A, S> & ) -> ServerResult {
     while true {
         if storage.hooks.failure != HookResult.Ok {
             return hook_server_result(storage.hooks);
@@ -72,8 +72,8 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
         let before = silly_transport::monotonic_ms();
         if before.status != silly_transport::IoStatus.Ready {
             return ServerResult {
-                ok:      false,
-                error:   ServerError.Clock,
+                ok: false,
+                error: ServerError.Clock,
                 message: "clock failed",
                 ..
             };
@@ -86,8 +86,8 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
         }
         if result.status != silly_transport::IoStatus.Ready {
             return ServerResult {
-                ok:      false,
-                error:   ServerError.Poll,
+                ok: false,
+                error: ServerError.Poll,
                 message: "poll failed",
                 ..
             };
@@ -101,8 +101,8 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
         let clock = silly_transport::monotonic_ms();
         if clock.status != silly_transport::IoStatus.Ready {
             return ServerResult {
-                ok:      false,
-                error:   ServerError.Clock,
+                ok: false,
+                error: ServerError.Clock,
                 message: "clock failed",
                 ..
             };
@@ -120,7 +120,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
 }
 
 fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
-    driver: StreamDriver<R, A, S>&, now: i64) {
+    driver: StreamDriver<R, A, S> & , now: i64) {
     let start = storage.service_cursor;
     var serviced = 0;
     storage.service_pending = false;
@@ -166,7 +166,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
 }
 
 fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: ServerOptions,
-    driver: StreamDriver<R, A, S>&, now: i64) {
+    driver: StreamDriver<R, A, S> & , now: i64) {
     let index = driver.current;
     let connection .= storage.connections[index];
     let buffers = connection_buffers(storage, options, index);
@@ -184,9 +184,9 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
         let was_writable = stream_wants_write(slot, connection);
         if stream_timeout(slot, connection, options, now) == TimeoutKind.None
             && (slot.deferred || slot.framing == ResponseFraming.Chunked || slot.framing == ResponseFraming.Close
-                || (slot.framing == ResponseFraming.Fixed && slot.fixed_remaining > 0)) {
-                read_stream_input(slot, connection, buffers, options, now, events, F);
-            }
+            || (slot.framing == ResponseFraming.Fixed && slot.fixed_remaining > 0)) {
+            read_stream_input(slot, connection, buffers, options, now, events, F);
+        }
         if !was_writable && stream_wants_write(slot, connection) {
             connection.active_ms = now;
         }
@@ -211,8 +211,8 @@ fn stream_accept_ready(storage: ServerStorage&, options: ServerOptions,
     listener: silly_transport::Descriptor, now: i64) -> ServerResult {
     if (storage.events[0] & (silly_transport::ERROR | silly_transport::CLOSED)) != 0 {
         return ServerResult {
-            ok:      false,
-            error:   ServerError.Listen,
+            ok: false,
+            error: ServerError.Listen,
             message: "listener failed",
             ..
         };
@@ -223,8 +223,8 @@ fn stream_accept_ready(storage: ServerStorage&, options: ServerOptions,
             && accepted.status != silly_transport::IoStatus.WouldBlock
             && accepted.status != silly_transport::IoStatus.Interrupted {
             return ServerResult {
-                ok:      false,
-                error:   ServerError.Accept,
+                ok: false,
+                error: ServerError.Accept,
                 message: "accept failed",
                 ..
             };

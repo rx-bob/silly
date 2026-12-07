@@ -9,6 +9,7 @@ import src.routing.server.route_driver;
 import src.routing.server.route_server;
 import src.routing.types.route_plan;
 import src.routing.types.route_types;
+import src.server.connection.server_errors;
 
 fn serve<R, A, D, H>(options: ServerOptions, app: A&) -> ServerResult {
     return serve_with_cleanup_and_errors<R>(options, app, D, H, endpoint_cleanup, default_response_error);
@@ -34,21 +35,21 @@ fn serve_with_cleanup_and_errors<R, A, D, H, C, E>(options: ServerOptions, app: 
 fn serve_resolved_with_cleanup_and_errors<R, A, D, H, C, E>(options: ServerOptions, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
-            ok:      false,
-            error:   ServerError.InvalidOptions,
-            stage:   ServerStage.Startup,
+            ok: false,
+            error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
     }
-    var entries:  RouteEntry<R>[>..] = [];
-    var segments: RouteSegment[>..]  = [];
-    var bytes:    u8[>..]            = [];
+    var entries: RouteEntry<R>[>..] = [];
+    var segments: RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
     var router = Router<R> {
-        entries:  entries,
+        entries: entries,
         segments: segments,
-        bytes:    bytes,
-        limits:   options.route_limits,
+        bytes: bytes,
+        limits: options.route_limits,
         ..
     };
     D(router, app);
@@ -83,9 +84,9 @@ fn serve_prepared_resolved_with_cleanup_and_errors<R, A, H, C, E>(options: Serve
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
-            ok:      false,
-            error:   ServerError.InvalidOptions,
-            stage:   ServerStage.Startup,
+            ok: false,
+            error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -96,10 +97,10 @@ fn serve_prepared_resolved_with_cleanup_and_errors<R, A, H, C, E>(options: Serve
     var listener = silly_transport::listen(options.address, options.port, 128);
     if listener.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok:           false,
-            error:        ServerError.Listen,
-            stage:        ServerStage.Startup,
-            message:      "listen failed",
+            ok: false,
+            error: ServerError.Listen,
+            stage: ServerStage.Startup,
+            message: "listen failed",
             system_error: listener.error,
             ..
         };
@@ -108,10 +109,10 @@ fn serve_prepared_resolved_with_cleanup_and_errors<R, A, H, C, E>(options: Serve
     if wake.status != silly_transport::IoStatus.Ready {
         silly_transport::close(listener.descriptor);
         return ServerResult {
-            ok:           false,
-            error:        ServerError.Wake,
-            stage:        ServerStage.Startup,
-            message:      "wake failed",
+            ok: false,
+            error: ServerError.Wake,
+            stage: ServerStage.Startup,
+            message: "wake failed",
             system_error: wake.error,
             ..
         };
@@ -156,7 +157,7 @@ fn run_prepared_resolved_server_with_cleanup_and_errors<R, A, H, C, E>(options: 
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var driver = RouteDriver<R, A> {
         plan: plan,
-        app:  app,
+        app: app,
     };
     if plan.issue.error != RouteError.None {
         var owned_listener = listener;
@@ -173,15 +174,15 @@ fn run_prepared_resolved_server_with_cleanup_and_errors<R, A, H, C, E>(options: 
     };
 }
 
-fn dispatch_state_route<R, A, H, C>(driver: RouteDriver<R, A>&, ctx: BufferedContext&) {
+fn dispatch_state_route<R, A, H, C>(driver: RouteDriver<R, A> & , ctx: BufferedContext&) {
     var typed = Context<A, NoStream> {
-        request:        ctx.request,
-        response:       ctx.response,
-        app:            driver.app,
-        audit:          ctx.audit,
-        logger:         ctx.logger,
+        request: ctx.request,
+        response: ctx.response,
+        app: driver.app,
+        audit: ctx.audit,
+        logger: ctx.logger,
         route_captures: ctx.route_captures,
-        stream_start:   ctx.stream_start,
+        stream_start: ctx.stream_start,
     };
     dispatch_route_with_cleanup(driver.plan, typed, H, C);
 }

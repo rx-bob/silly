@@ -35,7 +35,6 @@ build() {
 build
 "$work/replay"
 
-# Mutation controls alter only temporary copies of the ordinary logging policy.
 policy=src/policy/response_policy.goose
 cp "$policy" "$work/policy"
 python3 - "$policy" <<'PY'

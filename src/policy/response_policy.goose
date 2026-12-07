@@ -1,8 +1,8 @@
 namespace silly;
 
-import .cors;
-import .cors_types;
-import .response_policy_types;
+import.cors;
+import.cors_types;
+import.response_policy_types;
 
 fn response_policy_ready<R>(router: Router<R>&) -> bool {
     if router.issue.error != RouteError.None {
@@ -41,7 +41,7 @@ fn inherited_response_policy<R>(router: Router<R>&) -> ResponsePolicyEntry {
     var policy = ResponsePolicyEntry {
         prefix_start: router.prefix_start,
         prefix_bytes: router.prefix_bytes,
-        scope:        router.current_scope,
+        scope: router.current_scope,
         ..
     };
     if router.current_response_policy >= 0 {
@@ -120,11 +120,11 @@ fn global_request_errors(driver: NoState&) -> bool {
     return true;
 }
 
-fn global_request_errors<R, A>(driver: RouteDriver<R, A>&) -> bool {
+fn global_request_errors<R, A>(driver: RouteDriver<R, A> & ) -> bool {
     return global_request_errors(driver.plan);
 }
 
-fn global_request_errors<R, A>(driver: LifecycleDriver<R, A>&) -> bool {
+fn global_request_errors<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
     return global_request_errors(driver.plan);
 }
 
@@ -138,7 +138,7 @@ fn response_policy_prefix(prefix: u8[:], path: u8[:]) -> bool {
 
 fn scoped_response_policy<R>(plan: RoutePlan<R>, scope: i64, path: u8[:]) -> i64 {
     var selected: i64 = -1;
-    var length:   i64 = -1;
+    var length: i64 = -1;
     for index in plan.response_policies.len {
         let entry = plan.response_policies[index];
         if entry.scope != scope {
@@ -205,12 +205,12 @@ fn resolve_response_policy<R>(driver: RoutePlan<R>&, parsed: ParsedHead,
     return response_policy(driver, parsed.method, parsed.target, fields);
 }
 
-fn resolve_response_policy<R, A>(driver: RouteDriver<R, A>&, parsed: ParsedHead,
+fn resolve_response_policy<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead,
     fields: HeaderView[:]) -> ResponsePolicyState {
     return resolve_response_policy(driver.plan, parsed, fields);
 }
 
-fn resolve_response_policy<R, A>(driver: LifecycleDriver<R, A>&, parsed: ParsedHead,
+fn resolve_response_policy<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead,
     fields: HeaderView[:]) -> ResponsePolicyState {
     return resolve_response_policy(driver.plan, parsed, fields);
 }
@@ -230,18 +230,18 @@ fn resolve_response_policy<R>(driver: RoutePlan<R>&, parsed: ParsedHead,
         };
     }
     return response_policy_for_match(driver, RouteMatch {
-        result:   admission.route_result,
-        route_id: admission.policy_route_id,
-        scope:    admission.host.scope,
-    }, parsed.method, parsed.target, fields);
+            result: admission.route_result,
+            route_id: admission.policy_route_id,
+            scope: admission.host.scope,
+        }, parsed.method, parsed.target, fields);
 }
 
-fn resolve_response_policy<R, A>(driver: RouteDriver<R, A>&, parsed: ParsedHead,
+fn resolve_response_policy<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead,
     fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
     return resolve_response_policy(driver.plan, parsed, fields, admission);
 }
 
-fn resolve_response_policy<R, A>(driver: LifecycleDriver<R, A>&, parsed: ParsedHead,
+fn resolve_response_policy<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead,
     fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
     return resolve_response_policy(driver.plan, parsed, fields, admission);
 }
