@@ -128,6 +128,12 @@ static X509_STORE *load_client_ca_store(const char *ca_file) {
     return store;
 }
 
+static int disable_client_auth_resumption(SSL_CTX *ctx) {
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    uint64_t options = SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
+    return (options & SSL_OP_NO_TICKET) != 0 && SSL_CTX_set_num_tickets(ctx, 0) == 1;
+}
+
 static int configure_client_auth(SSL_CTX *ctx, tls_policy *policy) {
     int64_t mode = policy ? policy->client_auth_mode : SILLY_TLS_CLIENT_AUTH_INHERIT;
     if (mode == SILLY_TLS_CLIENT_AUTH_INHERIT || mode == SILLY_TLS_CLIENT_AUTH_DISABLED) {
@@ -145,9 +151,7 @@ static int configure_client_auth(SSL_CTX *ctx, tls_policy *policy) {
         return 0;
     }
     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
-    SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
-    SSL_CTX_set_num_tickets(ctx, 0);
-    return 1;
+    return disable_client_auth_resumption(ctx);
 }
 
 #define POLICY_FIELD_NONE 0
@@ -1846,6 +1850,17 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
     if (!tls_map_assign_tokens(map, error)) {
         return 0;
     }
+    if (map->auth_enabled) {
+        for (int64_t i = 0; i < map->count; ++i) {
+            if (!disable_client_auth_resumption(map->contexts[i])) {
+                if (error) {
+                    error->field = SILLY_TLS_FIELD_CLIENT_CA;
+                    error->index = i;
+                }
+                return 0;
+            }
+        }
+    }
     map->fallback = default_certificate;
     int64_t published_index = map->fallback;
     if (published_index < 0) {
@@ -1872,10 +1887,6 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
 #endif
     for (int64_t i = 0; i < map->count; ++i) {
         SSL_CTX *ctx = map->contexts[i];
-        if (map->auth_enabled) {
-            SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
-            SSL_CTX_set_num_tickets(ctx, 0);
-        }
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) &&                  \
     !defined(OPENSSL_NO_RPK)
         if (has_rpk) {
