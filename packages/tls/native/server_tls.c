@@ -43,23 +43,49 @@ static int reject_password(char *buf, int size, int rwflag, void *userdata) {
     return 0;
 }
 
+static CRYPTO_ONCE h2_mode_once = CRYPTO_ONCE_STATIC_INIT;
+static int h2_mode_index = -1;
+
+static void init_h2_mode(void) {
+    h2_mode_index = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
+}
+
+static int h2_mode_slot(void) {
+    if (!CRYPTO_THREAD_run_once(&h2_mode_once, init_h2_mode)) {
+        return -1;
+    }
+    return h2_mode_index;
+}
+
 static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outlen,
     const unsigned char *in, unsigned int len, void *arg) {
-    (void)ssl;
     (void)arg;
+    int slot = h2_mode_slot();
+    int enabled = slot >= 0 && SSL_get_ex_data(ssl, slot) != NULL;
+    const unsigned char *http1 = NULL;
+    const unsigned char *http2 = NULL;
     for (unsigned int i = 0; i < len;) {
         unsigned int n = in[i++];
-        if (n > len - i) {
+        if (n == 0 || n > len - i) {
             return SSL_TLSEXT_ERR_ALERT_FATAL;
         }
-        if (n == 8 && memcmp(in + i, "http/1.1", 8) == 0) {
-            *out = in + i;
-            *outlen = 8;
-            return SSL_TLSEXT_ERR_OK;
+        if (n == 2 && enabled && memcmp(in + i, "h2", 2) == 0) {
+            http2 = in + i;
+        } else if (n == 8 && memcmp(in + i, "http/1.1", 8) == 0) {
+            http1 = in + i;
         }
         i += n;
     }
-    return SSL_TLSEXT_ERR_ALERT_FATAL;
+    if (http2) {
+        *out = http2;
+        *outlen = 2;
+    } else if (http1) {
+        *out = http1;
+        *outlen = 8;
+    } else {
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    return SSL_TLSEXT_ERR_OK;
 }
 
 typedef struct {
@@ -1339,6 +1365,10 @@ static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map, const uint8_t
         }
         return 0;
     }
+    int h2_slot = h2_mode_slot();
+    if (h2_slot >= 0 && SSL_get_ex_data(ssl, h2_slot) != NULL) {
+        SSL_set_options(ssl, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
+    }
     if (context_changed && !tls_switch_client_auth(ssl, target)) {
         if (alert) {
             *alert = SSL_AD_INTERNAL_ERROR;
@@ -2051,7 +2081,7 @@ static long bio_control(BIO *b, int command, long number, void *ptr) {
     return 0;
 }
 
-static int64_t create_ssl(int64_t context, int32_t fd) {
+static int64_t create_ssl(int64_t context, int32_t fd, int http2) {
     if (!context || fd < 0) {
         return 0;
     }
@@ -2064,6 +2094,14 @@ static int64_t create_ssl(int64_t context, int32_t fd) {
     if (map_slot < 0 || SSL_set_ex_data(s, map_slot, map) != 1) {
         SSL_free(s);
         return 0;
+    }
+    if (http2) {
+        int slot = h2_mode_slot();
+        if (slot < 0 || SSL_set_ex_data(s, slot, (void *)(intptr_t)1) != 1) {
+            SSL_free(s);
+            return 0;
+        }
+        SSL_set_options(s, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
     }
 #ifdef SO_NOSIGPIPE
     int one = 1;
@@ -2110,8 +2148,8 @@ static void free_ssl(int64_t session) {
 
 #define TLS_SESSION_LIMIT (1024 * 1024)
 
-int64_t silly_tls_session_create_limited(int64_t context, int32_t fd, size_t limit) {
-    if (!context || fd < 0 || limit <= sizeof(tls_session) + sizeof(struct tls_budget)) {
+static int64_t session_create_mode(int64_t context, int32_t fd, size_t limit, int http2) {
+    if (!context || fd < 0 || h2_mode_slot() < 0 || limit <= sizeof(tls_session) + sizeof(struct tls_budget)) {
         return 0;
     }
     tls_session *session = calloc(1, sizeof(*session));
@@ -2126,7 +2164,7 @@ int64_t silly_tls_session_create_limited(int64_t context, int32_t fd, size_t lim
     }
     session->budget = budget;
     tls_current_budget = budget;
-    session->ssl = create_ssl(context, fd);
+    session->ssl = create_ssl(context, fd, http2);
     if (!session->ssl) {
         tls_current_budget = NULL;
         tls_return_account(budget);
@@ -2135,6 +2173,14 @@ int64_t silly_tls_session_create_limited(int64_t context, int32_t fd, size_t lim
     }
     tls_current_budget = NULL;
     return (int64_t)(intptr_t)session;
+}
+
+int64_t silly_tls_session_create_limited(int64_t context, int32_t fd, size_t limit) {
+    return session_create_mode(context, fd, limit, 0);
+}
+
+static int64_t session_create_http2(int64_t context, int32_t fd) {
+    return session_create_mode(context, fd, TLS_SESSION_LIMIT, 1);
 }
 
 int64_t silly_tls_session_create(int64_t context, int32_t fd) {
@@ -2221,6 +2267,8 @@ static int64_t perform_close(int64_t h) {
     return outcome(s, r);
 }
 
+int64_t silly_tls_alpn(int64_t h);
+
 int64_t silly_tls_handshake(int64_t h) {
     if (!h) {
         return -4;
@@ -2229,6 +2277,16 @@ int64_t silly_tls_handshake(int64_t h) {
     int64_t result = perform_handshake(session_ssl(h));
     if (result > 0) {
         SSL *ssl = (SSL *)(intptr_t)session_ssl(h);
+        if (silly_tls_alpn(h) == 2) {
+            const SSL_CIPHER *cipher = SSL_get_current_cipher(ssl);
+            int kx = cipher ? SSL_CIPHER_get_kx_nid(cipher) : NID_undef;
+            if (SSL_version(ssl) < TLS1_2_VERSION || SSL_get_current_compression(ssl) != NULL
+                || (SSL_version(ssl) == TLS1_2_VERSION &&
+                    (!cipher || !SSL_CIPHER_is_aead(cipher) ||
+                    (kx != NID_kx_ecdhe && kx != NID_kx_dhe)))) {
+                result = -4;
+            }
+        }
         ((tls_session *)(intptr_t)h)->verified_auth_token = tls_session_auth_token(ssl);
     }
     tls_current_budget = NULL;
@@ -2279,6 +2337,9 @@ int64_t silly_tls_alpn(int64_t h) {
     const unsigned char *p = NULL;
     unsigned int n = 0;
     SSL_get0_alpn_selected((SSL *)(intptr_t)session_ssl(h), &p, &n);
+    if (n == 2 && memcmp(p, "h2", 2) == 0) {
+        return 2;
+    }
     if (n == 8 && memcmp(p, "http/1.1", 8) == 0) {
         return 1;
     }
@@ -2386,8 +2447,11 @@ static int64_t table_write(int64_t h, const uint8_t *p, int64_t n) {
 
 static int64_t table_protocol(int64_t h) {
     int64_t protocol = SILLY_TLS_PROTOCOL_FALLBACK;
-    if (silly_tls_alpn(h) == 1) {
+    int64_t selected = silly_tls_alpn(h);
+    if (selected == 1) {
         protocol = SILLY_TLS_PROTOCOL_NEGOTIATED;
+    } else if (selected == 2) {
+        protocol = SILLY_TLS_PROTOCOL_HTTP2;
     }
     tls_cert_map *map = tls_session_map(tls_session_ssl(h));
     if (map && map->auth_enabled) {
@@ -2406,6 +2470,14 @@ static int64_t context_retain(int64_t context) {
 
 int64_t silly_tls_dispatch(void) {
     static const struct silly_tls_dispatch table = { silly_tls_session_create,
+        silly_tls_session_free, silly_tls_handshake, table_read, table_write, silly_tls_pending,
+        table_protocol, silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
+        silly_tls_session_scope_guard };
+    return (int64_t)(intptr_t)&table;
+}
+
+int64_t silly_tls_dispatch_http2(void) {
+    static const struct silly_tls_dispatch table = { session_create_http2,
         silly_tls_session_free, silly_tls_handshake, table_read, table_write, silly_tls_pending,
         table_protocol, silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
         silly_tls_session_scope_guard };

@@ -28,4 +28,16 @@ fn::main() {
     assert(silly::h2_stream_current(owner, new_key));
     assert(!silly::h2_stream_release(owner, replacement, first));
     assert(silly::h2_stream_release(owner, replacement, new_key));
+
+    var options = silly::ServerOptions {
+        protocols: silly::ListenerProtocols.Http1AndHttp2 {
+        },
+        ..
+    };
+    assert(silly::valid_server_options(options));
+    options.buffer_bytes_max = 280 * 1024 * 1024;
+    assert(!silly::valid_server_options(options));
+    options.protocols = silly::ListenerProtocols.Http1;
+    assert(silly::valid_server_options(options));
+    assert(!silly::server_http2_enabled(options));
 }

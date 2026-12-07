@@ -54,7 +54,11 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
         ..
     };
     var validation = resolved;
-    validation.worker.listener_tls_provider = options.listener_tls_provider;
+    validation.worker.listener_protocols = options.listener_protocols;
+    for index in 4 {
+        validation.worker.listener_tls_provider[index] = protocol_tls_provider(
+            options.listener_protocols[index], options.listener_tls_provider[index]);
+    }
     validation.worker.listener_tls_context = options.listener_tls_context;
     if registry_ready && log_options.error_log_system_error == 0
         && valid_runtime_options(validation) && (executor || options.executor.lanes == 0)
@@ -126,15 +130,17 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
         ..
     };
     for index in listeners.len {
-        if options.listener_tls_provider[index] != 0 {
-            if silly_transport::silly_native_tls_context_retain(options.listener_tls_provider[index],
+        let provider = protocol_tls_provider(
+            options.listener_protocols[index], options.listener_tls_provider[index]);
+        if provider != 0 {
+            if silly_transport::silly_native_tls_context_retain(provider,
                 options.listener_tls_context[index]) == 0 {
                 release_runtime_tls(handle);
                 var result = invalid_shutdown_result(ServerError.InvalidOptions);
                 result.stage = ServerStage.Startup;
                 return result;
             }
-            handle.tls_provider[index] = options.listener_tls_provider[index];
+            handle.tls_provider[index] = provider;
             handle.tls_context[index] = options.listener_tls_context[index];
         }
     }
@@ -199,7 +205,11 @@ fn spawn_runtime_workers<C, W>(options: RuntimeOptions, handle: ShutdownHandle&,
     let lanes = handle.lanes[..options.executor.lanes];
     let writers = runtime_owner_writers(lanes);
     var worker_settings = options.worker;
-    worker_settings.listener_tls_provider = options.listener_tls_provider;
+    worker_settings.listener_protocols = options.listener_protocols;
+    for index in 4 {
+        worker_settings.listener_tls_provider[index] = protocol_tls_provider(
+            options.listener_protocols[index], options.listener_tls_provider[index]);
+    }
     worker_settings.listener_tls_context = options.listener_tls_context;
     for owner in workers.len {
         workers[owner].thread = thread_spawn_contained(W, WorkerStart {
@@ -332,9 +342,12 @@ fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: Runtim
 
 fn valid_runtime_tls(options: RuntimeOptions, count: i64) -> bool {
     for index in 4 {
-        let provider = options.listener_tls_provider[index];
+        let provider = protocol_tls_provider(
+            options.listener_protocols[index], options.listener_tls_provider[index]);
         let context = options.listener_tls_context[index];
-        if (provider == 0) != (context == 0) || (index >= count && provider != 0) {
+        if (h2_listener(options.listener_protocols[index]) && options.listener_tls_provider[index] != 0)
+            || (provider == 0) != (context == 0)
+            || (index >= count && (provider != 0 || h2_listener(options.listener_protocols[index]))) {
             return false;
         }
         if provider != 0 && silly_transport::silly_native_tls_inventory_fits(provider,

@@ -88,8 +88,14 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     if !ready.ok {
         return ready;
     }
-    var slots: StreamSlot<S>[..] = [..options.connections_max];
-    slots.resize(options.connections_max, StreamSlot<S> {
+    let extra = if server_http2_enabled(options) {
+        H2_STREAMS_PER_OWNER
+    } else {
+        0
+    };
+    let count = options.connections_max + extra;
+    var slots: StreamSlot<S>[..] = [..count];
+    slots.resize(count, StreamSlot<S> {
         });
     var driver = StreamDriver<R, A, S> {
         lifecycle: LifecycleDriver<R,
@@ -102,6 +108,10 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
         ..
     };
     fn dispatch(state: StreamDriver<R, A, S> & , ctx: BufferedContext&) {
+        let slot .= state.slots[state.current];
+        if slot.active {
+            cancel_stream_slot(slot, F);
+        }
         dispatch_stream_route(state, ctx, H);
     }
 
@@ -143,7 +153,7 @@ fn validate_stream_entry(options: ServerOptions, listener: silly_transport::Desc
     var owned_listener = listener;
     var owned_wake = wake;
     if options.error_log_system_error != 0 || !valid_server_options(options)
-        || silly_transport::silly_native_tls_inventory_fits(options.tls_provider, options.connections_max) == 0
+        || silly_transport::silly_native_tls_inventory_fits(server_tls_provider(options), options.connections_max) == 0
         || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd
         || issue.error != RouteError.None {
         silly_transport::close(owned_listener);

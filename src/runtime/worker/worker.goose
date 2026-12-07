@@ -71,6 +71,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
             return worker_io_failure(ServerError.Clock, clock);
         }
         let completed = drain_executor_results<Tag>(storage, options, driver, clock.count, E);
+        expire_h2_executions(storage, options, clock.count, E);
         let exhausted = drain_worker_tls_accepts<Tag>(storage.connections, options, clock.count,
             driver_control_epoch(driver));
         prepare_poll(storage, silly_transport::Descriptor {
@@ -155,6 +156,8 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
         connections[index] = Connection {
             listener_id: message.listener_id,
             accepted_ms: accepted,
+            h2_allowed: h2_listener(options.listener_protocols[message.listener_id]),
+            h2_detecting: h2_listener(options.listener_protocols[message.listener_id]) && session == 0,
             tls_provider: provider,
             tls_session: session,
             socket: socket,

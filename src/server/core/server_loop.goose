@@ -2,17 +2,22 @@ namespace silly;
 
 import std;
 
+import src.http2.session.connection;
+import src.http2.session.driver;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_executor;
 import src.server.core.server_observer;
 import src.server.core.server_options;
+import src.server.core.server_poll;
 import src.server.io.server_body;
 import src.server.io.server_io;
 import src.server.policy.server_request_errors;
 
 struct ServerStorage {
     connections: Connection[:],
+    http2: H2OwnerStorage = H2OwnerStorage {
+    },
     input: u8[:],
     head: u8[:],
     body: u8[:],
@@ -91,65 +96,6 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
     };
 }
 
-fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, wake: silly_transport::Descriptor) {
-    storage.fds[0] = listener.fd;
-    storage.interests[0] = if available_connection(storage.connections) >= 0 {
-        silly_transport::READ
-    } else {
-        0
-    };
-    storage.fds[1] = wake.fd;
-    storage.interests[1] = silly_transport::READ;
-    for index in storage.connections.len {
-        let connection .= storage.connections[index];
-        connection.poll_generation = connection.generation;
-        storage.fds[index + 2] = connection.socket.fd;
-        storage.interests[index + 2] = match connection.phase {
-            Free => {
-                0
-            },
-            Handshake => {
-                if connection.tls_want != 0 {
-                    connection.tls_want
-                } else {
-                    silly_transport::READ
-                }
-            },
-            Closing => {
-                if connection.tls_want != 0 {
-                    connection.tls_want
-                } else {
-                    silly_transport::WRITE
-                }
-            },
-            Reading => {
-                silly_transport::READ
-            },
-            ReadingBody => {
-                silly_transport::READ
-            },
-            Continue => {
-                silly_transport::WRITE
-            },
-            Writing => {
-                silly_transport::WRITE
-            },
-            Executing => {
-                if connection.staged_bytes - connection.staged_read < storage.staging.len / storage.connections.len {
-                    silly_transport::READ
-                } else {
-                    0
-                }
-            },
-        };
-        if connection.tls_session != 0 && connection.tls_want != 0
-            && !(connection.tls_operation == 1 && connection.tls_want == silly_transport::READ
-            && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue)) {
-            storage.interests[index + 2] = connection.tls_want;
-        }
-    }
-}
-
 fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
     var used: i64 = 0;
     for &connection in connections {
@@ -162,6 +108,7 @@ fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
 
 fn accept_connections(connections: Connection[:], listener: silly_transport::Descriptor,
     options: ServerOptions, now: i64) -> silly_transport::IoResult {
+    let provider = server_tls_provider(options);
     for attempt in options.accepts_per_turn {
         let index = available_connection(connections);
         if index < 0 {
@@ -178,7 +125,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
                 ..
             };
         }
-        if options.tls_provider != 0 && !handshake_slot_available(connections, options.handshakes_max) {
+        if provider != 0 && !handshake_slot_available(connections, options.handshakes_max) {
             handshake_failure(error_destination(options), "capacity", 0);
             var excess = result.descriptor;
             silly_transport::close(excess);
@@ -186,8 +133,8 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
         }
         let generation = connections[index].generation + 1;
         var session: i64 = 0;
-        if options.tls_provider != 0 {
-            session = silly_transport::silly_native_tls_create(options.tls_provider, options.tls_context,
+        if provider != 0 {
+            session = silly_transport::silly_native_tls_create(provider, options.tls_context,
                 result.descriptor.fd);
             if session == 0 {
                 handshake_failure(error_destination(options), "session_create", 0);
@@ -198,7 +145,9 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
         }
         connections[index] = Connection {
             accepted_ms: now,
-            tls_provider: options.tls_provider,
+            h2_allowed: h2_listener(options.protocols),
+            h2_detecting: h2_listener(options.protocols) && session == 0,
+            tls_provider: provider,
             tls_session: session,
             socket: result.descriptor,
             generation: generation,
@@ -227,6 +176,7 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
         }
         let index = (start + offset) % storage.connections.len;
         let connection .= storage.connections[index];
+        h2_reap_stale(storage.http2, connection, index, driver, storage.hooks, O);
         if connection.phase == ConnectionPhase.Free {
             continue;
         }
@@ -236,13 +186,14 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
         let tls_wait = connection.tls_session != 0 && connection.tls_operation != 0
             && connection.tls_want != 0 && !(connection.tls_operation == 1
             && connection.tls_want == silly_transport::READ
-            && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue));
+            && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue
+            || connection.h2_active));
         let event_mask = if tls_wait {
             connection.tls_want | silly_transport::ERROR | silly_transport::CLOSED
         } else {
             silly_transport::READ | silly_transport::WRITE | silly_transport::ERROR | silly_transport::CLOSED
         };
-        if !expired && (storage.events[index + 2] & event_mask) == 0 && !input_pending(connection) {
+        if !expired && (storage.events[index + 2] & event_mask) == 0 && !owner_input_pending(storage, index) {
             continue;
         }
         if serviced >= options.dispatches_per_turn {
@@ -260,21 +211,15 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     let connection .= storage.connections[index];
     connection.slot = index;
     if connection_expired(connection, options, now) {
-        if connection.phase == ConnectionPhase.Closing {
-            release_connection(connection);
-            return;
-        }
-        connection.completion.timeout = connection_timeout(connection, options, now);
-        request_timeout(connection, connection_buffers(storage, options, index), options, E);
-        if connection.phase == ConnectionPhase.Free {
-            finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
-        }
-        connection.active_ms = now;
-        sync_connection_phase(connection, now);
+        service_connection_timeout(storage, options, now, driver, index, E, O);
         return;
     }
     let events = storage.events[index + 2];
     if connection.tls_operation == 2 && (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        if connection.h2_active {
+            h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+            return;
+        }
         if connection.completion_pending {
             report_request_failure(connection, error_destination(options), "write_error", false,
                 connection.completion.status, RequestFailureCodes {
@@ -294,6 +239,21 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         service_tls_handshake(connection, now, error_destination(options));
         return;
     }
+    if connection.h2_detecting {
+        h2_detect_preface(storage.http2, connection, buffers.staging, driver, storage.hooks, now, O);
+        return;
+    }
+    if connection.h2_active {
+        var turn = H2Turn {
+            options: options,
+            hooks: storage.hooks,
+            staging: buffers.staging,
+            events: events,
+            now: now,
+        };
+        service_h2_connection(storage.http2, connection, turn, driver, H, E, O);
+        return;
+    }
     if connection.phase == ConnectionPhase.Executing {
         read_executing(connection, buffers.staging, events, options.work_bytes_per_turn,
             error_destination(options));
@@ -309,6 +269,27 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     service_connection_http(storage, options, now, driver, index, buffers, H, E, O);
+}
+
+fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerOptions, now: i64,
+    driver: D&, index: i64) {
+    let connection .= storage.connections[index];
+    if connection.h2_active || connection.h2_detecting {
+        h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+        return;
+    }
+    if connection.phase == ConnectionPhase.Closing {
+        release_connection(connection);
+        return;
+    }
+    connection.completion.timeout = connection_timeout(connection, options, now);
+    request_timeout(connection, connection_buffers(storage, options, index), options, E);
+    if connection.phase == ConnectionPhase.Free {
+        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+    }
+    connection.active_ms = now;
+    sync_connection_phase(connection, now);
+    return;
 }
 
 fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
@@ -353,6 +334,13 @@ fn service_tls_handshake(connection: Connection&, now: i64, destination: Diagnos
             connection.tls_session);
         connection.tls_protocol = protocol & silly_transport::TLS_PROTOCOL_MASK;
         connection.tls_scope_guard = (protocol & silly_transport::TLS_SCOPE_GUARD_BIT) != 0;
+        if connection.tls_protocol == silly_transport::TLS_PROTOCOL_HTTP2 {
+            if !connection.h2_allowed {
+                release_connection(connection);
+                return;
+            }
+            connection.h2_detecting = true;
+        }
         connection.phase = ConnectionPhase.Reading;
         connection.active_ms = now;
         sync_connection_phase(connection, now);
@@ -397,40 +385,6 @@ fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], cod
     deliver_server_diagnostic(destination, level, "tls handshake failed", event.body);
 }
 
-fn input_pending(connection: Connection&) -> bool {
-    return (connection.tls_session != 0 && connection.tls_want == 0
-        && (connection.phase == ConnectionPhase.Reading || connection.phase == ConnectionPhase.ReadingBody)
-        && silly_transport::silly_native_tls_pending(connection.tls_provider, connection.tls_session) > 0)
-        || connection.stream_dispatch_pending && connection.phase == ConnectionPhase.ReadingBody
-        || ((connection.phase == ConnectionPhase.Reading || connection.phase == ConnectionPhase.ReadingBody)
-        && connection.staged_read < connection.staged_bytes);
-}
-
-fn server_poll_timeout(storage: ServerStorage, options: ServerOptions) -> i32 {
-    let clock = silly_transport::monotonic_ms();
-    if clock.status != silly_transport::IoStatus.Ready {
-        return 0;
-    }
-    return server_poll_deadline(storage, options, clock.count);
-}
-
-fn server_poll_deadline(storage: ServerStorage, options: ServerOptions, now: i64) -> i32 {
-    if storage.service_pending {
-        return 0;
-    }
-    var timeout: i64 = options.poll_timeout_ms;
-    for &connection in storage.connections {
-        if connection.phase == ConnectionPhase.Free {
-            continue;
-        }
-        if input_pending(connection) || now < connection.active_ms {
-            return 0;
-        }
-        timeout = min(timeout, connection_wait_ms(connection, options, now));
-    }
-    return timeout as i32;
-}
-
 fn connection_buffers(storage: ServerStorage, options: ServerOptions, index: i64) -> ConnectionBuffers {
     let input_start = index * options.limits.head_bytes_max;
     let head_start = index * options.response_head_bytes_max;
@@ -451,12 +405,4 @@ fn connection_buffers(storage: ServerStorage, options: ServerOptions, index: i64
 
 fn connection_expired(connection: Connection&, options: ServerOptions, now: i64) -> bool {
     return connection_timeout(connection, options, now) != TimeoutKind.None;
-}
-
-fn owner_ready_event(connection: Connection&, events: i32) -> i32 {
-    return if connection.phase != ConnectionPhase.Free && connection.poll_generation == connection.generation {
-        events
-    } else {
-        0
-    };
 }

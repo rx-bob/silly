@@ -335,3 +335,87 @@ fn startup_server_options_failure(options: ServerOptions) -> ServerResult {
         ..
     };
 }
+
+fn h2_capture_access<D>(request: H2RequestSlot&, connection: Connection&, driver: D&, parsed: ParsedHead,
+    admission: BodyAdmission) {
+    let plan = driver_access_plan(driver);
+    if plan.declarations.len == 0 {
+        return;
+    }
+    let route_id = if admission.selection == CompletionSelection.Generated {
+        admission.policy_route_id
+    } else {
+        admission.route_id
+    };
+    let path_valid = admission.route_result == RouteMatchResult.Matched
+        || admission.route_result == RouteMatchResult.GeneratedOptions
+        || admission.route_result == RouteMatchResult.MethodNotAllowed
+        || admission.route_result == RouteMatchResult.NotFound;
+    request.access_selection = effective_access_logs(plan, admission.host,
+        if path_valid {
+            parsed.target
+        } else {
+            ""
+        }, route_id);
+    if (request.access_selection.fields & ACCESS_FIELD_DURATION) != 0 {
+        request.access_started_us = silly_transport::silly_native_access_clock();
+    }
+    if (request.access_selection.fields & ACCESS_FIELD_T) != 0 {
+        var timestamp: u8[64] = [0; 64];
+        let count = silly_transport::silly_native_access_timestamp(timestamp);
+        request.access_timestamp.append(timestamp[..count]);
+    }
+    if (request.access_selection.fields & ACCESS_FIELD_H) != 0 {
+        var peer: u8[64] = [0; 64];
+        let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
+        request.access_peer.append(peer[..count]);
+    }
+}
+
+fn h2_emit_access_records<D>(request: H2RequestSlot&, driver: D&, hooks: HookState&) {
+    if request.access_selection.ids.len == 0 || hooks.access_log_registry == 0 {
+        return;
+    }
+    let plan = driver_access_plan(driver);
+    let parsed = h2_request_head(request.headers).parsed;
+    var cookie: u8[>..] = [];
+    var fields: HeaderView[>..] = [];
+    h2_request_views(request.headers, parsed, cookie, fields);
+    let line = str(parsed.method, " ", parsed.target, " HTTP/2");
+    let duration = access_duration_us(request.access_started_us, silly_transport::silly_native_access_clock());
+    let data = AccessLogData {
+        peer: request.access_peer,
+        authority: parsed.host,
+        method: parsed.method,
+        request_line: line,
+        timestamp: request.access_timestamp,
+        status: if request.response_started {
+            request.completion.status as i64
+        } else {
+            0
+        },
+        payload_bytes: request.response_sent,
+        duration_us: duration,
+        error: if request.cancelled {
+            "reset"
+        } else {
+            ""
+        },
+        headers: fields,
+    };
+    var lengths: i64[ACCESS_LOG_SELECTION_MAX] = [-2; ACCESS_LOG_SELECTION_MAX];
+    for id in request.access_selection.ids {
+        let format_id = plan.declarations[id].format_id;
+        let start = format_id * ACCESS_LOG_RECORD_MAX;
+        let scratch = hooks.access_render_bytes[start..start + ACCESS_LOG_RECORD_MAX];
+        if lengths[format_id] == -2 {
+            lengths[format_id] = render_access_log_into(scratch, access_log_format_text(plan, id),
+                plan.formats[format_id], data);
+        }
+        if lengths[format_id] >= 0 {
+            enqueue_access_record(hooks.access_log_registry, hooks.access_sink_ids[id], scratch[..lengths[format_id]]);
+        } else {
+            enqueue_access_record(hooks.access_log_registry, hooks.access_sink_ids[id], "");
+        }
+    }
+}

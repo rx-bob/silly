@@ -13,6 +13,7 @@ fn publish_lane_reply<Tag>(wake: i32, reply: LaneReply) {
             body: reply.body,
             completion: reply.completion,
             close_after_reply: reply.close_after_reply,
+            header_list_bytes: reply.header_list_bytes,
         }));
     silly_transport::notify(silly_transport::Descriptor {
             fd: wake

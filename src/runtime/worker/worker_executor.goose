@@ -51,6 +51,9 @@ fn execution_key(connection: Connection&, owner: i64) -> TransferKey {
 
 fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
     owner: ExecutorOwner&, reply: ExecReply<Tag>, now: i64) -> bool {
+    if reply.key.stream_id > 0 {
+        return apply_h2_executor_reply(storage, options, owner, reply, now, E);
+    }
     if reply.key.owner != owner.owner || reply.key.slot < 0 || reply.key.slot >= storage.connections.len {
         return false;
     }

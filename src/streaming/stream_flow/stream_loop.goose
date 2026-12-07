@@ -16,12 +16,12 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
     } else {
         options.poll_timeout_ms
     };
-    for index in driver.slots.len {
+    for index in storage.connections.len {
         let slot .= driver.slots[index];
         let connection .= storage.connections[index];
         if !slot.active {
             timeout = min(timeout, connection_wait_ms(connection, options, now));
-            if input_pending(connection) {
+            if owner_input_pending(storage, index) {
                 timeout = 0;
             }
             continue;
@@ -59,7 +59,7 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
             timeout = 0;
         }
     }
-    return timeout as i32;
+    return min(timeout, h2_stream_poll(storage, options, driver, now))as i32;
 }
 
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
@@ -112,6 +112,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
             return accepted;
         }
         service_stream_slots(storage, options, driver, clock.count, H, F, O);
+        service_h2_stream_producers(storage, options, driver, clock.count, F, O);
     }
     return ServerResult {
         ok: true,
@@ -130,6 +131,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
         }
         let index = (start + offset) % storage.connections.len;
         let connection .= storage.connections[index];
+        h2_reap_stale(storage.http2, connection, index, driver, storage.hooks, O);
         if connection.phase == ConnectionPhase.Free {
             continue;
         }
@@ -138,7 +140,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
         storage.events[index + 2] = owner_ready_event(connection, storage.events[index + 2]);
         let events = storage.events[index + 2];
         tls_observe_ready(connection, connection.poll_generation, events);
-        if !slot.active && events == 0 && !input_pending(connection)
+        if !slot.active && events == 0 && !owner_input_pending(storage, index)
             && !connection_expired(connection, options, now) {
             continue;
         }

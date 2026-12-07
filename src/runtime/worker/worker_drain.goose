@@ -12,8 +12,14 @@ fn worker_control_stage<D, O>(storage: ServerStorage&, driver: D&) -> i32 {
 }
 
 fn drain_worker_connections<D, O>(storage: ServerStorage&, driver: D&) {
-    for &connection in storage.connections {
+    for index in storage.connections.len {
+        let connection .= storage.connections[index];
         connection.draining = true;
+        if connection.h2_active {
+            h2_cancel_connection(storage.http2, index, driver, storage.hooks, O);
+            release_connection(connection);
+            continue;
+        }
         if connection.phase == ConnectionPhase.Free || connection.phase == ConnectionPhase.Executing
             || connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Closing {
             continue;

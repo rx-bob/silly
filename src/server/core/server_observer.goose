@@ -79,6 +79,9 @@ fn access_record(logger: const quill::Logger&, data: const CompletionData&, owne
     logger.info("http access") {
         event =>
         event.text("method", data.method);
+        if data.http2 {
+            event.text("protocol", "HTTP/2");
+        }
         if owner >= 0 {
             event.int("inventory_id", owner);
         }

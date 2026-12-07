@@ -1,0 +1,230 @@
+namespace silly;
+
+import src.http2.session.connection;
+import src.http2.session.frame_events;
+import src.http2.session.output;
+import src.http2.wire.frames;
+import src.server.connection.connection;
+import src.server.core.server_options;
+import src.server.io.server_io;
+
+fn h2_cancel_connection<D, O>(owner: H2OwnerStorage&, index: i64, driver: D&, hooks: HookState&) {
+    if index < 0 || index >= owner.connections.len {
+        return;
+    }
+    let session .= owner.connections[index];
+    if session.generation == 0 {
+        return;
+    }
+    for &stream in owner.streams.slots {
+        if stream.phase != H2StreamPhase.Free && stream.key.connection_slot == index
+            && stream.key.connection_generation == session.generation {
+            h2_force_complete_request(owner, session, stream.key, driver, hooks, TransferOutcome.Cancelled, O);
+        }
+    }
+    session.generation = 0;
+}
+
+fn h2_reap_stale<D, O>(owner: H2OwnerStorage&, connection: Connection&, index: i64, driver: D&, hooks: HookState&) {
+    if index < owner.connections.len && owner.connections[index].generation != 0
+        && (connection.phase == ConnectionPhase.Free || owner.connections[index].generation != connection.generation) {
+        h2_cancel_connection(owner, index, driver, hooks, O);
+    }
+}
+
+fn h2_close_connection<D, O>(owner: H2OwnerStorage&, connection: Connection&, driver: D&, hooks: HookState&) {
+    h2_cancel_connection(owner, connection.slot, driver, hooks, O);
+    release_connection(connection);
+}
+
+fn h2_detect_preface<D, O>(owner: H2OwnerStorage&, connection: Connection&, staging: u8[:],
+    driver: D&, hooks: HookState&, now: i64) {
+    if connection.staged_bytes < http2_wire::HTTP2_PREFACE.len {
+        let result = connection_read(connection, staging[connection.staged_bytes..]);
+        if result.status == silly_transport::IoStatus.Ready {
+            connection.staged_bytes += result.count;
+            connection.active_ms = now;
+            connection.input_bytes = connection.staged_bytes;
+        } else if result.status != silly_transport::IoStatus.WouldBlock
+            && result.status != silly_transport::IoStatus.Interrupted {
+            h2_close_connection(owner, connection, driver, hooks, O);
+            return;
+        }
+    }
+    let decision = http2_wire::inspect_client_preface(staging[..connection.staged_bytes]);
+    if decision.status == http2_wire::PrefaceStatus.NeedMore {
+        return;
+    }
+    connection.h2_detecting = false;
+    connection.input_bytes = 0;
+    if decision.status == http2_wire::PrefaceStatus.Mismatch {
+        if connection.tls_protocol == silly_transport::TLS_PROTOCOL_HTTP2 {
+            h2_close_connection(owner, connection, driver, hooks, O);
+        }
+        return;
+    }
+    h2_cancel_connection(owner, connection.slot, driver, hooks, O);
+    let session .= owner.connections[connection.slot];
+    session = H2ConnectionState {
+        generation: connection.generation,
+        streams: H2StreamConnection {
+            slot: connection.slot,
+            generation: connection.generation,
+            ..
+        },
+        ..
+    };
+    connection.h2_active = true;
+    connection.staged_read = http2_wire::HTTP2_PREFACE.len;
+    h2_queue_initial_settings(session);
+}
+
+fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, connection: Connection&,
+    turn: H2Turn&, driver: D&) -> bool {
+    if !h2_schedule_output(owner, session) {
+        return !session.failed || session.control_count > 0;
+    }
+    let offer .= session.offer;
+    let parts = WireParts {
+        prefix: offer.bytes[..offer.length],
+    };
+    let trace = H2OfferTrace {
+        cursor: offer.sent,
+        retry: connection.tls_operation == 2 && connection.tls_write_len > 0,
+        identity: connection.tls_write_identity,
+        start: connection.tls_write_start,
+        length: connection.tls_write_len,
+        ..
+    };
+    var cursor = WireCursor {
+        prefix_sent: offer.sent,
+        ..
+    };
+    let result = if connection.tls_session == 0 {
+        write_wire(connection.socket, cursor, parts, turn.options.work_bytes_per_turn)
+    } else {
+        write_tls_wire(connection, cursor, parts, turn.options.work_bytes_per_turn)
+    };
+    if result.status == WireStatus.InvalidState || result.status == WireStatus.Failed {
+        return false;
+    }
+    if result.count > 0 {
+        let payload = h2_offer_progress(offer, result.count);
+        assert(payload >= 0);
+        connection.active_ms = turn.now;
+        if h2_stream_current(owner.streams, offer.stream) {
+            let request .= owner.requests[offer.stream.slot];
+            request.response_started = true;
+            request.response_sent += payload;
+        }
+    }
+    h2_observe_offer(owner, connection, offer, result, trace, turn.hooks);
+    if result.count > 0 && h2_offer_empty(offer) {
+        h2_commit_control_progress(owner, session, offer);
+    }
+    if h2_offer_empty(offer) && h2_stream_current(owner.streams, offer.stream) {
+        let request .= owner.requests[offer.stream.slot];
+        if request.cancelled && !h2_stream_key_equal(session.output_continuation, offer.stream) {
+            h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Cancelled, O);
+        } else if offer.end_stream {
+            let stream .= owner.streams.slots[offer.stream.slot];
+            if stream.phase == H2StreamPhase.HalfClosedRemote {
+                h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Delivered, O);
+            } else {
+                h2_stream_end(owner.streams, session.streams, offer.stream, false);
+            }
+        } else {
+            h2_mark_ready(owner, session, offer.stream);
+        }
+    }
+    return !session.failed || session.control_count > 0 || !h2_offer_empty(offer);
+}
+
+fn h2_commit_control_progress(owner: H2OwnerStorage&, session: H2ConnectionState&, offer: H2WriteOffer&) {
+    if offer.bytes[3] == 4 && (offer.bytes[4] & 1) == 0 {
+        session.settings.local_settings_outstanding += 1;
+    }
+    if offer.bytes[3] == 8 {
+        let id = http2_wire::settings_u32(offer.bytes[5..9]) & H2_MAX_CREDIT;
+        let amount = http2_wire::settings_u32(offer.bytes[9..13]) & H2_MAX_CREDIT;
+        if id == 0 {
+            assert(h2_release_receive(session.window, amount));
+        } else {
+            let key = h2_stream_find(owner.streams, session.streams.slot, session.generation, id);
+            if key.slot >= 0 {
+                assert(h2_release_receive(owner.streams.slots[key.slot].window, amount));
+            }
+        }
+    }
+}
+
+fn h2_read_ready<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, connection: Connection&,
+    turn: H2Turn&, driver: D&) -> bool {
+    if session.failed {
+        return true;
+    }
+    if connection.staged_read >= connection.staged_bytes {
+        let result = connection_read(connection, turn.staging);
+        if result.status == silly_transport::IoStatus.Ready {
+            connection.staged_bytes = result.count;
+            connection.staged_read = 0;
+            connection.active_ms = turn.now;
+        } else {
+            return result.status == silly_transport::IoStatus.WouldBlock
+                || result.status == silly_transport::IoStatus.Interrupted;
+        }
+    }
+    var frames = 0;
+    var bytes = 0;
+    while connection.staged_read < connection.staged_bytes && frames < 16
+        && bytes < turn.options.work_bytes_per_turn && session.control_count < H2_CONTROL_CAP - 4
+        && !session.failed {
+        let last = min(connection.staged_bytes, connection.staged_read + turn.options.work_bytes_per_turn - bytes);
+        let result = http2_wire::read_frame(session.decoder, turn.staging[connection.staged_read..last]);
+        connection.staged_read += result.consumed_bytes;
+        bytes += result.consumed_bytes;
+        if result.error == http2_wire::FrameError.NeedMore {
+            break;
+        }
+        if result.error != http2_wire::FrameError.None {
+            h2_fail(session, h2_frame_error_code(result.error));
+            break;
+        }
+        frames += 1;
+        h2_handle_frame(owner, session, connection, result.frame, turn, driver, H, E, O);
+    }
+    return true;
+}
+
+fn service_h2_connection<D, H, E, O>(owner: H2OwnerStorage&, connection: Connection&, turn: H2Turn&,
+    driver: D&) {
+    let session .= owner.connections[connection.slot];
+    let live = session.live_keys;
+    for key in live {
+        if owner.requests[key.slot].cancelled {
+            h2_complete_request(owner, session, key, driver, turn.hooks, TransferOutcome.Cancelled, O);
+        }
+    }
+    if (turn.events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        h2_close_connection(owner, connection, driver, turn.hooks, O);
+        return;
+    }
+    let writing = connection.tls_operation == 2;
+    let read_wants_write = connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE;
+    if !writing && !session.failed && (connection.staged_read < connection.staged_bytes
+        || (turn.events & silly_transport::READ) != 0 || read_wants_write
+        || (connection.tls_session != 0 && connection.tls_want == 0
+        && silly_transport::silly_native_tls_pending(connection.tls_provider, connection.tls_session) > 0))
+        && !h2_read_ready(owner, session, connection, turn, driver, H, E, O) {
+        h2_close_connection(owner, connection, driver, turn.hooks, O);
+        return;
+    }
+    if connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE {
+        return;
+    }
+    if h2_output_ready(owner, session) || session.failed {
+        if !h2_write_ready(owner, session, connection, turn, driver, O) {
+            h2_close_connection(owner, connection, driver, turn.hooks, O);
+        }
+    }
+}
