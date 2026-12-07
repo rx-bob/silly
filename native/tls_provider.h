@@ -95,6 +95,7 @@ void silly_tls_map_free(int64_t map);
 int64_t silly_tls_map_certificate_count(int64_t context);
 int64_t silly_tls_map_binding_count(int64_t context);
 int64_t silly_tls_map_client_ca_store_count(int64_t context);
+int64_t silly_tls_map_client_ca_store_shared(int64_t context, int64_t certificate);
 int64_t silly_tls_map_default(int64_t context);
 
 int64_t silly_tls_map_lookup(int64_t context, tls_bytes name);

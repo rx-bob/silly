@@ -349,8 +349,10 @@ fn service_tls_handshake(connection: Connection&, now: i64, destination: Diagnos
     let raw = silly_transport::silly_native_tls_handshake(connection.tls_provider, connection.tls_session);
     let result = tls_result(connection, raw);
     if result.status == silly_transport::IoStatus.Ready {
-        connection.tls_protocol = silly_transport::silly_native_tls_protocol(connection.tls_provider,
+        let protocol = silly_transport::silly_native_tls_protocol(connection.tls_provider,
             connection.tls_session);
+        connection.tls_protocol = protocol & silly_transport::TLS_PROTOCOL_MASK;
+        connection.tls_scope_guard = (protocol & silly_transport::TLS_SCOPE_GUARD_BIT) != 0;
         connection.phase = ConnectionPhase.Reading;
         connection.active_ms = now;
         sync_connection_phase(connection, now);

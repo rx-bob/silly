@@ -1688,6 +1688,13 @@ int64_t silly_tls_map_add_rpk(int64_t handle, int64_t policy, tls_bytes key, tls
         }
         return 0;
     }
+    if (!tls_map_prepare_ca_store(map, (tls_policy *)(intptr_t)policy)) {
+        if (error) {
+            error->field = SILLY_TLS_FIELD_CLIENT_CA;
+            error->index = map->count;
+        }
+        return 0;
+    }
     tls_policy_error prepared = { POLICY_FIELD_NONE, -1 };
     int64_t context = silly_tls_context_create_rpk(policy, key, &prepared);
     if (!context) {
@@ -1913,6 +1920,31 @@ int64_t silly_tls_map_client_ca_store_count(int64_t context) {
         return -1;
     }
     return map->ca_stores;
+}
+
+int64_t silly_tls_map_client_ca_store_shared(int64_t context, int64_t certificate) {
+    tls_cert_map *map = tls_map_of(context);
+    if (!map || certificate < 0 || certificate >= map->count) {
+        return 0;
+    }
+    SSL_CTX *ctx = map->contexts[certificate];
+    int auth_slot = tls_context_auth_slot(0);
+    tls_auth_policy *auth = auth_slot >= 0 ? SSL_CTX_get_ex_data(ctx, auth_slot) : NULL;
+    if (!auth || auth->mode != SILLY_TLS_CLIENT_AUTH_REQUIRE) {
+        return 0;
+    }
+    X509_STORE *verify_store = NULL;
+    if (SSL_CTX_get0_verify_cert_store(ctx, &verify_store) != 1 || !verify_store) {
+        return 0;
+    }
+    for (int64_t i = 0; i < map->ca_stores; ++i) {
+        const tls_map_ca_store *entry = &map->ca_store_cache[i];
+        if (entry->path_length == auth->ca_file_length &&
+            memcmp(entry->path, auth->ca_file, (size_t)entry->path_length) == 0) {
+            return verify_store == entry->store;
+        }
+    }
+    return 0;
 }
 
 int64_t silly_tls_map_default(int64_t context) {
