@@ -583,6 +583,18 @@ with tempfile.TemporaryDirectory(prefix='tls-client-auth-') as auth_dir:
     for version in versions:
         verify_required_client(ca, (client_cert, client_key), version)
     reject_required_tls12(ca)
+    reject_required_tls12(ca, (cert, key))
+
+    empty_ca = os.path.join(auth_dir, 'empty-ca.pem')
+    malformed_ca = os.path.join(auth_dir, 'malformed-ca.pem')
+    with open(empty_ca, 'wb'):
+        pass
+    with open(malformed_ca, 'w', encoding='utf-8') as output:
+        output.write('not a PEM CA certificate\n')
+    for invalid_ca in (empty_ca, malformed_ca, client_cert):
+        with Fixture(policy=('client-auth', invalid_ca)) as run:
+            assert run.line() == 'policy-error 11 -1'
+            assert run.rest() == [] and run.process.returncode == 3
 
     bad_ca, bad_ca_key = make_ca_identity(auth_dir, 'unrelated-client-ca')
     bad_cert, bad_key = make_signed_client(auth_dir, 'unrelated-client', bad_ca, bad_ca_key)
@@ -696,6 +708,35 @@ with tempfile.TemporaryDirectory(prefix='tls-client-auth-') as auth_dir:
                 rejected = run.rest()
             assert rejected and rejected[0].startswith('-4 '), (version, missing.stdout, missing.stderr, rejected)
             print('RPK server identity with X.509 client auth:', version, 'verified; absent client rejected')
+        with Fixture('ignored', 'ignored', ['map', 'omit', 'omit', 'omit', 'omit', 'omit', 'omit', '0',
+                     'auth-fallback', 'add', cert, key,
+                     'client-auth', ca_a, 'auth-scope', 'api', 'rpk', key,
+                     'bind', '0', 'localhost', 'bind', '1', 'api.example.com', 'count', '3']) as run:
+            header = run.line()
+            if header == 'map-error 10 1 -1':
+                assert run.rest() == [] and run.process.returncode == 3
+            else:
+                assert header == 'map 2 2 0', header
+                port = run.line()
+                with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+                    with ssl.create_default_context(cafile=ca).wrap_socket(raw, server_hostname='localhost'):
+                        pass
+                for client_files in ((client_a, key_a), None):
+                    arguments = [
+                        OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                        '-servername', 'api.example.com', '-enable_server_rpk',
+                        '-dane_tlsa_domain', 'api.example.com', '-dane_tlsa_rrdata', '3 1 1 ' + pin,
+                        '-verify_return_error', '-tls1_3',
+                    ]
+                    if client_files:
+                        arguments.extend(['-cert', client_files[0], '-key', client_files[1]])
+                    observed = subprocess.run(arguments, input='', capture_output=True, text=True, timeout=10)
+                    if client_files:
+                        assert 'raw public key negotiated' in observed.stdout.lower(), observed.stdout
+                        assert 'matched the peer raw public key' in observed.stdout, observed.stdout
+                lines = run.rest()
+                assert lines == ['session 1 0 0', 'session 1 0 1', 'session -4 0 1'], lines
+                print('mixed X.509 public / RPK client-auth SNI contexts passed')
     else:
         print('RPK X.509 client auth not covered: client OpenSSL has no RPK option')
 

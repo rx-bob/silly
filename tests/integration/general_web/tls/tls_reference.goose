@@ -10,11 +10,20 @@ import tls from "../../../../packages/tls";
 import os;
 import std;
 
+import tls.hosts.tls_hosts;
 import tls.tls;
 
 extern fn tls_duplex_provider(provider: i64) -> i64;
 
 extern fn tls_duplex_retried() -> i32;
+
+struct AuthCertificateFiles {
+    api_chain: const u8[:],
+    api_key: const u8[:],
+    web_chain: const u8[:],
+    web_key: const u8[:],
+    ca_file: const u8[:],
+}
 
 fn descriptor(number: const u8[:]) -> silly_transport::Descriptor {
     var fd: i32 = 0;
@@ -166,16 +175,158 @@ fn serve(listener: const u8[:], wake: const u8[:], context: silly_tls::Context) 
     assert(!duplicate);
 }
 
+fn auth_routes(router: silly::Router<general_web::Route>&, app: general_web::App&) {
+    router.host("web") {
+        web =>
+        web.alias("web.service.silly.test");
+        web.get("/", general_web::Route.Page);
+        web.get("/download", general_web::Route.Download);
+    };
+    router.host("api") {
+        api =>
+        api.alias("api.service.silly.test");
+        api.get("/service", general_web::Route.Page);
+        api.get("/download", general_web::Route.Download);
+    };
+}
+
+fn build_auth_context(plan: silly::RoutePlan<general_web::Route>,
+    files: AuthCertificateFiles) -> silly_tls::Context {
+    var credentials: silly_tls::Certificate[2] = [
+        silly_tls::Certificate {
+            chain: files.api_chain,
+            key: files.api_key,
+        },
+        silly_tls::Certificate {
+            chain: files.web_chain,
+            key: files.web_key,
+        },
+    ];
+    let certificates = silly_tls::Certificates {
+        credentials: credentials,
+        default: 1,
+    };
+    let identities: silly_tls::HostIdentity[2] = [
+        silly_tls::HostIdentity {
+            listener_id: 0,
+            scope: "api",
+            certificate: 0,
+            client_auth: silly_tls::ClientAuth.Require {
+                ca_file: files.ca_file,
+            },
+        },
+        silly_tls::HostIdentity {
+            listener_id: 0,
+            scope: "web",
+            certificate: 1,
+            client_auth: silly_tls::ClientAuth.Disabled,
+        },
+    ];
+    let declarations: silly::HostDeclaration[2] = [
+        silly::HostDeclaration {
+            listener_id: 0,
+            scope: "api",
+            authority: "api.service.silly.test",
+        },
+        silly::HostDeclaration {
+            listener_id: 0,
+            scope: "web",
+            authority: "web.service.silly.test",
+        },
+    ];
+    let context, error = silly_tls_hosts::prepare_host_certificates(silly_tls_hosts::HostCertificateOptions {
+            certificates: certificates,
+            declarations: declarations,
+            identities: identities,
+            registry: silly::host_scope_registry(plan),
+            listener_id: 0,
+            local_port: -1,
+            policy: silly_tls::Policy {
+            },
+        });
+    assert(error.field == silly_tls::PolicyField.None);
+    assert(context.handle != 0);
+    return context;
+}
+
+fn serve_auth(listener: const u8[:], wake: const u8[:], files: AuthCertificateFiles) {
+    qlimit<general_web::Acquired>(16);
+    qlimit<general_web::Released>(16);
+    qlimit<general_web::Started>(1);
+    qlimit<general_web::Waiting>(1);
+    var app = general_web::App {
+        executor: silly::FileExecutor {
+            ..
+        },
+        root: silly::FileRoot {
+            ..
+        },
+        ..
+    };
+    var entries: silly::RouteEntry<general_web::Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<general_web::Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    tls_reference::auth_routes(router, app);
+    let plan = silly::prepare(router);
+    assert(plan.issue.error == silly::RouteError.None);
+    let context = tls_reference::build_auth_context(plan, files);
+    let options = silly::ServerOptions {
+        tls_provider: tls_reference::tls_duplex_provider(silly_tls::dispatch()),
+        tls_context: context.handle,
+        handshakes_max: 2,
+        handshake_timeout_ms: 1500,
+        work_bytes_per_turn: 31,
+        ..
+    };
+    let result = silly::run_prepared_stream_server<general_web::Route, general_web::App, general_web::State>(
+        options, tls_reference::descriptor(listener), tls_reference::descriptor(wake), plan, app,
+        general_web::handle, general_web::step, general_web::lifecycle);
+    assert(result.ok);
+    assert(app.stopped);
+    silly_tls::free_context(context);
+    for index in 16 {
+        let acquired, present = qpoll<general_web::Acquired>();
+        if !present {
+            break;
+        }
+        var peer = silly_transport::Descriptor {
+            fd: acquired.peer,
+        };
+        silly_transport::close(peer);
+        let released, done = qpoll<general_web::Released>();
+        assert(done);
+        assert(released.route == acquired.route);
+    }
+    let extra, duplicate = qpoll<general_web::Released>();
+    assert(!duplicate);
+}
+
 fn::main() {
     let argv = args();
-    assert(argv.len == 5 || argv.len == 6);
-    let mode = if argv.len == 6 {
+    assert(argv.len == 5 || argv.len == 6 || argv.len == 7 || argv.len == 9);
+    let mode = if argv.len >= 6 {
         argv[5]
     } else {
         "default"
     };
     if mode == "reject" {
         tls_reference::reject(argv[1], argv[2], tls_reference::inadmissible());
+        return;
+    }
+    if mode == "auth" {
+        tls_reference::serve_auth(argv[3], argv[4], tls_reference::AuthCertificateFiles {
+                api_chain: argv[1],
+                api_key: argv[2],
+                web_chain: argv[7],
+                web_key: argv[8],
+                ca_file: argv[6],
+            });
         return;
     }
     if mode != "default" && mode != "policy" {

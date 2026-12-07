@@ -255,10 +255,17 @@ fn external_checks(config: Config&, mode: u8[:]) {
         pending_tls_fixture(config, mode, directory);
         let reference = "tests/integration/general_web/tls/tls_reference.goose";
         if compile(config, reference, mode) {
+            let phase_python = environment("PYTHON_TLS13", "python3");
+            let reference_app = "examples/reference/app.goose";
             command(config, str("run-tls-reference-", mode), ["python3",
                 "tests/integration/general_web/tls/tls_reference.py",
                 binary(config, reference, mode), directory,
                 str(config.output, "/tls-policy-client-", mode)]);
+            if compile(config, reference_app, mode) {
+                command(config, str("run-client-auth-phase1-", mode), [argument(phase_python[..]),
+                    "tests/integration/general_web/tls/client_auth_phase1.py",
+                    binary(config, reference, mode), binary(config, reference_app, mode)]);
+            }
             command(config, str("run-tls-duplex-", mode), ["python3",
                 "tests/integration/general_web/tls/tls_duplex.py",
                 binary(config, reference, mode), directory]);

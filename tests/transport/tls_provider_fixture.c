@@ -405,6 +405,15 @@ static int serve_map(int argc, char **argv) {
         if (i + 1 < argc && strcmp(argv[i], "client-auth") == 0) {
             silly_tls_policy_client_auth(builder, SILLY_TLS_CLIENT_AUTH_REQUIRE, bytes(argv[i + 1]));
             i += 2;
+        } else if (strcmp(argv[i], "auth-fallback") == 0) {
+            status = silly_tls_map_set_fallback(map, 1, builder, &error);
+            i++;
+        } else if (i + 1 < argc && strcmp(argv[i], "auth-scope") == 0) {
+            status = silly_tls_map_scope(map, 1, bytes(argv[i + 1]), builder, &error);
+            i += 2;
+        } else if (i + 1 < argc && strcmp(argv[i], "rpk") == 0) {
+            status = silly_tls_map_add_rpk(map, builder, bytes(argv[i + 1]), &error);
+            i += 2;
         } else if (i + 2 < argc && strcmp(argv[i], "add") == 0) {
             status =
                 silly_tls_map_add(map, builder, bytes(argv[i + 1]), bytes(argv[i + 2]), &error);

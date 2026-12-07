@@ -2,14 +2,25 @@ namespace basic_app;
 
 import quill from "../../vendors/quill";
 import silly from "../..";
+import tls from "../../packages/tls";
 
 import std;
 
+import tls.hosts.tls_hosts;
+import tls.tls;
+
 type Context = silly::Context<silly::NoState, silly::NoStream>;
+
+struct StreamState {
+    payload: u8[..128] = [],
+    sent: bool = false,
+}
 
 enum Route {
     Health,
     CreateWorkspace,
+    Service,
+    Stream,
 }
 
 struct WorkspaceInput {
@@ -39,21 +50,211 @@ fn handle(ctx: Context&, route: Route) {
             ctx.respond_text(200, "ok");
         },
         CreateWorkspace => {
-            create_workspace(ctx);
+            var scratch: u8[>..] = [];
+            let input = silly::require_json<WorkspaceInput>(ctx, scratch);
+            let reply = WorkspaceReply {
+                name: input.name,
+            };
+            ctx.json(201, reply);
+        },
+        Service => {
+            ctx.respond_text(200, "authenticated-service");
+        },
+        Stream => {
+            ctx.respond_text(404, "not found");
         },
     }
 }
 
-fn create_workspace(ctx: Context&) {
-    var scratch: u8[>..] = [];
-    let input = silly::require_json<WorkspaceInput>(ctx, scratch);
-    let reply = WorkspaceReply {
-        name: input.name,
+fn tls_routes(router: silly::Router<Route>&) {
+    router.host("web") {
+        web =>
+        web.alias("web.service.silly.test");
+        web.get("/healthz", Route.Health);
+        web.get("/stream/:id", Route.Stream);
     };
-    ctx.json(201, reply);
+    router.host("service") {
+        service =>
+        service.alias("api.service.silly.test");
+        service.get("/api/workspaces", Route.Service);
+    };
+}
+
+fn parse_port(value: const u8[:]) -> i32 {
+    var port: i32 = 0;
+    for digit in value {
+        assert(digit >= '0');
+        assert(digit <= '9');
+        port = port * 10 + (digit - '0');
+    }
+    assert(port > 0);
+    assert(port <= 65535);
+    return port;
+}
+
+fn handle_tls(ctx: silly::Context<silly::NoState, StreamState> & , route: Route) {
+    match route {
+        Health => {
+            ctx.respond_text(200, "ok");
+        },
+        CreateWorkspace => {
+            ctx.respond_text(404, "not found");
+        },
+        Service => {
+            ctx.respond_text(200, "authenticated-service");
+        },
+        Stream => {
+            let id = ctx.param("id");
+            var state = StreamState {
+            };
+            state.payload.append(str("web-stream|id=", id.value));
+            assert(ctx.stream(200, state, silly::StreamOptions {
+                    content_type: "text/plain",
+                    pending_bytes_max: 128,
+                    ..
+                }) == silly::ResponseError.None);
+        },
+    }
+}
+
+fn lifecycle_tls(app: silly::NoState&, event: silly::Lifecycle<Route>) -> silly::HookResult {
+    return silly::HookResult.Ok;
+}
+
+fn step_tls(state: StreamState&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> silly::StreamStep {
+    if event == silly::StreamEvent.Cancelled {
+        return silly::StreamStep.Done;
+    }
+    if event == silly::StreamEvent.Ready && !state.sent {
+        state.sent = true;
+        assert(silly::append(out, state.payload));
+        return silly::StreamStep.Chunk {
+            flush: true,
+            next: silly::Wake.After {
+                delay_ms: 1,
+            },
+        };
+    }
+    if state.sent {
+        return silly::StreamStep.Done;
+    }
+    return silly::StreamStep.Wait {
+        wake: silly::Wake.After {
+            delay_ms: 1,
+        },
+    };
+}
+
+fn tls_context(plan: silly::RoutePlan<Route>, argv: u8[:][:]) -> silly_tls::Context {
+    var credentials: silly_tls::Certificate[2] = [
+        silly_tls::Certificate {
+            chain: argv[5],
+            key: argv[6],
+        },
+        silly_tls::Certificate {
+            chain: argv[3],
+            key: argv[4],
+        },
+    ];
+    let certificates = silly_tls::Certificates {
+        credentials: credentials,
+        default: 1,
+    };
+    let identities: silly_tls::HostIdentity[2] = [
+        silly_tls::HostIdentity {
+            listener_id: 0,
+            scope: "web",
+            certificate: 1,
+            client_auth: silly_tls::ClientAuth.Disabled,
+        },
+        silly_tls::HostIdentity {
+            listener_id: 0,
+            scope: "service",
+            certificate: 0,
+            client_auth: silly_tls::ClientAuth.Require {
+                ca_file: argv[7],
+            },
+        },
+    ];
+    let declarations: silly::HostDeclaration[2] = [
+        silly::HostDeclaration {
+            listener_id: 0,
+            scope: "web",
+            authority: "web.service.silly.test",
+        },
+        silly::HostDeclaration {
+            listener_id: 0,
+            scope: "service",
+            authority: "api.service.silly.test",
+        },
+    ];
+    let context, error = silly_tls_hosts::prepare_host_certificates(silly_tls_hosts::HostCertificateOptions {
+            certificates: certificates,
+            declarations: declarations,
+            identities: identities,
+            registry: silly::host_scope_registry(plan),
+            listener_id: 0,
+            local_port: basic_app::parse_port(argv[2]),
+            policy: silly_tls::Policy {
+            },
+        });
+    assert(error.field == silly_tls::PolicyField.None);
+    assert(context.handle != 0);
+    return context;
+}
+
+fn run_tls_plan(plan: silly::RoutePlan<Route>, app: silly::NoState&, argv: u8[:][:]) {
+    let port = basic_app::parse_port(argv[2]);
+    let context = basic_app::tls_context(plan, argv);
+    var listener = silly_transport::listen("127.0.0.1", port, 128);
+    var wake = silly_transport::wake_pair();
+    assert(listener.status == silly_transport::IoStatus.Ready);
+    assert(wake.status == silly_transport::IoStatus.Ready);
+    let options = silly::ServerOptions {
+        tls_provider: silly_tls::dispatch(),
+        tls_context: context.handle,
+        port: port,
+        handshakes_max: 4,
+        handshake_timeout_ms: 1500,
+        ..
+    };
+    let result = silly::run_prepared_stream_server<Route, silly::NoState, StreamState>(options,
+        listener.descriptor, wake.reader, plan, app, basic_app::handle_tls, basic_app::step_tls,
+        basic_app::lifecycle_tls);
+    silly_transport::close(wake.writer);
+    silly_tls::free_context(context);
+    if !result.ok {
+        exit(1);
+    }
+}
+
+fn run_tls(argv: u8[:][:]) {
+    assert(argv.len == 8);
+    let port = basic_app::parse_port(argv[2]);
+    var app = silly::NoState {
+    };
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    basic_app::tls_routes(router);
+    let plan = silly::prepare(router);
+    assert(plan.issue.error == silly::RouteError.None);
+    basic_app::run_tls_plan(plan, app, argv);
 }
 
 fn::main() {
+    let argv = args();
+    if argv.len > 1 {
+        assert(argv[1] == "tls");
+        basic_app::run_tls(argv);
+        return;
+    }
     let options = silly::ServerOptions {
         address: "127.0.0.1",
         port: 8081,
