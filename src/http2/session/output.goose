@@ -1,0 +1,78 @@
+namespace silly;
+
+import src.http2.session.streams;
+import src.http2.session.windows;
+import src.http2.wire.frames;
+
+const H2_FRAME_PAYLOAD = 16384;
+
+struct H2WriteOffer {
+    bytes: u8[H2_FRAME_PAYLOAD + 9] = [0; H2_FRAME_PAYLOAD + 9],
+    length: i64 = 0,
+    sent: i64 = 0,
+    payload_sent: i64 = 0,
+    data: bool = false,
+    stream: H2StreamKey = H2StreamKey {
+    },
+    end_stream: bool = false,
+}
+
+fn h2_offer_empty(offer: H2WriteOffer&) -> bool {
+    return offer.sent == offer.length;
+}
+
+fn h2_offer_start(offer: H2WriteOffer&, kind: u8, flags: u8, id: i64, payload: u8[:]) -> bool {
+    if !h2_offer_empty(offer) || payload.len > H2_FRAME_PAYLOAD || id < 0 || id > H2_MAX_CREDIT {
+        return false;
+    }
+    offer.length = payload.len + 9;
+    offer.sent = 0;
+    offer.payload_sent = 0;
+    offer.data = kind == 0;
+    offer.end_stream = (flags & 1) != 0;
+    offer.stream = H2StreamKey {
+    };
+    let encoded = http2_wire::encode_frame_header_bytes(offer.bytes[..9], http2_wire::FrameHeader {
+            payload_bytes: payload.len,
+            kind: kind,
+            flags: flags,
+            stream_id: id,
+        });
+    if encoded != http2_wire::FrameError.None {
+        offer.length = 0;
+        return false;
+    }
+    for index in payload.len {
+        offer.bytes[9 + index] = payload[index];
+    }
+    return true;
+}
+
+fn h2_offer_data(offer: H2WriteOffer&, connection: H2Window&, stream: H2StreamSlot&,
+    payload: u8[:], end_stream: bool) -> bool {
+    if stream.phase == H2StreamPhase.Free || stream.phase == H2StreamPhase.HalfClosedLocal
+        || !h2_offer_empty(offer) || payload.len > H2_FRAME_PAYLOAD
+        || !h2_reserve_data(connection, stream.window, payload.len) {
+        return false;
+    }
+    let started = h2_offer_start(offer, 0, if end_stream {
+            1
+        } else {
+            0
+        }, stream.key.stream_id, payload);
+    assert(started);
+    offer.stream = stream.key;
+    return true;
+}
+
+fn h2_offer_progress(offer: H2WriteOffer&, count: i64) -> i64 {
+    if count < 0 || count > offer.length - offer.sent {
+        return -1;
+    }
+    offer.sent += count;
+    let before = offer.payload_sent;
+    if offer.data {
+        offer.payload_sent = max(0, offer.sent - 9);
+    }
+    return offer.payload_sent - before;
+}
