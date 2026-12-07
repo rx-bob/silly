@@ -6,6 +6,7 @@ import tls from "../../packages/tls";
 
 import std;
 
+import.http2_scenarios;
 import tls.hosts.tls_hosts;
 import tls.tls;
 
@@ -14,6 +15,9 @@ type Context = silly::Context<silly::NoState, silly::NoStream>;
 struct StreamState {
     payload: u8[..128] = [],
     sent: bool = false,
+    echo: bool = false,
+    deferred: bool = false,
+    metadata_sent: bool = false,
 }
 
 enum Route {
@@ -217,8 +221,20 @@ fn run_tls_plan(plan: silly::RoutePlan<Route>, app: silly::NoState&, argv: u8[:]
     var wake = silly_transport::wake_pair();
     assert(listener.status == silly_transport::IoStatus.Ready);
     assert(wake.status == silly_transport::IoStatus.Ready);
+    let http2 = argv[1] == "tls-h2";
     let options = silly::ServerOptions {
-        tls_provider: silly_tls::dispatch(),
+        protocols: if http2 {
+            silly::ListenerProtocols.Http1AndHttp2 {
+                tls_provider: silly_tls::dispatch_http2()
+            }
+        } else {
+            silly::ListenerProtocols.Http1
+        },
+        tls_provider: if http2 {
+            0
+        } else {
+            silly_tls::dispatch()
+        },
         tls_context: context.handle,
         port: port,
         handshakes_max: 4,
@@ -257,7 +273,16 @@ fn run_tls(argv: u8[:][:]) {
 fn::main() {
     let argv = args();
     if argv.len > 1 {
-        assert(argv[1] == "tls");
+        if argv[1] == "http2-runtime-shared" {
+            basic_app::run_http2_shared(argv);
+            return;
+        }
+        if argv[1] == "http2" || argv[1] == "http2-runtime" || argv[1] == "http2-stream"
+            || argv[1] == "http2-runtime-executor" || argv[1] == "http2-test-h1" {
+            basic_app::run_http2(argv);
+            return;
+        }
+        assert(argv[1] == "tls" || argv[1] == "tls-h2");
         basic_app::run_tls(argv);
         return;
     }

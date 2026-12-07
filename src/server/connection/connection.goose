@@ -16,6 +16,9 @@ enum ConnectionPhase {
 struct Connection {
     listener_id: i64 = 0,
     accepted_ms: i64 = 0,
+    h2_allowed: bool = false,
+    h2_detecting: bool = false,
+    h2_active: bool = false,
     tls_provider: i64 = 0,
     tls_session: i64 = 0,
     tls_protocol: i64 = 0,
@@ -90,6 +93,9 @@ fn release_connection(connection: Connection&) {
         silly_transport::silly_native_tls_release(connection.tls_provider, session);
     }
     connection.tls_scope_guard = false;
+    connection.h2_active = false;
+    connection.h2_detecting = false;
+    connection.h2_allowed = false;
     silly_transport::close(connection.socket);
     connection.phase = ConnectionPhase.Free;
 }
@@ -153,4 +159,12 @@ fn request_persistent(fields: HeaderView[:], minor: i32) -> bool {
         }
     }
     return keep && !close;
+}
+
+fn owner_ready_event(connection: Connection&, events: i32) -> i32 {
+    return if connection.phase != ConnectionPhase.Free && connection.poll_generation == connection.generation {
+        events
+    } else {
+        0
+    };
 }

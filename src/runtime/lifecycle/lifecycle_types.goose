@@ -56,6 +56,7 @@ struct CompletionData {
     handler_outcome: HandlerOutcome = HandlerOutcome.MissingResponse,
     transfer: TransferOutcome = TransferOutcome.Pending,
     wire_bytes: i64 = 0,
+    http2: bool = false,
     system_error: i32 = 0,
     entered: u8 = 0,
     audit: AuditRecord = AuditRecord {

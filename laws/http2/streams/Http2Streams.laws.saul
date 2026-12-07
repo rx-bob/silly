@@ -1,0 +1,86 @@
+# The owner serializes all actions. The binding supplies only validly decoded odd client stream IDs and a stable connection slot.
+machine Http2Streams
+  field connection_slot: Nat
+  field connection_generation: Nat
+  field highest_stream_id: Nat
+  field owner_active: Nat(0..2)
+  field completion_count: Nat
+  field slot0_generation: Nat
+  field slot0_stream_id: Nat
+  field slot0_phase: Nat
+  field slot1_generation: Nat
+  field slot1_stream_id: Nat
+  field slot1_phase: Nat
+  field last_opened: Bool
+  field last_released: Bool
+  field last_slot: Nat
+  field last_slot_generation: Nat
+
+  init()
+  action open(connection_slot: Nat, connection_generation: Nat, stream_id: Nat)
+  action half_close(connection_slot: Nat, connection_generation: Nat, slot: Nat, slot_generation: Nat, stream_id: Nat, remote: Bool)
+  action release(connection_slot: Nat, connection_generation: Nat, slot: Nat, slot_generation: Nat, stream_id: Nat)
+
+  law :open_id_is_monotone do |s: Http2Streams, connection_slot: Nat, connection_generation: Nat, stream_id: Nat|
+    case s.open(connection_slot, connection_generation, stream_id)
+    when StepResult.accepted(n) then n.highest_stream_id >= s.highest_stream_id
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :release_increments_completion_at_most_once do |s: Http2Streams, connection_slot: Nat, connection_generation: Nat, slot: Nat, slot_generation: Nat, stream_id: Nat|
+    case s.release(connection_slot, connection_generation, slot, slot_generation, stream_id)
+    when StepResult.accepted(n) then n.completion_count <= s.completion_count + 1
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :matching_live_key_completes_once do |s: Http2Streams, connection_slot: Nat, connection_generation: Nat, slot: Nat, slot_generation: Nat, stream_id: Nat|
+    case s.release(connection_slot, connection_generation, slot, slot_generation, stream_id)
+    when StepResult.accepted(n) then
+      if connection_slot == s.connection_slot and connection_generation == s.connection_generation and slot == 0 and s.slot0_phase != 0 and slot_generation == s.slot0_generation and stream_id == s.slot0_stream_id
+        n.completion_count == s.completion_count + 1 and n.slot0_phase == 0 and n.last_released
+      elsif connection_slot == s.connection_slot and connection_generation == s.connection_generation and slot == 1 and s.slot1_phase != 0 and slot_generation == s.slot1_generation and stream_id == s.slot1_stream_id
+        n.completion_count == s.completion_count + 1 and n.slot1_phase == 0 and n.last_released
+      else
+        n.completion_count == s.completion_count
+      end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stale_generation_cannot_change_reused_stream do |stream_id: Nat(1..3)|
+    case Http2Streams.new(connection_slot: 0, connection_generation: 1, highest_stream_id: stream_id, owner_active: 1, completion_count: 0, slot0_generation: 2, slot0_stream_id: stream_id, slot0_phase: 1, slot1_generation: 0, slot1_stream_id: 0, slot1_phase: 0, last_opened: false, last_released: false, last_slot: 0, last_slot_generation: 2).release(0, 1, 0, 1, stream_id)
+    when StepResult.accepted(n) then n.owner_active == 1 and n.completion_count == 0 and not n.last_released and n.slot0_generation == 2 and n.slot0_stream_id == stream_id and n.slot0_phase == 1
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :trace_open_increases_high_water do
+    case Http2Streams.new(connection_slot: 0, connection_generation: 1, highest_stream_id: 3, owner_active: 1, completion_count: 1, slot0_generation: 1, slot0_stream_id: 1, slot0_phase: 1, slot1_generation: 1, slot1_stream_id: 3, slot1_phase: 0, last_opened: false, last_released: true, last_slot: 1, last_slot_generation: 1).open(0, 1, 5)
+    when StepResult.accepted(n) then n.highest_stream_id == 5 and n.slot1_generation == 2 and n.last_opened and n.last_slot == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trace_capacity_refusal_preserves_slots do
+    case Http2Streams.new(connection_slot: 0, connection_generation: 1, highest_stream_id: 5, owner_active: 2, completion_count: 1, slot0_generation: 1, slot0_stream_id: 1, slot0_phase: 1, slot1_generation: 2, slot1_stream_id: 5, slot1_phase: 1, last_opened: true, last_released: false, last_slot: 1, last_slot_generation: 2).open(0, 1, 7)
+    when StepResult.accepted(n) then n.highest_stream_id == 7 and n.owner_active == 2 and not n.last_opened and n.slot0_generation == 1 and n.slot1_generation == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trace_stale_generation_cannot_release_reuse do
+    case Http2Streams.new(connection_slot: 0, connection_generation: 1, highest_stream_id: 9, owner_active: 1, completion_count: 2, slot0_generation: 2, slot0_stream_id: 9, slot0_phase: 1, slot1_generation: 2, slot1_stream_id: 5, slot1_phase: 0, last_opened: true, last_released: false, last_slot: 0, last_slot_generation: 2).release(0, 1, 0, 1, 1)
+    when StepResult.accepted(n) then n.owner_active == 1 and n.completion_count == 2 and not n.last_released and n.slot0_generation == 2 and n.slot0_stream_id == 9 and n.slot0_phase == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trace_terminal_event_completes_once do
+    case Http2Streams.new(connection_slot: 0, connection_generation: 1, highest_stream_id: 1, owner_active: 0, completion_count: 1, slot0_generation: 1, slot0_stream_id: 1, slot0_phase: 0, slot1_generation: 0, slot1_stream_id: 0, slot1_phase: 0, last_opened: false, last_released: true, last_slot: 0, last_slot_generation: 1).release(0, 1, 0, 1, 1)
+    when StepResult.accepted(n) then n.owner_active == 0 and n.completion_count == 1 and not n.last_released
+    when StepResult.rejected(_) then false
+    end
+  end
+end

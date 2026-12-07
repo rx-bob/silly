@@ -1,0 +1,96 @@
+require "LAWS"
+
+implement Http2Windows
+  def down_send(send: Nat, debt: Nat, delta: Nat) : Nat
+    if debt == 0 and send >= delta then send - delta else 0 end
+  end
+
+  def down_debt(send: Nat, debt: Nat, delta: Nat) : Nat
+    if debt > 0 then debt + delta else if send < delta then delta - send else 0 end end
+  end
+
+  def up_send(send: Nat, debt: Nat, delta: Nat) : Nat
+    if debt > 0 and delta >= debt then delta - debt else if debt == 0 then send + delta else 0 end end
+  end
+
+  def up_debt(debt: Nat, delta: Nat) : Nat
+    if debt > delta then debt - delta else 0 end
+  end
+
+  def init() : StepResult(Http2Windows)
+    StepResult.accepted(Http2Windows.new(connection_send: 5, stream0_send: 8, stream0_debt: 0, stream1_send: 8, stream1_debt: 0, initial_size: 8, offer_open: false, offer_bytes: 0, offer_sent: 0, payload_sent: 0, last_selected: 0, last_accepted: false))
+  end
+
+  on rebase(stream: Nat, previous: Nat, next: Nat) do
+    guard stream == 0 and previous <= 2147483647 and next <= 2147483647, :invalid_settings
+    guard down_send(self.stream0_send, self.stream0_debt, previous - next) <= 2147483647 and down_debt(self.stream0_send, self.stream0_debt, previous - next) <= 2147483647 and down_send(self.stream1_send, self.stream1_debt, previous - next) <= 2147483647 and down_debt(self.stream1_send, self.stream1_debt, previous - next) <= 2147483647 and up_send(self.stream0_send, self.stream0_debt, next - previous) <= 2147483647 and up_debt(self.stream0_debt, next - previous) <= 2147483647 and up_send(self.stream1_send, self.stream1_debt, next - previous) <= 2147483647 and up_debt(self.stream1_debt, next - previous) <= 2147483647, :window_overflow
+    if next < previous
+      self.with(stream0_send: down_send(self.stream0_send, self.stream0_debt, previous - next), stream0_debt: down_debt(self.stream0_send, self.stream0_debt, previous - next), stream1_send: down_send(self.stream1_send, self.stream1_debt, previous - next), stream1_debt: down_debt(self.stream1_send, self.stream1_debt, previous - next), initial_size: next, last_selected: 0, last_accepted: true)
+    else
+      self.with(stream0_send: up_send(self.stream0_send, self.stream0_debt, next - previous), stream0_debt: up_debt(self.stream0_debt, next - previous), stream1_send: up_send(self.stream1_send, self.stream1_debt, next - previous), stream1_debt: up_debt(self.stream1_debt, next - previous), initial_size: next, last_selected: 0, last_accepted: true)
+    end
+  end
+
+  on update(scope: Nat, increment: Nat) do
+    guard increment > 0 and increment <= 2147483647, :invalid_increment
+    guard self.connection_send <= 2147483647 and self.stream0_send <= 2147483647 and self.stream0_debt <= 2147483647 and self.stream1_send <= 2147483647 and self.stream1_debt <= 2147483647, :invalid_window
+    if scope == 0 and self.connection_send <= 2147483647 - increment
+      self.with(connection_send: self.connection_send + increment, last_selected: 0, last_accepted: true)
+    elsif scope == 1 and self.stream0_debt > 0 and increment < self.stream0_debt
+      self.with(stream0_debt: self.stream0_debt - increment, last_selected: 0, last_accepted: true)
+    elsif scope == 1 and self.stream0_debt > 0
+      self.with(stream0_send: increment - self.stream0_debt, stream0_debt: 0, last_selected: 0, last_accepted: true)
+    elsif scope == 1 and self.stream0_send <= 2147483647 - increment
+      self.with(stream0_send: self.stream0_send + increment, last_selected: 0, last_accepted: true)
+    elsif scope == 2 and self.stream1_debt > 0 and increment < self.stream1_debt
+      self.with(stream1_debt: self.stream1_debt - increment, last_selected: 0, last_accepted: true)
+    elsif scope == 2 and self.stream1_debt > 0
+      self.with(stream1_send: increment - self.stream1_debt, stream1_debt: 0, last_selected: 0, last_accepted: true)
+    elsif scope == 2 and self.stream1_send <= 2147483647 - increment
+      self.with(stream1_send: self.stream1_send + increment, last_selected: 0, last_accepted: true)
+    else
+      self
+    end
+  end
+
+  on reserve(stream: Nat, bytes: Nat) do
+    guard stream <= 1 and bytes <= self.connection_send, :aggregate_credit
+    if stream == 0
+      guard self.stream0_debt == 0 and bytes <= self.stream0_send, :stream_credit
+      self.with(connection_send: self.connection_send - bytes, stream0_send: self.stream0_send - bytes, last_selected: bytes, last_accepted: true)
+    else
+      guard self.stream1_debt == 0 and bytes <= self.stream1_send, :stream_credit
+      self.with(connection_send: self.connection_send - bytes, stream1_send: self.stream1_send - bytes, last_selected: bytes, last_accepted: true)
+    end
+  end
+
+  on offer(stream: Nat, pending: Nat, frame_max: Nat) do
+    if stream == 0 and not self.offer_open and self.stream0_debt == 0 and low(low(self.connection_send, self.stream0_send), low(pending, frame_max)) > 0
+      self.with(connection_send: self.connection_send - low(low(self.connection_send, self.stream0_send), low(pending, frame_max)), stream0_send: self.stream0_send - low(low(self.connection_send, self.stream0_send), low(pending, frame_max)), offer_open: true, offer_bytes: low(low(self.connection_send, self.stream0_send), low(pending, frame_max)) + 9, offer_sent: 0, payload_sent: 0, last_selected: low(low(self.connection_send, self.stream0_send), low(pending, frame_max)), last_accepted: true)
+    elsif stream == 1 and not self.offer_open and self.stream1_debt == 0 and low(low(self.connection_send, self.stream1_send), low(pending, frame_max)) > 0
+      self.with(connection_send: self.connection_send - low(low(self.connection_send, self.stream1_send), low(pending, frame_max)), stream1_send: self.stream1_send - low(low(self.connection_send, self.stream1_send), low(pending, frame_max)), offer_open: true, offer_bytes: low(low(self.connection_send, self.stream1_send), low(pending, frame_max)) + 9, offer_sent: 0, payload_sent: 0, last_selected: low(low(self.connection_send, self.stream1_send), low(pending, frame_max)), last_accepted: true)
+    else
+      self.with(last_selected: 0, last_accepted: false)
+    end
+  end
+
+  on retry(stream: Nat, bytes: Nat) do
+    self.with(last_accepted: false)
+  end
+
+  on progress(count: Nat) do
+    guard self.offer_open and count <= self.offer_bytes - self.offer_sent, :invalid_progress
+    self.with(offer_sent: self.offer_sent + count, payload_sent: low(self.last_selected, high(0, self.offer_sent + count - 9)), offer_open: self.offer_sent + count < self.offer_bytes)
+  end
+end
+
+proof :reservation_is_bounded_by_aggregate_and_stream do |s, stream, bytes| qed end
+proof :stream_update_does_not_credit_connection_or_sibling do |s, increment| qed end
+proof :connection_update_does_not_credit_streams do |s, increment| qed end
+proof :retry_never_debits_again do |s, stream, bytes| qed end
+proof :rebases_keep_both_stream_windows_within_31_bits do |s, previous, next| qed end
+proof :stream0_rebase_rejects_credit_overflow do qed end
+proof :stream1_rebase_rejects_credit_overflow do qed end
+proof :trace_negative_setting_delta do qed end
+proof :trace_partial_progress_counts_payload_only do qed end
+proof :trace_stream_update_does_not_credit_sibling do qed end

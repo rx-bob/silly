@@ -4,6 +4,8 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.http2.session.connection;
+import src.http2.session.driver;
 import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
@@ -57,7 +59,7 @@ fn run_server_resolved_state_with_observer<D, E, H, O>(options: ServerOptions, l
     var owned_listener = listener;
     var owned_wake = wake;
     if options.error_log_system_error != 0 || !valid_server_options(options)
-        || silly_transport::silly_native_tls_inventory_fits(options.tls_provider, options.connections_max) == 0
+        || silly_transport::silly_native_tls_inventory_fits(server_tls_provider(options), options.connections_max) == 0
         || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd {
         silly_transport::close(owned_listener);
         if owned_wake.fd != listener.fd {
@@ -101,6 +103,43 @@ fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: s
 
 fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
+    if !server_http2_enabled(options) {
+        h2_observe_storage(options, 0, 0, 0, 0);
+        return run_owned_http1_storage(options, listener, wake, driver, hooks, H2OwnerStorage {
+            }, O, Loop);
+    }
+    let h2_connections_count = options.connections_max;
+    let h2_stream_count = H2_STREAMS_PER_OWNER;
+    var h2_connections: H2ConnectionState[..] = [..h2_connections_count];
+    h2_connections.resize(h2_connections_count, H2ConnectionState {
+        });
+    var h2_requests: H2RequestSlot[..] = [..h2_stream_count];
+    h2_requests.resize(h2_stream_count, H2RequestSlot {
+        });
+    let h2_request_count = h2_stream_count * max(options.limits.body_bytes_max, H2_INITIAL_CREDIT);
+    var h2_request: u8[..] = [..h2_request_count];
+    h2_request.resize(h2_request_count, 0);
+    let h2_response_count = h2_stream_count * max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES);
+    var h2_response: u8[..] = [..h2_response_count];
+    h2_response.resize(h2_response_count, 0);
+    h2_observe_storage(options, h2_connections_count, h2_stream_count, h2_request_count, h2_response_count);
+    let http2 = H2OwnerStorage {
+        connections: h2_connections,
+        requests: h2_requests,
+        request_payload: h2_request,
+        response_payload: h2_response,
+        test_observations: if options.http2_test_observations {
+            128
+        } else {
+            0
+        },
+        ..
+    };
+    return run_owned_http1_storage(options, listener, wake, driver, hooks, http2, O, Loop);
+}
+
+fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
+    wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage) -> ServerResult {
     var owned_listener = listener;
     var owned_wake = wake;
     let access = driver_access_plan(driver);
@@ -150,6 +189,7 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
     serving_hooks.access_render_bytes = access_render_bytes;
     var storage = ServerStorage {
         connections: connections,
+        http2: http2,
         input: input,
         head: head,
         body: body,
@@ -178,7 +218,9 @@ fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
     serving_hooks.access_sink_ids = options.access_sink_ids;
     serving_hooks.error_log_sink = options.error_log_sink;
     let result = Loop(storage, options, owned_listener, owned_wake, driver);
-    for &connection in storage.connections {
+    for index in storage.connections.len {
+        h2_cancel_connection(storage.http2, index, driver, serving_hooks, O);
+        let connection .= storage.connections[index];
         finish_transfer(connection, driver, serving_hooks, TransferOutcome.Cancelled, O);
         release_connection(connection);
     }

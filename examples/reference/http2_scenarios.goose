@@ -1,0 +1,290 @@
+namespace basic_app;
+
+import os;
+import std;
+
+fn test_h2_observations() -> bool {
+    var value: u8[>..] = [];
+    return env("SILLY_H2_TEST_OBSERVATIONS", value) && value == "1";
+}
+
+fn initialize_http2(seed: i64, owner: silly::Owner) -> silly::NoState {
+    return silly::NoState {
+    };
+}
+
+fn http2_routes(router: silly::Router<Route>&) {
+    routes(router);
+    router.get("/large", Route.Stream);
+    router.get("/pressure", Route.Stream);
+    http2_headers_routes(router);
+}
+
+fn http2_headers_routes(router: silly::Router<Route>&) {
+    router.scope("/headers") {
+        group =>
+        group.policy = silly::RoutePolicy {
+            head_from_get: true, ..
+        };
+        group.get("", Route.Service);
+    };
+}
+
+fn http2_handle(ctx: Context&, route: Route) {
+    if route == Route.Stream {
+        if ctx.request.target == "/pressure" {
+            assert(silly::begin_response(ctx.response, 200) == silly::ResponseError.None);
+            let chunk: u8[4096] = ['x'; 4096];
+            for index in 2048 {
+                assert(silly::append_body(ctx.response, chunk) == silly::ResponseError.None);
+            }
+            assert(silly::prepare_response(ctx.response) == silly::ResponseError.None);
+        } else {
+            let payload: u8[131072] = ['x'; 131072];
+            ctx.bytes(200, payload);
+        }
+    } else if route == Route.Service {
+        let payload: u8[4] = [0, 1, 255, 42];
+        ctx.bytes(200, payload);
+        assert(silly::add_header(ctx.response, "Set-Cookie", "a=1") == silly::ResponseError.None);
+        assert(silly::add_header(ctx.response, "Set-Cookie", "b=2") == silly::ResponseError.None);
+    } else {
+        handle(ctx, route);
+    }
+}
+
+fn runtime_routes(router: silly::Router<Route>&, app: silly::NoState&) {
+    http2_routes(router);
+}
+
+thread_fn http2_worker(start: silly::WorkerStart, seed: i64) {
+    silly::run_runtime_worker<Route>(start, seed, initialize_http2, runtime_routes, http2_handle, lifecycle_tls);
+}
+
+fn http2_stream_routes(router: silly::Router<Route>&, app: silly::NoState&) {
+    router.get("/healthz", Route.Health);
+    router.get("/stream/:id", Route.Stream);
+    router.get("/deferred", Route.Service);
+    router.post("/echo", Route.CreateWorkspace, silly::RouteOptions {
+            body: silly::BodyMode.Streamed,
+            body_bytes_max: 8 * 1024 * 1024,
+            ..
+        });
+}
+
+fn http2_stream_handle(ctx: silly::Context<silly::NoState, StreamState> & , route: Route) {
+    if route == Route.CreateWorkspace {
+        ctx.stream_input(200, StreamState {
+                echo: true,
+                ..
+            }, silly::StreamOptions {
+                pending_bytes_max: 1024,
+                ..
+            });
+    } else if route == Route.Service {
+        assert(ctx.stream(200, StreamState {
+                payload: "deferred",
+                deferred: true,
+                ..
+            }) == silly::ResponseError.None);
+        let sink = ctx.stream_start;
+        if sink {
+            sink.defer_headers = true;
+        }
+    } else {
+        handle_tls(ctx, route);
+    }
+}
+
+fn http2_stream_step(state: StreamState&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> silly::StreamStep {
+    if state.echo {
+        match event {
+            Ready => {
+                return silly::StreamStep.Wait {
+                    wake: silly::Wake.Input
+                };
+            },
+            Input chunk => {
+                assert(silly::append(out, chunk.bytes));
+                return silly::StreamStep.Chunk {
+                    flush: true,
+                    next: silly::Wake.Input
+                };
+            },
+            InputEnd => {
+                return silly::StreamStep.Done;
+            },
+            Cancelled => {
+                return silly::StreamStep.Done;
+            },
+            InputFailed failure => {
+                return silly::StreamStep.Failed {
+                    reason: failure.reason
+                };
+            },
+        }
+    }
+    if state.deferred && !state.metadata_sent && event == silly::StreamEvent.Ready {
+        let metadata = out.metadata;
+        guard metadata else {
+            return silly::StreamStep.Failed {
+                reason: silly::StreamError.InvalidStep
+            };
+        }
+        metadata.ready = true;
+        metadata.status = 200;
+        metadata.representation_length = state.payload.len;
+        state.metadata_sent = true;
+        return silly::StreamStep.Wait {
+            wake: silly::Wake.After {
+                delay_ms: 10
+            }
+        };
+    }
+    return step_tls(state, event, out);
+}
+
+fn executor_routes(router: silly::Router<Route>&, app: silly::NoState&) {
+    router.get("/healthz", Route.Health);
+    router.get("/large", Route.Stream);
+    router.get("/pressure", Route.Stream);
+    http2_headers_routes(router);
+    router.post("/api/workspaces", Route.CreateWorkspace, silly::RouteOptions {
+            execution: silly::Execution.Lane {
+                index: 0
+            },
+            ..
+        });
+}
+
+thread_fn http2_executor_worker(start: silly::WorkerStart, seed: i64) {
+    silly::run_runtime_worker<Route>(start, seed, initialize_http2, executor_routes, http2_handle, lifecycle_tls);
+}
+
+thread_fn http2_lane(start: silly::LaneStart, seed: i64) {
+    silly::run_executor_lane<Route>(start, seed, initialize_http2, executor_routes, http2_handle, lifecycle_tls);
+}
+
+fn run_http2_executor(port: i32, protocols: silly::ListenerProtocols,
+    context: silly_tls::Context) -> silly::ServerResult {
+    var listener = silly_transport::listen("127.0.0.1", port, 128);
+    var wake = silly_transport::wake_pair();
+    assert(listener.status == silly_transport::IoStatus.Ready);
+    assert(wake.status == silly_transport::IoStatus.Ready);
+    let result = silly::run_runtime_with_executor(silly::RuntimeOptions {
+            listener_protocols: [protocols, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1,
+            silly::ListenerProtocols.Http1],
+            listener_tls_context: [context.handle, 0, 0, 0],
+            worker: silly::WorkerOptions {
+                http2_test_observations: test_h2_observations(),
+                handshakes_max: 4,
+                ..
+            },
+            executor: silly::ExecutorOptions {
+                lanes: 1,
+                ..
+            },
+            ..
+        }, listener.descriptor, wake.reader, 0, http2_executor_worker, http2_lane);
+    silly_transport::close(wake.writer);
+    return result;
+}
+
+fn run_http2(argv: u8[:][:]) {
+    assert(argv.len == 3 || argv.len == 5);
+    let port = parse_port(argv[2]);
+    let secure = argv.len == 5;
+    let context = if secure {
+        silly_tls::prepare(argv[3], argv[4])
+    } else {
+        silly_tls::Context {
+        }
+    };
+    assert(!secure || context.handle != 0);
+    let protocols: silly::ListenerProtocols = if argv[1] == "http2-test-h1" {
+        silly::ListenerProtocols.Http1
+    } else {
+        silly::ListenerProtocols.Http1AndHttp2 {
+            tls_provider: if secure {
+                silly_tls::dispatch_http2()
+            } else {
+                0
+            },
+        }
+    };
+    let result = if argv[1] == "http2-stream" {
+        var app = silly::NoState {
+        };
+        silly::serve<Route, silly::NoState, StreamState>(silly::ServerOptions {
+                protocols: protocols,
+                http2_test_observations: test_h2_observations(),
+                tls_context: context.handle,
+                port: port,
+                handshakes_max: 4,
+                ..
+            }, app, http2_stream_routes, http2_stream_handle, http2_stream_step, lifecycle_tls)
+    } else if argv[1] == "http2-runtime-executor" {
+        run_http2_executor(port, protocols, context)
+    } else if argv[1] == "http2-runtime" {
+        silly::serve_runtime("127.0.0.1", port, silly::RuntimeOptions {
+                listener_protocols: [protocols, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1,
+                silly::ListenerProtocols.Http1],
+                listener_tls_context: [context.handle, 0, 0, 0],
+                worker: silly::WorkerOptions {
+                    http2_test_observations: test_h2_observations(),
+                    handshakes_max: 4,
+                    ..
+                },
+                ..
+            }, 0, http2_worker)
+    } else {
+        silly::serve<Route>(silly::ServerOptions {
+                protocols: protocols,
+                http2_test_observations: test_h2_observations(),
+                tls_context: context.handle,
+                port: port,
+                handshakes_max: 4,
+                ..
+            }, http2_routes, http2_handle)
+    };
+    if secure {
+        silly_tls::free_context(context);
+    }
+    if !result.ok {
+        exit(1);
+    }
+}
+
+fn run_http2_shared(argv: u8[:][:]) {
+    assert(argv.len == 6);
+    let h2_port = parse_port(argv[2]);
+    let h1_port = parse_port(argv[5]);
+    let context = silly_tls::prepare(argv[3], argv[4]);
+    assert(context.handle != 0);
+    var h2 = silly_transport::listen("127.0.0.1", h2_port, 128);
+    var h1 = silly_transport::listen("127.0.0.1", h1_port, 128);
+    var wake = silly_transport::wake_pair();
+    assert(h2.status == silly_transport::IoStatus.Ready);
+    assert(h1.status == silly_transport::IoStatus.Ready);
+    assert(wake.status == silly_transport::IoStatus.Ready);
+    var listeners: silly_transport::Descriptor[2] = [h2.descriptor, h1.descriptor];
+    let result = silly::run_runtime_listeners(silly::RuntimeOptions {
+            listener_protocols: [silly::ListenerProtocols.Http1AndHttp2 {
+                tls_provider: silly_tls::dispatch_http2()
+            },
+            silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1],
+            listener_tls_provider: [0, silly_tls::dispatch(), 0, 0],
+            listener_tls_context: [context.handle, context.handle, 0, 0],
+            worker: silly::WorkerOptions {
+                http2_test_observations: test_h2_observations(),
+                handshakes_max: 4,
+                ..
+            },
+            ..
+        }, listeners, wake.reader, 0, http2_worker);
+    silly_transport::close(wake.writer);
+    silly_tls::free_context(context);
+    if !result.ok {
+        exit(1);
+    }
+}

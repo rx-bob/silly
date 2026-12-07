@@ -17,6 +17,8 @@ struct WorkerOptions {
     owned_access_log_registry: bool = false,
     error_log_sink: i64 = 0,
     error_log_system_error: i32 = 0,
+    http2_test_observations: bool = false,
+    listener_protocols: ListenerProtocols[4] = [ListenerProtocols.Http1; 4],
     listener_tls_provider: i64[4] = [0; 4],
     listener_tls_context: i64[4] = [0; 4],
     limits: Limits = Limits {
@@ -42,6 +44,7 @@ struct WorkerOptions {
 }
 
 struct RuntimeOptions {
+    listener_protocols: ListenerProtocols[4] = [ListenerProtocols.Http1; 4],
     listener_tls_provider: i64[4] = [0; 4],
     listener_tls_context: i64[4] = [0; 4],
     shutdown_timeout_ms: i64 = 5000,
@@ -68,6 +71,8 @@ fn worker_server_options(options: WorkerOptions) -> ServerOptions {
         error_log_sink: options.error_log_sink,
         error_log_system_error: options.error_log_system_error,
         log_resolved: options.log_resolved,
+        http2_test_observations: options.http2_test_observations,
+        listener_protocols: options.listener_protocols,
         listener_tls_provider: options.listener_tls_provider,
         listener_tls_context: options.listener_tls_context,
         limits: options.limits,
@@ -111,6 +116,8 @@ fn worker_options(options: ServerOptions) -> WorkerOptions {
         error_log_sink: options.error_log_sink,
         error_log_system_error: options.error_log_system_error,
         log_resolved: options.log_resolved,
+        http2_test_observations: options.http2_test_observations,
+        listener_protocols: options.listener_protocols,
         listener_tls_provider: options.listener_tls_provider,
         listener_tls_context: options.listener_tls_context,
         limits: options.limits,
@@ -140,7 +147,12 @@ fn worker_buffer_bytes(options: WorkerOptions) -> i64 {
     if server.tls_provider != 0 {
         per_slot += TLS_SESSION_BYTES;
     }
-    return options.connections_max * per_slot;
+    let extra = if server_http2_enabled(server) {
+        h2_buffer_bytes(server)
+    } else {
+        0
+    };
+    return options.connections_max * per_slot + extra;
 }
 
 fn runtime_connections_reserved(options: RuntimeOptions) -> i64 {

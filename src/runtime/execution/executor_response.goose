@@ -14,6 +14,7 @@ struct LaneReply {
     completion: CompletionData = CompletionData {
     },
     close_after_reply: bool = true,
+    header_list_bytes: i64 = 0,
 }
 
 fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
@@ -31,6 +32,9 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
     options.limits.body_bytes_max = start.options.body_bytes_max;
     options.limits.output_bytes_max = start.options.response_body_bytes_max;
     options.response_head_bytes_max = start.options.response_head_bytes_max;
+    if work.key.stream_id > 0 {
+        return execute_h2_lane_work(start, work, driver, hooks, options, H, L, E);
+    }
     var head: u8[16384] = [0; 16384];
     var body: u8[65536] = [0; 65536];
     var staging: u8[1] = [0];

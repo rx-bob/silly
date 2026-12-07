@@ -20,6 +20,10 @@ extern fn silly_tls_pending(session: i64) -> i64;
 
 extern fn silly_tls_alpn(session: i64) -> i64;
 
+extern fn silly_tls_dispatch() -> i64;
+
+extern fn silly_tls_dispatch_http2() -> i64;
+
 enum VersionBound {
     Inherit,
     Tls12,
@@ -93,7 +97,8 @@ enum Status {
 }
 enum Protocol {
     FallbackHttp1,
-    NegotiatedHttp1
+    NegotiatedHttp1,
+    NegotiatedHttp2
 }
 struct Result {
     status: Status,
@@ -430,15 +435,20 @@ fn pending(session: Session) -> i64 {
 }
 
 fn protocol(session: Session) -> Protocol {
-    return if silly_tls_alpn(session.handle) == 1 {
+    let selected = silly_tls_alpn(session.handle);
+    return if selected == 2 {
+        Protocol.NegotiatedHttp2
+    } else if selected == 1 {
         Protocol.NegotiatedHttp1
     } else {
         Protocol.FallbackHttp1
     };
 }
 
-extern fn silly_tls_dispatch() -> i64;
-
 fn dispatch() -> i64 {
     return silly_tls_dispatch();
+}
+
+fn dispatch_http2() -> i64 {
+    return silly_tls_dispatch_http2();
 }

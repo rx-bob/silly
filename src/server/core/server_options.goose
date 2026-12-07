@@ -2,6 +2,7 @@ namespace silly;
 
 import quill from "../../../vendors/quill";
 
+import src.http2.session.streams;
 import src.server.connection.server_errors;
 
 const DEFAULT_SERVER_LOG = quill::Config {
@@ -222,6 +223,13 @@ fn resolve_server_log_with<Open>(options: ServerOptions&) -> bool {
 
 let TLS_SESSION_BYTES = 1024 * 1024;
 
+enum ListenerProtocols {
+    Http1,
+    Http1AndHttp2 {
+        tls_provider: i64 = 0,
+    },
+}
+
 struct ServerOptions {
     log_config: quill::Config = DEFAULT_SERVER_LOG,
     log_selection: ServerLog = ServerLog.Configured,
@@ -234,6 +242,9 @@ struct ServerOptions {
     owned_access_log_registry: bool = false,
     error_log_sink: i64 = 0,
     error_log_system_error: i32 = 0,
+    protocols: ListenerProtocols = ListenerProtocols.Http1,
+    http2_test_observations: bool = false,
+    listener_protocols: ListenerProtocols[4] = [ListenerProtocols.Http1; 4],
     listener_tls_provider: i64[4] = [0; 4],
     listener_tls_context: i64[4] = [0; 4],
     tls_provider: i64 = 0,
@@ -277,8 +288,45 @@ struct ServerResult {
     unrecovered_owners: u8 = 0,
 }
 
+fn h2_listener(protocols: ListenerProtocols) -> bool {
+    return match protocols {
+        Http1 => false,
+        Http1AndHttp2 => true,
+    };
+}
+
+fn protocol_tls_provider(protocols: ListenerProtocols, legacy: i64) -> i64 {
+    return match protocols {
+        Http1 => legacy,
+        Http1AndHttp2 selected => selected.tls_provider,
+    };
+}
+
+fn server_http2_enabled(options: ServerOptions) -> bool {
+    if h2_listener(options.protocols) {
+        return true;
+    }
+    for protocols in options.listener_protocols {
+        if h2_listener(protocols) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn h2_buffer_bytes(options: ServerOptions) -> i64 {
+    return options.connections_max * 131072 + H2_STREAMS_PER_OWNER * (262144
+        + max(options.limits.body_bytes_max, H2_INITIAL_CREDIT)
+        + max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES));
+}
+
+fn server_tls_provider(options: ServerOptions) -> i64 {
+    return protocol_tls_provider(options.protocols, options.tls_provider);
+}
+
 fn valid_server_options(options: ServerOptions) -> bool {
-    if (options.tls_provider == 0) != (options.tls_context == 0) {
+    if (h2_listener(options.protocols) && options.tls_provider != 0)
+        || (server_tls_provider(options) == 0) != (options.tls_context == 0) {
         return false;
     }
     if !valid(options.limits) || !valid_body_limits(options.body_limits)
@@ -314,10 +362,24 @@ fn valid_server_options(options: ServerOptions) -> bool {
         return false;
     }
     remaining -= options.limits.body_bytes_max;
-    if options.tls_provider != 0 {
+    if server_tls_provider(options) != 0 {
         remaining -= TLS_SESSION_BYTES;
     }
-    return server_read_bytes(options) <= remaining;
+    if server_read_bytes(options) > remaining {
+        return false;
+    }
+    if server_http2_enabled(options) {
+        if server_read_bytes(options) < 24 || remaining - server_read_bytes(options) < 131072 {
+            return false;
+        }
+        let left = (remaining - server_read_bytes(options) - 131072) * options.connections_max / H2_STREAMS_PER_OWNER;
+        let request_bytes = max(options.limits.body_bytes_max, H2_INITIAL_CREDIT);
+        if left < 262144 || request_bytes > left - 262144
+            || max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES) > left - 262144 - request_bytes {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn server_read_bytes(options: ServerOptions) -> i64 {

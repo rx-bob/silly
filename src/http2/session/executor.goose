@@ -1,0 +1,302 @@
+namespace silly;
+
+import src.http2.hpack.hpack;
+import src.http2.session.connection;
+import src.http2.session.requests;
+import src.http2.session.responses;
+import src.runtime.execution.executor;
+import src.runtime.execution.executor_response;
+import src.runtime.execution.executor_types;
+
+fn h2_queue_execution(driver: NoState&, owner: H2OwnerStorage&, session: H2ConnectionState&,
+    key: H2StreamKey) -> ExecutionOutcome {
+    return ExecutionOutcome.Unavailable;
+}
+
+fn h2_queue_execution<R>(driver: RoutePlan<R>&, owner: H2OwnerStorage&, session: H2ConnectionState&,
+    key: H2StreamKey) -> ExecutionOutcome {
+    return ExecutionOutcome.Unavailable;
+}
+
+fn h2_queue_execution<R, A>(driver: RouteDriver<R, A> & , owner: H2OwnerStorage&, session: H2ConnectionState&,
+    key: H2StreamKey) -> ExecutionOutcome {
+    return ExecutionOutcome.Unavailable;
+}
+
+fn h2_queue_execution<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2OwnerStorage&, session: H2ConnectionState&,
+    key: H2StreamKey) -> ExecutionOutcome {
+    return ExecutionOutcome.Unavailable;
+}
+
+fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStorage&, session: H2ConnectionState&,
+    key: H2StreamKey) -> ExecutionOutcome {
+    let request .= owner.requests[key.slot];
+    let executor .= driver.executor;
+    if request.headers.bytes.len > executor.options.head_bytes_max
+        || request.request_count > executor.options.body_bytes_max {
+        return ExecutionOutcome.InputLimit;
+    }
+    var encoded: u8[..H2_HEADER_BLOCK_MAX] = [];
+    if hpack::encode(request.headers, encoded, -1) != hpack::HpackResult.Ok
+        || encoded.len > executor.options.head_bytes_max {
+        return ExecutionOutcome.InputLimit;
+    }
+    let clock = silly_transport::monotonic_ms();
+    if clock.status != silly_transport::IoStatus.Ready
+        || executor.options.task_timeout_ms > 0x7fffffffffffffff - clock.count {
+        return ExecutionOutcome.Unavailable;
+    }
+    request.execution_deadline = clock.count + executor.options.task_timeout_ms;
+    let body = h2_request_payload(owner, key.slot);
+    let work = ExecWork {
+        listener_id: request.completion.listener_id,
+        host_selection: request.admission.host,
+        key: TransferKey {
+            owner: executor.owner,
+            slot: key.slot,
+            connection_generation: key.connection_generation,
+            request_generation: key.slot_generation,
+            stream_id: key.stream_id,
+        },
+        lane: request.admission.execution_lane,
+        deadline_ms: request.execution_deadline,
+        head: encoded,
+        body: body[..request.request_count],
+        completion: request.completion,
+        response_policy: request.policy,
+        peer_header_list_limit: session.settings.max_header_list_size,
+        close_after_reply: false,
+    };
+    return submit_executor(executor, work);
+}
+
+struct H2LaneResponse {
+    options: ServerOptions,
+    hooks: HookState&,
+    policy: ResponsePolicyState,
+    peer_limit: i64,
+    head_limit: i64,
+    body_limit: i64,
+}
+
+fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
+    hooks: HookState&, options: ServerOptions) -> LaneReply {
+    var reply = LaneReply {
+        key: work.key,
+        completion: work.completion,
+        close_after_reply: false,
+        ..
+    };
+    var decoder = hpack::HpackDecoder {
+    };
+    var decoded = hpack::HpackFields {
+    };
+    if hpack::decode(decoder, work.head, decoded) != hpack::HpackResult.Ok {
+        reply.outcome = ExecutionOutcome.InputLimit;
+        return reply;
+    }
+    let parsed = h2_request_head(decoded).parsed;
+    if parsed.result != HeadResult.Complete {
+        reply.outcome = ExecutionOutcome.InputLimit;
+        return reply;
+    }
+    var cookie: u8[>..] = [];
+    var views: HeaderView[>..] = [];
+    h2_request_views(decoded, parsed, cookie, views);
+    let index = h2_request_index(views);
+    let request = Request {
+        listener_id: work.listener_id,
+        host: driver_selected_host(driver, work.host_selection),
+        host_selection: work.host_selection,
+        route_id: work.completion.route_id,
+        method: parsed.method,
+        target: parsed.target,
+        headers: views,
+        header_index: index,
+        body_framing: parsed.framing,
+        body_state: RequestBody.Buffered {
+            bytes: work.body
+        },
+    };
+    return h2_lane_response(driver, request, reply, H2LaneResponse {
+            options: options,
+            hooks: hooks,
+            policy: work.response_policy,
+            peer_limit: work.peer_header_list_limit,
+            head_limit: start.options.response_head_bytes_max,
+            body_limit: start.options.response_body_bytes_max,
+        }, H, L, E);
+}
+
+fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Request, initial: LaneReply,
+    lane: H2LaneResponse) -> LaneReply {
+    var reply = initial;
+    var fields: HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = Response {
+        limits: lane.options.limits,
+        header_fields: fields,
+        header_bytes: headers,
+        output: output,
+    };
+    var ctx = Context<A, NoStream> {
+        request: request,
+        response: response,
+        app: driver.app,
+        audit: reply.completion,
+        logger: lane.options.resolved_logger,
+    };
+    dispatch_route(driver.plan, ctx, H);
+    reply.completion.status = response.status;
+    reply.completion.handler_outcome = handler_outcome(response, RouteSelection.Matched);
+    reply.completion.handler_ran = true;
+    reply.completion.execution = ExecutionOutcome.Completed;
+    fn observe(state: LifecycleDriver<R, A> & , event: ServerEvent) -> HookResult {
+        return observe_lifecycle(state, event, L);
+    }
+    observe_server(driver, lane.hooks, ServerEvent.HandlerFinished {
+            completion: reply.completion
+        }, observe);
+    var failure = response_failure(response);
+    if failure.error != ResponseError.None {
+        if failure.error == ResponseError.OutputLimit || failure.error == ResponseError.HeaderBytesLimit
+            || failure.error == ResponseError.HeaderCountLimit {
+            reply.outcome = ExecutionOutcome.OutputLimit;
+        }
+        fields.clear();
+        headers.clear();
+        output.clear();
+        response.phase = ResponsePhase.Empty;
+        response.error = ResponseError.None;
+        failure.method = reply.completion.method;
+        failure.target.append(reply.completion.target);
+        E(response, failure);
+    }
+    if response_failure(response).error != ResponseError.None
+        || apply_response_policy(response, lane.policy) != ResponseError.None {
+        reply.outcome = ExecutionOutcome.Unavailable;
+        return reply;
+    }
+    var encoded: u8[..H2_HEADER_BLOCK_MAX] = [];
+    let plan = h2_encode_response(response, ResponseWireOptions {
+            request_method: request.method,
+            ..
+        }, lane.peer_limit, encoded);
+    if plan.error != ResponseError.None || encoded.len > lane.head_limit
+        || plan.body_bytes > lane.body_limit || plan.body_bytes < 0 {
+        reply.outcome = ExecutionOutcome.OutputLimit;
+        return reply;
+    }
+    reply.head.append(encoded);
+    reply.header_list_bytes = plan.header_list_bytes;
+    reply.body.append(output[..plan.body_bytes]);
+    reply.completion.status = response.status;
+    return reply;
+}
+
+fn h2_execution_failure<E>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
+    options: ServerOptions, outcome: ExecutionOutcome) -> bool {
+    let request .= owner.requests[key.slot];
+    var fields: HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = Response {
+        limits: options.limits,
+        header_fields: fields,
+        header_bytes: headers,
+        output: output,
+    };
+    let failure = ResponseFailure {
+        kind: if outcome == ExecutionOutcome.Deadline {
+            ResponseFailureKind.Timeout
+        } else {
+            ResponseFailureKind.Admission
+        },
+        status: execution_status(outcome),
+        timeout: request.completion.timeout,
+        method: request.completion.method,
+        target: request.completion.target,
+        ..
+    };
+    E(response, failure);
+    if response_failure(response).error != ResponseError.None
+        || apply_response_policy(response, request.policy) != ResponseError.None {
+        return false;
+    }
+    return h2_stage_buffered_response(owner, session, key, response, request.completion.method);
+}
+
+fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions, executor: ExecutorOwner&,
+    reply: ExecReply<Tag>, now: i64) -> bool {
+    if reply.key.owner != executor.owner || reply.key.slot < 0 || reply.key.slot >= storage.http2.requests.len {
+        return false;
+    }
+    let key = storage.http2.streams.slots[reply.key.slot].key;
+    if !h2_stream_current(storage.http2.streams, key) || key.stream_id != reply.key.stream_id
+        || key.connection_generation != reply.key.connection_generation
+        || key.slot_generation != reply.key.request_generation {
+        return false;
+    }
+    let request .= storage.http2.requests[key.slot];
+    let session .= storage.http2.connections[key.connection_slot];
+    if request.cancelled
+        || request.completion.execution != ExecutionOutcome.Queued {
+        return false;
+    }
+    var outcome = reply.outcome;
+    let target = h2_response_payload(storage.http2, key.slot);
+    let fits = reply.head.len <= request.header_block.cap && reply.body.len <= target.len
+        && reply.header_list_bytes <= session.settings.max_header_list_size;
+    if now >= request.execution_deadline {
+        outcome = ExecutionOutcome.Deadline;
+    } else if !fits {
+        outcome = ExecutionOutcome.OutputLimit;
+    }
+    request.completion = reply.completion;
+    request.completion.execution = outcome;
+    if outcome == ExecutionOutcome.Deadline {
+        request.completion.timeout = TimeoutKind.Execution;
+    }
+    let rendered = outcome == ExecutionOutcome.OutputLimit && reply.outcome == outcome && fits
+        && reply.head.len > 0 && now < request.execution_deadline;
+    if reply.head.len == 0 || (outcome != ExecutionOutcome.Completed && !rendered) {
+        if !h2_execution_failure(storage.http2, session, key, options, outcome, E) {
+            h2_abort_executor_response(storage.http2, session, key);
+        }
+        return true;
+    }
+    request.header_block.append(reply.head);
+    copy_server_bytes(target, reply.body);
+    request.response_count = reply.body.len;
+    request.response_header_list = reply.header_list_bytes;
+    request.response_ready = true;
+    h2_mark_ready(storage.http2, session, key);
+    return true;
+}
+
+fn h2_abort_executor_response(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey) {
+    owner.requests[key.slot].cancelled = true;
+    h2_remove_key(session.ready_keys, key);
+    if !h2_control_code(session, 3, key.stream_id, 2) {
+        h2_fail(session, 2);
+    }
+}
+
+fn expire_h2_executions<E>(storage: ServerStorage&, options: ServerOptions, now: i64) {
+    for index in storage.http2.requests.len {
+        let stream .= storage.http2.streams.slots[index];
+        let request .= storage.http2.requests[index];
+        if stream.phase == H2StreamPhase.Free || request.cancelled
+            || request.completion.execution != ExecutionOutcome.Queued
+            || now < request.execution_deadline {
+            continue;
+        }
+        request.completion.execution = ExecutionOutcome.Deadline;
+        request.completion.timeout = TimeoutKind.Execution;
+        let session .= storage.http2.connections[stream.key.connection_slot];
+        if !h2_execution_failure(storage.http2, session, stream.key, options, ExecutionOutcome.Deadline, E) {
+            h2_abort_executor_response(storage.http2, session, stream.key);
+        }
+    }
+}

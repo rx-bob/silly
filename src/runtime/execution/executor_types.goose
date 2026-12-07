@@ -30,6 +30,7 @@ struct ExecWork {
     },
     response_policy: ResponsePolicyState = ResponsePolicyState {
     },
+    peer_header_list_limit: i64 = -1,
     close_after_reply: bool = true,
 }
 struct ExecReply<Tag> {
@@ -40,6 +41,7 @@ struct ExecReply<Tag> {
     completion: CompletionData = CompletionData {
     },
     close_after_reply: bool = true,
+    header_list_bytes: i64 = 0,
 }
 struct ExecutorLane0 {
 }

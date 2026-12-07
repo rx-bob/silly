@@ -1,0 +1,497 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import http from 'node:http';
+import http2 from 'node:http2';
+import https from 'node:https';
+import net from 'node:net';
+import tls from 'node:tls';
+import { readFileSync } from 'node:fs';
+import { aggregateCredit, continuationAndRefusal, tlsPressure } from './frames.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const [binary, certificate, key, scopeDirectory] = process.argv.slice(2);
+const LOG_BYTES_MAX = 2 * 1024 * 1024;
+const RESPONSE_BYTES_MAX = 8 * 1024 * 1024;
+
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const finished = once(child, 'exit');
+  const deadline = setTimeout(() => child.kill('SIGKILL'), 2000);
+  try {
+    child.kill();
+    await finished;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+function captureLogs(child, forward = false) {
+  const chunks = [];
+  let bytes = 0;
+  let overflow = false;
+  child.stderr.on('data', chunk => {
+    if (overflow) return;
+    if (chunk.length > LOG_BYTES_MAX - bytes) {
+      overflow = true;
+      child.kill();
+      return;
+    }
+    bytes += chunk.length;
+    chunks.push(chunk);
+    if (forward) process.stderr.write(chunk);
+  });
+  return () => {
+    assert(!overflow, 'fixture log capture limit exceeded');
+    return Buffer.concat(chunks, bytes).toString();
+  };
+}
+
+async function reservePort() {
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  listener.close();
+  await once(listener, 'close');
+  return port;
+}
+
+async function awaitListener(port, child) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    assert.equal(child.exitCode, null, 'server exited before becoming ready');
+    assert.equal(child.signalCode, null, 'server stopped before becoming ready');
+    const ready = await new Promise(resolve => {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once('error', () => resolve(false));
+      socket.setTimeout(100, () => {
+        socket.destroy();
+        resolve(false);
+      });
+    });
+    if (ready) {
+      await delay(100);
+      return;
+    }
+    await delay(20);
+  }
+  throw new Error('server startup deadline exceeded');
+}
+
+function collect(stream) {
+  return new Promise((resolve, reject) => {
+    let headers;
+    const chunks = [];
+    let bytes = 0;
+    stream.on('response', value => { headers = value; });
+    stream.on('data', value => {
+      bytes += value.length;
+      if (bytes > RESPONSE_BYTES_MAX) {
+        stream.destroy(new Error('fixture response capture limit exceeded'));
+        return;
+      }
+      chunks.push(value);
+    });
+    stream.once('error', reject);
+    stream.once('end', () => resolve({ headers, body: Buffer.concat(chunks) }));
+  });
+}
+
+function get(session) {
+  const request = session.request({ ':path': '/healthz' });
+  const result = collect(request);
+  request.end();
+  return result;
+}
+
+function upload(session, name) {
+  const bytes = Buffer.from(JSON.stringify({ name }));
+  const request = session.request({
+    ':method': 'POST',
+    ':path': '/api/workspaces',
+    'content-type': 'application/json',
+    'content-length': String(bytes.length),
+  }, { endStream: false });
+  return { request, bytes };
+}
+
+function assertHealth(result) {
+  assert.equal(result.headers[':status'], 200);
+  assert.equal(result.body.toString(), 'ok');
+}
+
+async function ping(session) {
+  const payload = Buffer.from('silly-h2');
+  const returned = await new Promise((resolve, reject) => {
+    session.ping(payload, (error, duration, received) => error ? reject(error) : resolve(received));
+  });
+  assert.deepEqual(returned, payload);
+}
+
+async function multiplex(url) {
+  const session = http2.connect(url, {
+    rejectUnauthorized: false,
+    settings: { initialWindowSize: 1024 },
+  });
+  session.setTimeout(5000, () => session.destroy(new Error('HTTP/2 deadline')));
+  const settings = once(session, 'remoteSettings');
+  await once(session, 'connect');
+  try {
+    if (url.startsWith('https:')) assert.equal(session.alpnProtocol, 'h2');
+    const [peer] = await settings;
+    assert.equal(peer.maxConcurrentStreams, 2);
+
+    const first = upload(session, 'upload-a');
+    const firstResult = collect(first.request);
+    first.request.write(first.bytes.subarray(0, 8));
+    const second = await get(session);
+    assertHealth(second);
+    first.request.end(first.bytes.subarray(8));
+    const uploaded = await firstResult;
+    assert.equal(uploaded.headers[':status'], 201);
+    assert.equal(JSON.parse(uploaded.body).name, 'upload-a');
+    const ordinary = session.request({ ':path': '/headers' });
+    const ordinaryResult = collect(ordinary);
+    ordinary.end();
+    const headerReply = await ordinaryResult;
+    assert.deepEqual(headerReply.body, Buffer.from([0, 1, 255, 42]));
+    assert.deepEqual(headerReply.headers['set-cookie'], ['a=1', 'b=2']);
+    const head = session.request({ ':method': 'HEAD', ':path': '/headers' });
+    const headResult = collect(head);
+    head.end();
+    const headReply = await headResult;
+    assert.equal(headReply.headers[':status'], 200);
+    assert.equal(headReply.headers['content-length'], '4');
+    assert.equal(headReply.body.length, 0);
+    assert.deepEqual(headReply.headers['set-cookie'], ['a=1', 'b=2']);
+
+    const withTrailers = session.request({ ':method': 'POST', ':path': '/api/workspaces',
+      'content-type': 'application/json' }, { waitForTrailers: true, endStream: false });
+    const trailersResult = collect(withTrailers);
+    withTrailers.on('wantTrailers', () => withTrailers.sendTrailers({ 'x-check': 'complete' }));
+    withTrailers.end('{"name":"trailers"}');
+    assert.equal(JSON.parse((await trailersResult).body).name, 'trailers');
+    await ping(session);
+
+    const expected = session.request({
+      ':method': 'POST', ':path': '/api/workspaces', 'content-type': 'application/json', expect: '100-continue',
+    }, { endStream: false });
+    const expectedResult = collect(expected);
+    const [informational] = await once(expected, 'headers');
+    assert.equal(informational[':status'], 100);
+    expected.end(Buffer.from('{"name":"continued"}'));
+    assert.equal(JSON.parse((await expectedResult).body).name, 'continued');
+    const unsupported = session.request({
+      ':method': 'POST', ':path': '/api/workspaces', expect: 'unsupported',
+    }, { endStream: false });
+    const unsupportedResult = collect(unsupported);
+    assert.equal((await unsupportedResult).headers[':status'], 417);
+    unsupported.end();
+
+    const paused = upload(session, 'x'.repeat(32768));
+    paused.request.on('error', () => {});
+    const headers = once(paused.request, 'response');
+    paused.request.end(paused.bytes);
+    assert.equal((await headers)[0][':status'], 201);
+    paused.request.pause();
+    assertHealth(await get(session));
+    await ping(session);
+    paused.request.close(http2.constants.NGHTTP2_CANCEL);
+    await once(paused.request, 'close');
+    assertHealth(await get(session));
+    const resumed = upload(session, 'y'.repeat(32768));
+    const resumedResult = collect(resumed.request);
+    resumed.request.end(resumed.bytes);
+    assert.equal(JSON.parse((await resumedResult).body).name.length, 32768);
+
+    console.log(`${session.alpnProtocol ?? 'prior-knowledge'}: streams ${first.request.id},${paused.request.id},${resumed.request.id}; overlap, ping, cancellation and credit passed`);
+  } finally {
+    session.destroy();
+  }
+}
+
+async function streaming(url) {
+  const session = http2.connect(url, { rejectUnauthorized: false, settings: { initialWindowSize: 1024 } });
+  session.setTimeout(5000, () => session.destroy(new Error('stream deadline')));
+  await once(session, 'connect');
+  try {
+    const first = session.request({ ':method': 'POST', ':path': '/echo' }, { endStream: false });
+    const firstResult = collect(first);
+    const body = Buffer.alloc(4096, 0x5a);
+    first.write(body.subarray(0, 2048));
+    assertHealth(await get(session));
+    first.end(body.subarray(2048));
+    const echoed = await firstResult;
+    assert.equal(echoed.headers[':status'], 200);
+    assert.deepEqual(echoed.body, body);
+
+    const deferred = session.request({ ':path': '/deferred' });
+    const deferredResult = collect(deferred);
+    deferred.end();
+    assertHealth(await get(session));
+    const completed = await deferredResult;
+    assert.equal(completed.headers[':status'], 200);
+    assert.equal(completed.headers['content-length'], '8');
+    assert.equal(completed.body.toString(), 'deferred');
+
+    const ordinary = session.request({ ':path': '/stream/alpha' });
+    const ordinaryResult = collect(ordinary);
+    ordinary.end();
+    assert.equal((await ordinaryResult).body.toString(), 'web-stream|id=alpha');
+
+    const cancelled = session.request({ ':method': 'POST', ':path': '/echo' }, { endStream: false });
+    cancelled.on('error', () => {});
+    cancelled.pause();
+    cancelled.write(body);
+    await once(cancelled, 'response');
+    cancelled.close(http2.constants.NGHTTP2_CANCEL);
+    await once(cancelled, 'close');
+    assertHealth(await get(session));
+    console.log('streamed upload, deferred response, producer cancellation and sibling delivery passed');
+  } finally {
+    session.destroy();
+  }
+}
+
+async function persistentHttp1(url) {
+  const secure = url.startsWith('https:');
+  const transport = secure ? https : http;
+  const agent = new transport.Agent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false,
+    ALPNProtocols: ['http/1.1'] });
+  async function request(headers = {}) {
+    return new Promise((resolve, reject) => {
+      const outgoing = transport.get(`${url}/healthz`, { agent, headers }, response => {
+        const chunks = [];
+        response.on('data', value => chunks.push(value));
+        response.on('end', () => resolve({ socket: outgoing.socket, status: response.statusCode,
+          body: Buffer.concat(chunks).toString() }));
+      });
+      outgoing.setTimeout(5000, () => outgoing.destroy(new Error('HTTP/1 deadline')));
+      outgoing.on('error', reject);
+    });
+  }
+  try {
+    const first = await request();
+    const second = await request();
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    assert.equal(first.body, 'ok');
+    assert.equal(second.body, 'ok');
+    assert.equal(first.socket, second.socket);
+    if (!secure) {
+      const upgrade = await request({ Connection: 'Upgrade, HTTP2-Settings', Upgrade: 'h2c',
+        'HTTP2-Settings': 'AAQAAP__' });
+      assert.equal(upgrade.status, 200);
+      assert.equal(upgrade.body, 'ok');
+    }
+  } finally {
+    agent.destroy();
+  }
+}
+
+async function negotiate(port, protocols, expected) {
+  const options = { host: '127.0.0.1', port, servername: 'localhost', rejectUnauthorized: false };
+  if (protocols !== undefined) options.ALPNProtocols = protocols;
+  const socket = tls.connect(options);
+  socket.setTimeout(4000, () => socket.destroy(new Error('TLS deadline')));
+  if (expected === 'failure') {
+    try {
+      await once(socket, 'secureConnect');
+      assert.fail('unexpected ALPN overlap');
+    } catch (error) {
+      assert.notEqual(error.message, 'unexpected ALPN overlap');
+    } finally {
+      socket.destroy();
+    }
+    return;
+  }
+  await once(socket, 'secureConnect');
+  assert.equal(socket.alpnProtocol, expected);
+  if (expected === false) {
+    const chunks = [];
+    socket.on('data', data => chunks.push(data));
+    socket.write('GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+    await once(socket, 'end');
+    assert.match(Buffer.concat(chunks).toString(), /^HTTP\/1\.1 200/);
+  }
+  socket.destroy();
+}
+
+function resourceObservations(logs) {
+  assert.match(logs, /h2 test storage.*connection_slots=16.*stream_slots=2/);
+  const records = [...logs.matchAll(/msg="h2 test lease" connection_slot=(\d+) connection_generation=(\d+) stream_id=(\d+) stream_slot=(\d+) stream_generation=(\d+) active=(\d+) descriptor=(-?\d+) tls_session=(\d+) table=(-?\d+) request=(-?\d+) response=(-?\d+)/g)];
+  const first = records.find(match => match[3] === '1');
+  const second = records.find(match => match[3] === '3' && match[1] === first?.[1] && match[2] === first?.[2]);
+  assert(first && second, 'no overlapping stream observations');
+  assert.notEqual(first[4], second[4]);
+  assert.equal(second[6], '2');
+  assert.equal(first[7], second[7]);
+  assert.equal(first[8], second[8]);
+  assert.equal(first[9], second[9]);
+  assert.notEqual(first[10], second[10]);
+  assert.notEqual(first[11], second[11]);
+  assert(records.some(match => match[1] === first[1] && match[2] === first[2] &&
+    match[4] === first[4] && Number(match[5]) > Number(first[5]) &&
+    match[10] === first[10] && match[11] === first[11]));
+  const terminals = [...logs.matchAll(/msg="h2 test terminal" connection_slot=(\d+) connection_generation=(\d+) stream_id=(\d+) stream_slot=(\d+) stream_generation=(\d+) handler=(\d+) outcome=(\w+) status=(\d+) payload=(\d+)/g)]
+    .filter(match => match[1] === first[1] && match[2] === first[2]);
+  for (const id of ['1', '3']) {
+    const completed = terminals.filter(match => match[3] === id);
+    assert.equal(completed.length, 1, 'each admitted request must have one terminal delivery');
+    assert.equal(completed[0][6], '1');
+    assert.equal(completed[0][7], 'delivered');
+  }
+  const reset = terminals.find(match => match[7] === 'cancelled');
+  assert(reset, 'expected a single-stream cancellation');
+  assert.equal(reset[6], '1');
+  assert(Number(reset[9]) <= 1024, 'cancelled response payload exceeded its initial stream credit');
+  assert.equal(terminals.filter(match => match[3] === reset[3]).length, 1);
+  console.log(`owner slabs: 16 connection / 2 stream; physical identity ${first[1]}:${first[2]}, distinct leases ${first[4]}:${first[5]} and ${second[4]}:${second[5]}, peak 2; descriptor, TLS, HPACK and slab identities stable`);
+}
+
+function offerObservations(logs) {
+  const offers = [...logs.matchAll(/msg="h2 test offer" stream_id=(\d+) offer=(-?\d+) before=(\d+) after=(\d+) frozen_identity=(-?\d+) frozen_start=(\d+) frozen_length=(\d+) retry=(\d+) blocked=(\d+)/g)];
+  const blocked = offers.find(match => match[9] === '1' && match[7] !== '0');
+  assert(blocked, 'TLS pressure did not block a committed write');
+  assert.equal(blocked[3], blocked[4]);
+  assert(offers.some(match => match[8] === '1' && match[9] === '0' && match[2] === blocked[2] &&
+    match[3] === blocked[3] && match[5] === blocked[5] && match[6] === blocked[6] &&
+    match[7] === blocked[7] && Number(match[4]) > Number(match[3])), 'no matching stable WANT retry');
+  console.log('TLS WANT retry retained the same frame, byte cursor and frozen native offer');
+}
+
+async function h1OnlyStorage() {
+  const port = await reservePort();
+  const child = spawn(binary, ['http2-test-h1', String(port)], {
+    env: { ...process.env, SILLY_H2_TEST_OBSERVATIONS: '1' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  const logs = captureLogs(child);
+  try {
+    await awaitListener(port, child);
+    await persistentHttp1(`http://127.0.0.1:${port}`);
+    await delay(100);
+    assert.match(logs(), /h2 test storage.*connection_slots=0.*stream_slots=0.*request_bytes=0.*response_bytes=0/);
+    console.log('HTTP/1-only owner: zero HTTP/2 slabs');
+  } finally {
+    await stopChild(child);
+  }
+}
+
+async function sharedContext() {
+  const h2Port = await reservePort();
+  const h1Port = await reservePort();
+  const child = spawn(binary, ['http2-runtime-shared', String(h2Port), certificate, key, String(h1Port)], {
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    await awaitListener(h2Port, child);
+    await awaitListener(h1Port, child);
+    await negotiate(h2Port, ['http/1.1', 'h2'], 'h2');
+    await negotiate(h2Port, ['h2', 'http/1.1'], 'h2');
+    await negotiate(h1Port, ['h2', 'http/1.1'], 'http/1.1');
+    await negotiate(h1Port, ['http/1.1', 'h2'], 'http/1.1');
+    await negotiate(h1Port, ['h2'], 'failure');
+    await negotiate(h2Port, ['unrelated'], 'failure');
+    await negotiate(h2Port, undefined, false);
+    await persistentHttp1(`https://127.0.0.1:${h1Port}`);
+    console.log('same TLS context: opted-in h2 preferred, H1-only sibling isolated, no ALPN fallback passed');
+  } finally {
+    await stopChild(child);
+  }
+}
+
+async function scopedClientAuth() {
+  if (!scopeDirectory) return;
+  const port = await reservePort();
+  const file = name => `${scopeDirectory}/${name}`;
+  const child = spawn(binary, ['tls-h2', String(port), file('api.pem'), file('api.key'),
+    file('web.pem'), file('web.key'), file('ca.pem')], { stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    await awaitListener(port, child);
+    const url = `https://127.0.0.1:${port}`;
+    const session = http2.connect(url, { servername: 'web.service.silly.test', rejectUnauthorized: false });
+    session.setTimeout(4000, () => session.destroy());
+    await once(session, 'connect');
+    async function scoped(authority, path) {
+      const request = session.request({ ':authority': authority, ':path': path });
+      const result = collect(request);
+      request.end();
+      return result;
+    }
+    try {
+      const denied = scoped('api.service.silly.test', '/api/workspaces');
+      const allowed = scoped('web.service.silly.test', '/healthz');
+      assert.equal((await denied).headers[':status'], 421);
+      assertHealth(await allowed);
+      assertHealth(await scoped('web.service.silly.test', '/healthz'));
+    } finally { session.destroy(); }
+    const authenticated = http2.connect(url, {
+      servername: 'api.service.silly.test', rejectUnauthorized: false,
+      cert: readFileSync(file('client.pem')), key: readFileSync(file('client.key')),
+    });
+    authenticated.setTimeout(4000, () => authenticated.destroy());
+    await once(authenticated, 'connect');
+    try {
+      const request = authenticated.request({ ':authority': 'api.service.silly.test', ':path': '/api/workspaces' });
+      const result = collect(request);
+      request.end();
+      const accepted = await result;
+      assert.equal(accepted.headers[':status'], 200);
+      assert.equal(accepted.body.toString(), 'authenticated-service');
+    } finally { authenticated.destroy(); }
+    console.log('per-stream authority and client-auth scope isolation passed');
+  } finally {
+    await stopChild(child);
+  }
+}
+
+async function check(mode, secure) {
+  const port = await reservePort();
+  const child = spawn(binary, [mode, String(port), ...(secure ? [certificate, key] : [])], {
+    env: { ...process.env, SILLY_H2_TEST_OBSERVATIONS: '1' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  const logs = captureLogs(child, true);
+  try {
+    await awaitListener(port, child);
+    const url = `${secure ? 'https' : 'http'}://127.0.0.1:${port}`;
+    if (mode === 'http2-stream') await streaming(url);
+    else await multiplex(url);
+    await persistentHttp1(url);
+    if (mode === 'http2' && !secure) {
+      await continuationAndRefusal(port);
+      await aggregateCredit(port);
+    }
+    if (secure) {
+      await negotiate(port, ['http/1.1', 'h2'], 'h2');
+      await negotiate(port, ['h2', 'http/1.1'], 'h2');
+      await negotiate(port, undefined, false);
+    }
+    if (mode === 'http2' && secure) {
+      await tlsPressure(port);
+    }
+    await delay(100);
+    const captured = logs();
+    resourceObservations(captured);
+    if (mode === 'http2' && secure) offerObservations(captured);
+    console.log(`${mode} ${secure ? 'TLS' : 'plain'}: persistent HTTP/1 passed`);
+  } finally {
+    await stopChild(child);
+  }
+}
+
+for (const mode of ['http2', 'http2-runtime', 'http2-runtime-executor', 'http2-stream']) {
+  for (const secure of [false, true]) {
+    await check(mode, secure);
+  }
+}
+
+await sharedContext();
+await scopedClientAuth();
+
+await h1OnlyStorage();

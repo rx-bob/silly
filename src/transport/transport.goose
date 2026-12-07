@@ -215,6 +215,7 @@ extern fn silly_native_tls_write(provider: i64, session: i64, input: const u8[:]
 extern fn silly_native_tls_pending(provider: i64, session: i64) -> i64;
 
 const TLS_PROTOCOL_MASK = 3;
+const TLS_PROTOCOL_HTTP2 = 3;
 const TLS_SCOPE_GUARD_BIT = 4;
 
 extern fn silly_native_tls_protocol(provider: i64, session: i64) -> i64;
