@@ -28,6 +28,7 @@ struct MixedConfig {
     tls_http_default: bool,
     switched_alias: bool,
     rpk_example_names: bool,
+    auth_enabled: bool = false,
 }
 
 struct MixedHostTable {
@@ -254,6 +255,11 @@ fn define_mixed(router: silly::Router<MixedRoute>&, app: MixedApp&) {
     }
     router.bind_host(3, "admin", "admin.silly.test");
     router.bind_default_host(3, "admin");
+    if app.config.auth_enabled {
+        router.bind_host(1, "admin", "admin.silly.test");
+        router.bind_host(1, "api", "*.private.silly.test");
+        router.bind_host(1, "api", str("port.silly.test:", app.config.https_port));
+    }
 }
 
 fn handle_mixed(ctx: silly::Context<MixedApp, silly::NoStream> & , route: MixedRoute) {

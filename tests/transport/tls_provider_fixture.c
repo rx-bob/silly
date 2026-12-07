@@ -402,7 +402,20 @@ static int serve_map(int argc, char **argv) {
     int64_t status = 1;
     int64_t connections = -1;
     for (int i = 11; status && i < argc;) {
-        if (i + 2 < argc && strcmp(argv[i], "add") == 0) {
+        if (i + 1 < argc && strcmp(argv[i], "client-auth") == 0) {
+            silly_tls_policy_client_auth(
+                builder, SILLY_TLS_CLIENT_AUTH_REQUIRE, bytes(argv[i + 1]));
+            i += 2;
+        } else if (strcmp(argv[i], "auth-fallback") == 0) {
+            status = silly_tls_map_set_fallback(map, 1, builder, &error);
+            i++;
+        } else if (i + 1 < argc && strcmp(argv[i], "auth-scope") == 0) {
+            status = silly_tls_map_scope(map, 1, bytes(argv[i + 1]), builder, &error);
+            i += 2;
+        } else if (i + 1 < argc && strcmp(argv[i], "rpk") == 0) {
+            status = silly_tls_map_add_rpk(map, builder, bytes(argv[i + 1]), &error);
+            i += 2;
+        } else if (i + 2 < argc && strcmp(argv[i], "add") == 0) {
             status =
                 silly_tls_map_add(map, builder, bytes(argv[i + 1]), bytes(argv[i + 2]), &error);
             i += 3;
@@ -497,21 +510,23 @@ int main(int argc, char **argv) {
     if (argc > 3 && strcmp(argv[3], "map-member-retry") == 0) {
         return serve_map_member_retry(argc, argv);
     }
-    if (argc < 3 || argc > 9) {
+    int raw_client_auth = argc == 5 && strcmp(argv[3], "client-auth-rpk") == 0;
+    int client_auth = raw_client_auth || (argc == 5 && strcmp(argv[3], "client-auth") == 0);
+    if (argc < 3 || argc > 9 || (argc > 3 && !client_auth && argc < 4)) {
         puts("fixture-argument");
         return 3;
     }
     int policy = argc > 3;
     int64_t minimum = 0;
     int64_t maximum = 0;
-    if (argc > 3) {
+    if (argc > 3 && !client_auth) {
         minimum = version_code(argv[3]);
         if (minimum < 0) {
             puts("fixture-argument");
             return 3;
         }
     }
-    if (argc > 4) {
+    if (argc > 4 && !client_auth) {
         maximum = version_code(argv[4]);
         if (maximum < 0) {
             puts("fixture-argument");
@@ -564,8 +579,15 @@ int main(int argc, char **argv) {
         if (preference_given) {
             silly_tls_policy_preference(builder, preference);
         }
+        if (client_auth) {
+            silly_tls_policy_client_auth(builder, SILLY_TLS_CLIENT_AUTH_REQUIRE, bytes(argv[4]));
+        }
         tls_policy_error error = { 0, -1 };
-        ctx = silly_tls_context_create_policy(builder, bytes(argv[1]), bytes(argv[2]), &error);
+        if (raw_client_auth) {
+            ctx = silly_tls_context_create_rpk(builder, bytes(argv[2]), &error);
+        } else {
+            ctx = silly_tls_context_create_policy(builder, bytes(argv[1]), bytes(argv[2]), &error);
+        }
         silly_tls_policy_free(builder);
         if (!ctx) {
             printf("policy-error %lld %lld\n", (long long)error.field, (long long)error.index);

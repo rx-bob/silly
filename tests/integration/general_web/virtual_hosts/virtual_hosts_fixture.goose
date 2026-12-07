@@ -16,6 +16,8 @@ fn::main() {
         virtual_hosts_fixture::run_mixed_mode(argv);
     } else if argv[1] == "rpk" {
         virtual_hosts_fixture::run_rpk_mode(argv);
+    } else if argv[1] == "auth" || argv[1] == "auth-nodefault" {
+        virtual_hosts_fixture::run_auth_mode(argv);
     } else if argv[1] == "stream" {
         virtual_hosts_fixture::run_stream_mode(argv);
     } else if argv[1] == "legacy" {

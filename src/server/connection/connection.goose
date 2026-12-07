@@ -19,6 +19,7 @@ struct Connection {
     tls_provider: i64 = 0,
     tls_session: i64 = 0,
     tls_protocol: i64 = 0,
+    tls_scope_guard: bool = false,
     tls_failure_code: i64 = 0,
     tls_want: i32 = 0,
     tls_operation: i32 = 0,
@@ -88,6 +89,7 @@ fn release_connection(connection: Connection&) {
         connection.tls_session = 0;
         silly_transport::silly_native_tls_release(connection.tls_provider, session);
     }
+    connection.tls_scope_guard = false;
     silly_transport::close(connection.socket);
     connection.phase = ConnectionPhase.Free;
 }
@@ -112,6 +114,7 @@ fn reset_connection(connection: Connection&) {
         tls_provider: connection.tls_provider,
         tls_session: connection.tls_session,
         tls_protocol: connection.tls_protocol,
+        tls_scope_guard: connection.tls_scope_guard,
         socket: connection.socket,
         generation: connection.generation,
         request_generation: connection.request_generation + 1,

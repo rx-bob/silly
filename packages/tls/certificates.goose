@@ -30,6 +30,7 @@ struct HostIdentity {
     listener_id: i64 = -1,
     scope: const u8[:] = "",
     certificate: i64 = 0,
+    client_auth: ClientAuth = ClientAuth.Inherit,
 }
 
 const EMPTY_CERTIFICATES: Certificate[0] = [];
@@ -75,6 +76,55 @@ extern fn silly_tls_map_seal(map: i64, default_certificate: i64, error: NativeMa
 
 extern fn silly_tls_map_free(map: i64);
 
+extern fn silly_tls_map_scope(map: i64, listener_id: i64, scope: const u8[:], builder: i64,
+    error: NativeMapError&) -> i64;
+
+extern fn silly_tls_map_set_fallback(map: i64, listener_id: i64, builder: i64,
+    error: NativeMapError&) -> i64;
+
+const EMPTY_CLIENT_AUTH: ClientAuth[0] = [];
+const EMPTY_HOST_IDENTITIES: HostIdentity[0] = [];
+
+struct MapClientAuth {
+    slots: const ClientAuth[:] = EMPTY_CLIENT_AUTH,
+    scopes: const HostIdentity[:] = EMPTY_HOST_IDENTITIES,
+    listener_id: i64 = -1,
+}
+
+fn effective_client_auth(auth: ClientAuth, inherited: ClientAuth) -> ClientAuth {
+    return match auth {
+        Inherit => match inherited {
+            Inherit => ClientAuth.Disabled,
+            _ => inherited,
+        },
+        _ => auth,
+    };
+}
+
+fn requires_client_auth(auth: ClientAuth) -> bool {
+    return match auth {
+        Require _ => true,
+        _ => false,
+    };
+}
+
+fn equal_client_auth(left: ClientAuth, right: ClientAuth) -> bool {
+    return match left {
+        Require lhs => match right {
+            Require rhs => lhs.ca_file == rhs.ca_file,
+            _ => false,
+        },
+        Disabled => match right {
+            Disabled => true,
+            _ => false,
+        },
+        Inherit => match right {
+            Inherit => true,
+            _ => false,
+        },
+    };
+}
+
 fn map_error(error: NativeMapError) -> MapError {
     return MapError {
         field: policy_field(error.field),
@@ -91,8 +141,17 @@ fn binding_error(error: NativeMapError, binding: i64) -> MapError {
     };
 }
 
-fn populate_map(map: i64, builder: i64, certificates: Certificates) -> MapError {
+fn populate_map(map: i64, builder: i64, certificates: Certificates, auth: MapClientAuth) -> MapError {
     for index in certificates.credentials.len {
+        if auth.slots.len != 0 {
+            let configured = configure_client_auth(builder, auth.slots[index]);
+            if configured.field != PolicyField.None {
+                return MapError {
+                    field: configured.field,
+                    index: index
+                };
+            }
+        }
         let credential = certificates.credentials[index];
         if credential.format == CredentialFormat.RawPublicKey {
             if credential.chain.len != 0 || credential.key.len != 0 || credential.raw_key.len == 0
@@ -141,11 +200,38 @@ fn populate_map(map: i64, builder: i64, certificates: Certificates) -> MapError 
     };
 }
 
-fn prepare_certificate_map(certificates: Certificates, policy: Policy) -> Context, MapError {
+fn register_map_auth(map: i64, builder: i64, auth: MapClientAuth) -> MapError {
+    if auth.listener_id < 0 {
+        return MapError {
+        };
+    }
+    var registration = NativeMapError {
+    };
+    if silly_tls_map_set_fallback(map, auth.listener_id, builder, registration) == 0 {
+        return map_error(registration);
+    }
+    for scope in auth.scopes {
+        let configured = configure_client_auth(builder, scope.client_auth);
+        if configured.field != PolicyField.None {
+            return MapError {
+                field: configured.field,
+                index: configured.index,
+            };
+        }
+        if silly_tls_map_scope(map, auth.listener_id, scope.scope, builder, registration) == 0 {
+            return map_error(registration);
+        }
+    }
+    return MapError {
+    };
+}
+
+fn prepare_certificate_map(certificates: Certificates, policy: Policy, auth: MapClientAuth) -> Context, MapError {
     if certificates.credentials.len == 0
         || certificates.bindings.len == 0
         || certificates.default < - 1
-        || certificates.default >= certificates.credentials.len {
+        || certificates.default >= certificates.credentials.len
+        || (auth.slots.len != 0 && auth.slots.len != certificates.credentials.len) {
         let blamed = if certificates.default < - 1 || certificates.default >= certificates.credentials.len {
             certificates.default
         } else {
@@ -155,58 +241,50 @@ fn prepare_certificate_map(certificates: Certificates, policy: Policy) -> Contex
         }, MapError {
             field: PolicyField.Limit,
             index: blamed,
-            detail: -1,
         };
     }
     let map = silly_tls_map_new();
+    defer silly_tls_map_free(map);
     let builder = silly_tls_policy_new();
+    defer silly_tls_policy_free(builder);
     if map == 0 || builder == 0 {
-        silly_tls_map_free(map);
-        silly_tls_policy_free(builder);
         return Context {
         }, MapError {
             field: PolicyField.Internal,
-            index: -1,
-            detail: -1,
         };
     }
     let configured = configure_policy(builder, policy);
     if configured.field != PolicyField.None {
-        silly_tls_policy_free(builder);
-        silly_tls_map_free(map);
         return Context {
         }, MapError {
             field: configured.field,
             index: configured.index,
-            detail: -1,
         };
     }
-    let populated = populate_map(map, builder, certificates);
+    let registered = register_map_auth(map, builder, auth);
+    if registered.field != PolicyField.None {
+        return Context {
+        }, registered;
+    }
+    let populated = populate_map(map, builder, certificates, auth);
     if populated.field != PolicyField.None {
-        silly_tls_policy_free(builder);
-        silly_tls_map_free(map);
         return Context {
         }, populated;
     }
     var error = NativeMapError {
     };
     let published = silly_tls_map_seal(map, certificates.default, error);
-    silly_tls_policy_free(builder);
-
-    silly_tls_map_free(map);
     if published == 0 {
         return Context {
         }, map_error(error);
     }
     return Context {
-        handle: published
+        handle: published,
     }, MapError {
-        field: PolicyField.None,
-        index: -1,
-        detail: -1,
     };
 }
 
 fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, MapError {
-    return prepare_certificate_map(certificates, policy);
+    return prepare_certificate_map(certificates, policy, MapClientAuth {
+        });
 }

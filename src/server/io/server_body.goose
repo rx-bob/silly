@@ -180,6 +180,19 @@ fn driver_selected_host<R, A, S>(driver: StreamDriver<R, A, S> & , sel: HostSele
     return selected_host_name(driver.lifecycle.plan, sel);
 }
 
+fn client_auth_scope_allowed<D>(connection: const Connection&, driver: D&, admission: BodyAdmission) -> bool {
+    if !connection.tls_scope_guard {
+        return true;
+    }
+    if admission.host.status == HostSelectStatus.Unmatched
+        && (admission.status == 400 || admission.status == 421) {
+        return true;
+    }
+    let scope = driver_selected_host(driver, admission.host);
+    return silly_transport::silly_native_tls_scope_guard(connection.tls_provider,
+        connection.tls_session, connection.listener_id, scope) != 0;
+}
+
 fn request_expectation(fields: HeaderView[:]) -> i32 {
     var expected: i32 = 0;
     for field in fields {

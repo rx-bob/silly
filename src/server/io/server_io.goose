@@ -102,6 +102,15 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
 
     let host = effective_host_context(parsed, connection.listener_id, connection.tls_provider != 0);
     var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
+    let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
+    if auth_denied {
+        admission = BodyAdmission {
+            status: 421,
+            cap: options.body_limits.bytes_max,
+            host: admission.host,
+            ..
+        };
+    }
     if !admission.streamed {
         admission.cap = min(admission.cap, options.limits.body_bytes_max);
     } else if !driver_streaming(driver) {
@@ -114,6 +123,18 @@ fn begin_request_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBu
     connection.completion.selection = admission.selection;
     connection.host_selection = admission.host;
     select_access_capture(connection, driver, parsed, index, buffers, admission);
+    if auth_denied {
+        connection.response_policy = ResponsePolicyState {
+            emit_request_errors: global_request_errors(driver),
+            ..
+        };
+        request_error(connection, buffers, options, ResponseFailure {
+                kind: ResponseFailureKind.Admission,
+                status: 421,
+                ..
+            }, default_response_error);
+        return;
+    }
     if admission.status == 421 || admission.status == 400 {
         let policy = resolve_response_policy(driver, parsed, fields, admission);
         connection.response_policy = ResponsePolicyState {

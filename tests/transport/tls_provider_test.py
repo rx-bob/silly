@@ -18,6 +18,7 @@ import time
 fixture, directory, policy_client = sys.argv[1:]
 cert, key, ca = (os.path.join(directory, name) for name in ('server.pem', 'server.key', 'ca.pem'))
 READ_TIMEOUT = 6
+OPENSSL_CLI = os.environ.get('OPENSSL', 'openssl')
 
 
 class Fixture:
@@ -459,6 +460,35 @@ def policy_error(minimum, maximum, expected, certfile=cert, keyfile=key, lists=N
     return line
 
 
+def make_ca_identity(target, stem):
+    ca_key = os.path.join(target, stem + '.key')
+    ca_file = os.path.join(target, stem + '.pem')
+    subprocess.run([OPENSSL_CLI, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+                    '-keyout', ca_key, '-out', ca_file, '-days', '1',
+                    '-subj', '/CN=' + stem,
+                    '-addext', 'basicConstraints=critical,CA:TRUE',
+                    '-addext', 'keyUsage=critical,keyCertSign,cRLSign'],
+                   check=True, capture_output=True, timeout=10)
+    return ca_file, ca_key
+
+
+def make_signed_client(target, stem, issuer_cert, issuer_key):
+    client_key = os.path.join(target, stem + '.key')
+    request = os.path.join(target, stem + '.csr')
+    client_cert = os.path.join(target, stem + '.pem')
+    extensions = os.path.join(target, stem + '.ext')
+    with open(extensions, 'w', encoding='utf-8') as output:
+        output.write('basicConstraints=critical,CA:FALSE\nextendedKeyUsage=clientAuth\n')
+    subprocess.run([OPENSSL_CLI, 'req', '-new', '-newkey', 'rsa:2048', '-nodes',
+                    '-keyout', client_key, '-out', request, '-subj', '/CN=' + stem],
+                   check=True, capture_output=True, timeout=10)
+    subprocess.run([OPENSSL_CLI, 'x509', '-req', '-in', request, '-CA', issuer_cert,
+                    '-CAkey', issuer_key, '-CAcreateserial', '-out', client_cert,
+                    '-days', '1', '-extfile', extensions],
+                   check=True, capture_output=True, timeout=10)
+    return client_cert, client_key
+
+
 for offer in (['http/1.1'], ['h2', 'http/1.1'], ['http/1.1', 'h2']):
     check(offer, 'http/1.1')
 for offer in (['h2'], ['unknown']):
@@ -467,7 +497,7 @@ for offer in (['h2'], ['unknown']):
 
 with Fixture() as run:
     port = run.line()
-    s_client = subprocess.run(['openssl', 's_client', '-connect', '127.0.0.1:' + port,
+    s_client = subprocess.run([OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
                                '-servername', 'localhost', '-CAfile', ca,
                                '-verify_return_error', '-alpn', 'h2', '-msg'],
                               input='', capture_output=True, text=True, timeout=6)
@@ -485,6 +515,221 @@ for certfile, keyfile in ((cert + '.missing', key), (cert, os.path.join(director
         lines = run.rest()
         code = run.process.returncode
     assert line == 'context-error' and code == 3 and lines == [], (line, code, lines)
+
+def verify_required_client(ca_file, client, version):
+    with Fixture(policy=('client-auth', ca_file)) as run:
+        port = run.line()
+        if version == '1.3' and not ssl.HAS_TLSv1_3:
+            result = subprocess.run([OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                                     '-servername', 'localhost', '-CAfile', ca,
+                                     '-verify_return_error', '-cert', client[0], '-key', client[1],
+                                     '-tls1_3'], input='', capture_output=True, text=True, timeout=10)
+            assert 'Verify return code: 0 (ok)' in result.stdout, (result.stdout, result.stderr)
+        else:
+            context = ssl.create_default_context(cafile=ca)
+            bound = ssl.TLSVersion.TLSv1_3 if version == '1.3' else ssl.TLSVersion.TLSv1_2
+            context.minimum_version = bound
+            context.maximum_version = bound
+            context.load_cert_chain(client[0], client[1])
+            with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+                with context.wrap_socket(raw, server_hostname='localhost') as conn:
+                    assert conn.version() == 'TLSv' + version
+                    assert not conn.session.has_ticket, conn.session
+        lines = run.rest()
+    assert lines[0].startswith('1 ') and lines[1].startswith('TLSv' + version + ' '), lines
+
+
+def reject_required_tls12(ca_file, client=None):
+    with Fixture(policy=('client-auth', ca_file)) as run:
+        port = run.line()
+        context = ssl.create_default_context(cafile=ca)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        if client:
+            context.load_cert_chain(client[0], client[1])
+        try:
+            with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+                with context.wrap_socket(raw, server_hostname='localhost') as conn:
+                    conn.recv(1)
+        except ssl.SSLError:
+            pass
+        else:
+            raise AssertionError('required TLS 1.2 unexpectedly established with rejected credentials')
+        lines = run.rest()
+    assert lines and lines[0].startswith('-4 '), lines
+
+
+def test_client_auth_provider():
+    with tempfile.TemporaryDirectory(prefix='tls-client-auth-') as auth_dir:
+        client_cert, client_key = make_signed_client(auth_dir, 'silly-client', ca, os.path.join(directory, 'ca.key'))
+        versions = ['1.2', '1.3'] if provider_max == 2 else ['1.2']
+        for version in versions:
+            verify_required_client(ca, (client_cert, client_key), version)
+        reject_required_tls12(ca)
+        reject_required_tls12(ca, (cert, key))
+
+        empty_ca = os.path.join(auth_dir, 'empty-ca.pem')
+        malformed_ca = os.path.join(auth_dir, 'malformed-ca.pem')
+        with open(empty_ca, 'wb'):
+            pass
+        with open(malformed_ca, 'w', encoding='utf-8') as output:
+            output.write('not a PEM CA certificate\n')
+        for invalid_ca in (empty_ca, malformed_ca, client_cert):
+            with Fixture(policy=('client-auth', invalid_ca)) as run:
+                assert run.line() == 'policy-error 11 -1'
+                assert run.rest() == [] and run.process.returncode == 3
+
+        bad_ca, bad_ca_key = make_ca_identity(auth_dir, 'unrelated-client-ca')
+        bad_cert, bad_key = make_signed_client(auth_dir, 'unrelated-client', bad_ca, bad_ca_key)
+        reject_required_tls12(ca, (bad_cert, bad_key))
+
+        if provider_max == 2:
+            with Fixture(policy=('client-auth', ca)) as run:
+                port = run.line()
+                result = subprocess.run([OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                                         '-servername', 'localhost', '-CAfile', ca,
+                                         '-verify_return_error', '-tls1_3', '-msg'],
+                                        input='', capture_output=True, text=True, timeout=10)
+                lines = run.rest()
+            wire = (result.stdout + result.stderr).lower()
+            assert 'certificaterequest' in wire, (result.stdout, result.stderr)
+            assert lines and lines[0].startswith('-4 '), lines
+
+            with Fixture(policy=('client-auth', ca)) as run:
+                port = run.line()
+                result = subprocess.run([OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                                         '-servername', 'localhost', '-CAfile', ca,
+                                         '-verify_return_error', '-cert', bad_cert, '-key', bad_key,
+                                         '-tls1_3', '-msg'], input='', capture_output=True,
+                                        text=True, timeout=10)
+                lines = run.rest()
+            wire = (result.stdout + result.stderr).lower()
+            assert 'handshake [length' in wire and 'certificate' in wire, (result.stdout, result.stderr)
+            assert lines and lines[0].startswith('-4 '), lines
+
+        with Fixture() as run:
+            port = run.line()
+            result = subprocess.run([OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                                     '-servername', 'localhost', '-CAfile', ca,
+                                     '-verify_return_error', '-msg'], input='', capture_output=True,
+                                    text=True, timeout=10)
+            lines = run.rest()
+        assert 'CertificateRequest' not in result.stdout + result.stderr, (result.stdout, result.stderr)
+        assert lines and lines[0].startswith('1 '), lines
+
+        root_cert, root_key = make_ca_identity(auth_dir, 'intermediate-root')
+        intermediate_key = os.path.join(auth_dir, 'intermediate.key')
+        intermediate_csr = os.path.join(auth_dir, 'intermediate.csr')
+        intermediate_cert = os.path.join(auth_dir, 'intermediate.pem')
+        intermediate_ext = os.path.join(auth_dir, 'intermediate.ext')
+        with open(intermediate_ext, 'w', encoding='utf-8') as output:
+            output.write('basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n')
+        subprocess.run([OPENSSL_CLI, 'req', '-new', '-newkey', 'rsa:2048', '-nodes',
+                        '-keyout', intermediate_key, '-out', intermediate_csr,
+                        '-subj', '/CN=silly-intermediate'], check=True, capture_output=True, timeout=10)
+        subprocess.run([OPENSSL_CLI, 'x509', '-req', '-in', intermediate_csr, '-CA', root_cert,
+                        '-CAkey', root_key, '-CAcreateserial', '-out', intermediate_cert,
+                        '-days', '1', '-extfile', intermediate_ext], check=True,
+                       capture_output=True, timeout=10)
+        intermediate_client, intermediate_client_key = make_signed_client(
+            auth_dir, 'intermediate-client', intermediate_cert, intermediate_key)
+        intermediate_chain = os.path.join(auth_dir, 'intermediate-client-chain.pem')
+        with open(intermediate_chain, 'wb') as output:
+            for path in (intermediate_client, intermediate_cert):
+                with open(path, 'rb') as source:
+                    output.write(source.read())
+        for version in versions:
+            verify_required_client(intermediate_cert, (intermediate_chain, intermediate_client_key), version)
+        print('intermediate-only client CA verified:', ', '.join(versions))
+
+        ca_a, ca_a_key = make_ca_identity(auth_dir, 'bundle-ca-a')
+        ca_b, ca_b_key = make_ca_identity(auth_dir, 'bundle-ca-b')
+        client_a, key_a = make_signed_client(auth_dir, 'bundle-client-a', ca_a, ca_a_key)
+        client_b, key_b = make_signed_client(auth_dir, 'bundle-client-b', ca_b, ca_b_key)
+        ca_bundle = os.path.join(auth_dir, 'client-ca-bundle.pem')
+        with open(ca_bundle, 'wb') as output:
+            for path in (ca_a, ca_b):
+                with open(path, 'rb') as source:
+                    output.write(source.read())
+        for client_cert, client_key in ((client_a, key_a), (client_b, key_b)):
+            for version in versions:
+                verify_required_client(ca_bundle, (client_cert, client_key), version)
+        print('two-root client CA bundle verified for both roots:', ', '.join(versions))
+
+        help_result = subprocess.run([OPENSSL_CLI, 's_client', '-help'],
+                                     capture_output=True, timeout=10)
+        if b'-enable_server_rpk' in help_result.stdout + help_result.stderr:
+            spki = subprocess.run([OPENSSL_CLI, 'pkey', '-in', key, '-pubout', '-outform', 'DER'],
+                                  check=True, capture_output=True, timeout=10).stdout
+            pin = hashlib.sha256(spki).hexdigest()
+            for version in ('-tls1_2', '-tls1_3'):
+                with Fixture(policy=('client-auth-rpk', ca_a)) as run:
+                    port = run.line()
+                    if port == 'policy-error 10 -1':
+                        assert run.rest() == [] and run.process.returncode == 3
+                        print('RPK X.509 client auth unsupported by linked provider')
+                        break
+                    result = subprocess.run([
+                        OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                        '-enable_server_rpk', '-dane_tlsa_domain', 'localhost',
+                        '-dane_tlsa_rrdata', '3 1 1 ' + pin, '-verify_return_error',
+                        '-cert', client_a, '-key', key_a, '-alpn', 'http/1.1', version,
+                    ], input='', capture_output=True, text=True, timeout=10)
+                    lines = run.rest()
+                assert lines and lines[0].startswith('1 '), (version, result.stdout, result.stderr, lines)
+                assert 'raw public key negotiated' in result.stdout.lower(), result.stdout
+                assert 'matched the peer raw public key' in result.stdout and 'Verify return code: 0 (ok)' in result.stdout
+                if result.returncode != 0:
+                    assert 'unexpected eof while reading' in result.stderr.lower(), result.stderr
+                with Fixture(policy=('client-auth-rpk', ca_a)) as run:
+                    port = run.line()
+                    missing = subprocess.run([
+                        OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                        '-enable_server_rpk', '-dane_tlsa_domain', 'localhost',
+                        '-dane_tlsa_rrdata', '3 1 1 ' + pin, '-verify_return_error', version,
+                    ], input='', capture_output=True, text=True, timeout=10)
+                    rejected = run.rest()
+                assert rejected and rejected[0].startswith('-4 '), (version, missing.stdout, missing.stderr, rejected)
+                print('RPK server identity with X.509 client auth:', version, 'verified; absent client rejected')
+            with Fixture('ignored', 'ignored', ['map', 'omit', 'omit', 'omit', 'omit', 'omit', 'omit', '0',
+                         'auth-fallback', 'add', cert, key,
+                         'client-auth', ca_a, 'auth-scope', 'api', 'rpk', key,
+                         'bind', '0', 'localhost', 'bind', '1', 'api.example.com', 'count', '3']) as run:
+                header = run.line()
+                if header == 'map-error 10 1 -1':
+                    assert run.rest() == [] and run.process.returncode == 3
+                else:
+                    assert header == 'map 2 2 0', header
+                    port = run.line()
+                    with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as raw:
+                        with ssl.create_default_context(cafile=ca).wrap_socket(raw, server_hostname='localhost'):
+                            pass
+                    for client_files in ((client_a, key_a), None):
+                        arguments = [
+                            OPENSSL_CLI, 's_client', '-connect', '127.0.0.1:' + port,
+                            '-servername', 'api.example.com', '-enable_server_rpk',
+                            '-dane_tlsa_domain', 'api.example.com', '-dane_tlsa_rrdata', '3 1 1 ' + pin,
+                            '-verify_return_error', '-tls1_3',
+                        ]
+                        if client_files:
+                            arguments.extend(['-cert', client_files[0], '-key', client_files[1]])
+                        observed = subprocess.run(arguments, input='', capture_output=True, text=True, timeout=10)
+                        if client_files:
+                            assert 'raw public key negotiated' in observed.stdout.lower(), observed.stdout
+                            assert 'matched the peer raw public key' in observed.stdout, observed.stdout
+                    lines = run.rest()
+                    assert lines == ['session 1 0 0', 'session 1 0 1', 'session -4 0 1'], lines
+                    print('mixed X.509 public / RPK client-auth SNI contexts passed')
+        else:
+            print('RPK X.509 client auth not covered: client OpenSSL has no RPK option')
+
+
+test_client_auth_provider()
+
+with Fixture(policy=('client-auth', os.path.join(directory, 'missing-ca.pem'))) as run:
+    line = run.line()
+    lines = run.rest()
+    assert line == 'policy-error 11 -1' and run.process.returncode == 3 and lines == [], (line, lines)
 
 
 
@@ -727,7 +972,7 @@ def map_error(policy, default, verbs, expected):
 
 
 def map_probe_ssl(port, sni, alpn=None, cafile=None, check_hostname=False,
-                  ciphers=None, tls_version=None):
+                  ciphers=None, tls_version=None, client=None):
     if cafile is not None:
         ctx = ssl.create_default_context(cafile=cafile)
         ctx.check_hostname = check_hostname
@@ -736,6 +981,8 @@ def map_probe_ssl(port, sni, alpn=None, cafile=None, check_hostname=False,
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
+    if client:
+        ctx.load_cert_chain(client[0], client[1])
     if ciphers:
         ctx.set_ciphers(ciphers)
     if tls_version == '1.2':
@@ -790,18 +1037,18 @@ with tempfile.TemporaryDirectory() as tmp:
     alt_cert = os.path.join(tmp, 'alt.pem')
     alt_ext = os.path.join(tmp, 'alt.cnf')
     subprocess.run(
-        ['openssl', 'genrsa', '-out', other_key, '2048'],
+        [OPENSSL_CLI, 'genrsa', '-out', other_key, '2048'],
         check=True, capture_output=True, timeout=10,
     )
     subprocess.run(
-        ['openssl', 'req', '-newkey', 'rsa:2048', '-nodes',
+        [OPENSSL_CLI, 'req', '-newkey', 'rsa:2048', '-nodes',
          '-keyout', alt_key, '-out', alt_csr, '-subj', '/CN=localhost'],
         check=True, capture_output=True, timeout=10,
     )
     with open(alt_ext, 'w', encoding='utf-8') as f:
         f.write('subjectAltName=DNS:localhost,DNS:api.example.com,DNS:alt.example.com\n')
     subprocess.run(
-        ['openssl', 'x509', '-req', '-in', alt_csr, '-CA', ca,
+        [OPENSSL_CLI, 'x509', '-req', '-in', alt_csr, '-CA', ca,
          '-CAkey', os.path.join(directory, 'ca.key') if os.path.exists(os.path.join(directory, 'ca.key')) else alt_key,
          '-CAcreateserial', '-out', alt_cert, '-days', '1', '-extfile', alt_ext],
         capture_output=True, timeout=10,
@@ -809,7 +1056,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if not os.path.exists(alt_cert):
 
         subprocess.run(
-            ['openssl', 'x509', '-req', '-in', alt_csr, '-signkey', alt_key,
+            [OPENSSL_CLI, 'x509', '-req', '-in', alt_csr, '-signkey', alt_key,
              '-out', alt_cert, '-days', '1', '-extfile', alt_ext],
             check=True, capture_output=True, timeout=10,
         )
@@ -908,8 +1155,11 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp_ca_key = os.path.join(tmp, 'tmp_ca.key')
     tmp_ca_cert = os.path.join(tmp, 'tmp_ca.pem')
     subprocess.run(
-        ['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-         '-keyout', tmp_ca_key, '-out', tmp_ca_cert, '-days', '1', '-subj', '/CN=SillyTestCA'],
+        [OPENSSL_CLI, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+         '-keyout', tmp_ca_key, '-out', tmp_ca_cert, '-days', '1', '-subj', '/CN=SillyTestCA',
+         '-addext', 'basicConstraints=critical,CA:TRUE',
+         '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
+         '-addext', 'subjectKeyIdentifier=hash'],
         check=True, capture_output=True, timeout=10,
     )
 
@@ -919,7 +1169,7 @@ with tempfile.TemporaryDirectory() as tmp:
         l_ext = os.path.join(tmp, f'{stem}.cnf')
         l_cert = os.path.join(tmp, f'{stem}.pem')
         subprocess.run(
-            ['openssl', 'req', '-newkey', 'rsa:2048', '-nodes',
+            [OPENSSL_CLI, 'req', '-newkey', 'rsa:2048', '-nodes',
              '-keyout', l_key, '-out', l_csr, '-subj', f'/CN={cn}'],
             check=True, capture_output=True, timeout=10,
         )
@@ -929,12 +1179,12 @@ with tempfile.TemporaryDirectory() as tmp:
             f.write('extendedKeyUsage=serverAuth\n')
             f.write(f'subjectAltName={sans}\n')
         subprocess.run(
-            ['openssl', 'x509', '-req', '-in', l_csr, '-CA', tmp_ca_cert, '-CAkey', tmp_ca_key,
+            [OPENSSL_CLI, 'x509', '-req', '-in', l_csr, '-CA', tmp_ca_cert, '-CAkey', tmp_ca_key,
              '-CAcreateserial', '-out', l_cert, '-days', '1', '-extfile', l_ext],
             check=True, capture_output=True, timeout=10,
         )
         der = subprocess.run(
-            ['openssl', 'x509', '-in', l_cert, '-outform', 'DER'],
+            [OPENSSL_CLI, 'x509', '-in', l_cert, '-outform', 'DER'],
             check=True, capture_output=True, timeout=10,
         ).stdout
         return l_cert, l_key, hashlib.sha256(der).hexdigest()
@@ -1004,12 +1254,12 @@ with tempfile.TemporaryDirectory() as tmp:
         with open(issuer_ext, 'w', encoding='utf-8') as f:
             f.write('basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n')
         subprocess.run(
-            ['openssl', 'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', issuer_key,
+            [OPENSSL_CLI, 'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', issuer_key,
              '-out', issuer_csr, '-subj', f'/CN={stem} intermediate'],
             check=True, capture_output=True, timeout=10,
         )
         subprocess.run(
-            ['openssl', 'x509', '-req', '-in', issuer_csr, '-CA', tmp_ca_cert,
+            [OPENSSL_CLI, 'x509', '-req', '-in', issuer_csr, '-CA', tmp_ca_cert,
              '-CAkey', tmp_ca_key, '-CAcreateserial', '-out', issuer_cert,
              '-days', '1', '-extfile', issuer_ext],
             check=True, capture_output=True, timeout=10,
@@ -1023,7 +1273,7 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             key_args = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256']
         subprocess.run(
-            ['openssl', 'req', *key_args, '-nodes', '-keyout', l_key, '-out', l_csr,
+            [OPENSSL_CLI, 'req', *key_args, '-nodes', '-keyout', l_key, '-out', l_csr,
              '-subj', f'/CN={cn}'],
             check=True, capture_output=True, timeout=10,
         )
@@ -1033,7 +1283,7 @@ with tempfile.TemporaryDirectory() as tmp:
             f.write('extendedKeyUsage=serverAuth\n')
             f.write(f'subjectAltName={sans}\n')
         subprocess.run(
-            ['openssl', 'x509', '-req', '-in', l_csr, '-CA', issuer_cert,
+            [OPENSSL_CLI, 'x509', '-req', '-in', l_csr, '-CA', issuer_cert,
              '-CAkey', issuer_key, '-CAcreateserial', '-out', l_cert,
              '-days', '1', '-extfile', l_ext],
             check=True, capture_output=True, timeout=10,
@@ -1043,7 +1293,7 @@ with tempfile.TemporaryDirectory() as tmp:
             f.write(leaf_file.read())
             f.write(issuer_file.read())
         der = subprocess.run(
-            ['openssl', 'x509', '-in', l_cert, '-outform', 'DER'],
+            [OPENSSL_CLI, 'x509', '-in', l_cert, '-outform', 'DER'],
             check=True, capture_output=True, timeout=10,
         ).stdout
         return chain, l_key, hashlib.sha256(der).hexdigest()
@@ -1095,7 +1345,25 @@ with tempfile.TemporaryDirectory() as tmp:
     assert results[1][1] == ('TLSv1.2', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'http/1.1', ec_fp), results[1]
     assert lines == ['session 1 1 0', 'session 1 1 0'], lines
 
-
+    member_ca, member_ca_key = make_ca_identity(tmp, 'member-client-ca')
+    member_cert, member_key = make_signed_client(tmp, 'member-client', member_ca, member_ca_key)
+    member_probes = []
+    for suite, expected_fp in (
+        ('ECDHE-RSA-AES128-GCM-SHA256', rsa_fp),
+        ('ECDHE-ECDSA-AES128-GCM-SHA256', ec_fp),
+    ):
+        probe, _ = family_probe(suite, expected_fp)
+        member_probes.append((probe[0], probe[1], {**probe[2], 'client': (member_cert, member_key)}))
+    member_header, member_lines, member_results = map_serve(
+        dual_policy, 'omit',
+        ['client-auth', member_ca, 'member', rsa_chain, rsa_key,
+         'alternate', '0', ec_chain, ec_key, 'bind', '0', 'localhost'],
+        member_probes,
+    )
+    assert member_header == 'map 1 1 -1'
+    assert member_lines == ['session 1 1 0', 'session 1 1 0']
+    assert [result[1][3] for result in member_results] == [rsa_fp, ec_fp]
+    print('RSA and ECDSA identity members both verified the same client CA')
 
     max_map_verbs = []
     for index in range(8):

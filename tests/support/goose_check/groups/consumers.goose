@@ -44,7 +44,8 @@ fn external_core(config: Config&, directory: u8[:], mode: u8[:]) {
         return;
     }
     let core = replace_import(original, "\"../..\"", config.root);
-    let source = replace_import(core, "\"../../vendors/quill\"", str(config.root, "/vendors/quill"));
+    let tls = replace_import(core, "\"../../packages/tls\"", str(config.root, "/packages/tls"));
+    let source = replace_import(tls, "\"../../vendors/quill\"", str(config.root, "/vendors/quill"));
     let path = str(directory, "/core.goose");
     if !write_file(path, source) {
         report(config, "external-core-write", false);

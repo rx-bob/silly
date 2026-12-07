@@ -1,0 +1,83 @@
+# ClientAuth joins the externally verified TLS session to the route selected by
+# VirtualHost. SniSelection supplies known/default selection; identity-set and
+# mixed-RPK contracts supply credential choice. TLS policy and retry supply
+# negotiation/transport behavior. No claim about cryptography or liveness.
+#
+# Policy codes: 0 public/no token, 1 CA A, 2 CA B, 3 no selection.
+# Peer observations supplied by the provider: 0 missing, 1 untrusted,
+# 2 successfully verified for the selected policy. A sealed preparation and
+# authentic OpenSSL observations are assumptions. Paths and keys are opaque.
+
+machine ClientAuth
+  field prepared: Bool
+  field selected: Nat
+  field finished: Bool
+  field established: Bool
+  field verified: Nat
+  field required: Nat
+  field dispatched: Bool
+
+  init(prepared: Bool)
+  action select(known: Nat, fallback: Nat)
+  action handshake(peer: Nat)
+  action head(required: Nat)
+  action fresh()
+
+  invariant :auth_token_requires_verification do |s: ClientAuth|
+    implies s.verified != 0, (s.prepared and s.finished and s.established and s.verified == s.selected and s.verified <= 2)
+  end
+
+  invariant :auth_private_dispatch_matches_token do |s: ClientAuth|
+    implies s.dispatched, (s.established and (s.required == 0 or s.required == s.verified))
+  end
+
+  law :auth_selection_uses_known_or_fallback do |s: ClientAuth, known: Nat, fallback: Nat|
+    case s.select(known, fallback)
+    when StepResult.accepted(n) then n.selected == (if known < 3 then known else fallback end) and not n.established and n.verified == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :auth_handshake_requires_valid_peer do |s: ClientAuth, peer: Nat|
+    case s.handshake(peer)
+    when StepResult.accepted(n) then
+      n.finished and n.established == (s.selected <= 2 and (s.selected == 0 or peer == 2)) and n.verified == (if n.established then s.selected else 0 end) and not n.dispatched
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :auth_failed_handshake_cannot_dispatch do |s: ClientAuth, peer: Nat|
+    case s.handshake(peer)
+    when StepResult.accepted(n) then not n.dispatched
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :auth_unestablished_session_rejects_heads do |prepared: Bool, selected: Nat, finished: Bool, verified: Nat, required: Nat, prior_required: Nat, prior_dispatch: Bool|
+    case ClientAuth.new(prepared: prepared, selected: selected, finished: finished, established: false, verified: verified, required: prior_required, dispatched: prior_dispatch).head(required)
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :auth_public_scope_accepts_established do |s: ClientAuth|
+    case s.head(0)
+    when StepResult.accepted(n) then n.dispatched
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :auth_head_preserves_session_and_checks_scope do |s: ClientAuth, required: Nat|
+    case s.head(required)
+    when StepResult.accepted(n) then n.established == s.established and n.verified == s.verified and n.selected == s.selected and n.required == required and n.dispatched == (required == 0 or required == s.verified)
+    when StepResult.rejected(_) then not (s.established and required <= 2)
+    end
+  end
+
+  law :auth_fresh_starts_without_trust do |s: ClientAuth|
+    case s.fresh()
+    when StepResult.accepted(n) then n.prepared == s.prepared and n.selected == 3 and not n.finished and not n.established and n.verified == 0 and not n.dispatched
+    when StepResult.rejected(_) then false
+    end
+  end
+end
