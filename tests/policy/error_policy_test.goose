@@ -5,7 +5,7 @@ import silly from "../..";
 
 import std;
 
-import.route_test_fixture;
+import .route_test_fixture;
 
 type Action = route_test::Action;
 
@@ -13,19 +13,19 @@ fn define(router: silly::Router<Action>&) {
     silly::get(router, "/old", route_test::Action.Root);
     silly::error_policy(router, 11);
     silly::cors(router, silly::CorsPolicy {
-            origin: "*",
-            methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-            headers: "Content-Type, Authorization",
-            preflight_status: 200,
-            options_without_origin: true,
-            ..
-        });
+        origin:                 "*",
+        methods:                "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        headers:                "Content-Type, Authorization",
+        preflight_status:       200,
+        options_without_origin: true,
+        ..
+    });
     silly::scope(router, "/api") {
         api =>
         silly::error_policy(api, 20);
         api.policy = silly::RoutePolicy {
-            head_from_get: true,
-            automatic_options: true,
+            head_from_get:      true,
+            automatic_options:  true,
             method_not_allowed: true,
         };
         silly::get(api, "/a", route_test::Action.Static);
@@ -44,7 +44,7 @@ fn define(router: silly::Router<Action>&) {
         portal =>
         silly::error_policy(portal, 50);
         silly::cors(portal, silly::CorsPolicy {
-            });
+        });
         silly::get(portal, "/known", route_test::Action.Root);
     };
     silly::get(router, "/outside", route_test::Action.Root);
@@ -120,10 +120,10 @@ fn negative_tag(router: silly::Router<Action>&) {
 
 fn invalid_cors(router: silly::Router<Action>&) {
     silly::cors(router, silly::CorsPolicy {
-            origin: "*",
-            credentials: true,
-            ..
-        });
+        origin:      "*",
+        credentials: true,
+        ..
+    });
 }
 
 fn policy_limit(router: silly::Router<Action>&) {
@@ -140,9 +140,9 @@ fn limited(plan: silly::RoutePlan<Action>) {
 fn ephemeral_config(router: silly::Router<Action>&) {
     var origin: u8[>..] = "https://one.test";
     silly::cors(router, silly::CorsPolicy {
-            origin: origin,
-            ..
-        });
+        origin: origin,
+        ..
+    });
     origin.clear();
     origin.append("https://evil.test");
     silly::get(router, "/", route_test::Action.Root);
@@ -152,22 +152,22 @@ fn retained(plan: silly::RoutePlan<Action>) {
     assert(plan.issue.error == silly::RouteError.None);
     assert(plan.response_policies[0].cors.origins == "https://one.test");
     let fields = [silly::HeaderView {
-            name: "Origin",
-            value: "https://one.test"
-        }];
+        name:  "Origin",
+        value: "https://one.test",
+    }];
     let result = silly::response_policy(plan, "GET", "/", fields);
     assert(result.cors.allowed);
     assert(result.cors.origin == "https://one.test");
 }
 
 fn prepared() {
-    var entries: silly::RouteEntry<Action>[>..] = [];
-    var segments: silly::RouteSegment[>..] = [];
-    var bytes: u8[>..] = [];
+    var entries:  silly::RouteEntry<Action>[>..] = [];
+    var segments: silly::RouteSegment[>..]       = [];
+    var bytes:    u8[>..]                        = [];
     var router = silly::Router<Action> {
-        entries: entries,
+        entries:  entries,
         segments: segments,
-        bytes: bytes,
+        bytes:    bytes,
         ..
     };
     silly::error_policy(router, 1);
@@ -177,24 +177,59 @@ fn prepared() {
     assert(router.response_policies.len == 1);
 }
 
-fn::main() {
+fn error_scope(router: silly::Router<Action>&) {
+    silly::request_errors(router, silly::RequestErrorLog.Off);
+    silly::get(router, "/", route_test::Action.Root);
+    silly::host(router, "api") {
+        api =>
+        silly::request_errors(api, silly::RequestErrorLog.On);
+        silly::get(api, "/", route_test::Action.Root);
+        silly::scope(api, "/quiet") {
+            quiet =>
+            silly::request_errors(quiet, silly::RequestErrorLog.Off);
+            silly::scope(quiet, "/loud") {
+                loud =>
+                silly::request_errors(loud, silly::RequestErrorLog.On);
+                silly::get(loud, "/", route_test::Action.Root);
+            };
+        };
+    };
+    silly::host(router, "web") {
+        web =>
+        silly::request_errors(web, silly::RequestErrorLog.Inherit);
+        silly::get(web, "/", route_test::Action.Root);
+    };
+}
+
+fn verify_error_scope(plan: silly::RoutePlan<Action>) {
+    assert(plan.issue.error == silly::RouteError.None);
+    assert(!silly::global_request_errors(plan));
+    assert(silly::selected_request_errors(plan, 1, "/"));
+    assert(!silly::selected_request_errors(plan, 1, "/quiet"));
+    assert(silly::selected_request_errors(plan, 1, "/quiet/loud"));
+    assert(silly::selected_request_errors(plan, 1, "/quietly"));
+    assert(!silly::selected_request_errors(plan, 2, "/quiet/loud"));
+}
+
+fn ::main() {
     route_test::with_plan(silly::RouteLimits {
-        }, error_policy_test::define, error_policy_test::verify);
+    }, error_policy_test::define, error_policy_test::verify);
     route_test::with_plan(silly::RouteLimits {
-        }, error_policy_test::no_policy, error_policy_test::no_policy_check);
+    }, error_policy_test::no_policy, error_policy_test::no_policy_check);
     route_test::with_plan(silly::RouteLimits {
-        }, error_policy_test::captured_config, error_policy_test::invalid);
+    }, error_policy_test::captured_config, error_policy_test::invalid);
     route_test::with_plan(silly::RouteLimits {
-        }, error_policy_test::negative_tag, error_policy_test::invalid);
+    }, error_policy_test::negative_tag, error_policy_test::invalid);
     route_test::with_plan(silly::RouteLimits {
-        }, error_policy_test::invalid_cors, error_policy_test::invalid);
+    }, error_policy_test::invalid_cors, error_policy_test::invalid);
     route_test::with_plan(silly::RouteLimits {
-            response_policies_max: 2,
-            ..
-        },
+        response_policies_max: 2,
+        ..
+    },
         error_policy_test::policy_limit, error_policy_test::limited);
     route_test::with_plan(silly::RouteLimits {
-        }, error_policy_test::ephemeral_config, error_policy_test::retained);
+    }, error_policy_test::ephemeral_config, error_policy_test::retained);
+    route_test::with_plan(silly::RouteLimits {}, error_policy_test::error_scope, error_policy_test::verify_error_scope);
     error_policy_test::prepared();
     print("scoped immutable response policies passed");
 }

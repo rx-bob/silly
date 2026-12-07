@@ -16,3 +16,9 @@ enum ServerError {
     InvalidShutdownHandle,
     ShutdownBusy,
 }
+
+enum ServerStage {
+    Startup,
+    Service,
+    Shutdown,
+}

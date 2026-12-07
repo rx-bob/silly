@@ -29,44 +29,44 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
             release_connection(connection);
         } else {
             request_error(connection, buffers, options, ResponseFailure {
-                    kind: ResponseFailureKind.Admission,
-                    status: execution_status(outcome),
-                    ..
-                }, E);
+                kind:   ResponseFailureKind.Admission,
+                status: execution_status(outcome),
+                ..
+            }, E);
         }
         return;
     }
     let input = buffers.input[..connection.scan.head_bytes];
-    var fields: HeaderView[>..] = [];
-    var index: HeaderIndexEntry[>..] = [];
+    var fields: HeaderView[>..]       = [];
+    var index:  HeaderIndexEntry[>..] = [];
     let parsed = parse_head(input, fields, index, options.limits);
     if parsed.result != HeadResult.Complete {
-        build_head_error(connection, buffers.head, parsed.result);
+        request_head_error(connection, buffers, options, parsed.result, E);
         return;
     }
     let request = Request {
-        listener_id: connection.listener_id,
-        host: driver_selected_host(driver, connection.host_selection),
+        listener_id:    connection.listener_id,
+        host:           driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
-        route_id: connection.completion.route_id,
-        method: parsed.method,
-        target: parsed.target,
-        headers: fields,
-        header_index: index,
-        body_framing: parsed.framing,
+        route_id:       connection.completion.route_id,
+        method:         parsed.method,
+        target:         parsed.target,
+        headers:        fields,
+        header_index:   index,
+        body_framing:   parsed.framing,
         body_state: if connection.streamed_input {
             RequestBody.Streamed
         } else {
             RequestBody.Buffered {
-                bytes: buffers.request[..connection.request_bytes]
+                bytes: buffers.request[..connection.request_bytes],
             }
         },
         ..
     };
     let wire_options = ResponseWireOptions {
-        http_minor: parsed.http_minor,
+        http_minor:     parsed.http_minor,
         request_method: parsed.method,
-        close: connection.close_after_reply,
+        close:          connection.close_after_reply,
         ..
     };
     let failure = application_reply(connection, buffers, options, request, wire_options, driver, H, O);
@@ -77,24 +77,24 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
 
 fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
-    var fields: HeaderField[>..] = [];
-    var headers: u8[>..] = [];
-    var output: u8[>..] = [];
+    var fields:  HeaderField[>..] = [];
+    var headers: u8[>..]          = [];
+    var output:  u8[>..]          = [];
     var response = Response {
-        limits: options.limits,
+        limits:        options.limits,
         header_fields: fields,
-        header_bytes: headers,
-        output: output,
+        header_bytes:  headers,
+        output:        output,
         ..
     };
     var app = NoState {
     };
     var ctx = BufferedContext {
-        request: request,
+        request:  request,
         response: response,
-        app: app,
-        audit: connection.completion,
-        logger: options.resolved_logger,
+        app:      app,
+        audit:    connection.completion,
+        logger:   options.resolved_logger,
     };
     if !permit_inline(driver) {
         release_connection(connection);
@@ -107,8 +107,8 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
     if connection.completion.selection == CompletionSelection.Matched {
         connection.completion.handler_ran = true;
         observe_server(driver, buffers.hooks, ServerEvent.HandlerFinished {
-                completion: connection.completion,
-            }, O);
+            completion: connection.completion,
+        }, O);
     }
     if buffers.hooks.failure != HookResult.Ok {
         return ResponseFailure {
@@ -121,7 +121,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
     let policy_error = apply_response_policy(response, connection.response_policy);
     if policy_error != ResponseError.None {
         return ResponseFailure {
-            kind: ResponseFailureKind.Serialization,
+            kind:  ResponseFailureKind.Serialization,
             error: policy_error,
             ..
         };
@@ -141,14 +141,15 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
 
 fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     wire_options: ResponseWireOptions, failure: ResponseFailure) {
-    var fields: HeaderField[>..] = [];
-    var headers: u8[>..] = [];
-    var output: u8[>..] = [];
+    report_response_failure(connection, options.resolved_error_logger, failure);
+    var fields:  HeaderField[>..] = [];
+    var headers: u8[>..]          = [];
+    var output:  u8[>..]          = [];
     var response = Response {
-        limits: options.limits,
+        limits:        options.limits,
         header_fields: fields,
-        header_bytes: headers,
-        output: output,
+        header_bytes:  headers,
+        output:        output,
         ..
     };
     E(response, scoped_response_failure(connection, buffers.input, failure));
@@ -163,7 +164,6 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     }
     let error = stage_reply(connection, buffers, response, wire_options, options.response_head_bytes_max);
     if error != ResponseError.None {
-
         build_failure(connection, buffers.head, minor);
     }
 }

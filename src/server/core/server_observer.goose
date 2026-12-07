@@ -13,14 +13,22 @@ fn observe_server<D, O>(driver: D&, hooks: HookState&, event: ServerEvent) {
     let result = O(driver, event);
     if hooks.failure == HookResult.Ok && result != HookResult.Ok {
         hooks.failure = result;
+        hooks.failure_stage = if event == ServerEvent.Start {
+            ServerStage.Startup
+        } else if event == ServerEvent.Stop {
+            ServerStage.Shutdown
+        } else {
+            ServerStage.Service
+        };
     }
 }
 
 fn hook_server_result(hooks: HookState) -> ServerResult {
     return ServerResult {
-        ok: false,
-        error: ServerError.Hook,
-        message: "lifecycle hook failed",
+        ok:           false,
+        error:        ServerError.Hook,
+        stage:        hooks.failure_stage,
+        message:      "lifecycle hook failed",
         hook_failure: hooks.failure,
         ..
     };
@@ -53,12 +61,12 @@ fn finish_transfer<D, O>(connection: Connection&, driver: D&, hooks: HookState&,
     connection.completion.transfer = outcome;
     access_record(hooks.logger, connection.completion, hooks.log_owner, connection.response_started);
     observe_server(driver, hooks, ServerEvent.TransferFinished {
-            completion: connection.completion,
-        }, O);
+        completion: connection.completion,
+    }, O);
 }
 
 fn access_record(logger: const quill::Logger&, data: const CompletionData&, owner: i64, started: bool) {
-    guard quill::enabled(logger, quill::INFO)else {
+    guard quill::enabled(logger, quill::INFO) else {
         return;
     }
     logger.info("http access") {
@@ -78,16 +86,16 @@ fn access_record(logger: const quill::Logger&, data: const CompletionData&, owne
             event.text("selection", category);
         }
         event.int("status", if started {
-                data.status as i64
-            } else {
-                0
-            });
+            data.status as i64
+        } else {
+            0
+        });
         event.int("wire_bytes", data.wire_bytes);
         event.text("outcome", if data.transfer == TransferOutcome.Delivered {
-                "delivered"
-            } else {
-                "cancelled"
-            });
+            "delivered"
+        } else {
+            "cancelled"
+        });
         if data.audit.request_id.len > 0 {
             event.text("request_id", data.audit.request_id);
         }
@@ -95,7 +103,7 @@ fn access_record(logger: const quill::Logger&, data: const CompletionData&, owne
 }
 
 fn route_inventory<R>(logger: const quill::Logger&, plan: RoutePlan<R>&, owner: i64) {
-    guard quill::enabled(logger, quill::INFO)else {
+    guard quill::enabled(logger, quill::INFO) else {
         return;
     }
     for id in plan.entries.len {
@@ -120,17 +128,17 @@ fn log_driver_routes<R>(logger: const quill::Logger&, plan: RoutePlan<R>&) -> i6
     return -1;
 }
 
-fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: RouteDriver<R, A> & ) -> i64 {
+fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: RouteDriver<R, A>&) -> i64 {
     route_inventory(logger, driver.plan, -1);
     return -1;
 }
 
-fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: LifecycleDriver<R, A> & ) -> i64 {
+fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: LifecycleDriver<R, A>&) -> i64 {
     if driver.control_epoch == 0 {
         route_inventory(logger, driver.plan, -1);
         return -1;
     }
-    guard quill::enabled(logger, quill::INFO)else {
+    guard quill::enabled(logger, quill::INFO) else {
         return -1;
     }
     var key: u8[>..] = [];
@@ -146,6 +154,6 @@ fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: LifecycleDriver
     return inventory;
 }
 
-fn log_driver_routes<R, A, S>(logger: const quill::Logger&, driver: StreamDriver<R, A, S> & ) -> i64 {
+fn log_driver_routes<R, A, S>(logger: const quill::Logger&, driver: StreamDriver<R, A, S>&) -> i64 {
     return log_driver_routes(logger, driver.lifecycle);
 }

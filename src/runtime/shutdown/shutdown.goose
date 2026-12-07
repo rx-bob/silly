@@ -22,17 +22,20 @@ fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
             handle.active = false;
         }
         return invalid_shutdown_result(if stale {
-                ServerError.InvalidShutdownHandle
-            } else {
-                ServerError.ShutdownBusy
-            });
+            ServerError.InvalidShutdownHandle
+        } else {
+            ServerError.ShutdownBusy
+        });
     }
     var owned = handle;
     handle.active = false;
     let clock = silly_transport::monotonic_ms();
     if clock.status != silly_transport::IoStatus.Ready || timeout_ms > 0x7fffffffffffffff - clock.count {
-        owned.prior_ok = false;
-        owned.prior_error = ServerError.Clock;
+        if owned.prior_ok {
+            owned.prior_ok = false;
+            owned.prior_error = ServerError.Clock;
+            owned.prior_stage = ServerStage.Shutdown;
+        }
         return retain_shutdown(owned);
     }
     let deadline = clock.count + timeout_ms;
@@ -45,14 +48,17 @@ fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
         if now.status != silly_transport::IoStatus.Ready || now.count >= deadline {
             return retain_shutdown(owned);
         }
-        let fds: i32[1] = [owned.reports_reader.fd];
+        let fds:       i32[1] = [owned.reports_reader.fd];
         let interests: i32[1] = [silly_transport::READ];
         var events: i32[1] = [0];
-        let ready = silly_transport::poll(fds, interests, events, min(100, deadline - now.count)as i32);
+        let ready = silly_transport::poll(fds, interests, events, min(100, deadline - now.count) as i32);
         if ready.status != silly_transport::IoStatus.Ready && ready.status != silly_transport::IoStatus.Interrupted {
-            owned.prior_ok = false;
-            owned.prior_error = ServerError.Poll;
-            owned.prior_system_error = ready.error;
+            if owned.prior_ok {
+                owned.prior_ok = false;
+                owned.prior_error = ServerError.Poll;
+                owned.prior_stage = ServerStage.Shutdown;
+                owned.prior_system_error = ready.error;
+            }
             return retain_shutdown(owned);
         }
     }
@@ -82,18 +88,17 @@ fn retain_shutdown(handle: ShutdownHandle&) -> ServerResult {
     handle.ticket = runtime_control_release(handle.epoch);
     assert(handle.ticket >= 0);
     return ServerResult {
-        ok: false,
-        error: ServerError.IncompleteDrain,
-        message: "shutdown incomplete; retain pending handle and resume after native work completes",
-        drain: DrainStatus.Incomplete,
-        pending: handle,
+        ok:                 false,
+        error:              ServerError.IncompleteDrain,
+        message:            "shutdown incomplete; retain pending handle and resume after native work completes",
+        drain:              DrainStatus.Incomplete,
+        pending:            handle,
         unrecovered_owners: handle.unrecovered_owners,
         ..
     };
 }
 
 fn collect_shutdown_reports(handle: ShutdownHandle&) {
-
     silly_transport::drain_wake(handle.reports_reader);
     collect_shutdown_owner_reports(handle);
     for index in 8 {
@@ -139,13 +144,13 @@ fn mark_aborted_owners(handle: ShutdownHandle&) {
     for index in handle.worker_count {
         if handle.workers[index].aborted
             || (handle.workers[index].exited && !handle.workers[index].terminal_reported) {
-            handle.unrecovered_owners |= (1 << index)as u8;
+            handle.unrecovered_owners |= (1 << index) as u8;
         }
     }
     for index in handle.lane_count {
         if handle.lanes[index].aborted
             || (handle.lanes[index].exited && !handle.lanes[index].terminal_reported) {
-            handle.unrecovered_owners |= (1 << (index + 4))as u8;
+            handle.unrecovered_owners |= (1 << (index + 4)) as u8;
         }
     }
     if handle.unrecovered_owners != 0 {
@@ -164,10 +169,10 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
     join_runtime_monitors(handle.lanes[..handle.lane_count]);
     reclaim_runtime_mailboxes(handle.accept_capacity);
     reclaim_runtime_executor_mailboxes(ExecutorOptions {
-            queue_max: handle.task_capacity,
-            outstanding_per_owner: handle.reply_capacity,
-            ..
-        });
+        queue_max:             handle.task_capacity,
+        outstanding_per_owner: handle.reply_capacity,
+        ..
+    });
     release_runtime_tls(handle);
     close_runtime_owners(handle.workers);
     close_runtime_owners(handle.lanes);
@@ -194,8 +199,13 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         } else {
             ""
         },
+        stage: if poisoned && handle.prior_ok {
+            ServerStage.Shutdown
+        } else {
+            handle.prior_stage
+        },
         system_error: handle.prior_system_error,
-        route_issue: handle.prior_route_issue,
+        route_issue:  handle.prior_route_issue,
         hook_failure: handle.prior_hook_failure,
         drain: if poisoned {
             DrainStatus.Failed
@@ -206,7 +216,7 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
         ..
     };
     if handle.report_log {
-        report_server_failure(handle.logger, result);
+        report_server_failure(handle.error_logger, result);
     }
     if handle.owned_log {
         quill::close(handle.logger);
@@ -219,6 +229,7 @@ fn remember_shutdown_result(handle: ShutdownHandle&, result: ServerResult) {
     if handle.prior_ok && !result.ok {
         handle.prior_ok = false;
         handle.prior_error = result.error;
+        handle.prior_stage = result.stage;
         handle.prior_system_error = result.system_error;
         handle.prior_route_issue = result.route_issue;
         handle.prior_hook_failure = result.hook_failure;
@@ -227,8 +238,9 @@ fn remember_shutdown_result(handle: ShutdownHandle&, result: ServerResult) {
 
 fn invalid_shutdown_result(error: ServerError) -> ServerResult {
     return ServerResult {
-        ok: false,
-        error: error,
+        ok:      false,
+        error:   error,
+        stage:   ServerStage.Shutdown,
         message: "invalid, stale or busy shutdown handle",
         ..
     };

@@ -1,22 +1,30 @@
 namespace silly;
 
-import.cors_types;
+import .cors_types;
+
+enum RequestErrorLog {
+    Inherit,
+    On,
+    Off,
+}
 
 struct ResponsePolicyEntry {
-    prefix_start: i64,
-    prefix_bytes: i64,
-    scope: i64 = 0,
-    error_policy: i64 = 0,
+    prefix_start:   i64,
+    prefix_bytes:   i64,
+    scope:          i64             = 0,
+    error_policy:   i64             = 0,
+    request_errors: RequestErrorLog = RequestErrorLog.Inherit,
     cors: CorsConfig = CorsConfig {
     },
 }
 const EMPTY_RESPONSE_POLICIES: ResponsePolicyEntry[0] = [];
 
 struct ResponsePolicyState {
-    error: ResponseError = ResponseError.None,
-    error_policy: i64 = 0,
+    emit_request_errors: bool          = true,
+    error:               ResponseError = ResponseError.None,
+    error_policy:        i64           = 0,
     cors: CorsDecision = CorsDecision {
     },
-    allow: u8[..512] = [],
-    method_not_allowed: bool = false,
+    allow:              u8[..512] = [],
+    method_not_allowed: bool      = false,
 }

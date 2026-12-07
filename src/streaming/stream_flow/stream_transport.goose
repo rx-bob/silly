@@ -19,10 +19,10 @@ fn cancel_stream_slot<S, F>(slot: StreamSlot<S>&) {
     if slot.start.selected {
         var pending = Continuation<S> {
             key: TransferKey {
-                owner: 0,
-                slot: 0,
+                owner:                 0,
+                slot:                  0,
                 connection_generation: 1,
-                request_generation: 1
+                request_generation:    1,
             },
             state: slot.start.state,
             ..
@@ -32,7 +32,7 @@ fn cancel_stream_slot<S, F>(slot: StreamSlot<S>&) {
     }
 }
 
-fn finish_stream_connection<R, A, S, F, O>(driver: StreamDriver<R, A, S> & ,
+fn finish_stream_connection<R, A, S, F, O>(driver: StreamDriver<R, A, S>&,
     connection: Connection&, hooks: HookState&, outcome: TransferOutcome) {
     if connection.streamed_input && connection.reader.status != BodyStatus.Complete {
         connection.close_after_reply = true;
@@ -72,9 +72,9 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
         };
         stream_commit(slot.producer, slot.producer.continuation.key);
         let result = connection_wire_write(connection, cursor, WireParts {
-                prefix: head[..connection.head_bytes],
-                ..
-            }, budget);
+            prefix: head[..connection.head_bytes],
+            ..
+        }, budget);
         connection.head_sent = cursor.prefix_sent;
 
         return result;
@@ -82,9 +82,9 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
     let state .= slot.producer.continuation;
     if slot.ending {
         return connection_wire_write(connection, slot.cursor, WireParts {
-                prefix: "0\r\n\r\n",
-                ..
-            }, budget);
+            prefix: "0\r\n\r\n",
+            ..
+        }, budget);
     }
     if stream_pending_bytes(slot.producer) == 0 {
         return WireWrite {
@@ -104,14 +104,14 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
         slot.chunk_started = true;
     }
     let result = connection_wire_write(connection, slot.cursor, WireParts {
-            prefix: slot.prefix,
-            payload: state.chunk[..state.produced],
-            suffix: if slot.framing == ResponseFraming.Chunked {
-                "\r\n"
-            } else {
-                ""
-            },
-        }, budget);
+        prefix:  slot.prefix,
+        payload: state.chunk[..state.produced],
+        suffix: if slot.framing == ResponseFraming.Chunked {
+            "\r\n"
+        } else {
+            ""
+        },
+    }, budget);
 
     if result.status == WireStatus.Complete {
         if slot.framing == ResponseFraming.Fixed {
@@ -123,13 +123,16 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
     return result;
 }
 
-fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: Connection&,
+fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S>&, connection: Connection&,
     buffers: ConnectionBuffers, options: ServerOptions, now: i64, events: i32) {
     let slot .= driver.slots[driver.current];
     let producer .= slot.producer;
     let expired = stream_timeout(slot, connection, options, now);
     if expired != TimeoutKind.None {
         connection.completion.timeout = expired;
+        report_request_failure(connection, options.resolved_error_logger,
+            if expired == TimeoutKind.Write { "write_timeout" } else { "body_timeout" }, false,
+            if producer.committed { connection.completion.status } else { 408 });
         if slot.input_enabled && !slot.input_ended && !producer.committed {
             fail_stream_input(slot, connection, now, F);
         } else {
@@ -138,6 +141,8 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         }
     }
     if (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        report_request_failure(connection, options.resolved_error_logger, "write_error", false,
+            connection.completion.status);
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
@@ -146,12 +151,15 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         advance_stream_output(slot, connection, buffers, now, F);
     }
     if producer.render_error {
+        report_request_failure(connection, options.resolved_error_logger, "producer_failure", true, 500);
         cancel_stream_slot(slot, F);
         render_stream_failure(connection, buffers, options, producer.continuation.failure);
         connection.active_ms = now;
         return;
     }
     if producer.close_required {
+        report_request_failure(connection, options.resolved_error_logger, "producer_failure", true,
+            connection.completion.status);
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
@@ -185,6 +193,8 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     }
     if result.status == WireStatus.Failed || result.status == WireStatus.InvalidState {
         connection.completion.system_error = result.system_error;
+        report_request_failure(connection, options.resolved_error_logger, "write_error", false,
+            connection.completion.status, result.system_error, connection.tls_failure_code);
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
     }
 }
@@ -240,7 +250,7 @@ fn render_stream_failure(connection: Connection&, buffers: ConnectionBuffers,
         return;
     }
     var failure = ResponseFailure {
-        kind: ResponseFailureKind.HandlerFailure,
+        kind:  ResponseFailureKind.HandlerFailure,
         error: ResponseError.Application,
         ..
     };
@@ -255,9 +265,9 @@ fn render_stream_failure(connection: Connection&, buffers: ConnectionBuffers,
         failure.body_error = connection.reader.status;
     }
     render_reply(connection, buffers, options, ResponseWireOptions {
-            http_minor: connection.http_minor,
-            request_method: connection.completion.method,
-            close: true,
-            ..
-        }, failure, default_response_error);
+        http_minor:     connection.http_minor,
+        request_method: connection.completion.method,
+        close:          true,
+        ..
+    }, failure, default_response_error);
 }

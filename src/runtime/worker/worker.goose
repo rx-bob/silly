@@ -14,8 +14,9 @@ fn run_worker_state<Tag, D, E, H, O>(options: ServerOptions,
     if !valid_server_options(options) || wake.fd < 0 {
         silly_transport::close(owned_wake);
         return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
+            ok:      false,
+            error:   ServerError.InvalidOptions,
+            stage:   ServerStage.Startup,
             message: "invalid worker options",
             ..
         };
@@ -33,7 +34,7 @@ fn run_worker_state<Tag, D, E, H, O>(options: ServerOptions,
         return worker_loop<Tag>(storage, settings, control, state, E, H, O);
     }
     return run_server_storage_loop(options, silly_transport::Descriptor {
-        }, owned_wake, driver, hooks, E, H, O, drive_loop);
+    }, owned_wake, driver, hooks, E, H, O, drive_loop);
 }
 
 fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
@@ -72,7 +73,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
         let exhausted = drain_worker_tls_accepts<Tag>(storage.connections, options, clock.count,
             driver_control_epoch(driver));
         prepare_poll(storage, silly_transport::Descriptor {
-            }, wake);
+        }, wake);
         let timeout = if exhausted || completed {
             0
         } else {
@@ -116,7 +117,7 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             return false;
         }
         var socket = silly_transport::Descriptor {
-            fd: message.fd
+            fd: message.fd,
         };
         let index = available_connection(connections);
         if index < 0 || runtime_control_stage(epoch) != 0 || message.listener_id < 0 || message.listener_id >= 4 {
@@ -131,32 +132,38 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             message.accepted_ms
         };
         if provider != 0 {
-            if timeout_elapsed(now, accepted, options.handshake_timeout_ms)
-                || !handshake_slot_available(connections, options.handshakes_max) {
+            if timeout_elapsed(now, accepted, options.handshake_timeout_ms) {
+                handshake_failure(options.resolved_error_logger, "timeout", 0);
+                silly_transport::close(socket);
+                continue;
+            }
+            if !handshake_slot_available(connections, options.handshakes_max) {
+                handshake_failure(options.resolved_error_logger, "capacity", 0);
                 silly_transport::close(socket);
                 continue;
             }
             session = silly_transport::silly_native_tls_create(provider,
                 options.listener_tls_context[message.listener_id], socket.fd);
             if session == 0 {
+                handshake_failure(options.resolved_error_logger, "session_create", 0);
                 silly_transport::close(socket);
                 continue;
             }
         }
         let generation = connections[index].generation + 1;
         connections[index] = Connection {
-            listener_id: message.listener_id,
-            accepted_ms: accepted,
+            listener_id:  message.listener_id,
+            accepted_ms:  accepted,
             tls_provider: provider,
-            tls_session: session,
-            socket: socket,
-            generation: generation,
+            tls_session:  session,
+            socket:       socket,
+            generation:   generation,
             phase: if session == 0 {
                 ConnectionPhase.Reading
             } else {
                 ConnectionPhase.Handshake
             },
-            active_ms: now,
+            active_ms:        now,
             phase_started_ms: now,
             ..
         };
@@ -166,9 +173,9 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
 
 fn worker_io_failure(error: ServerError, io: silly_transport::IoResult) -> ServerResult {
     return ServerResult {
-        ok: false,
-        error: error,
-        message: "worker transport failed",
+        ok:           false,
+        error:        error,
+        message:      "worker transport failed",
         system_error: io.error,
         ..
     };

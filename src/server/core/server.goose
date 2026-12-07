@@ -62,8 +62,9 @@ fn run_server_resolved_state_with_observer<D, E, H, O>(options: ServerOptions, l
             silly_transport::close(owned_wake);
         }
         return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
+            ok:      false,
+            error:   ServerError.InvalidOptions,
+            stage:   ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -94,16 +95,16 @@ fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: s
     var owned_listener = listener;
     var owned_wake = wake;
     var connections: Connection[>..] = [];
-    var input: u8[>..] = [];
-    var head: u8[>..] = [];
-    var body: u8[>..] = [];
-    var request: u8[>..] = [];
-    var staging: u8[>..] = [];
-    var fds: i32[>..] = [];
-    var interests: i32[>..] = [];
-    var events: i32[>..] = [];
+    var input:       u8[>..]         = [];
+    var head:        u8[>..]         = [];
+    var body:        u8[>..]         = [];
+    var request:     u8[>..]         = [];
+    var staging:     u8[>..]         = [];
+    var fds:         i32[>..]        = [];
+    var interests:   i32[>..]        = [];
+    var events:      i32[>..]        = [];
     connections.resize(options.connections_max, Connection {
-        });
+    });
     input.resize(options.connections_max * options.limits.head_bytes_max, 0);
     head.resize(options.connections_max * options.response_head_bytes_max, 0);
     body.resize(options.connections_max * options.limits.output_bytes_max, 0);
@@ -114,18 +115,19 @@ fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: s
     events.resize(options.connections_max + 2, 0);
     var storage = ServerStorage {
         connections: connections,
-        input: input,
-        head: head,
-        body: body,
-        request: request,
-        staging: staging,
-        fds: fds,
-        interests: interests,
-        events: events,
-        hooks: hooks,
+        input:       input,
+        head:        head,
+        body:        body,
+        request:     request,
+        staging:     staging,
+        fds:         fds,
+        interests:   interests,
+        events:      events,
+        hooks:       hooks,
         ..
     };
     hooks.logger = options.resolved_logger;
+    hooks.error_logger = options.resolved_error_logger;
     hooks.log_owner = log_driver_routes(options.resolved_logger, driver);
     let result = Loop(storage, options, owned_listener, owned_wake, driver);
     for &connection in connections {
@@ -158,8 +160,9 @@ fn serve_buffered_with_errors<H, E>(options: ServerOptions) -> ServerResult {
 fn serve_buffered_resolved_with_errors<H, E>(options: ServerOptions) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
+            ok:      false,
+            error:   ServerError.InvalidOptions,
+            stage:   ServerStage.Startup,
             message: "invalid server options",
             ..
         };
@@ -167,20 +170,22 @@ fn serve_buffered_resolved_with_errors<H, E>(options: ServerOptions) -> ServerRe
     var listener = silly_transport::listen(options.address, options.port, 128);
     if listener.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok: false,
-            error: ServerError.Listen,
-            message: "listen failed",
-            system_error: listener.error
+            ok:           false,
+            error:        ServerError.Listen,
+            stage:        ServerStage.Startup,
+            message:      "listen failed",
+            system_error: listener.error,
         };
     }
     var wake = silly_transport::wake_pair();
     if wake.status != silly_transport::IoStatus.Ready {
         silly_transport::close(listener.descriptor);
         return ServerResult {
-            ok: false,
-            error: ServerError.Wake,
-            message: "wake failed",
-            system_error: wake.error
+            ok:           false,
+            error:        ServerError.Wake,
+            stage:        ServerStage.Startup,
+            message:      "wake failed",
+            system_error: wake.error,
         };
     }
     let result = run_server_with_errors(options, listener.descriptor, wake.reader, H, E);

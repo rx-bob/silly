@@ -22,20 +22,21 @@ fn serve<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
 fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
     if !valid_server_options(options) {
         return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
+            ok:      false,
+            error:   ServerError.InvalidOptions,
+            stage:   ServerStage.Startup,
             message: "invalid server options",
             ..
         };
     }
-    var entries: RouteEntry<R>[>..] = [];
-    var segments: RouteSegment[>..] = [];
-    var bytes: u8[>..] = [];
+    var entries:  RouteEntry<R>[>..] = [];
+    var segments: RouteSegment[>..]  = [];
+    var bytes:    u8[>..]            = [];
     var router = Router<R> {
-        entries: entries,
+        entries:  entries,
         segments: segments,
-        bytes: bytes,
-        limits: options.route_limits,
+        bytes:    bytes,
+        limits:   options.route_limits,
         ..
     };
     D(router, app);
@@ -46,9 +47,10 @@ fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> Serve
     var listener = silly_transport::listen(options.address, options.port, 128);
     if listener.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok: false,
-            error: ServerError.Listen,
-            message: "listen failed",
+            ok:           false,
+            error:        ServerError.Listen,
+            stage:        ServerStage.Startup,
+            message:      "listen failed",
             system_error: listener.error,
             ..
         };
@@ -57,9 +59,10 @@ fn serve_resolved<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> Serve
     if wake.status != silly_transport::IoStatus.Ready {
         silly_transport::close(listener.descriptor);
         return ServerResult {
-            ok: false,
-            error: ServerError.Wake,
-            message: "wake failed",
+            ok:           false,
+            error:        ServerError.Wake,
+            stage:        ServerStage.Startup,
+            message:      "wake failed",
             system_error: wake.error,
             ..
         };
@@ -94,35 +97,36 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
             silly_transport::close(owned_wake);
         }
         return ServerResult {
-            ok: false,
-            error: ServerError.InvalidOptions,
+            ok:      false,
+            error:   ServerError.InvalidOptions,
+            stage:   ServerStage.Startup,
             message: "invalid stream server",
             ..
         };
     }
     var slots: StreamSlot<S>[>..] = [];
     slots.resize(options.connections_max, StreamSlot<S> {
-        });
+    });
     var driver = StreamDriver<R, A, S> {
         lifecycle: LifecycleDriver<R,
-        A> {
+            A> {
             plan: plan,
-            app: app,
+            app:  app,
             ..
         },
         slots: slots,
         ..
     };
-    fn dispatch(state: StreamDriver<R, A, S> & , ctx: BufferedContext&) {
+    fn dispatch(state: StreamDriver<R, A, S>&, ctx: BufferedContext&) {
         dispatch_stream_route(state, ctx, H);
     }
 
-    fn observe(state: StreamDriver<R, A, S> & , event: ServerEvent) -> HookResult {
+    fn observe(state: StreamDriver<R, A, S>&, event: ServerEvent) -> HookResult {
         return observe_stream_lifecycle(state, event, F, L);
     }
 
     fn drive_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor,
-        control: silly_transport::Descriptor, state: StreamDriver<R, A, S> & ) -> ServerResult {
+        control: silly_transport::Descriptor, state: StreamDriver<R, A, S>&) -> ServerResult {
         let result = stream_server_loop(storage, settings, incoming, control, state, dispatch, F, observe);
         for &slot in state.slots {
             cancel_stream_slot(slot, F);
@@ -142,23 +146,23 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
         default_response_error, dispatch, observe, drive_loop);
 }
 
-fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: BufferedContext&) {
+fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S>&, ctx: BufferedContext&) {
     let slot .= driver.slots[driver.current];
     slot.start = StreamStart<S> {
     };
     var typed = Context<A, S> {
-        request: ctx.request,
-        response: ctx.response,
-        app: driver.lifecycle.app,
-        stream_start: slot.start,
-        audit: ctx.audit,
-        logger: ctx.logger,
+        request:        ctx.request,
+        response:       ctx.response,
+        app:            driver.lifecycle.app,
+        stream_start:   slot.start,
+        audit:          ctx.audit,
+        logger:         ctx.logger,
         route_captures: ctx.route_captures,
     };
     dispatch_route(driver.lifecycle.plan, typed, H);
 }
 
-fn observe_stream_lifecycle<R, A, S, F, L>(driver: StreamDriver<R, A, S> & ,
+fn observe_stream_lifecycle<R, A, S, F, L>(driver: StreamDriver<R, A, S>&,
     event: ServerEvent) -> HookResult {
     if event == ServerEvent.Stop {
         for &slot in driver.slots {

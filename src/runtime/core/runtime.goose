@@ -37,11 +37,13 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     let outer = !log_options.log_resolved;
     let owned_log = resolve_server_log(log_options);
     resolved.worker.resolved_logger = log_options.resolved_logger;
+    resolved.worker.resolved_error_logger = log_options.resolved_error_logger;
     resolved.worker.log_resolved = true;
     var control = wake;
     var result = ServerResult {
-        ok: false,
-        error: ServerError.InvalidOptions,
+        ok:      false,
+        error:   ServerError.InvalidOptions,
+        stage:   ServerStage.Startup,
         message: "invalid runtime options",
         ..
     };
@@ -67,11 +69,12 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
     close_runtime_inputs(listeners, control);
     if result.drain == DrainStatus.Incomplete {
         result.pending.logger = resolved.worker.resolved_logger;
+        result.pending.error_logger = resolved.worker.resolved_error_logger;
         result.pending.owned_log = owned_log;
         result.pending.report_log = outer;
     } else {
         if outer {
-            report_server_failure(resolved.worker.resolved_logger, result);
+            report_server_failure(resolved.worker.resolved_error_logger, result);
         }
         if owned_log {
             quill::close(resolved.worker.resolved_logger);
@@ -86,11 +89,11 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
     initialize_executor_mailboxes(options.executor, options.workers);
     qlimit<RuntimeExit>(8);
     var handle = ShutdownHandle {
-        worker_count: options.workers,
-        lane_count: options.executor.lanes,
+        worker_count:    options.workers,
+        lane_count:      options.executor.lanes,
         accept_capacity: options.accept_queue_max,
-        task_capacity: options.executor.queue_max,
-        reply_capacity: options.executor.outstanding_per_owner,
+        task_capacity:   options.executor.queue_max,
+        reply_capacity:  options.executor.outstanding_per_owner,
         ..
     };
     for index in listeners.len {
@@ -98,7 +101,9 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
             if silly_transport::silly_native_tls_context_retain(options.listener_tls_provider[index],
                 options.listener_tls_context[index]) == 0 {
                 release_runtime_tls(handle);
-                return invalid_shutdown_result(ServerError.InvalidOptions);
+                var result = invalid_shutdown_result(ServerError.InvalidOptions);
+                result.stage = ServerStage.Startup;
+                return result;
             }
             handle.tls_provider[index] = options.listener_tls_provider[index];
             handle.tls_context[index] = options.listener_tls_context[index];
@@ -116,7 +121,9 @@ fn runtime_owned<C, W, S>(options: RuntimeOptions, listeners: silly_transport::D
         silly_transport::close(handle.reports_reader);
         silly_transport::close(handle.reports_writer);
         release_runtime_tls(handle);
-        return invalid_shutdown_result(ServerError.ShutdownBusy);
+        var result = invalid_shutdown_result(ServerError.ShutdownBusy);
+        result.stage = ServerStage.Startup;
+        return result;
     }
     handle.active = true;
     let epoch = handle.epoch;
@@ -139,8 +146,9 @@ fn open_shutdown_owners(handle: ShutdownHandle&) -> ServerResult {
     var reports = silly_transport::wake_pair();
     if reports.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok: false,
-            error: ServerError.Wake,
+            ok:           false,
+            error:        ServerError.Wake,
+            stage:        ServerStage.Startup,
             system_error: reports.error,
             ..
         };
@@ -166,15 +174,15 @@ fn spawn_runtime_workers<C, W>(options: RuntimeOptions, handle: ShutdownHandle&,
     worker_settings.listener_tls_context = options.listener_tls_context;
     for owner in workers.len {
         workers[owner].thread = thread_spawn_contained(W, WorkerStart {
-                control_epoch: handle.epoch,
-                options: worker_settings,
-                owner: owner,
-                wake: workers[owner].reader.fd,
-                report_wake: handle.reports_writer.fd,
-                executor: options.executor,
-                lane_writers: writers,
-                listener_count: listener_count,
-            }, seed);
+            control_epoch:  handle.epoch,
+            options:        worker_settings,
+            owner:          owner,
+            wake:           workers[owner].reader.fd,
+            report_wake:    handle.reports_writer.fd,
+            executor:       options.executor,
+            lane_writers:   writers,
+            listener_count: listener_count,
+        }, seed);
         workers[owner].reader.fd = -1;
         start_runtime_monitor(workers[owner], false, owner, handle.reports_writer.fd);
     }
@@ -189,9 +197,10 @@ fn open_runtime_workers(workers: RuntimeWorker[:]) -> ServerResult {
                 silly_transport::close(worker.writer);
             }
             return ServerResult {
-                ok: false,
-                error: ServerError.Wake,
-                message: "worker wake creation failed",
+                ok:           false,
+                error:        ServerError.Wake,
+                stage:        ServerStage.Startup,
+                message:      "worker wake creation failed",
                 system_error: pair.error,
                 ..
             };
@@ -211,15 +220,17 @@ fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions,
     let outer = !log_options.log_resolved;
     let owned = resolve_server_log(log_options);
     resolved.worker.resolved_logger = log_options.resolved_logger;
+    resolved.worker.resolved_error_logger = log_options.resolved_error_logger;
     resolved.worker.log_resolved = true;
     var result = serve_runtime_resolved(address, port, resolved, seed, W);
     if result.drain == DrainStatus.Incomplete {
         result.pending.logger = log_options.resolved_logger;
+        result.pending.error_logger = log_options.resolved_error_logger;
         result.pending.owned_log = owned;
         result.pending.report_log = outer;
     } else {
         if outer {
-            report_server_failure(log_options.resolved_logger, result);
+            report_server_failure(log_options.resolved_error_logger, result);
         }
         if owned {
             quill::close(log_options.resolved_logger);
@@ -231,16 +242,18 @@ fn serve_runtime<C, W>(address: const u8[:], port: i32, options: RuntimeOptions,
 fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: RuntimeOptions, seed: C) -> ServerResult {
     if !valid_runtime_options(options) || port < 0 || port > 65535 {
         return ServerResult {
-            ok: false,
+            ok:    false,
             error: ServerError.InvalidOptions,
+            stage: ServerStage.Startup,
             ..
         };
     }
     var listener = silly_transport::listen(address, port, 128);
     if listener.status != silly_transport::IoStatus.Ready {
         return ServerResult {
-            ok: false,
-            error: ServerError.Listen,
+            ok:           false,
+            error:        ServerError.Listen,
+            stage:        ServerStage.Startup,
             system_error: listener.error,
             ..
         };
@@ -249,8 +262,9 @@ fn serve_runtime_resolved<C, W>(address: const u8[:], port: i32, options: Runtim
     if wake.status != silly_transport::IoStatus.Ready {
         silly_transport::close(listener.descriptor);
         return ServerResult {
-            ok: false,
-            error: ServerError.Wake,
+            ok:           false,
+            error:        ServerError.Wake,
+            stage:        ServerStage.Startup,
             system_error: wake.error,
             ..
         };

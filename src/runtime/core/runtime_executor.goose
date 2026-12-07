@@ -23,14 +23,14 @@ fn run_runtime_listeners_with_executor<C, W, X>(options: RuntimeOptions,
         let writers = runtime_owner_writers(workers);
         for lane in lanes.len {
             lanes[lane].thread = thread_spawn_contained(X, LaneStart {
-                    control_epoch: epoch,
-                    options: settings.executor,
-                    server: settings.worker,
-                    lane: lane,
-                    wake: lanes[lane].reader.fd,
-                    owner_writers: writers,
-                    report_wake: report_wake,
-                }, config);
+                control_epoch: epoch,
+                options:       settings.executor,
+                server:        settings.worker,
+                lane:          lane,
+                wake:          lanes[lane].reader.fd,
+                owner_writers: writers,
+                report_wake:   report_wake,
+            }, config);
             lanes[lane].reader.fd = -1;
             start_runtime_monitor(lanes[lane], true, lane, report_wake);
         }
@@ -86,14 +86,15 @@ fn reclaim_runtime_executor_mailboxes(options: ExecutorOptions) {
 
 fn executor_result(report: ExecutorReport) -> ServerResult {
     return ServerResult {
-        ok: report.ok,
+        ok:    report.ok,
         error: report.error,
+        stage: report.stage,
         message: if report.ok {
             ""
         } else {
             "executor lane failed"
         },
-        route_issue: report.route_issue,
+        route_issue:  report.route_issue,
         hook_failure: report.hook_failure,
         ..
     };
