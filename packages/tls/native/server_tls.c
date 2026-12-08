@@ -44,6 +44,82 @@ static int reject_password(char *buf, int size, int rwflag, void *userdata) {
     return 0;
 }
 
+int64_t silly_tls_managed_initialize(void) {
+    return tls_budget_init();
+}
+
+int64_t silly_tls_managed_trust(tls_bytes file) {
+    if (!tls_budget_init()) {
+        return 0;
+    }
+    char *path = path_copy(file);
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    int ok = path && ctx && SSL_CTX_load_verify_locations(ctx, path, NULL) == 1;
+    SSL_CTX_free(ctx);
+    free(path);
+    ERR_clear_error();
+    return ok;
+}
+
+// Inspect the exact private staged artifact, without network trust or DNS
+// resolution. Managed identities require a literal DNS SAN (never CN or wildcard).
+int64_t silly_tls_managed_identity(tls_bytes chain, tls_bytes key, tls_bytes name) {
+    if (!tls_budget_init()) {
+        return 0;
+    }
+    char *dns = path_copy(name);
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    int ok = 0;
+    if (ctx && dns) {
+        SSL_CTX_set_default_passwd_cb(ctx, reject_password);
+        if (load_credentials(ctx, chain, key)) {
+            X509 *leaf = SSL_CTX_get0_certificate(ctx);
+            const ASN1_TIME *start = X509_get0_notBefore(leaf);
+            const ASN1_TIME *end = X509_get0_notAfter(leaf);
+            ok = X509_check_ca(leaf) == 0 &&
+                 X509_check_purpose(leaf, X509_PURPOSE_SSL_SERVER, 0) == 1 &&
+                 X509_cmp_current_time(start) < 0 && X509_cmp_current_time(end) > 0 &&
+                 X509_check_host(leaf, dns, (size_t)name.len,
+                     X509_CHECK_FLAG_NEVER_CHECK_SUBJECT | X509_CHECK_FLAG_NO_WILDCARDS, NULL) == 1;
+        }
+    }
+    SSL_CTX_free(ctx);
+    free(dns);
+    ERR_clear_error();
+    return ok;
+}
+
+static X509 *read_leaf(tls_bytes path) {
+    char *name = path_copy(path);
+    BIO *bio = name ? BIO_new_file(name, "r") : NULL;
+    X509 *cert = bio ? PEM_read_bio_X509(bio, NULL, NULL, NULL) : NULL;
+    BIO_free(bio);
+    free(name);
+    return cert;
+}
+
+// -2 invalid, -1 older, 0 identical, 1 later or distinct same-time leaf.
+int64_t silly_tls_managed_compare(tls_bytes previous, tls_bytes candidate) {
+    if (!tls_budget_init()) {
+        return -2;
+    }
+    X509 *old = read_leaf(previous);
+    X509 *next = read_leaf(candidate);
+    int result = -2;
+    if (old && next) {
+        if (X509_cmp(old, next) == 0) {
+            result = 0;
+        } else {
+            int order = ASN1_TIME_compare(X509_get0_notBefore(next), X509_get0_notBefore(old));
+            result = order == -2 ? -2 : order == -1 ? -1 : 1;
+        }
+    }
+    X509_free(old);
+    X509_free(next);
+    ERR_clear_error();
+    return result;
+}
+
 static CRYPTO_ONCE h2_mode_once = CRYPTO_ONCE_STATIC_INIT;
 static int h2_mode_index = -1;
 

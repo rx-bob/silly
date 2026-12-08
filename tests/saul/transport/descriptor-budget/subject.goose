@@ -237,3 +237,30 @@ fn managed_roles(data: u8[>..]&) {
         }
     }
 }
+
+fn acme_roles(data: u8[>..]&) {
+    let spec = Case {
+        soft: 10,
+        hard: 30,
+        ..
+    };
+    for listeners in[1, 2, 4, 5] {
+        for challenge in[1, 2, 4, 5] {
+            for pid in[false, true] {
+                let ownership = if pid {
+                    3
+                } else {
+                    0
+                };
+                row(data, "init", "[]", standalone::DescriptorBudget {
+                    }, Snapshot {
+                    });
+                let budget = standalone::master_descriptor_budget(listeners, false, pid, challenge);
+                row(data, "acme", str("{\"name\":\"master_acme_budget\",\"args\":[",
+                    listeners, ",", ownership, ",", challenge, "]}"), budget, Snapshot {
+                    });
+                trace_decision(data, spec, budget);
+            }
+        }
+    }
+}

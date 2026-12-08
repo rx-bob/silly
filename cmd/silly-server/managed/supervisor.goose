@@ -5,6 +5,8 @@ import silly from "../../..";
 import os;
 import std;
 
+import acme.managed;
+import acme.store;
 import activation;
 import config;
 import configuration.types;
@@ -54,6 +56,17 @@ fn managed_settings(prepared: PreparedSite&) -> u8[>..] {
         prepared.unix_owner.len, ":", prepared.unix_owner,
         prepared.unix_group.len, ":", prepared.unix_group,
         ":", prepared.unix_permission, "\n"));
+    if prepared.acme.enabled {
+        bytes.append(str("acme:", prepared.port, ":", prepared.address.len, ":", prepared.address,
+            ":", prepared.user_name.len, ":", prepared.user_name, ":", prepared.acme.challenge_port, ":",
+            prepared.acme.state_dir.len, ":", prepared.acme.state_dir,
+            prepared.acme.directory_url.len, ":", prepared.acme.directory_url,
+            prepared.acme.directory_ca_file.len, ":", prepared.acme.directory_ca_file,
+            prepared.acme.loader.len, ":", prepared.acme.loader,
+            prepared.acme.email.len, ":", prepared.acme.email,
+            prepared.acme_names.len, ":", prepared.acme_names,
+            prepared.acme_version, "\n"));
+    }
     return bytes;
 }
 
@@ -251,6 +264,10 @@ fn managed_replace(entry: const u8[:], path: const u8[:], prepared: PreparedSite
 
     fn abort() {
         managed_discard(candidate);
+        if prepared.acme_rollback_version >= 0
+            && silly_acme_write_version(acme_namespace(prepared.acme), prepared.acme_rollback_version) != 0 {
+            write_stderr("silly-server: permanent ACME manifest rollback failure\n");
+        }
         write_stderr("silly-server: candidate preparation or handoff failed; see preceding diagnostics\n");
     }
 
@@ -326,6 +343,9 @@ fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
             managed_discard(draining);
             return false;
         }
+        if silly_managed_stopping() != 0 {
+            break;
+        }
         if pending && draining.pid < 0 {
             pending = false;
             managed_replace(entry, path, prepared, activation, active, draining);
@@ -335,6 +355,10 @@ fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
         var events: i32[1] = [0];
         silly_transport::poll(fds, interests, events, 100);
     }
+    return managed_stop_generations(active, draining);
+}
+
+fn managed_stop_generations(active: Generation&, draining: Generation&) -> bool {
     if active.pid > 0 {
         managed_send(active.control, 'X');
         silly_transport::close(active.control);
@@ -374,7 +398,12 @@ fn managed_supervisor(entry: const u8[:], path: const u8[:], startup: silly_tran
     }
     let unix = prepared.listen_kind == ListenKind.Unix;
     let listeners = listener_budget(unix, prepared.has_address, prepared.address);
-    let budget = master_descriptor_budget(listeners, unix, prepared.pid_path.len > 0);
+    let budget = master_descriptor_budget(listeners, unix, prepared.pid_path.len > 0,
+        if prepared.acme.enabled {
+            listeners
+        } else {
+            0
+        });
     if !descriptor_startup_allowed(live_descriptor_budget(budget)) {
         write_stderr("silly-server: master descriptor budget unavailable\n");
         return false;
@@ -388,7 +417,11 @@ fn managed_supervisor(entry: const u8[:], path: const u8[:], startup: silly_tran
     var activation = activate_site(path, prepared, false);
     var ok = false;
     if activation.ready {
-        ok = managed_loop(entry, path, prepared, activation, startup);
+        if prepared.acme.enabled {
+            ok = acme_managed_loop(entry, path, prepared, config, activation, startup);
+        } else {
+            ok = managed_loop(entry, path, prepared, activation, startup);
+        }
     }
     let released = release_site(path, prepared, activation);
     let retired = retire_pid(lease);
@@ -411,7 +444,8 @@ fn managed_daemon(entry: const u8[:], path: const u8[:]) -> bool {
         pid: pid as i32,
         control: pair.reader
     };
-    if managed_receive(pair.reader, 20000) != 'A' {
+    let ready = managed_receive(pair.reader, 20000);
+    if ready != 'A' && ready != 'B' {
         silly_managed_terminate(generation.pid);
         for i in 3500 {
             if managed_reap(generation) {

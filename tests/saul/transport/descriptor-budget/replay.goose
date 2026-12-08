@@ -146,6 +146,7 @@ fn::main() {
         descriptor_subject::trace(data, spec);
     }
     descriptor_subject::managed_roles(data);
+    descriptor_subject::acme_roles(data);
     let spec = observations::ReplaySpec {
         machine: "DescriptorBudget",
         contract: "transport/descriptor-budget/DescriptorBudget",
@@ -158,7 +159,7 @@ fn::main() {
     let bundle = observations::open_bundle(spec);
     defer saul::bundle_free(bundle);
     let count = observations::replay_observations(bundle, spec, data, false);
-    assert(count == 103);
+    assert(count == 217);
     assert(observations::replay_observations(bundle, spec, data, true) == 2);
     print("DescriptorBudget production replay passed ", count, " rows");
 }

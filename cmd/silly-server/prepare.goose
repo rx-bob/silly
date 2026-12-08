@@ -6,13 +6,22 @@ import tls from "../../packages/tls";
 
 import std;
 
+import acme.loader;
+import acme.store;
 import config;
 import configuration.types;
 import descriptor_budget;
 import site;
+import tls.certificates;
 import tls.tls;
 
 root struct PreparedSite {
+    acme: AcmeConfig = AcmeConfig {
+    },
+    acme_names: u8[>..] = [],
+    acme_pending: bool = false,
+    acme_version: i64 = 0,
+    acme_rollback_version: i64 = -1,
     listen_kind: ListenKind = ListenKind.Tcp,
     unix_path: u8[..UNIX_PATH_STORAGE] = [],
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
@@ -187,7 +196,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     };
 }
 
-fn prepare_resources(prepared: PreparedSite&, config: Config&) -> PrepareResult {
+fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
     for action in config.actions {
         let opened = silly::open_file_root(action.root_path);
         if !opened.ok {
@@ -205,7 +214,12 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&) -> PrepareResult 
             return prepare_failure_at(config, action.mark, "invalid static file mount settings");
         }
     }
-    if config.tls_enabled {
+    if config.acme.enabled {
+        let checked = prepare_acme_credentials(prepared, config, inherited);
+        if !checked.ok {
+            return checked;
+        }
+    } else if config.tls_enabled {
         prepared.tls_context = silly_tls::prepare(config.tls_chain_path, config.tls_key_path);
         if prepared.tls_context.handle == 0 {
             return prepare_failure_at(config, config.tls_mark,
@@ -213,7 +227,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&) -> PrepareResult 
         }
     }
     let listeners = listener_budget(config.listen_kind == ListenKind.Unix, config.has_address, config.address);
-    if !site_options_valid_for_listeners(prepared, listeners) {
+    if !server_options_valid_for_listeners(static_site_options(prepared, config), listeners) {
         return prepare_failure_at(config, config.max_connections_mark,
             "max-connections exceeds application or poll capacity");
     }
@@ -256,6 +270,12 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
 }
 
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {
+    prepared.acme = config.acme;
+    for host in config.hosts {
+        if host.acme_name.len > 0 {
+            prepared.acme_names.append(str(host.acme_name.len, ":", host.acme_name));
+        }
+    }
     prepared.listen_kind = config.listen_kind;
     prepared.unix_path = config.unix_path;
     prepared.unix_owner = config.unix_owner;
@@ -319,7 +339,7 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
         } else {
             result = prepare_descriptor_budget(prepared, config, live, inherited);
             if result.ok {
-                result = prepare_resources(prepared, config);
+                result = prepare_resources(prepared, config, inherited);
             }
             if result.ok {
                 prepared.extensions.append(config.extensions);
@@ -348,4 +368,119 @@ fn close_prepared_site(site: PreparedSite&) -> bool {
     }
     site.owns_roots = false;
     return success;
+}
+
+fn prepare_acme_credentials(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
+    for action in config.actions {
+        if silly_acme_state_overlaps(config.acme.state_dir, action.root_path) != 0 {
+            return prepare_failure_at(config, config.acme.mark,
+                "acme state-dir must be separate from application file.dir roots");
+        }
+    }
+    if config.acme.directory_ca_file.len > 0
+        && silly_tls::silly_tls_managed_trust(config.acme.directory_ca_file) != 1 {
+        return prepare_failure_at(config, config.acme.mark, "cannot load ACME directory HTTPS trust");
+    }
+    if inherited == 0 && !acme_loader_available(config.acme) {
+        return prepare_failure_at(config, config.acme.mark, "ACME loader executable unavailable");
+    }
+    let directory = acme_namespace(config.acme);
+    let root = silly_acme_private_directory(config.acme.state_dir, 0);
+    let version = silly_acme_read_version(directory);
+    if directory.len == 0 || (root != 0 && root != -2) || version < 0 {
+        return prepare_failure_at(config, config.acme.mark, "cannot inspect private ACME state");
+    }
+    prepared.acme_version = version;
+    if version == 0 {
+        prepared.acme_pending = true;
+        if inherited > 0 {
+            return prepare_failure_at(config, config.acme.mark, "managed certificate set is not available");
+        }
+    } else if !acme_valid_set(directory, config.hosts, version) {
+        return prepare_failure_at(config, config.acme.mark, "invalid committed ACME credential set");
+    }
+    if version == 0 {
+        return inspect_manual_acme_identities(config);
+    }
+    return prepare_acme_map(prepared, config, directory, version);
+}
+
+fn prepare_acme_map(prepared: PreparedSite&, config: Config&, directory: const u8[:], version: i64) -> PrepareResult {
+    var chains: u8[..4096][8] = [[]; 8];
+    var keys: u8[..4096][8] = [[]; 8];
+    var names: u8[..255][8] = [[]; 8];
+    var credentials: silly_tls::Certificate[..8] = [];
+    var bindings: silly_tls::Binding[..8] = [];
+    var default_certificate = -1;
+    let set = acme_version_path(directory, version);
+    for host in config.hosts {
+        let index = credentials.len;
+        chains[index] = host.tls_chain_path;
+        keys[index] = host.tls_key_path;
+        if host.acme_name.len > 0 {
+            chains[index].append(str(set, "/", host.acme_name, ".crt"));
+            keys[index].append(str(set, "/", host.acme_name, ".key"));
+        }
+        let chain = chains[index];
+        let key = keys[index];
+        if chain.len == 0 || key.len == 0 {
+            return prepare_failure_at(config, host.mark, "missing TLS identity");
+        }
+        credentials.push(silly_tls::Certificate {
+                chain: chains[index],
+                key: keys[index],
+                ..
+            });
+        if default_certificate < 0 {
+            default_certificate = index;
+        }
+        if host.name.len > 0 && host.name != "*" {
+            var name: u8[255] = [0; 255];
+            let pattern = silly::parse_host_binding(host.name, name);
+            if !pattern.valid || pattern.ip_literal {
+                return prepare_failure_at(config, host.mark, "invalid TLS host binding");
+            }
+            if pattern.wildcard {
+                names[index].append("*.");
+            }
+            names[index].append(name[..pattern.key_len]);
+            bindings.push(silly_tls::Binding {
+                    name: names[index],
+                    certificate: index
+                });
+        }
+    }
+    let context, error = silly_tls::prepare_certificates(silly_tls::Certificates {
+            credentials: credentials,
+            bindings: bindings,
+            default: default_certificate,
+        }, silly_tls::Policy {
+        });
+    if context.handle == 0 {
+        write_stderr(str("ACME TLS map failure field=", error.field, " index=", error.index,
+            " detail=", error.detail, "\n"));
+        return prepare_failure_at(config, config.acme.mark, "cannot prepare managed TLS identity map");
+    }
+    prepared.tls_context = context;
+    return PrepareResult {
+        ok: true,
+        ..
+    };
+}
+
+fn inspect_manual_acme_identities(config: Config&) -> PrepareResult {
+    for host in config.hosts {
+        if host.acme_name.len > 0 {
+            continue;
+        }
+        let manual = silly_tls::prepare(host.tls_chain_path, host.tls_key_path);
+        if manual.handle == 0 {
+            return prepare_failure_at(config, host.mark, "manual TLS credentials must be readable and match");
+        }
+        silly_tls::free_context(manual);
+    }
+    return PrepareResult {
+        ok: true,
+        ..
+    };
 }

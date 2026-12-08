@@ -1,0 +1,35 @@
+require "LAWS"
+
+implement AcmeActivation
+  def init(revision: Nat, selected: Nat) : StepResult(AcmeActivation)
+    StepResult.accepted(AcmeActivation.new(revision: revision, selected: selected, previous: selected, trace: 0, recovered: 0))
+  end
+  on activate(revision: Nat, version: Nat, complete: Bool, valid: Bool, persisted: Bool, granted: Bool, restored: Bool) do
+    if revision != self.revision or version <= self.selected or not complete or not valid
+      self.with(previous: self.selected, trace: 0)
+    elsif not persisted
+      self.with(previous: self.selected, trace: 13)
+    elsif not granted
+      self.with(previous: self.selected, trace: 123)
+    else
+      self.with(previous: self.selected, selected: version, trace: 12)
+    end
+  end
+  on recover(version: Nat, complete: Bool, valid: Bool) do
+    self.with(recovered: if complete and valid then version else 0 end)
+  end
+end
+proof :invalid_never_published do |s, revision,version,complete,valid,persisted,granted,restored| qed end
+proof :activation_requires_durable_and_acknowledged do |s,revision,version,complete,valid,persisted,granted,restored|
+  if persisted
+    if granted
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :failures_keep_prior_selection do |s,revision,version,complete,valid,persisted,granted,restored| qed end
+proof :recover_only_complete_valid do |s,version,complete,valid| qed end

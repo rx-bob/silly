@@ -17,6 +17,7 @@ machine DescriptorBudget
   init()
   action budget(roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, process: Nat, application: Bool)
   action master_budget(listeners: Nat, ownership: Nat)
+  action master_acme_budget(listeners: Nat, ownership: Nat, challenge: Nat)
   action managed_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool)
   action inspect(occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool)
   action confirm(raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648))
@@ -36,6 +37,12 @@ machine DescriptorBudget
   law :master_inventory do |s: DescriptorBudget, listeners: Nat, ownership: Nat|
     case s.master_budget(listeners,ownership)
     when StepResult.accepted(n) then implies n.valid, n.additional == listeners + listeners + ownership + 5 and not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :master_acme_inventory do |s: DescriptorBudget, listeners: Nat, ownership: Nat, challenge: Nat|
+    case s.master_acme_budget(listeners,ownership,challenge)
+    when StepResult.accepted(n) then implies n.valid, n.additional == (if listeners + listeners + ownership + 8 <= listeners + challenge + challenge + ownership + 5 then listeners + challenge + challenge + ownership + 5 else listeners + listeners + ownership + 8 end) and not n.eligible
     when StepResult.rejected(_) then true
     end
   end

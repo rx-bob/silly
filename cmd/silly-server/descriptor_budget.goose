@@ -223,8 +223,9 @@ fn process_descriptor_count(pid: bool) -> i64 {
 // Master admission does not reserve connections or file executor slots.
 // Count listeners, optional PID/Unix ownership, one active control, socketpair,
 // duplicated spawn inputs, and daemon startup even if already inherited.
-fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool) -> DescriptorBudget {
-    if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX {
+fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i64 = 0) -> DescriptorBudget {
+    if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX
+        || challenge < 0 || challenge > silly_transport::ENDPOINT_MAX {
         return DescriptorBudget {
         };
     }
@@ -237,9 +238,18 @@ fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool) -> Descriptor
         } else {
             0
         });
+    let master = 2 * listeners + ownership + 5;
+    // ACME control descriptors persist across worker spawn: challenge, loader
+    // and state lock. During challenge spawn, its listener set and duplicated
+    // spawn inputs overlap instead; the application listeners are not copied.
+    let additional = if challenge > 0 {
+        max(master + 3, listeners + 2 * challenge + ownership + 5)
+    } else {
+        master
+    };
     return DescriptorBudget {
         valid: true,
-        additional: 2 * listeners + ownership + 5,
+        additional: additional
     };
 }
 
