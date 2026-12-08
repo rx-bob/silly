@@ -107,6 +107,22 @@ static
 
 REGISTER(fopen);
 
+static void hold_pause_acknowledgement(const struct msghdr *message) {
+    const char *gate = getenv("SILLY_MANAGED_TEST_PAUSE_GATE");
+    if (!gate || message->msg_iovlen < 1 || message->msg_iov[0].iov_len != 1 ||
+        *(const unsigned char *)message->msg_iov[0].iov_base != 'Q' || access(gate, F_OK) != 0) {
+        return;
+    }
+    observe('Q');
+    for (int attempts = 0; attempts < 500; ++attempts) {
+        if (access(gate, F_OK) != 0) {
+            return;
+        }
+        usleep(10000);
+    }
+    abort();
+}
+
 #ifdef __APPLE__
 static
 #endif
@@ -121,6 +137,7 @@ static
     if (getsockname(fd, (struct sockaddr *)&address, &length) == 0 &&
         address.ss_family == AF_UNIX) {
         observe('M');
+        hold_pause_acknowledgement(message);
     }
     errno = saved;
     return REAL(sendmsg)(fd, message, flags);

@@ -86,6 +86,7 @@ def observation_env(cwd):
     env = dict(os.environ)
     env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = str(library)
     env["SILLY_MANAGED_TEST_OBSERVATIONS"] = str(events)
+    env["SILLY_MANAGED_TEST_PAUSE_GATE"] = str(cwd / "pause-gate")
     return env, events
 
 def steady_traffic(port, expected, events, master, tls=None):
@@ -263,11 +264,29 @@ def run(binary, mode, replacement=None, use_tls=False):
             conf.write_text(good)
             assert subprocess.run([str(entry), "-t"], cwd=cwd, capture_output=True,
                                   timeout=15).returncode == 0
+            active_worker = wait_for(lambda: next(iter(children(master)), None))
+            gate = cwd / "pause-gate"
+            gate.touch()
+            prior_failures = log.read_text().count("candidate preparation or handoff failed")
+            try:
+                os.kill(master, signal.SIGHUP)
+                wait_for(lambda: f"{active_worker} Q" in events.read_text().splitlines(), timeout=5)
+                candidate_worker = wait_for(lambda: next(
+                    (pid for pid in children(master) if pid != active_worker), None), timeout=5)
+                os.kill(candidate_worker, signal.SIGKILL)
+            finally:
+                gate.unlink(missing_ok=True)
+            wait_for(lambda: log.read_text().count("candidate preparation or handoff failed") > prior_failures)
+            wait_for(lambda: get(port, tls=tls) == b"new")
+            assert active_worker in children(master)
+            assert candidate_worker not in children(master)
+            assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
+            print("Candidate process exit during paused-owner handoff restores the actual old worker")
             saved = cwd / "good-server"
             os.rename(entry, saved)
-            rejected("replacement spawn failed", "candidate settings send failed")
+            rejected("replacement spawn failed", "candidate settings send failed", "invalid candidate readiness")
             entry.write_bytes(b"not an executable")
-            rejected("replacement spawn failed", "candidate settings send failed")
+            rejected("replacement spawn failed", "candidate settings send failed", "invalid candidate readiness")
             os.replace(saved, entry)
             os.kill(master, signal.SIGHUP)
             wait_for(lambda: get(port, tls=tls) == b"old")
