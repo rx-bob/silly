@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.observability.access_log.types;
+import src.observability.status.options;
 
 enum BodyMode {
     Buffered,
@@ -92,6 +93,8 @@ struct RouteEntry<R> {
     segment_start: i64,
     segment_count: i64,
     captures: i64,
+    status_view: StatusView = StatusView.None,
+    status_modules: i64 = 0,
     action: R,
     options: RouteOptions,
     policy: RoutePolicy = RoutePolicy {
@@ -167,6 +170,8 @@ root struct Router<R> {
     },
     prefix_start: i64 = 0,
     prefix_bytes: i64 = 0,
+    status_modules: i64 = 0,
+    status_duration_stats: bool = false,
     prepared: bool = false,
     policy: RoutePolicy = RoutePolicy {
     },
@@ -188,6 +193,8 @@ root struct Router<R> {
     early_fields: HeaderField[>..] = [],
 }
 struct RoutePlan<R> {
+    status_modules: i64 = 0,
+    status_duration_stats: bool = false,
     entries: const RouteEntry<R>[:],
     segments: const RouteSegment[:],
     bytes: const u8[:],

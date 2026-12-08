@@ -20,6 +20,9 @@ struct RuntimeWorker {
     writer: silly_transport::Descriptor = silly_transport::Descriptor {
     },
     ready: bool = false,
+    status_prepared: bool = false,
+    status_modules: i64 = 0,
+    status_duration_stats: bool = false,
     exited: bool = false,
     terminal_reported: bool = false,
     aborted: bool = false,
@@ -33,6 +36,7 @@ struct RuntimeExit {
 }
 
 struct ShutdownHandle {
+    status_mailboxes: bool = false,
     owned_log: bool = false,
     report_log: bool = false,
     logger: quill::Logger = DISABLED_LOGGER,

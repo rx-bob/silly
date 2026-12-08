@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.observability.status.counters;
 import src.server.connection.connection;
 import src.server.core.server_executor;
 import src.server.core.server_loop;
@@ -20,6 +21,12 @@ checkfree fn copy_server_bytes(target: u8[:], source: u8[:]) {
 }
 
 fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions, driver: D&) {
+    if !connection.streamed_input {
+        status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
+            connection.request_generation, 2);
+    }
+    status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
+        connection.request_generation, 3);
     if connection.execution_lane >= 0 {
         let outcome = queue_execution(driver, connection, buffers);
         connection.completion.execution = outcome;
@@ -113,6 +120,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
         informational_output: interim,
         audit: connection.completion,
         logger: options.resolved_logger,
+        status_source: buffers.hooks.status_source,
     };
     if !permit_inline(driver) {
         release_connection(connection);
@@ -120,14 +128,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
         };
     }
     H(driver, ctx);
-    connection.completion.status = response.status;
-    connection.completion.handler_outcome = handler_outcome(response, RouteSelection.Matched);
-    if connection.completion.selection == CompletionSelection.Matched {
-        connection.completion.handler_ran = true;
-        observe_server(driver, buffers.hooks, ServerEvent.HandlerFinished {
-                completion: connection.completion,
-            }, O);
-    }
+    observe_application_reply(connection, buffers.hooks, response, driver, O);
     if buffers.hooks.failure != HookResult.Ok {
         return ResponseFailure {
         };
@@ -146,6 +147,9 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
     }
     let error = stage_application_reply(driver, connection, buffers, response, wire_options,
         options.response_head_bytes_max);
+    if error == ResponseError.None && connection.completion.selection == CompletionSelection.Generated {
+        status_generated(buffers.hooks.status_source, response.status);
+    }
     return ResponseFailure {
         kind: if error == ResponseError.None {
             ResponseFailureKind.None
@@ -157,8 +161,20 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
     };
 }
 
+fn observe_application_reply<D, O>(connection: Connection&, hooks: HookState&, response: Response&, driver: D&) {
+    connection.completion.status = response.status;
+    connection.completion.handler_outcome = handler_outcome(response, RouteSelection.Matched);
+    if connection.completion.selection == CompletionSelection.Matched {
+        connection.completion.handler_ran = true;
+        observe_server(driver, hooks, ServerEvent.HandlerFinished {
+                completion: connection.completion,
+            }, O);
+    }
+}
+
 fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     wire_options: ResponseWireOptions, failure: ResponseFailure) {
+    status_generated(buffers.hooks.status_source, failure.status);
     report_response_failure(connection, error_destination(options), failure);
     var fields: HeaderField[>..] = [];
     var headers: u8[>..] = [];

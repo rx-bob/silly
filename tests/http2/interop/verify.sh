@@ -41,4 +41,8 @@ for current in debug optimized; do
     "$goose_bin" build examples/reference/app.goose --offline "$flag" -o "$root/reference-$current"
     node tests/http2/interop/client.mjs "$root/reference-$current" "$root/server.pem" "$root/server.key" "$root"
     node tests/http2/interop/hints.mjs "$root/reference-$current" "$root/server.pem" "$root/server.key" "$root"
+    node tests/http2/interop/status_tls.mjs "$root/reference-$current" "$root/server.pem" "$root/server.key" "$root/ca.pem"
+    "$goose_bin" build tests/runtime/fixtures/status/status_fixture.goose --offline "$flag" -o "$root/status-$current"
+    python3 tests/runtime/fixtures/status/check_status.py "$root/status-$current"
+    node tests/runtime/fixtures/status/check_http2.mjs "$root/status-$current"
 done

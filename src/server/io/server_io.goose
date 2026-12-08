@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.http2.session.upgrade.upgrade;
+import src.observability.status.counters;
 import src.policy.response_policy;
 import src.server.connection.connection;
 import src.server.core.server_access_log;
@@ -70,6 +71,8 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
         if connection.input_bytes == 0 {
             connection.response_policy.emit_request_errors = global_request_errors(driver);
             start_access_capture(connection, driver);
+            status_timing_begin(buffers.hooks.status_source, connection.slot, false, connection.generation,
+                connection.request_generation);
         }
         connection.completion_pending = true;
     }
@@ -79,6 +82,8 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     snapshot_request(connection, buffers.input[..connection.input_bytes]);
     snapshot_access_line(connection, buffers.input[..connection.input_bytes]);
     if scanned == HeadResult.Complete {
+        status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
+            connection.request_generation, 1);
         connection.staged_read -= connection.input_bytes - connection.scan.head_bytes;
         connection.input_bytes = connection.scan.head_bytes;
         begin_request_body(connection, buffers, options, driver, owner, H, E, O);
@@ -240,6 +245,10 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         write_tls_wire(connection, cursor, parts, budget)
     };
     if result.count > 0 && connection.phase != ConnectionPhase.Continue {
+        if !connection.response_started {
+            status_timing_phase(hooks.status_source, connection.slot, false, connection.generation,
+                connection.request_generation, 4);
+        }
         connection.response_started = true;
     }
     connection.completion.wire_bytes += result.count;

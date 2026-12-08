@@ -18,6 +18,7 @@ struct WorkerStart {
     },
     lane_writers: i32[4] = [-1; 4],
     listener_count: i64 = 1,
+    owner_count: i64 = 1,
 }
 
 struct IoOwner0 {
@@ -42,6 +43,9 @@ struct WorkerStop<Tag> {
 struct WorkerReport {
     owner: i64,
     ready: bool = false,
+    status_prepared: bool = false,
+    status_modules: i64 = 0,
+    status_duration_stats: bool = false,
     ok: bool,
     error: ServerError = ServerError.None,
     stage: ServerStage = ServerStage.Service,

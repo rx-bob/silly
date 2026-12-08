@@ -7,6 +7,7 @@ import src.http2.session.drain.types;
 import src.http2.session.frame_events;
 import src.http2.session.output;
 import src.http2.wire.frames;
+import src.observability.status.counters;
 import src.server.connection.connection;
 import src.server.core.server_options;
 import src.server.io.server_io;
@@ -127,6 +128,10 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
             if offer.informational {
                 request.informational.sent += max(0, offer.sent - 9) - max(0, before - 9);
             } else {
+                if !request.response_started {
+                    status_timing_phase(turn.hooks.status_source, offer.stream.slot, true,
+                        offer.stream.slot_generation, offer.stream.stream_id as u64, 4);
+                }
                 request.response_started = true;
             }
             request.completion.wire_bytes += result.count;
@@ -148,6 +153,8 @@ fn h2_finish_offer<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&,
         if request.cancelled && !h2_stream_key_equal(session.output_continuation, offer.stream) {
             h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Cancelled, O);
         } else if offer.end_stream {
+            status_timing_phase(turn.hooks.status_source, offer.stream.slot, true,
+                offer.stream.slot_generation, offer.stream.stream_id as u64, 5);
             let stream .= owner.streams.slots[offer.stream.slot];
             if stream.phase == H2StreamPhase.HalfClosedRemote {
                 h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Delivered, O);

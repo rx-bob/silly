@@ -4,6 +4,7 @@ import src.http2.hpack.hpack;
 import src.http2.session.connection;
 import src.http2.session.requests;
 import src.http2.session.responses;
+import src.observability.status.counters;
 import src.runtime.execution.executor;
 import src.runtime.execution.executor_response;
 import src.runtime.execution.executor_types;
@@ -231,7 +232,8 @@ fn encode_h2_lane_response(response: Response&, method: u8[:], initial: LaneRepl
 }
 
 fn h2_execution_failure<E>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
-    options: ServerOptions, outcome: ExecutionOutcome) -> bool {
+    options: ServerOptions, outcome: ExecutionOutcome, source: StatusSource?) -> bool {
+    status_generated(source, execution_status(outcome));
     let request .= owner.requests[key.slot];
     var fields: HeaderField[>..] = [];
     var headers: u8[>..] = [];
@@ -314,10 +316,13 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     let rendered = outcome == ExecutionOutcome.OutputLimit && reply.outcome == outcome && fits
         && reply.head.len > 0 && now < request.execution_deadline;
     if reply.head.len == 0 || (outcome != ExecutionOutcome.Completed && !rendered) {
-        if !h2_execution_failure(storage.http2, session, key, options, outcome, E) {
+        if !h2_execution_failure(storage.http2, session, key, options, outcome, storage.hooks.status_source, E) {
             h2_abort_executor_response(storage.http2, session, key);
         }
         return true;
+    }
+    if rendered {
+        status_generated(storage.hooks.status_source, execution_status(outcome));
     }
     request.header_block.append(reply.head);
     copy_server_bytes(target, reply.body);
@@ -350,7 +355,8 @@ fn expire_h2_executions<E>(storage: ServerStorage&, options: ServerOptions, now:
         request.completion.execution = ExecutionOutcome.Deadline;
         request.completion.timeout = TimeoutKind.Execution;
         let session .= storage.http2.connections[stream.key.connection_slot];
-        if !h2_execution_failure(storage.http2, session, stream.key, options, ExecutionOutcome.Deadline, E) {
+        if !h2_execution_failure(storage.http2, session, stream.key, options, ExecutionOutcome.Deadline,
+            storage.hooks.status_source, E) {
             h2_abort_executor_response(storage.http2, session, stream.key);
         }
     }

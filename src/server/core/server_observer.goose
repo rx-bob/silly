@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.observability.status.counters;
 import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
@@ -65,6 +66,9 @@ fn finish_transfer_with<D, O, Q>(connection: Connection&, driver: D&, hooks: Hoo
     }
     connection.completion_pending = false;
     connection.completion.transfer = outcome;
+    status_transfer(hooks, outcome);
+    status_timing_finish(hooks.status_source, connection.slot, false, connection.generation,
+        connection.request_generation, outcome);
     emit_access_records(connection, driver, hooks, Q);
     access_record(hooks.logger, connection.completion, hooks.log_owner, connection.response_started);
     observe_server(driver, hooks, ServerEvent.TransferFinished {

@@ -4,6 +4,7 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.observability.status.publication;
 import src.runtime.core.runtime_control;
 import src.runtime.core.runtime_executor;
 import src.runtime.core.runtime_mailbox;
@@ -136,7 +137,7 @@ fn collect_shutdown_owner_reports(handle: ShutdownHandle&) {
         if !present {
             break;
         }
-        if !report.ready && report.owner >= 0 && report.owner < handle.worker_count {
+        if !report.ready && !report.status_prepared && report.owner >= 0 && report.owner < handle.worker_count {
             handle.workers[report.owner].terminal_reported = true;
         }
         if !report.ok {
@@ -185,6 +186,11 @@ fn complete_shutdown(handle: ShutdownHandle&) -> ServerResult {
     join_runtime_monitors(handle.workers[..handle.worker_count]);
     join_runtime_monitors(handle.lanes[..handle.lane_count]);
     reclaim_runtime_mailboxes(handle.accept_capacity);
+    if handle.status_mailboxes {
+        reclaim_status_mailboxes(handle.worker_count);
+    }
+    reclaim_status_policies(handle.worker_count);
+
     reclaim_runtime_executor_mailboxes(ExecutorOptions {
             queue_max: handle.task_capacity,
             outstanding_per_owner: handle.reply_capacity,

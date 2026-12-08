@@ -970,3 +970,68 @@ trailing fields together with Server-Timing. Preserve the earlier HTTP/2
 default/provider/budget decision at that gate. General configured-header
 rewrites remain rank 29; upstream H2 rank 38; proxy.expect FORWARD rank 39;
 downstream H3 rank 41; upstream H3 rank 46.
+
+## Rank 13 private status storage and phase handoff
+
+A literal typed admin mount enables a bounded status source for the owner.
+Separate route plans report their collection demand before the runtime
+admits traffic, and the union enables collection on each typed serving
+owner. Per-mount masks determine disclosure independently. The disabled
+path allocates no status source, age sidecar or phase sidecar; a request-
+rows selection allocates only age sidecars, and opt-in duration collection
+adds phase sidecars. The request and stream slot layouts do not change.
+
+Packed arm64 Goose-generated C layouts from the reference app, with the
+Goose v2026.5 compiler and Clang `-fdump-record-layouts-complete`, compared
+with rank 12 commit `e74b43d`:
+
+| Record | Base bytes | Status candidate bytes | Delta |
+| --- | ---: | ---: | ---: |
+| Connection | 15111 | 15111 | 0 |
+| H2RequestSlot | 59743 | 59743 | 0 |
+| H2StreamSlot | 81 | 81 | 0 |
+| H2ConnectionState | 110840 | 110840 | 0 |
+| HookState | 3157 | 3165 | 8 |
+| Context (buffered/streaming) | 104 | 137 | 33 |
+| ServerOptions | 4910 | 4959 | 49 |
+| RuntimeWorker | 28 | 38 | 10 |
+| WorkerReport | 212 | 222 | 10 |
+| WorkerStart | 2938 | 2946 | 8 |
+| ShutdownHandle | 1467 | 1548 | 81 |
+
+The additional hot-path owner guard is the eight-byte optional
+`HookState.status_source` reference. The packed status row is 72 bytes,
+each frame 4105 bytes, and the owner source is 18150 bytes (including four
+frames and work counters). These are allocated only when enabled. Age sidecars occupy 24 bytes per
+configured H1 or H2 slot; optional duration phase sidecars occupy 40 bytes
+per slot. The budget charges 32 bytes/slot for age only or 64 bytes/slot
+for timing, plus a conservative fixed 196608 bytes per owner and 16384
+bytes per expected owner for value-frame replication and representation
+scratch. The source/cache, depth-one slots, bounded copies and output
+scratch fit within these reservations. They are checked against both the
+owner and runtime buffer budgets before admission.
+
+To reproduce the layouts, build `examples/reference/app.goose --offline`
+in separate GOOSE_HOME directories on the baseline and candidate; inspect
+`$GOOSE_HOME/build/prog/*/app.c` with
+`clang -Xclang -fdump-record-layouts-complete -fsyntax-only`. The focused
+`tests/observability/status/work_test.goose` exercise uses the production
+allocation-demand functions and work counters for zero demand, 250 ms
+cadence, one-owner zero messages/polls, disabled duration clocks, latest
+value replacement, stale recovery and histogram saturation. The absence
+of status storage on the disabled branch prevents recording any of those
+operations. No latency/throughput claim is made.
+
+Independent status wire tests cover private host/listener enforcement,
+two-owner H1 rows and missing/stale owner recovery, lifetime timing union,
+TLS H1/H2 selections, optional timing across persistent connections,
+generated errors distinct from application 500 responses, streaming
+backpressure with queued cancellation and restored DATA credit, and an
+admitted H2 status stream observing unfinished GOAWAY while another
+accepted stream remains outstanding. The StatusSnapshot/StatusLease Saul
+pair binds publication, selection, clipping and terminal accounting to
+production objects. The combined Phase 2 release gate remains rank 14:
+repeat independent H2 and H1 concurrency, low-budget streams, cancellation,
+DATA credit exhaustion/restoration, GOAWAY, interim responses and trailers
+on the combined Server-Timing head. Preserve the earlier
+protocol/provider/budget decision at that gate.

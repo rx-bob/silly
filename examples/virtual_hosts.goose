@@ -17,6 +17,7 @@ enum Route {
     WebOnly,
     AdminHealth,
     AdminStatus,
+    Status,
 }
 
 struct Config {
@@ -94,6 +95,7 @@ fn define_routes(router: silly::Router<Route>&, app: App&) {
         admin =>
         admin.get("/health", Route.AdminHealth);
         admin.get("/admin/status", Route.AdminStatus);
+        admin.status("/server-status", Route.Status);
     };
 
     router.bind_host(0, "api", "api.silly.test");
@@ -128,6 +130,10 @@ fn handle(ctx: silly::Context<App, silly::NoStream> & , route: Route) {
         },
         AdminHealth => {
             str("admin-health|listener=", ctx.request.listener_id, "\n")
+        },
+        Status => {
+            ctx.serve_status();
+            return;
         },
         AdminStatus => {
             str("admin-status|listener=", ctx.request.listener_id, "\n")

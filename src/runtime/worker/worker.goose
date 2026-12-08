@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.observability.status.counters;
+import src.observability.status.snapshot;
 import src.runtime.core.runtime_control;
 import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.worker_drain;
@@ -49,6 +51,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
             return worker_io_failure(ServerError.Clock, clock);
         }
         let stage = worker_control_stage(storage, driver, clock.count, O);
+        status_tick(storage, options, clock.count, stage == 1);
         let stop, stopping = qpoll<WorkerStop<Tag>>();
         if stage >= 2 || stage < 0 || (stage == 1 && worker_connections_empty(storage.connections))
             || (stopping && stage == 0) {
@@ -73,7 +76,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
         let completed = drain_executor_results<Tag>(storage, options, driver, clock.count, E);
         expire_h2_executions(storage, options, clock.count, E);
         let exhausted = drain_worker_tls_accepts<Tag>(storage.connections, options, clock.count,
-            driver_control_epoch(driver));
+            driver_control_epoch(driver), storage.hooks.status_source);
         prepare_poll(storage, silly_transport::Descriptor {
             }, wake);
         let timeout = if exhausted || completed {
@@ -97,6 +100,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
         if current >= 2 || current < 0 {
             continue;
         }
+        status_tick(storage, options, now.count, current == 1);
         service_connections(storage, options, now.count, driver, H, E, O);
     }
     return ServerResult {
@@ -112,7 +116,8 @@ fn drain_worker_accepts<Tag>(connections: Connection[:], budget: i64, now: i64, 
     return drain_worker_tls_accepts<Tag>(connections, options, now, epoch);
 }
 
-fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOptions, now: i64, epoch: i64 = 0) -> bool {
+fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOptions,
+    now: i64, epoch: i64 = 0, status: StatusSource? = null) -> bool {
     for attempt in options.accepts_per_turn {
         let message, present = qpoll<AcceptMessage<Tag>>();
         if !present {
@@ -135,11 +140,13 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
         };
         if provider != 0 {
             if timeout_elapsed(now, accepted, options.handshake_timeout_ms) {
+                status_failed_handshake(status);
                 handshake_failure(error_destination(options), "timeout", 0);
                 silly_transport::close(socket);
                 continue;
             }
             if !handshake_slot_available(connections, options.handshakes_max) {
+                status_failed_handshake(status);
                 handshake_failure(error_destination(options), "capacity", 0);
                 silly_transport::close(socket);
                 continue;
@@ -147,6 +154,7 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             session = silly_transport::silly_native_tls_create(provider,
                 options.listener_tls_context[message.listener_id], socket.fd);
             if session == 0 {
+                status_failed_handshake(status);
                 handshake_failure(error_destination(options), "session_create", 0);
                 silly_transport::close(socket);
                 continue;
@@ -173,6 +181,9 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             phase_started_ms: now,
             ..
         };
+        if session == 0 {
+            status_plain_setup(status, accepted);
+        }
     }
     return true;
 }

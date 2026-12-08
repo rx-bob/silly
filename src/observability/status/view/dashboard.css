@@ -1,0 +1,45 @@
+:root {
+    color-scheme: light;
+    font: 16px/1.5 "Atkinson Hyperlegible Next", system-ui, sans-serif;
+    color: #102c40;
+    background: #ecf4f7;
+    --teal: #08736d;
+    --line: #c9dade;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+main { width: min(1120px, 100%); margin: auto; padding: 3rem clamp(1rem, 4vw, 3rem) 4rem }
+header { display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 2rem }
+h1, h2 { font-family: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif; line-height: 1.1 }
+h1 { margin: 0; font-size: clamp(2.4rem, 6vw, 4.5rem); letter-spacing: -.05em }
+h2 { margin: 0 0 1.1rem; font-size: 1.45rem; letter-spacing: -.025em }
+p { margin: .55rem 0 0 }
+nav { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem }
+button, nav a { font: inherit; font-weight: 600; color: var(--teal) }
+button { border: 1px solid var(--line); background: white; border-radius: .4rem; padding: .3rem .6rem; cursor: pointer }
+a:focus-visible, button:focus-visible { outline: 3px solid #945000; outline-offset: 3px }
+section { padding: clamp(1rem, 2vw, 1.6rem); margin-bottom: 1rem; border-radius: .65rem; background: white; min-width: 0 }
+.overview { display: grid; grid-template-columns: 3fr 2fr; gap: 1rem }
+.capacity { border-top: 5px solid var(--teal) }
+.drains { border-top: 5px solid #945000 }
+.worker { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .8rem; margin: .65rem 0 }
+meter { width: 100%; height: 1.1rem; accent-color: var(--teal) }
+meter::-webkit-meter-optimum-value { background: var(--teal) }
+dl { margin: .9rem 0 0 }
+dl div { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding: .4rem 0 }
+dd { margin: 0 }
+strong, dd, td, #coverage { font-variant-numeric: tabular-nums }
+td, dd { font-family: "SFMono-Regular", Consolas, monospace }
+.modules { columns: 2; column-gap: 1rem }
+.modules section { break-inside: avoid }
+.scroll { overflow-x: auto }
+table { width: 100%; border-collapse: collapse; margin-top: .6rem }
+th, td { padding: .4rem .5rem; border-top: 1px solid var(--line); text-align: left; vertical-align: top }
+th { font-weight: 600 }
+.modules td { text-align: right }
+@media (max-width: 700px) {
+    main { padding-top: 1.4rem }
+    header { align-items: start; flex-direction: column }
+    .overview { display: block }
+    .modules { columns: 1 }
+}

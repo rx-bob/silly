@@ -4,6 +4,7 @@ import src.http2.session.admission.delay;
 import src.http2.session.connection;
 import src.http2.session.drain.lifecycle;
 import src.http2.session.drain.types;
+import src.observability.status.snapshot;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_loop;
@@ -124,7 +125,7 @@ fn server_poll_deadline(storage: ServerStorage&, options: ServerOptions, now: i6
         }
         timeout = min(timeout, server_connection_wait_ms(storage, options, index, now));
     }
-    return timeout as i32;
+    return status_wait(storage, now, timeout)as i32;
 }
 
 fn h2_executor_deadline(owner: H2OwnerStorage&, session: H2ConnectionState&) -> i64 {

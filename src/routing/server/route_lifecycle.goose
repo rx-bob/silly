@@ -61,6 +61,7 @@ fn dispatch_lifecycle_route<R, A, H>(driver: LifecycleDriver<R, A> & , ctx: Buff
         request: ctx.request,
         response: ctx.response,
         app: driver.app,
+        status_source: ctx.status_source,
         informational_output: ctx.informational_output,
         stream_start: ctx.stream_start,
         audit: ctx.audit,
@@ -112,7 +113,10 @@ fn run_prepared_resolved_server_with_lifecycle_and_errors<R, A, H, L, E>(options
     fn observe(routes: LifecycleDriver<R, A> & , event: ServerEvent) -> HookResult {
         return observe_lifecycle(routes, event, L);
     }
-    return run_server_state_with_observer(options, listener, wake, driver, E, dispatch, observe);
+    var settings = options;
+    settings.status_modules = plan.status_modules;
+    settings.status_duration_stats = plan.status_duration_stats;
+    return run_server_state_with_observer(settings, listener, wake, driver, E, dispatch, observe);
 }
 
 fn serve<R, A, D, H, L>(options: ServerOptions, app: A&) -> ServerResult {

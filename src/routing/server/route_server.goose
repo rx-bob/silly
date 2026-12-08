@@ -166,6 +166,18 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
             offer.configured_bytes = plan.bytes;
         }
         var routed = Context<A, S> {
+            status_source: if entry.status_view == StatusView.None {
+                null
+            } else {
+                ctx.status_source
+            },
+            status_view: entry.status_view,
+            status_modules: entry.status_modules,
+            status_path: if entry.status_view == StatusView.None {
+                ""
+            } else {
+                route_path(plan, selected.route_id)
+            },
             request: ctx.request,
             response: ctx.response,
             app: ctx.app,

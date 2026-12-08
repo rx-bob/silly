@@ -7,6 +7,7 @@ import src.http2.hpack.hpack;
 import src.http2.session.admission.delay;
 import src.http2.session.admission.permits;
 import src.http2.session.requests;
+import src.observability.status.counters;
 import src.request.headers.headers;
 import src.response.response;
 import src.runtime.core.runtime_control;
@@ -140,6 +141,8 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
             request.completion.execution = ExecutionOutcome.Abandoned;
         }
         request.completion.transfer = outcome;
+        status_transfer(hooks, outcome);
+        status_timing_finish(hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, outcome);
         h2_observe_terminal(owner, key, request, hooks);
         h2_emit_access_records(request, driver, hooks);
         access_record(hooks.logger, request.completion, hooks.log_owner, request.response_started);
@@ -171,6 +174,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     if request.stream_dispatched {
         return true;
     }
+    status_timing_phase(turn.hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, 3);
     if !h2_reserve_dispatch(owner, session, key, turn, streaming_input) {
         return true;
     }
@@ -259,6 +263,7 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
     }
     var failure = result;
     if failure.kind != ResponseFailureKind.None {
+        status_generated(turn.hooks.status_source, failure.status);
         response.phase = ResponsePhase.Empty;
         response.error = ResponseError.None;
         fields.clear();
@@ -318,6 +323,7 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
             informational_output: interim,
             audit: request.completion,
             logger: turn.options.resolved_logger,
+            status_source: turn.hooks.status_source,
         };
         let stage = runtime_control_stage(driver_control_epoch(driver));
         if stage < 0 || stage >= 2 {

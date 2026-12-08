@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.observability.status.counters;
+import src.observability.status.publication;
 import src.runtime.core.runtime;
 import src.runtime.core.runtime_executor;
 import src.runtime.core.runtime_mailbox;
@@ -28,11 +30,16 @@ fn runtime_supervise(options: RuntimeOptions, listeners: silly_transport::Descri
     interests[5] = silly_transport::READ;
     var cursor = RuntimeAcceptCursor {
     };
+    var status_resolved = false;
     while true {
         silly_transport::drain_wake(handle.reports_reader);
         let health = runtime_check_reports(handle.workers[..handle.worker_count], handle.lanes[..handle.lane_count]);
         if health.stopped {
             return health.result;
+        }
+        let policy = runtime_resolve_status(options, handle, status_resolved);
+        if !policy.ok {
+            return policy;
         }
         if health.updated {
             continue;
@@ -161,6 +168,16 @@ fn runtime_report_health(workers: RuntimeWorker[:], lanes: RuntimeWorker[:]) -> 
     if present {
         if report.owner < 0 || report.owner >= workers.len {
             return invalid_runtime_report();
+        }
+        if report.status_prepared {
+            let worker .= workers[report.owner];
+            worker.status_prepared = true;
+            worker.status_modules = report.status_modules;
+            worker.status_duration_stats = report.status_duration_stats;
+            return RuntimeHealth {
+                updated: true,
+                ..
+            };
         }
         if !report.ready {
             workers[report.owner].terminal_reported = true;
@@ -300,6 +317,84 @@ fn runtime_accept_ready(options: RuntimeOptions, listeners: silly_transport::Des
                 return admitted;
             }
         }
+    }
+    return ServerResult {
+        ok: true,
+        ..
+    };
+}
+
+fn runtime_resolve_status(options: RuntimeOptions, handle: ShutdownHandle&, resolved: bool&) -> ServerResult {
+    if resolved || !runtime_status_prepared(handle.workers[..handle.worker_count]) {
+        return ServerResult {
+            ok: true,
+            ..
+        };
+    }
+    resolved = true;
+    return runtime_status_distribute(options, handle);
+}
+
+fn runtime_status_prepared(workers: RuntimeWorker[:]) -> bool {
+    for worker in workers {
+        if !worker.status_prepared && !worker.ready {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn runtime_status_distribute(options: RuntimeOptions, handle: ShutdownHandle&) -> ServerResult {
+    var modules = 0;
+    var duration_stats = false;
+    for worker in handle.workers[..handle.worker_count] {
+        modules |= worker.status_modules;
+        duration_stats = duration_stats || worker.status_duration_stats;
+    }
+    var worker = options.worker;
+    worker.listener_protocols = options.listener_protocols;
+    for index in 4 {
+        worker.listener_tls_provider[index] = protocol_tls_provider(
+            options.listener_protocols[index], options.listener_tls_provider[index]);
+    }
+    worker.listener_tls_context = options.listener_tls_context;
+    let settings = worker_server_options(worker);
+    settings.status_modules = modules;
+    settings.status_duration_stats = duration_stats;
+    settings.status_expected = handle.worker_count;
+    let capacity = server_required_buffer_bytes(settings);
+    let executor_bytes = runtime_executor_payload_bytes(options);
+    if !capacity.ok || capacity.bytes > settings.buffer_bytes_max
+        || executor_bytes >= options.buffer_bytes_max
+        || capacity.bytes > (options.buffer_bytes_max - executor_bytes) / handle.worker_count {
+        return ServerResult {
+            ok: false,
+            stage: ServerStage.Startup,
+            error: ServerError.InvalidOptions,
+            message: "runtime status storage budget exceeded",
+            ..
+        };
+    }
+    if modules != 0 || duration_stats {
+        initialize_status_mailboxes(handle.worker_count);
+        handle.status_mailboxes = true;
+    }
+    let now = if modules != 0 || duration_stats {
+        status_clock()
+    } else {
+        -1
+    };
+    if handle.workers[0].status_prepared {
+        status_policy_send<IoOwner0>(handle.epoch, modules, duration_stats, now);
+    }
+    if handle.worker_count > 1 && handle.workers[1].status_prepared {
+        status_policy_send<IoOwner1>(handle.epoch, modules, duration_stats, now);
+    }
+    if handle.worker_count > 2 && handle.workers[2].status_prepared {
+        status_policy_send<IoOwner2>(handle.epoch, modules, duration_stats, now);
+    }
+    if handle.worker_count > 3 && handle.workers[3].status_prepared {
+        status_policy_send<IoOwner3>(handle.epoch, modules, duration_stats, now);
     }
     return ServerResult {
         ok: true,

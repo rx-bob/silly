@@ -177,7 +177,9 @@ fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
     if index >= 0 && index < plan.response_policies.len {
         let entry = plan.response_policies[index];
         state.error_policy = entry.error_policy;
-        state.cors = decide_cors(entry.cors, method, fields);
+        if selected.route_id < 0 || plan.entries[selected.route_id].status_view == StatusView.None {
+            state.cors = decide_cors(entry.cors, method, fields);
+        }
     }
     if index >= 0 && index < plan.response_policies.len && selected.result == RouteMatchResult.MethodNotAllowed {
         state.method_not_allowed = true;
