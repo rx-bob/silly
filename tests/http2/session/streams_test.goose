@@ -98,7 +98,8 @@ fn custom_limits() {
     let exact = sizing.limits.head_bytes_max + sizing.response_head_bytes_max
         + sizing.limits.output_bytes_max + sizing.limits.body_bytes_max
         + silly::server_read_bytes(sizing) + silly::RESPONSE_TRAILER_OWNER_BYTES
-        + silly::INFORMATIONAL_OWNER_DESCRIPTOR_BYTES + silly::h2_buffer_bytes(sizing);
+        + silly::INFORMATIONAL_OWNER_DESCRIPTOR_BYTES + silly::TIMING_OWNER_DESCRIPTOR_BYTES
+        + silly::h2_buffer_bytes(sizing);
     sizing.buffer_bytes_max = exact;
     assert(silly::valid_server_options(sizing));
     sizing.buffer_bytes_max = exact - 1;

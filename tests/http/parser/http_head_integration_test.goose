@@ -48,7 +48,7 @@ thread_fn serve(listener: i32, wake: i32) {
         },
         connections_max: 4,
         response_head_bytes_max: 256,
-        buffer_bytes_max: 4096,
+        buffer_bytes_max: 4096 + 4 * silly::TIMING_OWNER_DESCRIPTOR_BYTES,
         work_bytes_per_turn: 7,
         accepts_per_turn: 4,
         poll_timeout_ms: 10,

@@ -73,7 +73,7 @@ fn arithmetic_bounds() {
         connections_max: 2,
         response_head_bytes_max: 128,
         buffer_bytes_max: 1024 + 2 * (silly::RESPONSE_TRAILER_OWNER_BYTES
-            + silly::INFORMATIONAL_OWNER_DESCRIPTOR_BYTES),
+            + silly::INFORMATIONAL_OWNER_DESCRIPTOR_BYTES + silly::TIMING_OWNER_DESCRIPTOR_BYTES),
         accepts_per_turn: 2,
         body_read_bytes_max: 64,
         ..
@@ -207,7 +207,8 @@ fn drain_connection(connection: silly::Connection&, reader: silly_transport::Des
 fn connection_pressure() {
     var pair = silly_transport::wake_pair(4096);
     assert(pair.status == silly_transport::IoStatus.Ready);
-    let head = "HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n";
+    var head: u8[..64] = [];
+    head.append("HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n");
     var body: u8[>..] = [];
     for index in 1024 * 1024 {
         body.push((index % 251)as u8);
@@ -232,7 +233,8 @@ fn connection_pressure() {
 fn interim_writes() {
     var pair = silly_transport::wake_pair();
     assert(pair.status == silly_transport::IoStatus.Ready);
-    let head = "HTTP/1.1 100 Continue\r\n\r\n";
+    var head: u8[..25] = [];
+    head.append("HTTP/1.1 100 Continue\r\n\r\n");
     var connection = silly::Connection {
         socket: pair.writer,
         phase: silly::ConnectionPhase.Continue,
