@@ -192,17 +192,17 @@ fn internal_managed_worker(path: const u8[:], count_text: const u8[:]) -> bool {
         bytes: bytes,
         ..
     };
+    var control = silly_transport::Descriptor {
+        fd: 3
+    };
     var prepared = standalone::PreparedSite {
     };
-    let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0');
+    let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0', control);
     if !result.ok {
         standalone::report_prepare_error(path, result);
         return false;
     }
     var activation = standalone::SiteActivation {
-    };
-    var control = silly_transport::Descriptor {
-        fd: 3
     };
     var ok = false;
     let matched = standalone::managed_listener_match(prepared, count_text[0] - '0', activation);

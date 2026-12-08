@@ -11,6 +11,7 @@ import acme.store;
 import config;
 import configuration.types;
 import descriptor_budget;
+import managed.supervisor;
 import site;
 import tls.certificates;
 import tls.tls;
@@ -21,7 +22,7 @@ root struct PreparedSite {
     acme_names: u8[>..] = [],
     acme_pending: bool = false,
     acme_version: i64 = 0,
-    acme_rollback_version: i64 = -1,
+    acme_candidate_version: i64 = -1,
     listen_kind: ListenKind = ListenKind.Tcp,
     unix_path: u8[..UNIX_PATH_STORAGE] = [],
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
@@ -310,7 +311,9 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
 }
 
 fn prepare_site(path: const u8[:], prepared: PreparedSite&,
-    router: silly::Router<Route>&, live: bool = false, inherited: i64 = 0) -> silly::RoutePlan<Route>, PrepareResult {
+    router: silly::Router<Route>&, live: bool = false, inherited: i64 = 0,
+    control: silly_transport::Descriptor = silly_transport::Descriptor {
+    }) -> silly::RoutePlan<Route>, PrepareResult {
     var config = Config {
     };
     let loaded = load_config(path, config);
@@ -338,6 +341,12 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
             result = prepare_failure_at(config, mark, "hosts key does not identify a valid host or route");
         } else {
             result = prepare_descriptor_budget(prepared, config, live, inherited);
+            if result.ok && inherited > 0 && config.acme.enabled {
+                prepared.acme_candidate_version = managed_candidate_version(control);
+                if prepared.acme_candidate_version <= 0 {
+                    result = prepare_failure("invalid pinned ACME candidate version");
+                }
+            }
             if result.ok {
                 result = prepare_resources(prepared, config, inherited);
             }
@@ -352,7 +361,8 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
             result = prepare_failure("failed to release partially prepared site");
         }
     }
-    return plan, result;
+    return plan,
+    result;
 }
 
 fn close_prepared_site(site: PreparedSite&) -> bool {
@@ -386,7 +396,11 @@ fn prepare_acme_credentials(prepared: PreparedSite&, config: Config&, inherited:
     }
     let directory = acme_namespace(config.acme);
     let root = silly_acme_private_directory(config.acme.state_dir, 0);
-    let version = silly_acme_read_version(directory);
+    let version = if prepared.acme_candidate_version >= 0 {
+        prepared.acme_candidate_version
+    } else {
+        silly_acme_read_version(directory)
+    };
     if directory.len == 0 || (root != 0 && root != -2) || version < 0 {
         return prepare_failure_at(config, config.acme.mark, "cannot inspect private ACME state");
     }

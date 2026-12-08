@@ -1,11 +1,14 @@
 namespace standalone;
 
+import managed.generation;
+
 enum AcmeActivationResult {
     Ignored,
     Rejected,
     PersistFailed,
     GrantFailed,
     RollbackFailed,
+    ResumeFailed,
     Activated,
 }
 
@@ -21,8 +24,8 @@ struct AcmeSubmission {
     validated: bool,
 }
 
-fn activate_acme_set<Persist, Grant, Restore>(
-    selected: AcmeSelection&, submission: AcmeSubmission
+fn activate_acme_set<Prepare, Pause, Persist, Grant, Abort, Restore, Resume, Retire>(
+    selected: AcmeSelection&, submission: AcmeSubmission, has_active: bool
 ) -> AcmeActivationResult {
     if submission.revision != selected.revision || submission.version <= selected.version {
         return AcmeActivationResult.Ignored;
@@ -30,18 +33,43 @@ fn activate_acme_set<Persist, Grant, Restore>(
     if !submission.complete || !submission.validated {
         return AcmeActivationResult.Rejected;
     }
-    let previous = selected.version;
-    if !Persist(submission.version) {
-        if !Restore(previous) {
-            return AcmeActivationResult.RollbackFailed;
+    // A candidate owns a pinned set through READY. Only after the old owner
+    // acknowledges PAUSE can the durable selection change; abort first reaps
+    // the candidate and then restores selection before permitting RESUME.
+    var result = AcmeActivationResult.GrantFailed;
+    var attempted = false;
+    var restored = true;
+    fn commit() -> bool {
+        attempted = true;
+        if !Persist(submission.version) {
+            result = AcmeActivationResult.PersistFailed;
+            return false;
         }
-        return AcmeActivationResult.PersistFailed;
+        return Grant();
     }
-    if !Grant(submission.version) {
-        if !Restore(previous) {
-            return AcmeActivationResult.RollbackFailed;
+
+    fn abort() {
+        Abort();
+        if attempted {
+            restored = Restore(selected.version);
+            if !restored {
+                result = AcmeActivationResult.RollbackFailed;
+            }
         }
-        return AcmeActivationResult.GrantFailed;
+    }
+
+    fn resume() -> bool {
+        if !restored {
+            return false;
+        }
+        if !Resume() {
+            result = AcmeActivationResult.ResumeFailed;
+            return false;
+        }
+        return true;
+    }
+    if !handoff_generation(has_active, Prepare, Pause, commit, abort, resume, Retire) {
+        return result;
     }
     selected.version = submission.version;
     return AcmeActivationResult.Activated;

@@ -213,28 +213,10 @@ fn acme_refresh_generation(entry: const u8[:], path: const u8[:], prepared: Prep
         return true;
     }
     let old = state.selected.version;
-    fn persist(version: i64) -> bool {
-        return silly_acme_write_version(directory, version) == 0;
-    }
-
-    fn grant(version: i64) -> bool {
-        prepared.acme_version = version;
-        prepared.acme_rollback_version = old;
-        let ok = managed_replace(entry, path, prepared, activation, state.active, state.draining);
-        prepared.acme_rollback_version = -1;
-        return ok;
-    }
-
-    fn restore(version: i64) -> bool {
-        prepared.acme_version = version;
-        return silly_acme_write_version(directory, version) == 0;
-    }
-    let result = activate_acme_set(state.selected, AcmeSubmission {
-            revision: state.selected.revision,
-            version: version,
-            complete: true,
-            validated: true,
-        }, persist, grant, restore);
+    prepared.acme_version = version;
+    let result = managed_replace_transaction(entry, path, prepared, activation, state.active,
+        state.draining, state.selected, version, true);
+    prepared.acme_version = state.selected.version;
     if result == AcmeActivationResult.Activated {
         state.previous_version = old;
         write_stderr(str("silly-server: ACME active version ", version, "\n"));
@@ -245,6 +227,9 @@ fn acme_refresh_generation(entry: const u8[:], path: const u8[:], prepared: Prep
         return false;
     }
     acme_remove_set(directory, config.hosts, version);
+    if result == AcmeActivationResult.ResumeFailed {
+        return silly_managed_stopping() != 0;
+    }
     write_stderr("silly-server: ACME set activation failed\n");
     return true;
 }

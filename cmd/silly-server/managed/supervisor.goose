@@ -5,6 +5,7 @@ import silly from "../../..";
 import os;
 import std;
 
+import acme.activation;
 import acme.managed;
 import acme.store;
 import activation;
@@ -174,6 +175,22 @@ fn managed_candidate_settings(prepared: PreparedSite&, control: silly_transport:
     return managed_wait(control, 0);
 }
 
+// The worker loads this immutable version, not the mutable selected manifest.
+fn managed_candidate_version(control: silly_transport::Descriptor) -> i64 {
+    var version: i64 = 0;
+    for _ in 20 {
+        let byte = managed_receive(control, 1000);
+        if byte == 0 {
+            return version;
+        }
+        if byte < '0' || byte > '9' || version > (9223372036854775807 - 9) / 10 {
+            return -1;
+        }
+        version = version * 10 + byte - '0';
+    }
+    return -1;
+}
+
 fn managed_start(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     activation: SiteActivation&, generation: Generation&) -> bool {
     var pair = silly_transport::wake_pair();
@@ -194,6 +211,14 @@ fn managed_start(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     }
     generation.pid = pid as i32;
     generation.control = pair.reader;
+    if prepared.acme.enabled {
+        let version = str(prepared.acme_version);
+        let version_sent = silly_transport::write_parts(generation.control, version, "");
+        if version_sent.status != silly_transport::IoStatus.Ready || version_sent.count != version.len
+            || !managed_send(generation.control, 0) {
+            return false;
+        }
+    }
     let settings = managed_settings(prepared);
     let sent = silly_transport::write_parts(generation.control, settings, "");
     if sent.status != silly_transport::IoStatus.Ready || sent.count != settings.len {
@@ -248,6 +273,15 @@ fn settle_paused_owner() {
 
 fn managed_replace(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     activation: SiteActivation&, active: Generation&, draining: Generation&) -> bool {
+    var selection = AcmeSelection {
+    };
+    return managed_replace_transaction(entry, path, prepared, activation, active, draining,
+        selection, prepared.acme_version, false) == AcmeActivationResult.Activated;
+}
+
+fn managed_replace_transaction(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
+    activation: SiteActivation&, active: Generation&, draining: Generation&, selected: AcmeSelection&,
+    version: i64, transaction: bool) -> AcmeActivationResult {
     var candidate = Generation {
     };
     fn prepare() -> bool {
@@ -264,10 +298,6 @@ fn managed_replace(entry: const u8[:], path: const u8[:], prepared: PreparedSite
 
     fn abort() {
         managed_discard(candidate);
-        if prepared.acme_rollback_version >= 0
-            && silly_acme_write_version(acme_namespace(prepared.acme), prepared.acme_rollback_version) != 0 {
-            write_stderr("silly-server: permanent ACME manifest rollback failure\n");
-        }
         write_stderr("silly-server: candidate preparation or handoff failed; see preceding diagnostics\n");
     }
 
@@ -300,11 +330,34 @@ fn managed_replace(entry: const u8[:], path: const u8[:], prepared: PreparedSite
         silly_transport::close(draining.control);
         draining.retirement_deadline = silly_transport::monotonic_ms().count + 35000;
     }
-    if !handoff_generation(active.pid > 0, prepare, pause, grant, abort, resume, retire) {
-        return false;
+
+    fn persist(version: i64) -> bool {
+        return silly_acme_write_version(acme_namespace(prepared.acme), version) == 0;
     }
-    active = candidate;
-    return true;
+
+    fn restore(version: i64) -> bool {
+        let directory = acme_namespace(prepared.acme);
+        if silly_acme_read_version(directory) == version {
+            return silly_acme_sync_directory(directory) == 0;
+        }
+        return silly_acme_write_version(directory, version) == 0;
+    }
+    let result = if transaction {
+        activate_acme_set(selected, AcmeSubmission {
+                revision: selected.revision,
+                version: version,
+                complete: true,
+                validated: true,
+            }, active.pid > 0, prepare, pause, persist, grant, abort, restore, resume, retire)
+    } else if handoff_generation(active.pid > 0, prepare, pause, grant, abort, resume, retire) {
+        AcmeActivationResult.Activated
+    } else {
+        AcmeActivationResult.GrantFailed
+    };
+    if result == AcmeActivationResult.Activated {
+        active = candidate;
+    }
+    return result;
 }
 
 fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,

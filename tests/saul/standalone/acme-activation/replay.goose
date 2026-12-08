@@ -11,16 +11,19 @@ fn::main() {
     for previous in[0, 1] {
         for revision in[1, 2] {
             for version in[0, 1, 2] {
-                for flags in 32 {
+                for flags in 256 {
                     acme_subject::trace(data, acme_subject::Scenario {
                             previous: previous,
                             revision: revision,
                             version: version,
                             complete: (flags & 1) != 0,
                             valid: (flags & 2) != 0,
-                            persisted: (flags & 4) != 0,
-                            granted: (flags & 8) != 0,
-                            restored: (flags & 16) != 0
+                            prepared: (flags & 4) != 0,
+                            paused: (flags & 8) != 0,
+                            persisted: (flags & 16) != 0,
+                            granted: (flags & 32) != 0,
+                            restored: (flags & 64) != 0,
+                            resumed: (flags & 128) != 0
                         });
                 }
             }
@@ -30,15 +33,15 @@ fn::main() {
         machine: "AcmeActivation",
         contract: "standalone/acme-activation/AcmeActivation",
         control_label: "duplicate",
-        control_field: "trace",
+        control_field: "selected",
         control_expected: "0",
         control_replacement: "12",
-        control_name: "duplicate_enters_handoff",
+        control_name: "duplicate_changes_selection",
     };
     let bundle = observations::open_bundle(spec);
     defer saul::bundle_free(bundle);
     let count = observations::replay_observations(bundle, spec, data, false);
-    assert(count == 1152);
+    assert(count == 9217);
     assert(observations::replay_observations(bundle, spec, data, true) > 0);
     print("AcmeActivation production replay passed ", count, " observations");
 }

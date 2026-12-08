@@ -1,7 +1,9 @@
 """Isolated local custom-loader lifecycle and TLS generation fixture."""
+from collections import Counter
 import hashlib
 import http.client
 import os
+import pwd
 from pathlib import Path
 import signal
 import socket
@@ -111,6 +113,65 @@ while True:
     return script
 
 
+def observe_setup(root):
+    library = root / ("observer.dylib" if sys.platform == "darwin" else "observer.so")
+    source = Path(__file__).with_name("observation.c")
+    flags = ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-fPIC", "-ldl"]
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", *flags, str(source), "-o", str(library)], check=True)
+    events = root / "observations"
+    events.touch()
+    if os.geteuid() == 0:
+        # Only the observation log and public files need the dropped UID.
+        root.chmod(0o755)
+        nobody = pwd.getpwnam("nobody")
+        os.chown(events, nobody.pw_uid, nobody.pw_gid)
+    env = dict(os.environ, SILLY_ACME_OBSERVATIONS=str(events), SILLY_ACME_STATE=str(root / "state"))
+    env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = str(library)
+    return env, events
+
+
+def descriptor_counts(pid):
+    if sys.platform == "darwin":
+        result = subprocess.run(["lsof", "-a", "-p", str(pid), "-Ff"], capture_output=True, text=True, check=True)
+        return sum(line[1:].isdigit() for line in result.stdout.splitlines() if line.startswith("f"))
+    return len(list(Path(f"/proc/{pid}/fd").iterdir()))
+
+
+def owned_processes(pid):
+    output = subprocess.check_output(["ps", "-axo", "pid=,ppid="], text=True)
+    pairs = [tuple(map(int, line.split())) for line in output.splitlines()]
+    owned = {pid}
+    while True:
+        children = {child for child, parent in pairs if parent in owned}
+        if children <= owned:
+            break
+        owned |= children
+    return {child: descriptor_counts(child) for child in owned}
+
+
+def request_workload(port_number, name, trust, pid, events, label):
+    # Settle connection retirement and then measure only the exercise window.
+    time.sleep(0.8)
+    descriptors = owned_processes(pid)
+    start = len(events.read_bytes())
+    trust_context = ssl.create_default_context(cafile=str(trust))
+    with socket.create_connection(("127.0.0.1", port_number), timeout=5) as raw:
+        with trust_context.wrap_socket(raw, server_hostname=name) as secured:
+            for _ in range(32):
+                secured.sendall(f"GET /body.txt HTTP/1.1\r\nHost: {name}\r\n\r\n".encode())
+                response = http.client.HTTPResponse(secured)
+                response.begin()
+                assert response.status == 200 and response.read() == b"stable fixture body"
+    for _ in range(32):
+        assert tls_body(port_number, name, trust)[1] == b"stable fixture body"
+    time.sleep(0.8)
+    counts = Counter(events.read_bytes()[start:].decode())
+    assert counts == {}, counts
+    after = owned_processes(pid)
+    assert after == descriptors, (descriptors, after)
+    print(f"{label}: 32 reused + 32 fresh; ACME file, CA connect, supervisor IPC, challenge opens: 0; FD inventories {descriptors}")
+
+
 def run(binary):
     with tempfile.TemporaryDirectory(prefix="silly-acme-activation-") as temporary:
         root = Path(temporary)
@@ -153,9 +214,10 @@ hosts:
         assert not (root / "state").exists()
         worker = subprocess.run([binary, "-m", "worker", "-c", str(config)], capture_output=True, text=True)
         assert worker.returncode and "-m master" in worker.stderr
+        env, events = observe_setup(root)
         log_path = root / "server.log"
         with log_path.open("w+") as log:
-            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log)
+            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log, env=env)
             try:
                 path = "/.well-known/acme-challenge/" + TOKEN
                 eventually(lambda: challenge(challenge_port, path, NAMES[0] + f":{challenge_port}") == (200, AUTHORIZATION))
@@ -170,6 +232,54 @@ hosts:
                 namespace = next((root / "state").iterdir())
                 manifest = namespace / "selected"
                 original = manifest.read_bytes()
+                assert "F" in events.read_text() and "I" in events.read_text(), events.read_text()
+                request_workload(tls_port, NAMES[0], root / "first" / f"{NAMES[0]}.crt",
+                                 process.pid, events, "ACME enabled")
+                cursor = len(events.read_bytes())
+                assert challenge(challenge_port, path) == (200, AUTHORIZATION)
+                challenge_counts = Counter(events.read_text()[cursor:])
+                assert challenge_counts == {"H": 1}, challenge_counts
+                print("challenge-only observation: 1 token open, 0 application ACME operations")
+
+                # An ordinary path collision prevents creation of the manifest temp file.
+                # The candidate has already reached READY when persistence fails.
+                blocked = namespace / ".selected.tmp"
+                blocked.mkdir()
+                (root / "command").write_text("second")
+                eventually(lambda: "set activation failed" in log_path.read_text())
+                assert manifest.read_bytes() == original
+                for name in NAMES:
+                    assert tls_body(tls_port, name, root / "first" / f"{name}.crt") == old[name]
+                blocked.rmdir()
+                # A fixed-resource configuration mismatch rejects the prepared
+                # worker before the manifest can change.
+                original_config = config.read_text()
+                config.write_text(original_config.replace(f"challenge-port: {challenge_port}",
+                                                          f"challenge-port: {port()}"))
+                (root / "command").write_text("duplicate")
+                eventually(lambda: "candidate master settings differ" in log_path.read_text())
+                assert manifest.read_bytes() == original
+                config.write_text(original_config)
+                for name in NAMES:
+                    assert tls_body(tls_port, name, root / "first" / f"{name}.crt") == old[name]
+                (root / "command").unlink()
+                process.terminate()
+                assert process.wait(15) == 0
+                # Leave unchanged valid loader outputs so automatic startup
+                # rechecking cannot independently retry the corrected candidate.
+                for name in NAMES:
+                    for suffix in (".crt", ".key"):
+                        source = root / "first" / (name + suffix)
+                        target = namespace / "certificates" / (name + suffix)
+                        target.write_bytes(source.read_bytes())
+                process = subprocess.Popen([binary, "-m", "master", "-c", str(config)],
+                                           stdout=log, stderr=log, env=env)
+                for name in NAMES:
+                    assert eventually(lambda: tls_body(tls_port, name, root / "first" / f"{name}.crt")) == old[name]
+                assert manifest.read_bytes() == original
+                eventually(lambda: challenge(challenge_port, path) == (200, AUTHORIZATION))
+                print("ordinary manifest creation failure and candidate rejection preserved prior set across restart")
+
                 (root / "command").write_text("invalid")
                 eventually(lambda: "invalid credential set rejected" in log_path.read_text())
                 assert manifest.read_bytes() == original
@@ -206,9 +316,28 @@ hosts:
                 if sys.exc_info()[0] is not None:
                     print(log_path.read_text(), file=sys.stderr)
         assert (root / "loader-stopped").read_text() == "EOF"
+        manual = root / "manual.yaml"
+        manual_port = port()
+        manual.write_text(f"""
+hosts:
+  {NAMES[0]}:
+    listen: {{host: 127.0.0.1, port: {manual_port}, ssl: {{certificate-file: ./first/{NAMES[0]}.crt, key-file: ./first/{NAMES[0]}.key}}}}
+    paths:
+      /: {{file.dir: ./public}}
+""")
+        with log_path.open("a") as log:
+            process = subprocess.Popen([binary, "-m", "master", "-c", str(manual)], stdout=log, stderr=log, env=env)
+            try:
+                eventually(lambda: tls_body(manual_port, NAMES[0], root / "first" / f"{NAMES[0]}.crt"))
+                request_workload(manual_port, NAMES[0], root / "first" / f"{NAMES[0]}.crt",
+                                 process.pid, events, "ACME disabled")
+            finally:
+                process.terminate()
+                assert process.wait(15) == 0
+
         (root / "command").unlink()
         with log_path.open("a") as log:
-            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log)
+            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log, env=env)
             try:
                 for name in NAMES:
                     assert eventually(lambda: tls_body(tls_port, name, root / "second" / f"{name}.crt"))[1] == b"stable fixture body"

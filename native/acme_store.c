@@ -242,6 +242,13 @@ int64_t silly_acme_write_version(Bytes dir, int64_t version) {
     if (fd < 0) {
         return -1;
     }
+    // Zero represents the absence of a previous manifest during bootstrap.
+    if (version == 0) {
+        int removed = unlinkat(fd, "selected", 0);
+        int ok = (!removed || errno == ENOENT) && !fsync(fd) ? 0 : -1;
+        close(fd);
+        return ok;
+    }
     unlinkat(fd, ".selected.tmp", 0);
     int out =
         openat(fd, ".selected.tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
