@@ -9,6 +9,7 @@ import cli.config;
 fn::main() {
     check_layered();
     check_validation();
+    check_failed_replacement();
     var basic_config = standalone::Config {
     };
     let basic = standalone::parse_config("/site/silly.conf",
@@ -97,4 +98,18 @@ fn check_validation() {
         "two.test: {listen: 8080, paths: {/: {file.dir: b}}}}"),
         host_listeners).ok);
     assert(host_listeners.port == 8080);
+}
+
+fn check_failed_replacement() {
+    var config = standalone::Config {
+    };
+    let input = "listen: 8080\nhosts: {one.test: {paths: {/: {file.dir: a}}}}";
+    assert(standalone::parse_config("site.conf", input, config).ok);
+    assert(config.actions.len == 1);
+    assert(!standalone::load_config("", config).ok);
+    assert(config.actions.len == 0);
+    assert(config.paths.len == 0);
+    assert(config.hosts.len == 0);
+    assert(config.extensions.len == 0);
+    assert(config.sources.len == 0);
 }

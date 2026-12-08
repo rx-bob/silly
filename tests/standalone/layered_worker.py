@@ -149,7 +149,6 @@ def layered_checks(binary):
         includes = cwd / "includes"
         includes.mkdir()
         included = includes / "two.yml"
-        # !file is CWD-relative. Resource paths are relative to the defining document.
         included.write_text(INCLUDED.replace("../second", "../../site/second"))
         path = site / "silly.conf"
         path.write_text(SITE)

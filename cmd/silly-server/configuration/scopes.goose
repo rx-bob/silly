@@ -12,7 +12,13 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
-fn read_settings(doc: YamlDocument&, id: i64, scope: i32, settings: Settings&, result: ConfigResult&) -> bool {
+fn read_settings(
+    doc: YamlDocument&,
+    id: i64,
+    scope: DirectiveScope,
+    settings: Settings&,
+    result: ConfigResult&
+) -> bool {
     if !is_mapping(doc, id) {
         return compile_error(result, doc, id, "scope must be a mapping");
     }
@@ -48,7 +54,7 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: i32, settings: Settings&, r
 
 fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config&, result: ConfigResult&) -> bool {
     var settings = inherit_settings(parent);
-    if !read_settings(doc, id, SCOPE_PATH, settings, result) {
+    if !read_settings(doc, id, DirectiveScope.Path, settings, result) {
         return false;
     }
     var action = ActionConfig {
@@ -103,7 +109,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
 fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
     var settings = inherit_settings(global);
-    if !read_settings(doc, id, SCOPE_HOST, settings, result) {
+    if !read_settings(doc, id, DirectiveScope.Host, settings, result) {
         return false;
     }
     let listen = member(doc, id, "listen");
@@ -164,7 +170,7 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     };
     var global = Settings {
     };
-    if !read_settings(doc, doc.root, SCOPE_GLOBAL, global, result) {
+    if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
         return result;
     }
     let listener = member(doc, doc.root, "listen");

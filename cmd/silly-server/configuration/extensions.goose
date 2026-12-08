@@ -61,7 +61,7 @@ fn read_extension(doc: YamlDocument&, id: i64, entries: silly::StaticExtension[>
     var edge = doc.nodes[id].first;
     while edge >= 0 {
         let item = doc.edges[edge];
-        if !directive_allowed(yaml_text(doc, item.key), SCOPE_EXTENSION, doc.nodes[item.value].kind) {
+        if !directive_allowed(yaml_text(doc, item.key), DirectiveScope.Extension, doc.nodes[item.value].kind) {
             return false;
         }
         edge = item.next;

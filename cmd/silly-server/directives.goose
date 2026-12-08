@@ -4,78 +4,71 @@ import os;
 
 import yaml.nodes;
 
-const SCOPE_GLOBAL = 1;
-const SCOPE_HOST = 2;
-const SCOPE_PATH = 4;
-const SCOPE_EXTENSION = 8;
-
-const SHAPE_SCALAR = 1;
-const SHAPE_MAPPING = 2;
-const SHAPE_SEQUENCE = 4;
+enum DirectiveScope {
+    Global,
+    Host,
+    Path,
+    Extension,
+}
 
 struct DirectiveEntry {
     name: const u8[:],
-    scopes: i32,
-    shapes: i32,
+    scopes: DirectiveScope[..4],
+    shapes: YamlKind[..3],
 }
 
 const DIRECTIVES: DirectiveEntry[9] = [
     DirectiveEntry {
         name: "extension",
-        scopes: SCOPE_EXTENSION,
-        shapes: 5
+        scopes: [DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
     },
     DirectiveEntry {
         name: "file.custom-handler",
-        scopes: 7,
-        shapes: 2
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "file.dir",
-        scopes: SCOPE_PATH,
-        shapes: 1
+        scopes: [DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "file.dirlisting",
-        scopes: 7,
-        shapes: 1
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "hosts",
-        scopes: SCOPE_GLOBAL,
-        shapes: 2
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "listen",
-        scopes: 3,
-        shapes: 3
+        scopes: [DirectiveScope.Global, DirectiveScope.Host],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "paths",
-        scopes: SCOPE_HOST,
-        shapes: 2
+        scopes: [DirectiveScope.Host],
+        shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "silly.file",
-        scopes: SCOPE_EXTENSION,
-        shapes: 1
+        scopes: [DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "stash",
-        scopes: 15,
-        shapes: 7
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
     },
 ];
 
-fn directive_allowed(name: const u8[:], scope: i32, kind: YamlKind) -> bool {
-    let shape = match kind {
-        Scalar => SHAPE_SCALAR,
-        Mapping => SHAPE_MAPPING,
-        Sequence => SHAPE_SEQUENCE,
-    };
+fn directive_allowed(name: const u8[:], scope: DirectiveScope, kind: YamlKind) -> bool {
     for entry in DIRECTIVES {
         if entry.name == name {
-            return (entry.scopes & scope) != 0 && (entry.shapes & shape) != 0;
+            return entry.scopes.contains(scope) && entry.shapes.contains(kind);
         }
     }
     return false;

@@ -99,6 +99,7 @@ fn resolve_config_path<Buffer>(output: Buffer&, base: const u8[:], path: const u
 }
 
 fn load_config(path: const u8[:], config: Config&) -> ConfigResult {
+    clear_config(config);
     if path.len == 0 || path.len > CONFIG_PATH_BYTES_MAX || contains_nul(path) {
         return config_error("configuration path is empty, too long, or contains NUL");
     }
