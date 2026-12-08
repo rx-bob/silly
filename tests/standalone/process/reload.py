@@ -1,0 +1,342 @@
+"""Public standalone managed lifecycle fixture (temporary files, local clients)."""
+import hashlib
+import http.client
+import os
+import pathlib
+import resource
+import shutil
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+def wait_for(check, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+            if result:
+                return result
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.02)
+    raise AssertionError("deadline expired")
+
+def connect(port, timeout, tls=None):
+    if tls:
+        return http.client.HTTPSConnection("127.0.0.1", port, timeout=timeout, context=tls)
+    return http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+
+def get(port, host="a.test", tls=None):
+    connection = connect(port, 1, tls)
+    try:
+        connection.request("GET", "/index.txt", headers={"Host": host})
+        response = connection.getresponse()
+        assert response.status == 200
+        return response.read()
+    finally:
+        connection.close()
+
+def children(master):
+    records = subprocess.check_output(["ps", "-Ao", "pid=,ppid="], text=True)
+    return [int(pid) for pid, parent in (line.split() for line in records.splitlines())
+            if int(parent) == master]
+
+def running_image(pid, inode, events):
+    if sys.platform.startswith("linux"):
+        return f"{pid} I {inode}" in events.read_text().splitlines()
+    result = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fi"],
+                            text=True, capture_output=True, timeout=3)
+    return f"i{inode}" in result.stdout.splitlines()
+
+def configure(port, root, tls=False):
+    credentials = ", ssl: {certificate-file: cert.pem, key-file: key.pem}" if tls else ""
+    return f"""listen: {{host: 127.0.0.1, port: {port}{credentials}}}
+pid-file: silly.pid
+error-log: error.log
+hosts:
+  a.test:
+    paths:
+      /:
+        file.dir: {root}
+  b.test:
+    paths:
+      /:
+        file.dir: new
+"""
+
+def observation_env(cwd):
+    source = pathlib.Path(__file__).with_name("managed_observation.c")
+    library = cwd / ("observer.dylib" if sys.platform == "darwin" else "observer.so")
+    flags = ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-fPIC", "-ldl"]
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", *flags, str(source), "-o", str(library)],
+                   check=True, timeout=20)
+    events = cwd / "observations"
+    events.touch()
+    if os.geteuid() == 0:
+        import pwd
+        account = pwd.getpwnam("nobody")
+        os.chown(events, account.pw_uid, account.pw_gid)
+        cwd.chmod(0o755)
+    env = dict(os.environ)
+    env["DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"] = str(library)
+    env["SILLY_MANAGED_TEST_OBSERVATIONS"] = str(events)
+    return env, events
+
+def steady_traffic(port, expected, events, master, tls=None):
+    def setup_events():
+        return [line for line in events.read_text().splitlines() if not line.endswith(" A")]
+    prior = setup_events()
+    assert any(line.endswith(" S") for line in prior)
+    assert any(line.endswith(" B") for line in prior)
+    assert any(line.endswith(" M") for line in prior)
+    connection = connect(port, 2, tls)
+    try:
+        for _ in range(32):
+            connection.request("GET", "/index.txt", headers={"Host": "a.test"})
+            response = connection.getresponse()
+            assert response.status == 200 and response.read() == expected
+        assert connection.sock is not None
+    finally:
+        connection.close()
+    for _ in range(32):
+        assert get(port, tls=tls) == expected
+    assert setup_events() == prior
+    assert f"{master} A" not in events.read_text().splitlines()
+    print("64 requests; zero additional setup or control sends, zero master accepts")
+
+def run(binary, mode, replacement=None, use_tls=False):
+    with tempfile.TemporaryDirectory(prefix="silly-managed-") as directory:
+        cwd = pathlib.Path(directory)
+        entry = cwd / "server"
+        shutil.copy2(binary, entry)
+        original_image = entry.stat().st_ino
+        env, events = observation_env(cwd)
+        for name in ("old", "new"):
+            (cwd / name).mkdir()
+            (cwd / name / "index.txt").write_text(name)
+        body = b"old generation\n" * (1024 * 1024)
+        (cwd / "old" / "large.txt").write_bytes(body)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        tls = None
+        if use_tls:
+            openssl = os.environ.get("OPENSSL", "openssl")
+            subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-subj", "/CN=localhost", "-keyout", str(cwd / "key.pem"),
+                            "-out", str(cwd / "cert.pem")], check=True, capture_output=True, timeout=20)
+            tls = ssl.create_default_context(cafile=str(cwd / "cert.pem"))
+            tls.check_hostname = False
+        conf = cwd / "silly.conf"
+        include = cwd / "root.yml"
+        include.write_text("old\n")
+        conf.write_text(configure(port, "old", use_tls).replace("file.dir: old", "file.dir: !file root.yml"))
+        checked = subprocess.run([str(entry), "-t"], cwd=cwd, capture_output=True, timeout=15)
+        assert checked.returncode == 0, checked.stderr
+        assert not (cwd / "silly.pid").exists()
+        assert not (cwd / "error.log").exists()
+        proc = None
+        master = None
+        try:
+            if mode == "daemon":
+                result = subprocess.run([str(entry), "-m", mode], cwd=cwd, capture_output=True, timeout=20, env=env)
+                assert result.returncode == 0, result.stderr
+            else:
+                proc = subprocess.Popen([str(entry), "-m", mode], cwd=cwd, env=env)
+            wait_for(lambda: get(port, tls=tls) == b"old")
+            pidfile = cwd / "silly.pid"
+            master = int(pidfile.read_text())
+            inode = pidfile.stat().st_ino
+            if proc:
+                assert proc.pid == master
+            assert get(port, "b.test", tls) == b"new"
+            if replacement:
+                old_worker = wait_for(lambda: next((pid for pid in children(master)
+                                                      if running_image(pid, original_image, events)), None))
+            else:
+                old_worker = wait_for(lambda: next(iter(children(master)), None))
+            assert running_image(master, original_image, events)
+            steady_traffic(port, b"old", events, master, tls)
+
+            old = connect(port, 15, tls)
+            old.request("GET", "/large.txt", headers={"Host": "a.test"})
+            response = old.getresponse()
+            assert response.status == 200
+            begin = response.read(32768)
+            assert begin == body[:32768]
+            include.write_text("new\n")
+            if replacement:
+                assert pathlib.Path(binary).read_bytes() != pathlib.Path(replacement).read_bytes()
+                shutil.copy2(replacement, cwd / "replacement")
+                os.replace(cwd / "replacement", entry)
+            observed = []
+            failures = []
+            ready = threading.Event()
+            stop = threading.Event()
+            def clients():
+                while not stop.is_set() and len(observed) < 512:
+                    try:
+                        observed.append(get(port, tls=tls))
+                    except (OSError, http.client.HTTPException) as error:
+                        failures.append(str(error))
+                    ready.set()
+                    time.sleep(0.01)
+            traffic = threading.Thread(target=clients)
+            traffic.start()
+            try:
+                assert ready.wait(3)
+                os.kill(master, signal.SIGHUP)
+                wait_for(lambda: b"new" in observed)
+            finally:
+                stop.set()
+                traffic.join(timeout=3)
+            assert not traffic.is_alive() and not failures, failures
+            assert set(observed) == {b"old", b"new"}, observed
+            print(f"reload traffic: {len(observed)} responses; zero failed connections; "
+                  f"old/new hashes {[hashlib.sha256(value).hexdigest() for value in sorted(set(observed))]}")
+            assert pidfile.stat().st_ino == inode and int(pidfile.read_text()) == master
+            if replacement:
+                new_image = entry.stat().st_ino
+                assert new_image != original_image
+                new_worker = wait_for(lambda: next((pid for pid in children(master)
+                                                     if running_image(pid, new_image, events)), None))
+                assert new_worker != old_worker
+                assert running_image(master, original_image, events)
+                print(f"{mode}: executable inode {original_image} -> {new_image}, worker {old_worker} -> {new_worker}")
+
+            digest = hashlib.sha256(begin + response.read()).digest()
+            assert digest == hashlib.sha256(body).digest()
+            old.close()
+            wait_for(lambda: old_worker not in children(master))
+            steady_traffic(port, b"new", events, master, tls)
+            conf.write_text("malformed: [")
+            os.kill(master, signal.SIGHUP)
+            wait_for(lambda: "candidate preparation or handoff failed" in (cwd / "error.log").read_text())
+            assert get(port, tls=tls) == b"new"
+            good = configure(port, "old", use_tls)
+            prior_failures = (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
+            conf.write_text(good.replace("pid-file: silly.pid", "pid-file: different.pid"))
+            os.kill(master, signal.SIGHUP)
+            wait_for(lambda: (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
+                     > prior_failures)
+            assert get(port, tls=tls) == b"new" and not (cwd / "different.pid").exists()
+            conf.write_text(good)
+            saved = cwd / "good-server"
+            os.rename(entry, saved)
+            entry.write_bytes(b"not an executable")
+            prior_failures = (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
+            os.kill(master, signal.SIGHUP)
+            wait_for(lambda: (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
+                     > prior_failures)
+            assert get(port, tls=tls) == b"new"
+            os.replace(saved, entry)
+            os.kill(master, signal.SIGHUP)
+            wait_for(lambda: get(port, tls=tls) == b"old")
+            assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
+            print(f"{mode} ({'TLS' if use_tls else 'plain'}): old SHA256 {digest.hex()}, reload/rollback/retry stable PID {master}")
+        except Exception:
+            if (cwd / "error.log").exists():
+                print((cwd / "error.log").read_text(), file=sys.stderr)
+            raise
+        finally:
+            if master is not None:
+                os.kill(master, signal.SIGTERM)
+                wait_for(lambda: not (cwd / "silly.pid").exists(), timeout=40)
+            if proc:
+                if proc.poll() is None:
+                    proc.terminate()
+                assert proc.wait(timeout=40) == 0
+
+def unix_listener(binary):
+    with tempfile.TemporaryDirectory(prefix="silly-unix-managed-") as directory:
+        cwd = pathlib.Path(directory)
+        for name in ("old", "new"):
+            (cwd / name).mkdir()
+            (cwd / name / "index.txt").write_text(name)
+        if os.geteuid() == 0:
+            cwd.chmod(0o755)
+        path = cwd / "service.sock"
+        conf = cwd / "silly.conf"
+        text = configure(8080, "old").replace(
+            "listen: {host: 127.0.0.1, port: 8080}", "listen: {type: unix, port: service.sock}")
+        conf.write_text(text)
+        proc = subprocess.Popen([binary, "-m", "master"], cwd=cwd)
+        def request():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(1)
+                client.connect(str(path))
+                client.sendall(b"GET /index.txt HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n")
+                chunks = []
+                while True:
+                    chunk = client.recv(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                return b"".join(chunks).split(b"\r\n\r\n", 1)[-1]
+        try:
+            wait_for(lambda: request() == b"old")
+            inode = path.stat().st_ino
+            conf.write_text(text.replace("file.dir: old", "file.dir: new"))
+            proc.send_signal(signal.SIGHUP)
+            wait_for(lambda: request() == b"new")
+            assert path.stat().st_ino == inode
+            # Displacing the pathname must not allow cleanup to unlink a foreign entry.
+            path.rename(cwd / "displaced.sock")
+            path.write_text("foreign")
+            proc.terminate()
+            assert proc.wait(timeout=40) == 0
+            assert path.read_text() == "foreign"
+            assert not (cwd / "silly.pid").exists()
+            print("Unix listener inode retained across reload; foreign replacement preserved")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=40)
+
+def descriptor_roles(binary):
+    with tempfile.TemporaryDirectory(prefix="silly-managed-budget-") as directory:
+        cwd = pathlib.Path(directory)
+        if os.geteuid() == 0:
+            cwd.chmod(0o755)
+        for name in ("old", "new"):
+            (cwd / name).mkdir()
+            (cwd / name / "index.txt").write_text(name)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        conf = cwd / "silly.conf"
+        text = configure(port, "old") + "max-connections: 8\n"
+        conf.write_text(text)
+        # Two inherited descriptors plus stdio; two roots, 8 clients, 16
+        # executor slots + 2 worker FDs, and 3 reporter descriptors.
+        def limits():
+            resource.setrlimit(resource.RLIMIT_NOFILE, (16, 36))
+        proc = subprocess.Popen([binary, "-m", "master"], cwd=cwd, preexec_fn=limits)
+        try:
+            wait_for(lambda: get(port) == b"old")
+            conf.write_text(text.replace("max-connections: 8", "max-connections: 9")
+                            .replace("file.dir: old", "file.dir: new"))
+            proc.send_signal(signal.SIGHUP)
+            wait_for(lambda: "candidate preparation or handoff failed" in (cwd / "error.log").read_text())
+            assert get(port) == b"old"
+            conf.write_text(text.replace("file.dir: old", "file.dir: new"))
+            proc.send_signal(signal.SIGHUP)
+            wait_for(lambda: get(port) == b"new")
+            print("managed worker hard nofile=36 permits exact target, rejects one-below replacement")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                assert proc.wait(timeout=40) == 0
+
+if __name__ == "__main__":
+    arguments = [arg for arg in sys.argv[1:] if arg != "--tls"]
+    run(os.path.abspath(arguments[0]), "master", arguments[1] if len(arguments) > 1 else None,
+        use_tls="--tls" in sys.argv)
+    if "--tls" not in sys.argv:
+        unix_listener(os.path.abspath(arguments[0]))
+        descriptor_roles(os.path.abspath(arguments[0]))

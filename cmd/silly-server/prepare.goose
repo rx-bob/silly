@@ -18,6 +18,7 @@ root struct PreparedSite {
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_group: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_permission: i32 = -1,
+    error_log: u8[..4096] = [],
     pid_path: u8[..4096] = [],
     pid_origin: PrepareResult = PrepareResult {
     },
@@ -156,11 +157,15 @@ fn configured_descriptor_budget(
     return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process);
 }
 
-fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool) -> PrepareResult {
+fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool,
+    inherited: i64 = 0) -> PrepareResult {
     let unix = config.listen_kind == ListenKind.Unix;
     let listeners = listener_budget(unix, config.has_address, config.address);
-    let budget = configured_descriptor_budget(static_site_options(prepared, config), config.actions.len,
+    var budget = configured_descriptor_budget(static_site_options(prepared, config), config.actions.len,
         listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0));
+    if inherited > 0 {
+        budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0);
+    }
     if !budget.valid {
         return prepare_failure_at(config, config.max_connections_mark,
             "max-connections exceeds application or poll capacity");
@@ -256,6 +261,7 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
     prepared.unix_owner = config.unix_owner;
     prepared.unix_group = config.unix_group;
     prepared.unix_permission = config.unix_permission;
+    prepared.error_log = config.error_log;
     prepared.pid_path = config.pid_path;
     prepared.pid_origin = prepare_failure_at(config, config.pid_mark, "");
     prepared.crash_path = config.crash_path;
@@ -284,7 +290,7 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
 }
 
 fn prepare_site(path: const u8[:], prepared: PreparedSite&,
-    router: silly::Router<Route>&, live: bool = false) -> silly::RoutePlan<Route>, PrepareResult {
+    router: silly::Router<Route>&, live: bool = false, inherited: i64 = 0) -> silly::RoutePlan<Route>, PrepareResult {
     var config = Config {
     };
     let loaded = load_config(path, config);
@@ -311,7 +317,7 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
         if plan.issue.error != silly::RouteError.None {
             result = prepare_failure_at(config, mark, "hosts key does not identify a valid host or route");
         } else {
-            result = prepare_descriptor_budget(prepared, config, live);
+            result = prepare_descriptor_budget(prepared, config, live, inherited);
             if result.ok {
                 result = prepare_resources(prepared, config);
             }

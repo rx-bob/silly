@@ -12,6 +12,7 @@ import cli;
 import crash_report;
 import descriptor_budget;
 import directives;
+import managed.supervisor;
 import prepare;
 import report;
 import site;
@@ -21,6 +22,23 @@ fn::main() {
     let argv = args();
     if argv.len == 2 && argv[1] == "--internal-crash-reporter" {
         if !standalone::run_crash_reporter() {
+            exit(1);
+        }
+        return;
+    }
+    if argv.len == 4 && argv[1] == "--internal-managed-worker-v1" {
+        if !standalone::internal_managed_worker(argv[2], argv[3]) {
+            exit(1);
+        }
+        return;
+    }
+    if argv.len == 4 && argv[1] == "--internal-managed-daemon-v1" {
+        var startup = silly_transport::Descriptor {
+            fd: 3
+        };
+        if standalone::silly_managed_validate_control(3) != 0
+            || standalone::silly_managed_cloexec(3) != 0 || standalone::silly_managed_detach() != 0
+            || !standalone::managed_supervisor(argv[0], argv[2], startup) {
             exit(1);
         }
         return;
@@ -47,6 +65,24 @@ fn::main() {
         },
         None => {
         },
+    }
+    if invocation.mode == standalone::Mode.Master || invocation.mode == standalone::Mode.Daemon {
+        var entry: u8[4096] = [0; 4096];
+        let length = standalone::silly_managed_entry(argv[0], entry);
+        if length <= 0 || standalone::silly_crash_reserve_standard_streams() != 0 {
+            exit(1);
+        }
+        var startup = silly_transport::Descriptor {
+        };
+        let ok = if invocation.mode == standalone::Mode.Master {
+            standalone::managed_supervisor(entry[..length], invocation.path, startup)
+        } else {
+            standalone::managed_daemon(entry[..length], invocation.path)
+        };
+        if !ok {
+            exit(1);
+        }
+        return;
     }
     standalone::run_invocation(invocation);
 }
@@ -78,7 +114,12 @@ fn run_invocation(invocation: standalone::Invocation) {
     }
     var ok = true;
     if invocation.mode == standalone::Mode.Worker {
-        ok = standalone::worker(invocation.path, prepared, plan);
+        if prepared.error_log.len > 0 && standalone::silly_managed_log(prepared.error_log) != 0 {
+            write_stderr("silly-server: error-log open failed\n");
+            ok = false;
+        } else {
+            ok = standalone::worker(invocation.path, prepared, plan);
+        }
     } else if invocation.check_bind {
         ok = standalone::startup_site(invocation.path, prepared, plan, true, 0);
     }
@@ -134,4 +175,45 @@ fn report_prepare_error(path: const u8[:], result: standalone::PrepareResult) {
         write_stderr(str(" (system error ", result.system_error, ")"));
     }
     write_stderr("\n");
+}
+
+fn internal_managed_worker(path: const u8[:], count_text: const u8[:]) -> bool {
+    if count_text.len != 1 || count_text[0] < '1' || count_text[0] > '4'
+        || standalone::silly_managed_validate_control(3) != 0 || standalone::silly_managed_cloexec(3) != 0 {
+        write_stderr("silly-server: invalid private worker control or listener count\n");
+        return false;
+    }
+    var entries: silly::RouteEntry<standalone::Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<standalone::Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    var prepared = standalone::PreparedSite {
+    };
+    let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0');
+    if !result.ok {
+        standalone::report_prepare_error(path, result);
+        return false;
+    }
+    var activation = standalone::SiteActivation {
+    };
+    var control = silly_transport::Descriptor {
+        fd: 3
+    };
+    var ok = false;
+    let matched = standalone::managed_listener_match(prepared, count_text[0] - '0', activation);
+    if !matched {
+        write_stderr("silly-server: listener mismatch\n");
+    }
+    if matched && standalone::managed_candidate_settings(prepared, control) {
+        ok = standalone::managed_worker(path, prepared, plan, activation, control);
+    } else {
+        write_stderr("silly-server: inherited listener or master settings mismatch; restart required\n");
+    }
+    let closed = standalone::close_prepared_site(prepared);
+    return ok && closed;
 }

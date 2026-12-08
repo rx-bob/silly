@@ -15,6 +15,25 @@ implement DescriptorBudget
     end
   end
 
+  on master_budget(listeners: Nat, ownership: Nat) do
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if listeners > 0 and listeners <= 4
+      base.with(valid: true, additional: listeners + listeners + ownership + 5)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+
+  on managed_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool) do
+    total = roots + connections + slots + workers + workers + 3
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if application and connections > 0 and listeners > 0 and listeners <= 4 and connections + listeners + 1 <= 1024 and slots > 0 and workers > 0 and total <= 2147483648
+      base.with(valid: true, additional: total)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+
   on inspect(occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool) do
     target = self.additional + occupied
     base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
@@ -48,6 +67,8 @@ end
 
 proof :fresh_budget_not_eligible do |s,roots,connections,listeners,parent,slots,workers,process,application| qed end
 proof :exact_inventory do |s,roots,connections,listeners,parent,slots,workers,process,application| qed end
+proof :master_inventory do |s,listeners,ownership| qed end
+proof :managed_inventory do |s,roots,connections,listeners,slots,workers,application| qed end
 proof :inspect_eligible_has_capacity do |s,occupied,soft,hard,queried,inventoried| qed end
 proof :sufficient_soft_unchanged do |s,occupied,soft,hard,queried,inventoried| qed end
 proof :raise_is_monotone do |s,occupied,soft,hard,queried,inventoried| qed end

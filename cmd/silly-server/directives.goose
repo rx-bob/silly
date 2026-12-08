@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[15] = [
+const DIRECTIVES: DirectiveEntry[16] = [
     DirectiveEntry {
         name: "capabilities",
         scopes: [DirectiveScope.Global],
@@ -36,6 +36,11 @@ const DIRECTIVES: DirectiveEntry[15] = [
     },
     DirectiveEntry {
         name: "crash-handler.wait-pipe-close",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "error-log",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

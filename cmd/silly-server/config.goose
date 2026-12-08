@@ -49,6 +49,7 @@ root struct Config {
     },
     tls_chain_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
     tls_key_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
+    error_log: u8[..CONFIG_PATH_BYTES_MAX] = [],
     pid_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
     pid_mark: ConfigMark = ConfigMark {
     },

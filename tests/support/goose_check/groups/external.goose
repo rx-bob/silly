@@ -252,6 +252,14 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
+        command(config, str("run-managed-reload-", mode), [argument(python[..]),
+            "tests/standalone/process/reload.py", binary(config, source, mode)]);
+        command(config, str("run-managed-daemon-", mode), [argument(python[..]),
+            "tests/standalone/process/daemon.py", binary(config, source, mode)]);
+        command(config, str("run-managed-reload-tls-", mode), [argument(python[..]),
+            "tests/standalone/process/reload.py", binary(config, source, mode), "--tls"]);
+        command(config, str("run-managed-daemon-tls-", mode), [argument(python[..]),
+            "tests/standalone/process/daemon.py", binary(config, source, mode), "--tls"]);
         command(config, str("run-pid-file-", mode), [argument(python[..]),
             "tests/standalone/process/pid_file.py", binary(config, source, mode)]);
         command(config, str("run-crash-report-", mode), [argument(python[..]),

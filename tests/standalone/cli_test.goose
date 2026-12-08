@@ -25,12 +25,14 @@ fn::main() {
     assert(standalone::parse_invocation(["--check-bind", "--mode=test"]).error.len == 0);
     assert(standalone::parse_invocation(["--check-bind"]).error.len > 0);
     assert(standalone::parse_invocation(["-t", "--check-bind", "--help"]).error.len > 0);
-    for arg in["-c", "--conf=", "--bad", "foo", "--mode=master"] {
+    for arg in["-c", "--conf=", "--bad", "foo"] {
         assert(standalone::parse_invocation([arg]).error.len > 0);
     }
-    for arguments in[["-m", "daemon"], ["-m", "bogus"], ["--help", "--bad"]] {
+    for arguments in[["-m", "bogus"], ["--help", "--bad"]] {
         assert(standalone::parse_invocation(arguments).error.len > 0);
     }
+    assert(standalone::parse_invocation(["--mode=master"]).mode == standalone::Mode.Master);
+    assert(standalone::parse_invocation(["-m", "daemon"]).mode == standalone::Mode.Daemon);
     assert(standalone::parse_invocation(["-m", "worker", "-t"]).error.len > 0);
     for arg in["-h", "--help", "-v", "--version", "--list-directives"] {
         let arguments = [arg];
