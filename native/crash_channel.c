@@ -91,7 +91,10 @@ int32_t silly_crash_channel_close(int32_t fd) {
         return EINVAL;
     }
     int result = shutdown(fd, SHUT_WR);
-    int error = result < 0 && errno != ENOTCONN ? errno : 0;
+    int error = 0;
+    if (result < 0 && errno != ENOTCONN) {
+        error = errno;
+    }
     if (close(fd) < 0 && error == 0) {
         error = errno;
     }
@@ -109,7 +112,10 @@ static int remember_descriptor(CrashDescriptorList *list, int fd) {
         if (list->capacity >= SIZE_MAX / (2U * sizeof(int))) {
             return ENOMEM;
         }
-        const size_t capacity = list->capacity == 0 ? 16U : list->capacity * 2U;
+        size_t capacity = 16U;
+        if (list->capacity != 0) {
+            capacity = list->capacity * 2U;
+        }
         int *values = realloc(list->values, capacity * sizeof(*values));
         if (!values) {
             return ENOMEM;
@@ -185,7 +191,10 @@ int32_t silly_crash_spawn(struct crash_bytes path, int32_t internal, struct cras
 #if defined(__linux__)
         ssize_t length = readlink("/proc/self/exe", executable, sizeof(executable) - 1U);
         if (length <= 0 || (size_t)length >= sizeof(executable) - 1U) {
-            return errno == 0 ? ENAMETOOLONG : errno;
+            if (errno == 0) {
+                return ENAMETOOLONG;
+            }
+            return errno;
         }
         executable[length] = '\0';
 #elif defined(__APPLE__)
@@ -271,7 +280,12 @@ int32_t silly_crash_spawn(struct crash_bytes path, int32_t internal, struct cras
     do {
         amount = read(status_pipe[0], &child_error, sizeof(child_error));
     } while (amount < 0 && errno == EINTR);
-    error = amount == 0 ? 0 : (amount == (ssize_t)sizeof(child_error) ? child_error : EIO);
+    error = 0;
+    if (amount == (ssize_t)sizeof(child_error)) {
+        error = child_error;
+    } else if (amount != 0) {
+        error = EIO;
+    }
     (void)close(status_pipe[0]);
     if (error != 0) {
         while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {

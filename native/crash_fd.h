@@ -7,12 +7,18 @@
 
 static inline int crash_fd_cloexec(int fd) {
     const int flags = fcntl(fd, F_GETFD);
-    return flags < 0 ? -1 : fcntl(fd, F_SETFD, (unsigned int)flags | (unsigned int)FD_CLOEXEC);
+    if (flags < 0) {
+        return -1;
+    }
+    return fcntl(fd, F_SETFD, (unsigned int)flags | (unsigned int)FD_CLOEXEC);
 }
 
 static inline int crash_fd_nonblocking(int fd) {
     const int flags = fcntl(fd, F_GETFL);
-    return flags < 0 ? -1 : fcntl(fd, F_SETFL, (unsigned int)flags | (unsigned int)O_NONBLOCK);
+    if (flags < 0) {
+        return -1;
+    }
+    return fcntl(fd, F_SETFL, (unsigned int)flags | (unsigned int)O_NONBLOCK);
 }
 
 static inline int crash_fd_close_pair(int fds[2]) {

@@ -70,7 +70,10 @@ int64_t silly_crash_symbolize(
 #if defined(__APPLE__)
     (void)snprintf(address_argument, sizeof(address_argument), "0x%" PRIx64, address);
 #else
-    uint64_t relative = address >= base ? address - base : address;
+    uint64_t relative = address;
+    if (address >= base) {
+        relative = address - base;
+    }
     (void)snprintf(address_argument, sizeof(address_argument), "0x%" PRIx64, relative);
 #endif
     int pipe_fds[2] = { -1, -1 };

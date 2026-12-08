@@ -42,7 +42,10 @@ int64_t silly_pid_parent(PidBytes path) {
         return -error;
     }
     int fd = open(name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    return fd < 0 ? -errno : fd;
+    if (fd < 0) {
+        return -errno;
+    }
+    return fd;
 }
 
 int64_t silly_pid_open(int32_t dir, PidBytes path, int32_t create) {
@@ -56,7 +59,10 @@ int64_t silly_pid_open(int32_t dir, PidBytes path, int32_t create) {
         flags = O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW;
     }
     int fd = openat(dir, name, flags, 0644);
-    return fd < 0 ? -errno : fd;
+    if (fd < 0) {
+        return -errno;
+    }
+    return fd;
 }
 
 int64_t silly_pid_stage_collision(int64_t error) {
@@ -64,7 +70,10 @@ int64_t silly_pid_stage_collision(int64_t error) {
 }
 
 int64_t silly_pid_lock(int32_t fd) {
-    return flock(fd, LOCK_EX | LOCK_NB) == 0 ? 0 : errno;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        return errno;
+    }
+    return 0;
 }
 
 static void stat_values(const struct stat *st, PidValues result) {
@@ -95,7 +104,10 @@ int64_t silly_pid_path_stat(int32_t dir, PidBytes path, PidValues result) {
         return EINVAL;
     }
     if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
-        return errno == ENOENT ? -1 : errno;
+        if (errno == ENOENT) {
+            return -1;
+        }
+        return errno;
     }
     stat_values(&st, result);
     return 0;
@@ -117,7 +129,13 @@ int64_t silly_pid_write(int32_t fd, PidBytes bytes) {
     do {
         n = write(fd, bytes.data, (size_t)bytes.len);
     } while (n < 0 && errno == EINTR);
-    return n == bytes.len ? 0 : n < 0 ? errno : EIO;
+    if (n < 0) {
+        return errno;
+    }
+    if (n != bytes.len) {
+        return EIO;
+    }
+    return 0;
 }
 
 int64_t silly_pid_read(int32_t fd, PidBuffer bytes) {
@@ -128,7 +146,10 @@ int64_t silly_pid_read(int32_t fd, PidBuffer bytes) {
     do {
         n = pread(fd, bytes.data, (size_t)bytes.len, 0);
     } while (n < 0 && errno == EINTR);
-    return n < 0 ? -errno : n;
+    if (n < 0) {
+        return -errno;
+    }
+    return n;
 }
 
 int64_t silly_pid_dead(int64_t id) {
@@ -145,18 +166,27 @@ int64_t silly_pid_publish(int32_t dir, PidBytes from, PidBytes to, int32_t repla
         return EINVAL;
     }
     if (replace) {
-        return renameat(dir, stage, dir, name) == 0 ? 0 : errno;
+        if (renameat(dir, stage, dir, name) != 0) {
+            return errno;
+        }
+        return 0;
     }
 #if defined(__APPLE__)
     if (renameatx_np(dir, stage, dir, name, RENAME_EXCL) == 0) {
         return 0;
     }
-    return errno == EEXIST ? -1 : errno;
+    if (errno == EEXIST) {
+        return -1;
+    }
+    return errno;
 #elif defined(__linux__)
     if (renameat2(dir, stage, dir, name, RENAME_NOREPLACE) == 0) {
         return 0;
     }
-    return errno == EEXIST ? -1 : errno;
+    if (errno == EEXIST) {
+        return -1;
+    }
+    return errno;
 #else
     return ENOTSUP;
 #endif
@@ -168,9 +198,15 @@ int64_t silly_pid_unlink(int32_t dir, PidBytes path) {
     if (error) {
         return error;
     }
-    return unlinkat(dir, name, 0) == 0 ? 0 : errno;
+    if (unlinkat(dir, name, 0) != 0) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_pid_close(int32_t fd) {
-    return close(fd) == 0 ? 0 : errno;
+    if (close(fd) != 0) {
+        return errno;
+    }
+    return 0;
 }

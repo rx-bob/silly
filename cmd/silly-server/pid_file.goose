@@ -170,7 +170,6 @@ fn pid_replace_stale<Open, Stat, PathStat, Uid, Lock, Dead, Read, Publish, Close
 }
 
 fn stage_pid<Open, Collision, Stat, Uid, Lock, Write>(lease: PidLease&) -> i64 {
-    // A stale private stage is not overwritten; try bounded fresh names.
     for attempt in 64 {
         lease.stage.clear();
         lease.stage.append(str(".silly-pid-", lease.pid, "-", attempt));
