@@ -1,0 +1,1 @@
+c_sources = ["../../../files/static/static_metadata_fixture.c"];

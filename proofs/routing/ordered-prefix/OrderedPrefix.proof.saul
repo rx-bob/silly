@@ -1,0 +1,185 @@
+require "LAWS"
+
+implement OrderedPrefixCursor
+  def init(generation: Nat, action_count: Nat, matched_prefix: Nat) : StepResult(OrderedPrefixCursor)
+    StepResult.accepted(OrderedPrefixCursor.new(phase: 0, cursor: 0, action_count: action_count,
+      generation: generation, matched_prefix: matched_prefix, attempts: 0))
+  end
+
+  on wait() do
+    self
+  end
+
+  on ready(generation: Nat) do
+    if self.phase == 0 and generation == self.generation
+      self.with(phase: 1)
+    else
+      self
+    end
+  end
+
+  on decline(generation: Nat) do
+    guard self.phase == 1 and generation == self.generation and self.cursor + 1 <= self.action_count, :decline_state
+    if self.cursor + 1 == self.action_count
+      self.with(phase: 3, cursor: self.cursor + 1, attempts: self.attempts + 1)
+    else
+      self.with(cursor: self.cursor + 1, attempts: self.attempts + 1)
+    end
+  end
+
+  on accept(generation: Nat) do
+    guard self.phase == 1 and generation == self.generation, :accept_state
+    self.with(phase: 2, attempts: self.attempts + 1)
+  end
+
+  on fail(generation: Nat) do
+    guard self.phase == 1 and generation == self.generation, :fail_state
+    self.with(phase: 4, attempts: self.attempts + 1)
+  end
+
+  on cancel() do
+    guard self.phase == 0 or self.phase == 1, :cancel_state
+    self.with(phase: 5)
+  end
+
+  on stale_ready(generation: Nat) do
+    guard generation != self.generation, :current_generation
+    self
+  end
+end
+
+proof :decline_advances_once do |s, generation|
+  qed
+end
+
+proof :pending_wait_does_not_publish do |s|
+  qed
+end
+
+proof :accept_selects_terminal_state do |s, generation|
+  qed
+end
+
+proof :exhaustion_is_single_terminal do |s, generation|
+  qed
+end
+
+proof :stale_completion_does_not_advance do |s, generation|
+  qed
+end
+
+proof :cursor_bound_on_decline do |s, generation| qed end
+proof :terminal_accept_requires_ready do |s, generation| qed end
+proof :terminal_fail_requires_ready do |s, generation| qed end
+proof :ready_does_not_reopen_nonpending do |s, generation| qed end
+proof :cancel_only_before_terminal do |s| qed end
+
+
+implement OrderedPrefixSelector
+  def init(host: Nat) : StepResult(OrderedPrefixSelector)
+    StepResult.accepted(OrderedPrefixSelector.new(host: host, found: false, identity: 0, length: 0))
+  end
+
+  on consider(scope: Nat, identity: Nat, length: Nat, boundary: Nat) do
+    if prefix_eligible(self.host, scope, boundary)
+      if not self.found or length > self.length
+        self.with(found: true, identity: identity, length: length)
+      else
+        self
+      end
+    else
+      self
+    end
+  end
+end
+
+implement OrderedPrefixDecode
+  def init(raw_identity: Nat, budget: Nat) : StepResult(OrderedPrefixDecode)
+    StepResult.accepted(OrderedPrefixDecode.new(raw_identity: raw_identity, consumed: 0, decoded: 0, last_byte: 0, budget: budget))
+  end
+
+  on decode(byte: Nat, escaped: Bool) do
+    guard byte > 0 and byte <= 255, :decode_byte
+    if escaped
+      guard self.consumed + 3 <= self.budget, :decode_bound
+      self.with(last_byte: byte, decoded: self.decoded + 1, consumed: self.consumed + 3)
+    else
+      guard self.consumed + 1 <= self.budget, :decode_bound
+      self.with(last_byte: byte, decoded: self.decoded + 1, consumed: self.consumed + 1)
+    end
+  end
+end
+
+implement OrderedPrefixSegments
+  def init(raw_identity: Nat, budget: Nat) : StepResult(OrderedPrefixSegments)
+    StepResult.accepted(OrderedPrefixSegments.new(raw_identity: raw_identity, stack: List.nil, directory: true,
+      visited: 0, budget: budget))
+  end
+
+  on segment(kind: Nat, bytes: Nat, terminal: Bool) do
+    guard self.visited + 1 <= self.budget and kind <= 3, :segment_budget
+    if kind == 0
+      self.with(stack: List.cons(bytes, self.stack), directory: false, visited: self.visited + 1)
+    elsif kind == 1
+      self.with(stack: List.cons(0, self.stack), directory: terminal, visited: self.visited + 1)
+    elsif kind == 2
+      self.with(directory: terminal, visited: self.visited + 1)
+    else
+      self.with(stack: prefix_stack_parent(self.stack), directory: terminal, visited: self.visited + 1)
+    end
+  end
+end
+
+
+proof :prefix_pair_order_independent do |a, b, ea, eb, order|
+  case order
+  when PrefixPairOrder.left_shorter
+    case ea
+    when PrefixEligibility.no
+      case eb
+      when PrefixEligibility.no then qed
+      when PrefixEligibility.yes then qed
+      end
+    when PrefixEligibility.yes
+      case eb
+      when PrefixEligibility.no then qed
+      when PrefixEligibility.yes then qed
+      end
+    end
+  when PrefixPairOrder.same_length
+    case ea
+    when PrefixEligibility.no
+      case eb
+      when PrefixEligibility.no then qed
+      when PrefixEligibility.yes then qed
+      end
+    when PrefixEligibility.yes
+      case eb
+      when PrefixEligibility.no then qed
+      when PrefixEligibility.yes then qed
+      end
+    end
+  when PrefixPairOrder.left_longer
+    case ea
+    when PrefixEligibility.no
+      case eb
+      when PrefixEligibility.no then qed
+      when PrefixEligibility.yes then qed
+      end
+    when PrefixEligibility.yes
+      case eb
+      when PrefixEligibility.no then qed
+      when PrefixEligibility.yes then qed
+      end
+    end
+  end
+end
+proof :selector_matches_reference do |s, scope, identity, length, boundary| qed end
+proof :ineligible_or_foreign_candidate_preserves_winner do |s, scope, identity, length, boundary| qed end
+proof :literal_token_is_single_step do |s, byte| qed end
+proof :escaped_token_is_single_step do |s, byte| qed end
+proof :ordinary_segment_pushes do |s, bytes| qed end
+proof :empty_segment_retained do |s, terminal| qed end
+proof :dot_segment_skipped do |s, terminal| qed end
+proof :parent_pops_once do |s, terminal| qed end
+proof :root_parent_clamps do qed end
