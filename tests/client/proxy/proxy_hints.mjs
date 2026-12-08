@@ -8,7 +8,8 @@ const enabled = policy !== 'none';
 
 async function requestHints(path, optout, expected) {
   const configured = path === '/hints-configured-gated';
-  const gated = path.endsWith('gated');
+  const failed = path.endsWith('error');
+  const gated = path.endsWith('gated') || failed;
   const result = await new Promise((resolve, reject) => {
     const request = session.request({ ':path': path, ...(optout ? { 'no-early-hints': '1' } : {}) });
     const heads = [], chunks = [];
@@ -30,7 +31,13 @@ async function requestHints(path, optout, expected) {
     request.on('end', () => resolve({ heads, headers, trailers, acknowledged, body: Buffer.concat(chunks).toString() }));
     request.end();
   });
-  assert.equal(result.headers[':status'], 200);
+  assert.equal(result.headers[':status'], failed ? 502 : 200);
+  if (failed) {
+    assert.deepEqual(result.heads.map(head => head[':status']), [103, 103, 102]);
+    assert(result.acknowledged);
+    assert.equal(result.headers.link, undefined);
+    return;
+  }
   assert.equal(result.headers['x-final'], 'only');
   assert.equal(result.headers.link, undefined);
   assert.equal(result.body, 'ok');
@@ -54,7 +61,10 @@ async function requestHints(path, optout, expected) {
 }
 try {
   await requestHints(enabled ? '/hints-gated' : '/hints', false, enabled);
-  if (enabled) await requestHints('/hints-configured-gated', false, true);
+  if (enabled) {
+    await requestHints('/hints-configured-gated', false, true);
+    await requestHints('/hints-error', false, true);
+  }
   await requestHints('/hints', true, false);
   await requestHints('/hints', false, enabled);
 } finally {

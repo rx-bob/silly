@@ -162,3 +162,8 @@ informational write. The production projection in
 `tests/response/informational_test.goose` exercises the ordinary handler
 through application_reply and checks the untouched policy, descriptor count,
 wire cursor and bytes.
+
+The cancellation boundary is owner release. If HTTP/2 cancellation arrives
+while a header fragment is already offered, the existing continuation
+framing rule permits completion of that started block before release. No
+later informational block or final response starts for the cancelled stream.

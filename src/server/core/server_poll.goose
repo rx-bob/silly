@@ -53,8 +53,9 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
                 silly_transport::WRITE
             },
             Executing => {
-                if connection.informational.sent < connection.informational.used {
-                    silly_transport::WRITE
+                let interim = executing_interim_write_interest(connection);
+                if interim != 0 {
+                    interim
                 } else if connection.staged_bytes - connection.staged_read < storage.staging.len / storage.connections.len {
                     silly_transport::READ
                 } else {
@@ -76,7 +77,7 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
         if connection.tls_session != 0 && connection.tls_want != 0
             && !(connection.tls_operation == 1 && connection.tls_want == silly_transport::READ
             && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue
-            || connection.h2_active)) {
+            || executing_interim_write_interest(connection) != 0 || connection.h2_active)) {
             storage.interests[index + 2] = connection.tls_want;
         }
     }

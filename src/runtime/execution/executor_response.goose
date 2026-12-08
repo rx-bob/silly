@@ -34,7 +34,7 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
     options.limits.head_bytes_max = start.options.head_bytes_max;
     options.limits.body_bytes_max = start.options.body_bytes_max;
     options.limits.output_bytes_max = start.options.response_body_bytes_max;
-    options.response_head_bytes_max = start.options.response_head_bytes_max;
+    options.response_head_bytes_max = min(options.response_head_bytes_max, start.options.response_head_bytes_max);
     if work.key.stream_id > 0 {
         return execute_h2_lane_work(start, work, driver, hooks, options, H, L, E);
     }

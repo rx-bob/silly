@@ -7,6 +7,7 @@ import https from 'node:https';
 import http2 from 'node:http2';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
+import { hintUpgrade, hintZeroCredit, hintFragmented } from './frames.mjs';
 
 const [binary, certificate, key, directory] = process.argv.slice(2);
 const gate = directory + '/hint-release';
@@ -54,12 +55,12 @@ async function withServer(mode, selector, secure, exercise) {
   }
 }
 
-function h1(port, secure, path, opt, releaseAfter = 0, agent = undefined) {
+function h1(port, secure, path, opt, releaseAfter = 0, agent = undefined, method = 'GET') {
   return new Promise((resolve, reject) => {
     const hints = [];
     const headers = ['Host', 'localhost'];
     for (const value of opt) headers.push('No-Early-Hints', value);
-    const request = (secure ? https : http).request({hostname: '127.0.0.1', port, path, headers, rejectUnauthorized: false, agent}, response => {
+    const request = (secure ? https : http).request({hostname: '127.0.0.1', port, path, method, headers, rejectUnauthorized: false, agent}, response => {
       const parts = [];
       response.on('data', chunk => parts.push(chunk));
       response.on('end', () => resolve({hints, final: response.statusCode, body: Buffer.concat(parts).toString(), headers: response.headers}));
@@ -78,12 +79,12 @@ function h1(port, secure, path, opt, releaseAfter = 0, agent = undefined) {
   });
 }
 
-async function h2(port, secure, path, opt, releaseAfter = 0) {
+async function h2(port, secure, path, opt, releaseAfter = 0, agent = undefined, method = 'GET') {
   const session = http2.connect((secure ? 'https' : 'http') + '://127.0.0.1:' + port, {rejectUnauthorized: false, servername: 'localhost'});
   try {
     return await new Promise((resolve, reject) => {
       const hints = [];
-      const request = session.request({':path': path, ...(opt.length ? {'no-early-hints': opt} : {})});
+      const request = session.request({':method': method, ':path': path, ...(opt.length ? {'no-early-hints': opt} : {})});
       const parts = [];
       let headers;
       request.on('headers', section => {
@@ -118,6 +119,38 @@ for (const secure of [false, true]) {
         assertFinal(await h1(port, ssl, '/hint', opt), selector === 'all' && !suppressed ? expected : []);
         assertFinal(await h2(port, ssl, '/hint', opt), selector !== 'none' && !suppressed ? expected : []);
       }
+      if (selector === 'all') {
+        assertFinal(await h1(port, ssl, '/hint', [], 0, undefined, 'HEAD'), [[103, [first, second]], [102, []]], '');
+        assertFinal(await h2(port, ssl, '/hint', [], 0, undefined, 'HEAD'), [[103, [first, second]], [102, []]], '');
+        const agent = ssl ? new https.Agent({keepAlive: true, maxSockets: 1, rejectUnauthorized: false}) : new http.Agent({keepAlive: true, maxSockets: 1});
+        try {
+          assertFinal(await h1(port, ssl, '/hint', [], 0, agent), [[103, [first, second, configured]], [102, []]]);
+          assertFinal(await h1(port, ssl, '/healthz', [], 0, agent), [], 'ok');
+        } finally { agent.destroy(); }
+        assertFinal(await h1(port, ssl, '/hint-configured-final', []), [], 'ok');
+        for (const protocol of [h1, h2]) {
+          const failed = await protocol(port, ssl, '/hint-failed', []);
+          assert.equal(failed.final, 500);
+          assert.deepEqual(failed.hints, [[103, [first, second]], [102, []]]);
+        }
+        assertFinal(await h2(port, ssl, '/hint-configured-final', []), [], 'ok');
+        const admission = await new Promise((resolve, reject) => {
+          const statuses = [];
+          const req = (ssl ? https : http).request({hostname: '127.0.0.1', port, method: 'POST', path: '/hint-expect',
+            headers: {'Expect': '100-continue', 'Content-Length': '2'}, rejectUnauthorized: false}, response => {
+            response.resume(); response.on('end', () => resolve([statuses, response.statusCode]));
+          });
+          req.on('continue', () => req.end('ok'));
+          req.on('information', section => statuses.push(section.statusCode));
+          req.on('error', reject);
+          req.setTimeout(5000, () => req.destroy(new Error('admission deadline')));
+          req.flushHeaders();
+        });
+        assert.deepEqual(admission, [[100, 103, 102], 200]);
+        await hintZeroCredit(port, ssl);
+        await hintFragmented(port, ssl);
+      }
+      if (selector === 'default' && !ssl) await hintUpgrade(port);
       if (!ssl) {
         const wire = await new Promise((resolve, reject) => {
           const socket = net.connect(port, '127.0.0.1', () => socket.write('GET /hint HTTP/1.0\r\nHost: localhost\r\n\r\n'));

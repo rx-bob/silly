@@ -445,3 +445,78 @@ export async function gracefulDrain(port, signal, positive, secure = false) {
     peer.socket.destroy();
   }
 }
+
+// These header blocks are encoded without Huffman or dynamic indexing. Inspect
+// each first :status representation and keep the ordinary body parsing separate.
+async function hintHeaders(peer, stream, statuses) {
+  for (const status of statuses) {
+    const head = await peer.until(item => item.type === 1 && item.stream === stream);
+    assert.equal(head.flags & 4, 4);
+    if (status < 200) {
+      assert.equal(head.flags & 1, 0);
+      assert.deepEqual(head.payload.subarray(0, 6), Buffer.concat([Buffer.from([0x20, 0x08, 3]), Buffer.from(String(status))]));
+      if (status === 103) {
+        assert(head.payload.includes(Buffer.from('</a.css>')));
+        assert(head.payload.includes(Buffer.from('</b.js>')));
+      }
+    } else {
+      assert.deepEqual(head.payload.subarray(0, 2), Buffer.from([0x20, 0x88]));
+    }
+  }
+}
+
+export async function hintUpgrade(port) {
+  const socket = net.connect(port, '127.0.0.1');
+  await once(socket, 'connect');
+  try {
+    const peer = new Peer(socket, true);
+    const settings = setting(4, 32768).toString('base64url');
+    socket.write(Buffer.concat([
+      Buffer.from('GET /hint HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: ' + settings + '\r\n\r\n'),
+      Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n'), frame(4, 0, 0),
+    ]));
+    await peer.until(item => item.type === 4 && item.flags === 0);
+    assert.match(peer.switchReply, /^HTTP\/1\.1 101 /);
+    peer.send(4, 1, 0);
+    await hintHeaders(peer, 1, [103, 102, 200]);
+    assert.equal((await peer.body(1)).toString(), 'hint-final');
+  } finally { socket.destroy(); }
+}
+
+export async function hintZeroCredit(port, secure) {
+  const peer = await connect(port, 0, secure);
+  try {
+    peer.headers(1, request(port, '/hint', false, Buffer.alloc(0), secure));
+    await hintHeaders(peer, 1, [103, 102, 200]);
+    await peer.ping(item => assert.notEqual(item.type, 0));
+    // Headers on another stream remain available with no DATA window credit.
+    const headRequest = request(port, '/hint', false, Buffer.alloc(0), secure);
+    const methodHead = Buffer.concat([literal(':method', 'HEAD'), headRequest.subarray(1)]);
+    peer.headers(3, methodHead);
+    await hintHeaders(peer, 3, [103, 102, 200]);
+    peer.send(8, 0, 1, u32(10));
+    assert.equal((await peer.body(1)).toString(), 'hint-final');
+  } finally { peer.socket.destroy(); }
+}
+
+export async function hintFragmented(port, secure) {
+  const peer = await connect(port, 0, secure);
+  try {
+    peer.headers(1, request(port, '/hint-large', false, Buffer.alloc(0), secure));
+    const first = await peer.until(item => item.type === 1 && item.stream === 1);
+    assert.equal(first.payload.length, 16384);
+    assert.equal(first.flags, 0);
+    const second = await peer.next();
+    assert.equal(second.type, 9);
+    assert.equal(second.stream, 1);
+    assert.equal(second.flags, 4);
+    const encoded = Buffer.concat([first.payload, second.payload]);
+    assert.deepEqual(encoded.subarray(0, 6), Buffer.concat([Buffer.from([0x20, 0x08, 3]), Buffer.from('103')]));
+    assert(encoded.includes(Buffer.alloc(8178, 'a')));
+    assert(encoded.includes(Buffer.alloc(8178, 'b')));
+    await hintHeaders(peer, 1, [200]);
+    await peer.ping(item => assert.notEqual(item.type, 0));
+    peer.send(8, 0, 1, u32(10));
+    assert.equal((await peer.body(1)).toString(), 'hint-final');
+  } finally { peer.socket.destroy(); }
+}

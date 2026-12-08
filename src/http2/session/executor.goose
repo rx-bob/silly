@@ -146,7 +146,7 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         header_bytes: headers,
         output: output,
     };
-    var interim = InformationalOutput { cap: lane.head_limit, count_max: lane.options.limits.header_count_max, bytes_max: lane.options.limits.header_bytes_max, line_max: lane.options.limits.header_line_bytes_max, policy: lane.options.send_informational, http2: true, peer_limit: lane.peer_limit, lane_wake: lane.wake, lane_key: reply.key, .. };
+    var interim = InformationalOutput { cap: min(lane.head_limit, lane.options.response_head_bytes_max), count_max: lane.options.limits.header_count_max, bytes_max: lane.options.limits.header_bytes_max, line_max: lane.options.limits.header_line_bytes_max, policy: lane.options.send_informational, http2: true, peer_limit: lane.peer_limit, lane_wake: lane.wake, lane_key: reply.key, .. };
     var offer = InformationalOffer { state: interim, bytes: EMPTY_INFORMATIONAL_STORAGE };
     var ctx = Context<A, NoStream> {
         request: request,

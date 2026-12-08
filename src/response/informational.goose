@@ -182,6 +182,17 @@ fn early_hints<A, S>(ctx: Context<A, S>&, fields: HeaderView[:]) -> Informationa
     return informational(ctx, 103, fields);
 }
 
+fn executing_interim_write_interest(connection: Connection&) -> i32 {
+    if connection.phase != ConnectionPhase.Executing || connection.informational.sent == connection.informational.used
+        || (connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE) {
+        return 0;
+    }
+    if connection.tls_operation == 2 && connection.tls_want != 0 {
+        return connection.tls_want;
+    }
+    return silly_transport::WRITE;
+}
+
 fn write_pending_informational(connection: Connection&, budget: i64) -> WireWrite {
     let target .= connection.informational;
     var cursor = WireCursor { prefix_sent: target.sent };

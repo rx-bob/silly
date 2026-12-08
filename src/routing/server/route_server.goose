@@ -178,7 +178,8 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
         };
         coordinate_endpoint(routed, plan.entries[selected.route_id].action, H, C);
         let pending = routed.stream_start;
-        if offer && entry.early_count > 0 && pending && pending.selected && pending.defer_headers {
+        if offer && entry.early_count > 0 && pending && pending.selected && pending.defer_headers
+            && routed.response.phase == ResponsePhase.Prepared && routed.response.mode == ResponseBodyMode.Stream {
             check_informational_eligibility(offer.state, routed.request);
             publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS, routed.response.limits.header_count_max);
         }

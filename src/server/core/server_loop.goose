@@ -225,7 +225,7 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
             && connection.tls_want != 0 && !(connection.tls_operation == 1
             && connection.tls_want == silly_transport::READ
             && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue
-            || connection.h2_active));
+            || executing_interim_write_interest(connection) != 0 || connection.h2_active));
         let event_mask = if tls_wait {
             connection.tls_want | silly_transport::ERROR | silly_transport::CLOSED
         } else {
@@ -281,8 +281,11 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     if connection.phase == ConnectionPhase.Executing {
-        if connection.informational.sent < connection.informational.used && (events & (silly_transport::WRITE | connection.tls_want)) != 0 {
+        if executing_interim_write_interest(connection) & events != 0 {
             let interim = write_pending_informational(connection, options.work_bytes_per_turn);
+            if interim.count > 0 {
+                connection.active_ms = now;
+            }
             if interim.status == WireStatus.Failed || interim.status == WireStatus.InvalidState {
                 finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
                 release_connection(connection);
@@ -385,7 +388,7 @@ fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerO
     let input_before = connection.input_bytes;
     let received_before = connection.received_bytes;
     let staged_before = connection.staged_read;
-    let output_before = connection.head_sent + connection.body_sent;
+    let output_before = connection.head_sent + connection.body_sent + connection.informational.sent;
     let phase_before = connection.phase;
     if connection.phase == ConnectionPhase.Reading || connection.phase == ConnectionPhase.ReadingBody {
         read_connection(connection, buffers, options, driver, storage.http2, H, E, O);
@@ -397,7 +400,7 @@ fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerO
         finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
     }
     if connection.received_bytes != received_before || connection.staged_read != staged_before
-        || connection.head_sent + connection.body_sent != output_before
+        || connection.head_sent + connection.body_sent + connection.informational.sent != output_before
         || connection.phase != phase_before {
         connection.active_ms = now;
     }

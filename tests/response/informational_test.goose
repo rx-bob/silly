@@ -53,6 +53,37 @@ fn registration() {
     assert(plan.bytes[field.value_start..field.value_start + field.value_bytes] == "abc");
 }
 
+fn invalid_registration() {
+    var entries: silly::RouteEntry<i32>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<i32> { entries: entries, segments: segments, bytes: bytes };
+    router.get("/page", 1);
+    const forbidden: silly::HeaderView[1] = [silly::HeaderView { name: "Content-Length", value: "0" }];
+    router.configure_early_hints(forbidden);
+    assert(router.issue.error == silly::RouteError.InvalidPolicy);
+    assert(router.entries[0].early_count == 0 && router.early_fields.len == 0);
+}
+
+fn late_offer() {
+    var fields: silly::HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = silly::Response { limits: silly::Limits {}, header_fields: fields, header_bytes: headers, output: output, .. };
+    var app = silly::NoState {};
+    let request = silly::Request { method: "GET", target: "/", .. };
+    var state = silly::InformationalOutput { cap: 128, policy: silly::SendInformational.All, minor: 1, .. };
+    var bytes: u8[128] = [0; 128];
+    var offer = silly::InformationalOffer { state: state, bytes: bytes };
+    var ctx = silly::BufferedContext { request: request, response: response, app: app, informational_output: offer, .. };
+    assert(silly::begin_response(response, 200) == silly::ResponseError.None);
+    assert(silly::prepare_response(response) == silly::ResponseError.None);
+    const empty_fields: silly::HeaderView[0] = [];
+    assert(ctx.informational(102, empty_fields) == silly::InformationalResult.Inactive);
+    assert(state.used == 0 && state.blocks == 0);
+    assert(response.status == 200);
+}
+
 fn bounded_offer() {
     var bytes: u8[512] = [0; 512];
     var state = silly::InformationalOutput {
@@ -86,6 +117,8 @@ fn bounded_offer() {
 fn::main() {
     informational_test::idle_request();
     informational_test::registration();
+    informational_test::invalid_registration();
+    informational_test::late_offer();
     informational_test::bounded_offer();
     print("informational production idle and admission checks passed");
 }

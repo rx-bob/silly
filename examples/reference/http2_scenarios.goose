@@ -132,7 +132,9 @@ fn hint_route(ctx: Context&) {
     }
     let empty_fields: silly::HeaderView[0] = [];
     ctx.informational(102, empty_fields);
-    ctx.text(200, "hint-final");
+    if ctx.request.target != "/hint-failed" {
+        ctx.text(200, "hint-final");
+    }
 }
 
 fn http2_routes(router: silly::Router<Route>&) {
@@ -142,6 +144,12 @@ fn http2_routes(router: silly::Router<Route>&) {
     router.get("/large", Route.Stream);
     router.get("/pressure", Route.Stream);
     router.get("/hint", Route.Service);
+    router.configure_early_hints(CONFIGURED_HINT_FIELDS);
+    router.head("/hint", Route.Service);
+    router.post("/hint-expect", Route.Service);
+    router.get("/hint-failed", Route.Service);
+    router.get("/hint-large", Route.Service);
+    router.get("/hint-configured-final", Route.Health);
     router.configure_early_hints(CONFIGURED_HINT_FIELDS);
     http2_headers_routes(router);
 }
@@ -156,8 +164,21 @@ fn http2_headers_routes(router: silly::Router<Route>&) {
     };
 }
 
+fn large_hint_route(ctx: Context&) {
+    let first: u8[8178] = ['a'; 8178];
+    let second: u8[8178] = ['b'; 8178];
+    let fields: silly::HeaderView[2] = [
+        silly::HeaderView { name: "X-Note-A", value: first },
+        silly::HeaderView { name: "X-Note-B", value: second }
+    ];
+    ctx.early_hints(fields);
+    ctx.text(200, "hint-final");
+}
+
 fn http2_handle(ctx: Context&, route: Route) {
-    if ctx.request.target == "/hint" || ctx.request.target == "/hint-held" || ctx.request.target == "/hint-serialized" {
+    if ctx.request.target == "/hint-large" {
+        large_hint_route(ctx);
+    } else if ctx.request.target == "/hint" || ctx.request.target == "/hint-held" || ctx.request.target == "/hint-serialized" || ctx.request.target == "/hint-expect" || ctx.request.target == "/hint-failed" {
         hint_route(ctx);
     } else if route == Route.Stream {
         if ctx.request.target == "/pressure" {

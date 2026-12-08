@@ -472,6 +472,9 @@ fn execution<R>(router: Router<R>&, policy: ExecutionClass) {
 
 // Attach early-only fields to the most recently registered route.
 fn configure_early_hints<R>(router: Router<R>&, fields: HeaderView[:]) {
+    if router.issue.error != RouteError.None {
+        return;
+    }
     if router.prepared || router.entries.len == 0 || router.entries[router.entries.len - 1].early_count != 0
         || fields.len > 128 || !informational_valid(fields) {
         route_fail(router, RouteError.InvalidPolicy);

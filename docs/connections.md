@@ -953,10 +953,17 @@ empty FIFO just for informational responses.
 
 The independent selector matrix covers H1.1 and H2 over plain and negotiated
 TLS, first opt-out values 1, 0, 01, ordered duplicate values 0/1 and 1/0, and
-HTTP/1.0 suppression. File gates cause lane/serialized and deferred requests to
+HTTP/1.0 suppression, bodyless HEAD, 100 admission before explicit hints,
+H1 keep-alive isolation, h2c stream 1 under the default selector, and
+independent streams with zero DATA credit. Large ordinary fields force a
+16384-byte HEADERS fragment plus contiguous CONTINUATION in an independent
+wire fixture. File gates cause lane/serialized and deferred requests to
 hold their final response until an independent client has observed before-final
 103 fields. The upstream proxy gates similarly wait for actual downstream
-acknowledgement. The rank-14 phase gate remains pending: run the reference-app
+acknowledgement and verify a mapped error after an accepted prefix. The
+InformationalResponses model and 125-row production replay verify partial
+writes, zero retry, final commitment, cancellation mid-header and stale reuse;
+the deliberate final_committed negative control fails at h1-interim-partial. The rank-14 phase gate remains pending: run the reference-app
 H2 concurrency under a small budget, cancellation, exhausted/restored DATA
 credit, GOAWAY/drain, H1 persistence on the same listener, informational and
 trailing fields together with Server-Timing. Preserve the earlier HTTP/2
