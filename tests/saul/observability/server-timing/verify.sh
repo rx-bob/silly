@@ -36,9 +36,13 @@ cp -R "$root/proofs/observability/server-timing" "$subject/proofs/observability/
 cd "$subject"
 python3 - <<'PYM'
 from pathlib import Path
-path = Path("src/server/io/server_io.goose")
+path = Path("src/server/io/server_buffers.goose")
 source = path.read_text()
-needle = "connection.timing[0].terminal_ms = if stamp >= 0 { stamp } else { timing_clock() };"
+needle = """connection.timing[0].terminal_ms = if stamp >= 0 {
+        stamp
+    } else {
+        timing_clock()
+    };"""
 assert source.count(needle) == 1
 path.write_text(source.replace(needle, "connection.timing[0].terminal_ms = connection.timing[0].final_ms;"))
 PYM

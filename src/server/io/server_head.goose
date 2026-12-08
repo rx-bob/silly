@@ -69,7 +69,8 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
         };
     } else {
         connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
-        if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off && parsed.framing != BodyFraming.Chunked && parsed.content_length <= 0 {
+        if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off
+            && parsed.framing != BodyFraming.Chunked && parsed.content_length <= 0 {
             connection.timing[0].body_ms = connection.timing[0].head_ms;
         }
         if finish_policy_request(connection, buffers, options, parsed, E) {

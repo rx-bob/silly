@@ -10,7 +10,7 @@ const child = spawn(binary,['http2',String(port)],{
   env: { ...process.env, SILLY_TEST_SERVER_TIMING:'1', SILLY_TEST_TIMING_HOST:'1', SILLY_H2_TEST_LIMITS:'1' },
   stdio: ['ignore','ignore','pipe'],
 });
-captureLogs(child);
+const logs = captureLogs(child);
 
 function h1(method,path,host,body = '') {
   return new Promise((resolve,reject) => {
@@ -47,6 +47,7 @@ try {
   assert.match(globalOnly.headers['server-timing'],/request-header;dur=\d+/);
   assert.equal(globalOnly.trailers['server-timing'],undefined);
   const session = http2.connect('http://127.0.0.1:' + port);
+  session.setTimeout(5000, () => session.destroy(new Error('timing policy deadline')));
   try {
     for (const [authority,path,status,enabled] of [
       ['timed.silly.test','/ok',200,true],['timed.silly.test','/quiet/missing',404,false],
@@ -68,4 +69,4 @@ try {
     }
   } finally { session.destroy(); }
   console.log('Scoped Server-Timing real H1/H2 host/path, 404/405/413, early global response and CORS policy passed');
-} finally { await stopChild(child); }
+} finally { await stopChild(child); logs(); }

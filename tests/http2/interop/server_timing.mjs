@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import http2 from 'node:http2';
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
-import { awaitListener, captureLogs, reservePort, stopChild } from './support.mjs';
+import { awaitListener, captureLogs, captureBody, reservePort, stopChild } from './support.mjs';
 import { timingCredit, timingFragmented, timingUpgrade, timingPeerLimit, timingLargeTrailer } from './frames.mjs';
 
 const [binary, cert, key, caFile] = process.argv.slice(2);
@@ -16,9 +16,15 @@ function collect(session, path, method = 'GET') {
     const interims = [];
     const chunks = [];
     req.on('response', val => { head = val; });
-    req.on('headers', val => interims.push(val));
+    req.on('headers', val => {
+      if (interims.length === 8) {
+        req.destroy(new Error('fixture interim count limit exceeded'));
+        return;
+      }
+      interims.push(val);
+    });
     req.on('trailers', val => { trailers = val; });
-    req.on('data', val => chunks.push(val));
+    captureBody(req, chunks, reject);
     req.on('end', () => resolve({ head, trailers, interims, body: Buffer.concat(chunks).toString() }));
     req.on('error', reject);
     req.end();
@@ -55,6 +61,7 @@ async function h1SameListener(port) {
             resolve();
           });
         });
+        req.setTimeout(5000, () => req.destroy(new Error('timing response deadline')));
         req.on('error', reject);
       });
     }
@@ -80,7 +87,7 @@ async function verify(mode, secure) {
       assert.equal(session.alpnProtocol, 'h2');
       assert(session.socket.authorized);
     }
-    const [a,b] = await Promise.all([collect(session, '/healthz'), collect(session, '/timing-enforce')]);
+    const [a, b] = await Promise.all([collect(session, '/healthz'), collect(session, '/timing-enforce')]);
     timing(a, 'ok', 2);
     timing(b, 'ok', 2);
     timing(await collect(session, '/timing-enforce/empty'), '', 0);
@@ -123,7 +130,6 @@ async function verify(mode, secure) {
       await timingFragmented(port);
       await timingUpgrade(port);
       await timingPeerLimit(port);
-
     }
     console.log('server-timing H2 head/trailers and overlap', mode, secure ? 'CA verified TLS + same listener H1' : 'cleartext');
   } finally {

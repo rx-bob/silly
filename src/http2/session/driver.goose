@@ -132,8 +132,10 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
                 request.informational.sent += max(0, offer.sent - 9) - max(0, before - 9);
             } else {
                 if !request.response_started {
-                    status_timing_phase(turn.hooks.status_source, offer.stream.slot, true,
-                        offer.stream.slot_generation, offer.stream.stream_id as u64, 4);
+                    status_h2_phase(turn.hooks.status_source, offer.stream, StatusPhaseSample {
+                            phase: 4,
+                            ..
+                        });
                 }
                 request.response_started = true;
             }
@@ -153,17 +155,24 @@ fn h2_finish_offer<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&,
     offer: H2WriteOffer&, driver: D&, turn: H2Turn&) {
     if h2_offer_empty(offer) && h2_stream_current(owner.streams, offer.stream) {
         let request .= owner.requests[offer.stream.slot];
-        if request.timing_pending && !request.timing_suppressed && request.timing.len > 0 && !request.cancelled && request.output_finished
+        if request.timing_pending && !request.timing_suppressed && request.timing.len > 0 && !request.cancelled
+            && request.output_finished
             && request.response_sent == request.response_count && request.header_started
             && request.header_sent >= request.header_block.len - request.terminal_bytes
             && request.timing[0].terminal_ms < 0 {
-            request.timing[0].terminal_ms = if turn.timing_stamp >= 0 { turn.timing_stamp } else { timing_clock() };
+            request.timing[0].terminal_ms = if turn.timing_stamp >= 0 {
+                turn.timing_stamp
+            } else {
+                timing_clock()
+            };
         }
         if request.cancelled && !h2_stream_key_equal(session.output_continuation, offer.stream) {
             h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Cancelled, O);
         } else if offer.end_stream {
-            status_timing_phase(turn.hooks.status_source, offer.stream.slot, true,
-                offer.stream.slot_generation, offer.stream.stream_id as u64, 5);
+            status_h2_phase(turn.hooks.status_source, offer.stream, StatusPhaseSample {
+                    phase: 5,
+                    ..
+                });
             let stream .= owner.streams.slots[offer.stream.slot];
             if stream.phase == H2StreamPhase.HalfClosedRemote {
                 h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Delivered, O);
@@ -239,7 +248,11 @@ fn h2_read_ready<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&
         && !session.failed {
         let last = min(connection.staged_bytes, connection.staged_read + turn.options.work_bytes_per_turn - bytes);
         if session.decoder.header_used == 0 && session.decoder.payload_used == 0 && server_timing_any(driver) {
-            session.frame_started_ms = if connection.staged_ms >= 0 { connection.staged_ms } else { turn.now };
+            session.frame_started_ms = if connection.staged_ms >= 0 {
+                connection.staged_ms
+            } else {
+                turn.now
+            };
         }
         let result = http2_wire::read_frame(session.decoder, turn.staging[connection.staged_read..last]);
         connection.staged_read += result.consumed_bytes;

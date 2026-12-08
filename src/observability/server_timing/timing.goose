@@ -1,7 +1,8 @@
 namespace silly;
 
-import std;
 import quill from "../../../vendors/quill";
+
+import std;
 
 struct ProxyTimingFacts {
     start_ms: i64 = -1,
@@ -28,13 +29,15 @@ fn timing_snapshot(storage: TimingFacts[:]) -> TimingFacts {
     return if storage.len > 0 {
         storage[0]
     } else {
-        TimingFacts {}
+        TimingFacts {
+        }
     };
 }
 
 fn reset_timing(storage: TimingFacts[:]) {
     if storage.len > 0 {
-        storage[0] = TimingFacts {};
+        storage[0] = TimingFacts {
+        };
     }
 }
 
@@ -45,7 +48,7 @@ fn share_access_timing(connection: Connection&) {
     }
 }
 
-fn server_timing_enabled<A, S>(ctx: Context<A, S>&) -> bool {
+fn server_timing_enabled<A, S>(ctx: Context<A, S> & ) -> bool {
     return ctx.request.server_timing != ServerTiming.Off;
 }
 
@@ -105,7 +108,11 @@ fn prepare_timed_h1_head_with<Clock, Render>(out: u8[>..]&, response: Response&,
     if connection.response_policy.server_timing == ServerTiming.Off || connection.timing.len == 0 {
         return prepare_response_head(out, response, options, cap);
     }
-    connection.timing[0].final_ms = if stamp >= 0 { stamp } else { Clock() };
+    connection.timing[0].final_ms = if stamp >= 0 {
+        stamp
+    } else {
+        Clock()
+    };
     connection.timing_pending = false;
     connection.timing_head_bytes = 0;
     let base = plan_response_wire(response, options);
@@ -120,26 +127,24 @@ fn prepare_timed_h1_head_with<Clock, Render>(out: u8[>..]&, response: Response&,
     if header_ok {
         selected.timing_value = early;
     }
-    let early_bytes = if selected.timing_value.len > 0 { 13 + selected.timing_value.len } else { 0 };
+    let early_bytes = if selected.timing_value.len > 0 {
+        13 + selected.timing_value.len
+    } else {
+        0
+    };
     let trailer_ok = options.http_minor == 1 && response_trailer_eligible(response.status, options.request_method)
         && (base.framing == ResponseFraming.Chunked || connection.response_policy.server_timing == ServerTiming.Enforce)
-        && response.header_fields.len + (if early_bytes > 0 { 1 } else { 0 }) < response.limits.header_count_max
+        && response.header_fields.len + (if early_bytes > 0 {
+            1
+        } else {
+            0
+        }) < response.limits.header_count_max
         && TIMING_TRAILER_RESERVE <= response.limits.header_bytes_max - response.header_bytes.len - early_bytes
         && TIMING_TRAILER_RESERVE <= response.limits.header_line_bytes_max;
     if trailer_ok {
         selected.timing_trailer = true;
         let plan = prepare_response_head(out, response, selected, cap);
-        var reserve = TIMING_TRAILER_RESERVE;
-        if response.mode == ResponseBodyMode.Buffered {
-            var ending: u8[>..] = [];
-            let end_error = write_response_trailer_end(ending,
-                response.header_fields[response_head_count(response)..], response.header_bytes, cap);
-            if end_error == ResponseError.None {
-                reserve += ending.len + (if plan.body_bytes > 0 { 20 } else { 0 });
-            } else {
-                reserve = cap;
-            }
-        }
+        let reserve = timing_h1_terminal_reserve(response, plan.body_bytes, cap);
         if plan.error == ResponseError.None && reserve <= cap - out.len {
             connection.timing_pending = true;
             connection.timing_head_bytes = early_bytes;
@@ -158,11 +163,34 @@ fn prepare_timed_h1_head_with<Clock, Render>(out: u8[>..]&, response: Response&,
     return prepare_response_head(out, response, options, cap);
 }
 
+fn timing_h1_terminal_reserve(response: Response&, body_bytes: i64, cap: i64) -> i64 {
+    var reserve = TIMING_TRAILER_RESERVE;
+    if response.mode == ResponseBodyMode.Buffered {
+        var ending: u8[>..] = [];
+        let end_error = write_response_trailer_end(ending,
+            response.header_fields[response_head_count(response)..], response.header_bytes, cap);
+        if end_error == ResponseError.None {
+            reserve += ending.len + (if body_bytes > 0 {
+                    20
+                } else {
+                    0
+                });
+        } else {
+            reserve = cap;
+        }
+    }
+    return reserve;
+}
+
 fn observe_timing_storage(options: ServerOptions, h2: bool, count: i64) {
     if options.http2_test_observations && quill::enabled(options.resolved_logger, quill::INFO) {
         options.resolved_logger.info("server timing storage") {
             event =>
-            event.text("transport", if h2 { "h2" } else { "h1" });
+            event.text("transport", if h2 {
+                    "h2"
+                } else {
+                    "h1"
+                });
             event.int("slots", count);
         };
     }

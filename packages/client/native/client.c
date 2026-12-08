@@ -506,6 +506,16 @@ static void client_header_trim(const char *bytes, size_t *first, size_t *last) {
     }
 }
 
+static void client_record_response_timing(struct client_slot *slot) {
+    if (!slot->capture_timing || slot->timing_response_ms >= 0) {
+        return;
+    }
+    slot->timing_response_ms = client_now();
+    if (slot->timing_send_event_ms >= 0 && (!slot->body_mode || slot->upload_done)) {
+        slot->timing_sent_ms = slot->timing_send_event_ms;
+    }
+}
+
 static void client_header_status(struct client_slot *slot, const char *bytes, size_t length) {
     if (length >= 12 && !memcmp(bytes, "HTTP/", 5) && bytes[8] == ' ' && bytes[9] >= '0' &&
         bytes[9] <= '9' && bytes[10] >= '0' && bytes[10] <= '9' && bytes[11] >= '0' &&
@@ -525,13 +535,7 @@ static void client_header_status(struct client_slot *slot, const char *bytes, si
             ++slot->interim_count;
         } else {
             slot->phase = P_BODY;
-            if (slot->capture_timing && slot->timing_response_ms < 0) {
-                slot->timing_response_ms = client_now();
-                if (slot->timing_send_event_ms >= 0 &&
-                    (!slot->body_mode || slot->upload_done)) {
-                    slot->timing_sent_ms = slot->timing_send_event_ms;
-                }
-            }
+            client_record_response_timing(slot);
         }
         if (slot->http_status == 101) {
             slot->error = C_PROTOCOL;
@@ -839,6 +843,21 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
     return CURLE_OK;
 }
 
+static CURLcode client_configure_timing(struct client_slot *slot) {
+    if (!slot->capture_timing) {
+        return CURLE_OK;
+    }
+    CURLcode code = curl_easy_setopt(slot->easy, CURLOPT_VERBOSE, 1L);
+    if (code != CURLE_OK) {
+        return code;
+    }
+    code = curl_easy_setopt(slot->easy, CURLOPT_DEBUGFUNCTION, client_debug);
+    if (code != CURLE_OK) {
+        return code;
+    }
+    return curl_easy_setopt(slot->easy, CURLOPT_DEBUGDATA, slot);
+}
+
 static CURLcode client_configure_response(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
@@ -870,19 +889,9 @@ static CURLcode client_configure_response(struct client_slot *slot) {
     if (code != CURLE_OK) {
         return code;
     }
-    if (slot->capture_timing) {
-        code = curl_easy_setopt(easy, CURLOPT_VERBOSE, 1L);
-        if (code != CURLE_OK) {
-            return code;
-        }
-        code = curl_easy_setopt(easy, CURLOPT_DEBUGFUNCTION, client_debug);
-        if (code != CURLE_OK) {
-            return code;
-        }
-        code = curl_easy_setopt(easy, CURLOPT_DEBUGDATA, slot);
-        if (code != CURLE_OK) {
-            return code;
-        }
+    code = client_configure_timing(slot);
+    if (code != CURLE_OK) {
+        return code;
     }
     code = curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, slot->method);
     if (code != CURLE_OK) {
@@ -997,8 +1006,9 @@ static CURLcode client_configure(struct client_slot *slot) {
 static void client_complete(struct client_slot *slot, int error, CURLcode code) {
     long status = 0;
     long connects = 0;
+    int64_t completion_ms = -1;
     if (!error && slot->capture_timing && slot->timing_complete_ms < 0) {
-        slot->timing_complete_ms = client_now();
+        completion_ms = client_now();
     }
     if (slot->easy) {
         curl_easy_getinfo(slot->easy, CURLINFO_RESPONSE_CODE, &status);
@@ -1031,6 +1041,9 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
     }
     if (!error) {
         slot->phase = P_COMPLETE;
+        if (completion_ms >= 0) {
+            slot->timing_complete_ms = completion_ms;
+        }
     }
     slot->http_status = status;
     slot->connects = connects;
@@ -1080,6 +1093,16 @@ static struct client_slot *client_next_queued(void) {
     return next;
 }
 
+static void client_activate(struct client_slot *slot) {
+    slot->status = C_ACTIVE;
+    slot->phase = P_CONNECT;
+    slot->phase_ms = slot->activity_ms = client_now();
+    if (slot->capture_timing && slot->timing_start_ms < 0) {
+        slot->timing_start_ms = slot->phase_ms;
+    }
+    ++client_pool.active;
+}
+
 static void client_admit_queued(void) {
     for (int turn = 0; turn < client_pool.capacity; ++turn) {
         pthread_mutex_lock(&client_lock);
@@ -1091,13 +1114,7 @@ static void client_admit_queued(void) {
         int cancel = next->cancelled;
         int expired = client_expired(next, client_now());
         if (!cancel && !expired) {
-            next->status = C_ACTIVE;
-            next->phase = P_CONNECT;
-            next->phase_ms = next->activity_ms = client_now();
-            if (next->capture_timing && next->timing_start_ms < 0) {
-                next->timing_start_ms = next->phase_ms;
-            }
-            ++client_pool.active;
+            client_activate(next);
         }
         pthread_mutex_unlock(&client_lock);
         if (cancel || expired) {
@@ -1187,6 +1204,12 @@ static void client_turn_slots(void) {
     client_admit_queued();
 }
 
+static void client_record_network_completion(struct client_slot *slot) {
+    if (slot->capture_timing && slot->timing_complete_ms < 0) {
+        slot->timing_complete_ms = client_now();
+    }
+}
+
 static void client_messages(void) {
     int count;
     CURLMsg *message;
@@ -1201,9 +1224,7 @@ static void client_messages(void) {
             int deferred = message->data.result == CURLE_OK && slot->decoded;
             if (deferred) {
                 slot->network_done = 1;
-                if (slot->capture_timing && slot->timing_complete_ms < 0) {
-                    slot->timing_complete_ms = client_now();
-                }
+                client_record_network_completion(slot);
                 client_notify();
             }
             pthread_mutex_unlock(&client_lock);
@@ -1503,7 +1524,8 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     if (!options.data || options.len < 5 || options.len > 133 || options.data[0] < 0 ||
         options.data[0] > 2 || options.data[1] < -1 || options.data[2] < 0 || options.data[2] > 1 ||
         options.data[4] < 0 ||
-        options.data[4] > CLIENT_CAPTURE_TIMING + CLIENT_CAPTURE_INFORMATIONAL + CLIENT_LOG_RECEIPT ||
+        options.data[4] >
+            CLIENT_CAPTURE_TIMING + CLIENT_CAPTURE_INFORMATIONAL + CLIENT_LOG_RECEIPT ||
         options.data[4] % CLIENT_LOG_MODES == CLIENT_LOG_MODES - 1) {
         return -C_INVALID;
     }
@@ -1571,8 +1593,9 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     slot->log_hops = options.data[3];
     slot->log_correlation_len = (size_t)(options.len - 5);
     slot->log_proxy_owned = options.data[4] % CLIENT_LOG_MODES != 0;
-    slot->capture_informational = (options.data[4] & CLIENT_CAPTURE_INFORMATIONAL) != 0;
-    slot->capture_timing = (options.data[4] & CLIENT_CAPTURE_TIMING) != 0;
+    slot->capture_informational =
+        ((uint64_t)options.data[4] & (uint64_t)CLIENT_CAPTURE_INFORMATIONAL) != 0;
+    slot->capture_timing = ((uint64_t)options.data[4] & (uint64_t)CLIENT_CAPTURE_TIMING) != 0;
     slot->timing_start_ms = -1;
     slot->timing_ready_ms = -1;
     slot->timing_send_event_ms = -1;
@@ -1830,11 +1853,11 @@ int64_t silly_client_poll(int64_t epoch, int64_t token, client_ints fields) {
         fields.data[9] = slot->informational_pending;
     }
     if (fields.len >= 15) {
-        fields.data[10] = slot->capture_timing ? slot->timing_start_ms : -1;
-        fields.data[11] = slot->capture_timing ? slot->timing_ready_ms : -1;
-        fields.data[12] = slot->capture_timing ? slot->timing_sent_ms : -1;
-        fields.data[13] = slot->capture_timing ? slot->timing_response_ms : -1;
-        fields.data[14] = slot->capture_timing ? slot->timing_complete_ms : -1;
+        fields.data[10] = slot->timing_start_ms;
+        fields.data[11] = slot->timing_ready_ms;
+        fields.data[12] = slot->timing_sent_ms;
+        fields.data[13] = slot->timing_response_ms;
+        fields.data[14] = slot->timing_complete_ms;
     }
     pthread_mutex_unlock(&client_lock);
     return 0;

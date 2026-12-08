@@ -45,9 +45,6 @@ for current in debug optimized; do
     node tests/http2/interop/timing_h1.mjs "$root/reference-$current" "$root/server.pem" "$root/server.key" "$root/ca.pem"
     node tests/http2/interop/server_timing.mjs "$root/reference-$current" "$root/server.pem" "$root/server.key" "$root/ca.pem"
     node tests/http2/interop/timing_policy.mjs "$root/reference-$current"
-
-
-
     "$goose_bin" build tests/runtime/fixtures/status/status_fixture.goose --offline "$flag" -o "$root/status-$current"
     python3 tests/runtime/fixtures/status/check_status.py "$root/status-$current"
     node tests/runtime/fixtures/status/check_http2.mjs "$root/status-$current"

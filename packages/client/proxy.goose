@@ -59,7 +59,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
             client.has_logger = true;
         }
         state.failure.error = admit_proxy_request(state, ctx.request, options, client, fields,
-            capture_informational, capture_timing);
+            capture_informational);
     }
     let result = silly::start_stream(ctx, 200, state);
     if result != silly::ResponseError.None {
@@ -75,7 +75,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
 
 fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
     options: ProxyOptions, client: Client, fields: RequestHeader[:],
-    capture_informational: bool = false, capture_timing: bool = false) -> ClientError {
+    capture_informational: bool = false) -> ClientError {
     var outgoing = RequestOptions {
         method: request.method,
         headers: fields,
@@ -106,7 +106,7 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             return ClientError.Invalid;
         },
     }
-    let admitted = submit_proxy_request(client, options.target_url, outgoing, capture_timing);
+    let admitted = submit_proxy_request(client, options.target_url, outgoing, state.capture_timing);
     if admitted.ok {
         state.upstream = admitted.request;
     }

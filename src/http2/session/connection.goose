@@ -136,7 +136,8 @@ struct H2RequestSlot {
 
 fn reset_h2_request_slot(request: H2RequestSlot&) {
     reset_timing(request.timing);
-    let empty = H2RequestSlot {};
+    let empty = H2RequestSlot {
+    };
     request.timing_pending = empty.timing_pending;
     request.timing_suppressed = empty.timing_suppressed;
     request.timing_head_bytes = empty.timing_head_bytes;
@@ -457,45 +458,6 @@ fn h2_next_credit(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
         if stream.window.grant_pending > 0 && !owner.requests[key.slot].cancelled {
             let amount = h2_receive_offer(stream.window);
             return h2_offer_start(session.offer, 8, 0, key.stream_id, h2_u32(amount));
-        }
-    }
-    return false;
-}
-
-fn h2_output_ready(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
-    return session.failed || !h2_offer_empty(session.offer) || session.control_count > 0
-        || session.drain_phase == H2DrainPhase.AnnouncementPending
-        || session.drain_phase == H2DrainPhase.FinalPending
-        || session.output_continuation.slot >= 0 || session.ready_keys.len > 0
-        || h2_credit_ready(owner, session);
-}
-
-fn h2_schedule_output(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
-    if !h2_offer_empty(session.offer) {
-        return true;
-    }
-    if session.output_continuation.slot >= 0 {
-        if !h2_stream_current(owner.streams, session.output_continuation) {
-            h2_fail(session, 2);
-            return false;
-        }
-        return h2_schedule_slot(owner, session, session.output_continuation.slot);
-    }
-    if h2_next_control(owner, session) {
-        return true;
-    }
-    if session.failed {
-        return false;
-    }
-    if h2_next_credit(owner, session) {
-        return true;
-    }
-    while session.ready_keys.len > 0 {
-        let key = session.ready_keys[0];
-        h2_remove_key(session.ready_keys, key);
-        if h2_stream_current(owner.streams, key) && h2_slot_ready(owner, session, key.slot)
-            && h2_schedule_slot(owner, session, key.slot) {
-            return true;
         }
     }
     return false;

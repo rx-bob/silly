@@ -246,7 +246,10 @@ fn h2c_reserve<D>(owner: H2OwnerStorage&, connection: Connection&, buffers: Conn
     let request .= owner.requests[key.slot];
     reset_h2_request_slot(request);
     status_h2_from_header(buffers.hooks.status_source, connection, key, true);
-    status_timing_phase(buffers.hooks.status_source, key.slot, true, key.slot_generation, 1, 2);
+    status_timing_phase(buffers.hooks.status_source, key.slot, true, key.slot_generation, 1, StatusPhaseSample {
+            phase: 2,
+            ..
+        });
     request.headers = decoded;
     if request.timing.len > 0 && connection.timing.len > 0 {
         request.timing[0] = connection.timing[0];

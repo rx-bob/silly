@@ -141,11 +141,31 @@ fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> Clien
         pauses: fields[8],
         informational_pending: fields[9],
         proxy_timing: silly::ProxyTimingFacts {
-            start_ms: if fields.len >= 15 { fields[10] } else { -1 },
-            ready_ms: if fields.len >= 15 { fields[11] } else { -1 },
-            sent_ms: if fields.len >= 15 { fields[12] } else { -1 },
-            response_ms: if fields.len >= 15 { fields[13] } else { -1 },
-            complete_ms: if fields.len >= 15 { fields[14] } else { -1 },
+            start_ms: if fields.len >= 15 {
+                fields[10]
+            } else {
+                -1
+            },
+            ready_ms: if fields.len >= 15 {
+                fields[11]
+            } else {
+                -1
+            },
+            sent_ms: if fields.len >= 15 {
+                fields[12]
+            } else {
+                -1
+            },
+            response_ms: if fields.len >= 15 {
+                fields[13]
+            } else {
+                -1
+            },
+            complete_ms: if fields.len >= 15 {
+                fields[14]
+            } else {
+                -1
+            },
         },
     };
 }

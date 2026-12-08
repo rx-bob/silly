@@ -86,7 +86,11 @@ fn status_timing_begin(source: StatusSource?, slot: i64, h2: bool, generation: u
         generation: generation,
         request: request,
         start: if source.duration_stats {
-            if stamp >= 0 { stamp } else { status_duration_clock(source) }
+            if stamp >= 0 {
+                stamp
+            } else {
+                status_duration_clock(source)
+            }
         } else {
             source.now
         },
@@ -103,7 +107,23 @@ fn status_timing_begin(source: StatusSource?, slot: i64, h2: bool, generation: u
     }
 }
 
-fn status_timing_phase(source: StatusSource?, slot: i64, h2: bool, generation: u64, request: u64, phase: i64, stamp: i64 = -1) {
+struct StatusPhaseSample {
+    phase: i64,
+    stamp: i64 = -1,
+}
+
+fn status_h1_phase(source: StatusSource?, connection: Connection&, sample: StatusPhaseSample) {
+    status_timing_phase(source, connection.slot, false, connection.generation, connection.request_generation, sample);
+}
+
+fn status_h2_phase(source: StatusSource?, key: H2StreamKey, sample: StatusPhaseSample) {
+    status_timing_phase(source, key.slot, true, key.slot_generation, key.stream_id as u64, sample);
+}
+
+fn status_timing_phase(source: StatusSource?, slot: i64, h2: bool, generation: u64,
+    request: u64, sample: StatusPhaseSample) {
+    let phase = sample.phase;
+    let stamp = sample.stamp;
     guard source else {
         return;
     }
@@ -132,9 +152,17 @@ fn status_timing_phase(source: StatusSource?, slot: i64, h2: bool, generation: u
     }
     let boundaries .= phases[slot];
     if phase == 1 && boundaries.head < 0 {
-        boundaries.head = if stamp >= 0 { stamp } else { status_duration_clock(source) };
+        boundaries.head = if stamp >= 0 {
+            stamp
+        } else {
+            status_duration_clock(source)
+        };
     } else if phase == 2 && boundaries.body < 0 {
-        boundaries.body = if stamp >= 0 { stamp } else { status_duration_clock(source) };
+        boundaries.body = if stamp >= 0 {
+            stamp
+        } else {
+            status_duration_clock(source)
+        };
     } else if phase == 3 && boundaries.processing < 0 {
         boundaries.processing = status_duration_clock(source);
     } else if phase == 4 && boundaries.response < 0 {

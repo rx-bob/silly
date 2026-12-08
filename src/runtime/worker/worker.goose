@@ -160,35 +160,55 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
                 continue;
             }
         }
-        let generation = connections[index].generation + 1;
-        let timing = connections[index].timing;
-        reset_timing(timing);
-        connections[index] = Connection {
-            listener_id: message.listener_id,
-            accepted_ms: accepted,
-            h2_allowed: h2_listener(options.listener_protocols[message.listener_id]),
-            allow_h2c_upgrade: protocol_allow_h2c_upgrade(options.listener_protocols[message.listener_id]),
-            h2_detecting: h2_listener(options.listener_protocols[message.listener_id]) && session == 0,
-            http2_limits: protocol_http2_limits(options.listener_protocols[message.listener_id]),
-            tls_provider: provider,
-            tls_session: session,
-            socket: socket,
-            generation: generation,
-            phase: if session == 0 {
-                ConnectionPhase.Reading
-            } else {
-                ConnectionPhase.Handshake
-            },
-            active_ms: now,
-            phase_started_ms: now,
-            ..
-        };
-        connections[index].timing = timing;
+        admit_worker_connection(connections[index], options, socket, WorkerAcceptFacts {
+                listener_id: message.listener_id,
+                provider: provider,
+                session: session,
+                accepted: accepted,
+                now: now,
+            });
         if session == 0 {
             status_plain_setup(status, accepted);
         }
     }
     return true;
+}
+
+struct WorkerAcceptFacts {
+    listener_id: i64,
+    provider: i64,
+    session: i64,
+    accepted: i64,
+    now: i64,
+}
+
+fn admit_worker_connection(connection: Connection&, options: ServerOptions,
+    socket: silly_transport::Descriptor, accept: WorkerAcceptFacts) {
+    let session = accept.session;
+    let generation = connection.generation + 1;
+    let timing = connection.timing;
+    reset_timing(timing);
+    connection = Connection {
+        listener_id: accept.listener_id,
+        accepted_ms: accept.accepted,
+        h2_allowed: h2_listener(options.listener_protocols[accept.listener_id]),
+        allow_h2c_upgrade: protocol_allow_h2c_upgrade(options.listener_protocols[accept.listener_id]),
+        h2_detecting: h2_listener(options.listener_protocols[accept.listener_id]) && session == 0,
+        http2_limits: protocol_http2_limits(options.listener_protocols[accept.listener_id]),
+        tls_provider: accept.provider,
+        tls_session: session,
+        socket: socket,
+        generation: generation,
+        phase: if session == 0 {
+            ConnectionPhase.Reading
+        } else {
+            ConnectionPhase.Handshake
+        },
+        active_ms: accept.now,
+        phase_started_ms: accept.now,
+        ..
+    };
+    connection.timing = timing;
 }
 
 fn worker_io_failure(error: ServerError, io: silly_transport::IoResult) -> ServerResult {

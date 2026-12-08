@@ -525,14 +525,12 @@ export async function timingCredit(port) {
     const head = await peer.until(item => item.stream === 1 && item.type === 1);
     assert.equal(head.flags & 1, 0);
     assert(head.payload.includes(Buffer.from('server-timing')));
-    // An empty body is not DATA-window limited.
     peer.headers(3, request(port, '/timing-enforce/empty'));
     const empty = [];
     await peer.until(item => item.stream === 3 && item.type === 1 && (item.flags & 1) !== 0,
       item => empty.push(item));
     assert(empty.some(item => item.stream === 3 && item.payload.includes(Buffer.from('response;dur='))));
     assert(!empty.some(item => item.stream === 1 && (item.type === 0 || item.type === 1)));
-    // While stream 1 still has zero credit its body and terminal block must not advance.
     await delay(150);
     const held = [];
     await peer.ping(item => held.push(item));
@@ -544,7 +542,6 @@ export async function timingCredit(port) {
     assert.equal(Buffer.concat(body).toString(), 'ok');
     const sample = /response;dur=(\d+)/.exec(terminal.payload.toString('ascii'));
     assert(sample && Number(sample[1]) >= 100, 'late response must include the held window duration');
-    // Cancel a held request while another finishes, then reuse its capacity.
     peer.headers(5, request(port, '/healthz'));
     await peer.until(item => item.type === 1 && item.stream === 5);
     peer.headers(7, request(port, '/timing-enforce/empty'));

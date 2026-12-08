@@ -217,8 +217,10 @@ fn service_stream_write<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connect
     connection.completion.wire_bytes += result.count;
     if result.count > 0 {
         if !connection.response_started {
-            status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
-                connection.request_generation, 4);
+            status_h1_phase(buffers.hooks.status_source, connection, StatusPhaseSample {
+                    phase: 4,
+                    ..
+                });
         }
         connection.response_started = true;
         connection.active_ms = now;
@@ -279,10 +281,18 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
                         connection.timing[0].proxy = metadata.proxy_timing_completed;
                         let late = timing_late(connection.timing[0]);
                         if late.len > 0 && late.len + 17 <= buffers.head.len - ending.len
-                            && metadata.header_fields.len + (if connection.timing_head_bytes > 0 { 1 } else { 0 }) < metadata.trailer_limit_count
-                            && late.len + 13 <= metadata.trailer_limit_bytes - metadata.header_bytes.len - connection.timing_head_bytes {
+                            && metadata.header_fields.len + (if connection.timing_head_bytes > 0 {
+                                1
+                            } else {
+                                0
+                            }) < metadata.trailer_limit_count
+                            && late.len + 13 <= metadata.trailer_limit_bytes
+                            - metadata.header_bytes.len - connection.timing_head_bytes {
                             ending.resize(ending.len - 2, 0);
-                            append_wire_field(ending, HeaderView {name: "Server-Timing", value: late});
+                            append_wire_field(ending, HeaderView {
+                                    name: "Server-Timing",
+                                    value: late
+                                });
                             ending.append("\r\n");
                         }
                     }

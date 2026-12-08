@@ -21,12 +21,7 @@ checkfree fn copy_server_bytes(target: u8[:], source: u8[:]) {
 }
 
 fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions, driver: D&) {
-    if !connection.streamed_input {
-        status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
-            connection.request_generation, 2, if connection.timing.len > 0 { connection.timing[0].body_ms } else { -1 });
-    }
-    status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
-        connection.request_generation, 3);
+    status_reply_timing(connection, buffers.hooks.status_source);
     if connection.execution_lane >= 0 {
         let outcome = queue_execution(driver, connection, buffers);
         connection.completion.execution = outcome;
@@ -82,6 +77,24 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     if failure.error != ResponseError.None {
         render_reply(connection, buffers, options, wire_options, failure, E);
     }
+}
+
+fn status_reply_timing(connection: Connection&, source: StatusSource?) {
+    if !connection.streamed_input {
+        status_h1_phase(source, connection, StatusPhaseSample {
+                phase: 2,
+                stamp: if connection.timing.len > 0 {
+                    connection.timing[0].body_ms
+                } else {
+                    -1
+                },
+                ..
+            });
+    }
+    status_h1_phase(source, connection, StatusPhaseSample {
+            phase: 3,
+            ..
+        });
 }
 
 fn prepare_application_informational(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
@@ -345,4 +358,39 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
             + 1) * server_h1_informational_capacity(options))],
         access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
     };
+}
+
+fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, stamp: i64 = -1) -> bool {
+    if !connection.timing_pending || connection.timing.len == 0 || status != WireStatus.Complete {
+        return false;
+    }
+    if connection.head_sent != connection.head_bytes || connection.body_sent != connection.body_bytes {
+        return false;
+    }
+    connection.timing_pending = false;
+    connection.timing[0].terminal_ms = if stamp >= 0 {
+        stamp
+    } else {
+        timing_clock()
+    };
+    let late = timing_late(connection.timing[0]);
+    let offset = connection.head_bytes + connection.terminal_bytes - 2;
+    if late.len > 0 && offset >= connection.head_bytes && late.len + 19 <= connection.timing_cap - offset {
+        var suffix: u8[>..] = [];
+        append_wire_field(suffix, HeaderView {
+                name: "Server-Timing",
+                value: late
+            });
+        suffix.append("\r\n");
+        copy_server_bytes(head[offset..], suffix);
+        connection.terminal_bytes += suffix.len - 2;
+    }
+    return true;
+}
+
+fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
+    if connection.generation == generation && connection.phase != ConnectionPhase.Free
+        && connection.tls_want != 0 && (events & connection.tls_want) != 0 {
+        connection.tls_ready = true;
+    }
 }

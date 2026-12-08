@@ -8,7 +8,7 @@ import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { awaitListener, captureLogs, reservePort, stopChild } from './support.mjs';
+import { awaitListener, captureLogs, captureBody, readBounded, reservePort, stopChild } from './support.mjs';
 
 const [binary, cert, key, caFile] = process.argv.slice(2);
 const ca = readFileSync(caFile);
@@ -47,12 +47,18 @@ async function verify(mode, secure) {
         if (socket) assert.equal(res.socket, socket, 'same socket expected');
         else socket = res.socket;
         const chunks = [];
-        res.on('data', chunk => chunks.push(chunk));
+        captureBody(res, chunks, reject);
         res.on('end', () => resolve({ status: res.statusCode, headers: res.headers,
           trailers: res.trailers, interims, body: Buffer.concat(chunks).toString() }));
         res.on('error', reject);
       });
-      req.on('information', info => interims.push(info));
+      req.on('information', info => {
+        if (interims.length === 8) {
+          req.destroy(new Error('fixture interim count limit exceeded'));
+          return;
+        }
+        interims.push(info);
+      });
       req.setTimeout(5000, () => req.destroy(new Error('timing response deadline')));
       req.on('error', reject);
       req.end();
@@ -123,9 +129,7 @@ async function verify(mode, secure) {
       try {
         await once(raw,'connect');
         raw.end('GET /timing-enforce HTTP/1.0\r\n\r\n');
-        const chunks = [];
-        for await (const chunk of raw) chunks.push(chunk);
-        const response = Buffer.concat(chunks).toString();
+        const response = await readBounded(raw);
         assert.match(response,/^HTTP\/1\.0 200 /);
         assert.match(response,/Content-Length: 2/);
         assert.match(response,/Server-Timing: .*process;dur=\d+/);
@@ -139,9 +143,7 @@ async function verify(mode, secure) {
         raw.write('GET /hint-held HTTP/1.1\r\nHost: localhost\r\n\r\nGET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
         await delay(150);
         writeFileSync(gate,'');
-        const chunks = [];
-        for await (const chunk of raw) chunks.push(chunk);
-        const data = Buffer.concat(chunks).toString();
+        const data = await readBounded(raw);
         const heads = data.match(/HTTP\/1\.1 200 OK[\s\S]*?\r\n\r\n/g);
         assert.equal(heads?.length,2);
         const held = /process;dur=(\d+)/.exec(heads[0]);

@@ -72,3 +72,28 @@ export async function awaitListener(port, child) {
   }
   throw new Error('server startup deadline exceeded');
 }
+
+export function captureBody(stream, parts, reject, limit = 65536) {
+  let bytes = 0;
+  stream.on('data', chunk => {
+    if (chunk.length > limit - bytes) {
+      reject(new Error('fixture body capture limit exceeded'));
+      stream.destroy();
+      return;
+    }
+    bytes += chunk.length;
+    parts.push(chunk);
+  });
+}
+
+export async function readBounded(socket, limit = 65536) {
+  socket.setTimeout(5000, () => socket.destroy(new Error('fixture socket deadline exceeded')));
+  const parts = [];
+  let bytes = 0;
+  for await (const part of socket) {
+    bytes += part.length;
+    assert(bytes <= limit, 'fixture socket capture limit exceeded');
+    parts.push(part);
+  }
+  return Buffer.concat(parts).toString();
+}

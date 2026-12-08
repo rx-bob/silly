@@ -109,7 +109,8 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         host_listeners: host_listeners,
     };
     for index in router.entries.len {
-        router.entries[index].server_timing = selected_server_timing(plan, router.entries[index].scope, route_path(plan, index));
+        router.entries[index].server_timing = selected_server_timing(plan,
+            router.entries[index].scope, route_path(plan, index));
     }
     return plan;
 }

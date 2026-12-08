@@ -97,12 +97,15 @@ fn checked_buffer_mul(left: i64, right: i64) -> BufferSizeResult {
 // and one possible stream slot (41), plus alignment headroom.
 const RESPONSE_TRAILER_OWNER_BYTES = 64;
 const INFORMATIONAL_OWNER_DESCRIPTOR_BYTES = 320;
-// Inline timing facts, proxy receipt snapshots and cursor bookkeeping.
 const TIMING_OWNER_DESCRIPTOR_BYTES = 160;
 const TIMING_SIDECAR_BYTES = 96;
 
 fn timing_owner_bytes(options: ServerOptions) -> i64 {
-    return TIMING_OWNER_DESCRIPTOR_BYTES + (if options.server_timing_enabled { TIMING_SIDECAR_BYTES } else { 0 });
+    return TIMING_OWNER_DESCRIPTOR_BYTES + (if options.server_timing_enabled {
+            TIMING_SIDECAR_BYTES
+        } else {
+            0
+        });
 }
 
 fn server_h1_informational_capacity(options: ServerOptions) -> i64 {
@@ -178,7 +181,8 @@ fn server_required_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
         }
     }
     per_connection = checked_buffer_add(per_connection.bytes, RESPONSE_TRAILER_OWNER_BYTES
-        + server_h1_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES + timing_owner_bytes(options));
+        + server_h1_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES
+        + timing_owner_bytes(options));
     if !per_connection.ok {
         return per_connection;
     }

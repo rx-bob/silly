@@ -261,7 +261,8 @@ fn server_timing<R>(router: Router<R>&, mode: ServerTiming) {
         return;
     }
     for previous in router.response_policies {
-        if previous.timing_declared && previous.scope == router.current_scope && previous.prefix_bytes == router.prefix_bytes
+        if previous.timing_declared && previous.scope == router.current_scope
+            && previous.prefix_bytes == router.prefix_bytes
             && router.bytes[previous.prefix_start..previous.prefix_start + previous.prefix_bytes]
             == router.bytes[router.prefix_start..router.prefix_start + router.prefix_bytes] {
             route_fail(router, RouteError.InvalidPolicy);
@@ -315,15 +316,15 @@ fn global_server_timing(driver: NoState&) -> ServerTiming {
     return ServerTiming.Off;
 }
 
-fn global_server_timing<R, A>(driver: RouteDriver<R, A>&) -> ServerTiming {
+fn global_server_timing<R, A>(driver: RouteDriver<R, A> & ) -> ServerTiming {
     return global_server_timing(driver.plan);
 }
 
-fn global_server_timing<R, A>(driver: LifecycleDriver<R, A>&) -> ServerTiming {
+fn global_server_timing<R, A>(driver: LifecycleDriver<R, A> & ) -> ServerTiming {
     return global_server_timing(driver.plan);
 }
 
-fn global_server_timing<R, A, S>(driver: StreamDriver<R, A, S>&) -> ServerTiming {
+fn global_server_timing<R, A, S>(driver: StreamDriver<R, A, S> & ) -> ServerTiming {
     return global_server_timing(driver.lifecycle.plan);
 }
 
@@ -331,14 +332,14 @@ fn server_timing_any(driver: NoState&) -> bool {
     return false;
 }
 
-fn server_timing_any<R, A>(driver: RouteDriver<R, A>&) -> bool {
+fn server_timing_any<R, A>(driver: RouteDriver<R, A> & ) -> bool {
     return server_timing_any(driver.plan);
 }
 
-fn server_timing_any<R, A>(driver: LifecycleDriver<R, A>&) -> bool {
+fn server_timing_any<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
     return server_timing_any(driver.plan);
 }
 
-fn server_timing_any<R, A, S>(driver: StreamDriver<R, A, S>&) -> bool {
+fn server_timing_any<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
     return server_timing_any(driver.lifecycle.plan);
 }

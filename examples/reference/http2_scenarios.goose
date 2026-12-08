@@ -147,65 +147,6 @@ fn hint_route(ctx: Context&) {
     }
 }
 
-fn test_server_timing_enabled() -> bool {
-    var enabled: u8[>..] = [];
-    return env("SILLY_TEST_SERVER_TIMING", enabled) && enabled == "1";
-}
-
-fn test_server_timing_routes(router: silly::Router<Route>&) {
-    if !test_server_timing_enabled() {
-        return;
-    }
-    router.server_timing(silly::ServerTiming.On);
-    router.get("/timing-hint-trailers", Route.Service);
-    router.get("/timing-fragmented-trailer", Route.Health);
-    router.scope("/timing-enforce") {
-        group =>
-        group.server_timing(silly::ServerTiming.Enforce);
-        group.get("", Route.Health);
-        group.get("/empty", Route.Health);
-        group.head("", Route.Health);
-        group.get("/204", Route.Health);
-        group.get("/205", Route.Health);
-        group.get("/304", Route.Health);
-    };
-    router.scope("/timing-off") {
-        group =>
-        group.server_timing(silly::ServerTiming.Off);
-        group.get("", Route.Health);
-    };
-    var host_mode: u8[>..] = [];
-    if env("SILLY_TEST_TIMING_HOST", host_mode) && host_mode == "1" {
-        router.alias("localhost");
-        router.alias("127.0.0.1");
-        router.host("timed") {
-            api =>
-            api.alias("timed.silly.test");
-            api.error_policy(7);
-            api.server_timing(silly::ServerTiming.Enforce);
-            api.request_errors(silly::RequestErrorLog.Off);
-            api.cors(silly::CorsPolicy {
-                origin: "https://client.test",
-                ..
-            });
-            api.policy = silly::RoutePolicy {
-                method_not_allowed: true,
-                ..
-            };
-            api.get("/ok", Route.Health);
-            api.post("/tiny", Route.CreateWorkspace, silly::RouteOptions {
-                body_bytes_max: 1,
-                ..
-            });
-            api.scope("/quiet") {
-                quiet =>
-                quiet.server_timing(silly::ServerTiming.Off);
-                quiet.get("", Route.Health);
-            };
-        };
-    }
-}
-
 fn http2_routes(router: silly::Router<Route>&) {
     test_server_timing_routes(router);
     routes(router);
@@ -360,7 +301,11 @@ fn http2_stream_handle(ctx: silly::Context<silly::NoState, StreamState> & , rout
                 ..
             });
     } else if route == Route.Service {
-        let status: i32 = if ctx.request.target == "/timing-enforce/missing-stream" {404} else {200};
+        let status: i32 = if ctx.request.target == "/timing-enforce/missing-stream" {
+            404
+        } else {
+            200
+        };
         assert(ctx.stream(status, StreamState {
                 payload: "deferred",
                 deferred: true,

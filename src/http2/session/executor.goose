@@ -220,7 +220,12 @@ fn encode_h2_lane_response(response: Response&, method: u8[:], initial: LaneRepl
     let plan = h2_encode_timed_response(response, ResponseWireOptions {
             request_method: method,
             ..
-        }, lane.peer_limit, encoded, lane.policy.server_timing, timing, lane.head_limit);
+        }, encoded, timing, H2TimingOptions {
+            peer_limit: lane.peer_limit,
+            mode: lane.policy.server_timing,
+            cap: lane.head_limit,
+            ..
+        });
     reply.timing = timing[0];
     if plan.error != ResponseError.None || encoded.len > lane.head_limit
         || plan.body_bytes > lane.body_limit || plan.body_bytes < 0 {
@@ -331,6 +336,12 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     if rendered {
         status_generated(storage.hooks.status_source, execution_status(outcome));
     }
+    retain_h2_executor_reply(request, target, reply);
+    h2_mark_ready(storage.http2, session, key);
+    return true;
+}
+
+fn retain_h2_executor_reply<Tag>(request: H2RequestSlot&, target: u8[:], reply: ExecReply<Tag>) {
     request.header_block.append(reply.head);
     copy_server_bytes(target, reply.body);
     request.response_count = reply.body.len;
@@ -343,8 +354,6 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     request.timing_pending = reply.timing_pending;
     request.timing_cap = reply.timing_cap;
     request.response_ready = true;
-    h2_mark_ready(storage.http2, session, key);
-    return true;
 }
 
 fn h2_abort_executor_response(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey) {

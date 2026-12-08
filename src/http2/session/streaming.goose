@@ -74,7 +74,12 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
             return false;
         }
     } else {
-        let plan = h2_encode_timed_response(response, wire, session.settings.max_header_list_size, request.header_block, request.policy.server_timing, request.timing, stage.header_limit);
+        let plan = h2_encode_timed_response(response, wire, request.header_block, request.timing, H2TimingOptions {
+                peer_limit: session.settings.max_header_list_size,
+                mode: request.policy.server_timing,
+                cap: stage.header_limit,
+                ..
+            });
         request.timing_pending = plan.timing_pending;
         request.timing_head_bytes = plan.timing_head_bytes;
         request.timing_cap = stage.header_limit;
@@ -140,7 +145,12 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
     if request.timing.len > 0 && request.policy.server_timing != ServerTiming.Off {
         request.timing[0].proxy = metadata.proxy_timing_early;
     }
-    let plan = h2_encode_timed_response(response, options, session.settings.max_header_list_size, request.header_block, request.policy.server_timing, request.timing, slot.retained_cap);
+    let plan = h2_encode_timed_response(response, options, request.header_block, request.timing, H2TimingOptions {
+            peer_limit: session.settings.max_header_list_size,
+            mode: request.policy.server_timing,
+            cap: slot.retained_cap,
+            ..
+        });
     request.timing_pending = plan.timing_pending;
     request.timing_head_bytes = plan.timing_head_bytes;
     request.timing_cap = slot.retained_cap;
@@ -374,9 +384,14 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
     let metadata .= producer.continuation.metadata;
     if request.timing_pending && request.timing.len > 0 {
         request.timing[0].proxy = metadata.proxy_timing_completed;
-        request.timing_suppressed = metadata.header_fields.len + (if request.timing_head_bytes > 0 { 1 } else { 0 })
+        request.timing_suppressed = metadata.header_fields.len + (if request.timing_head_bytes > 0 {
+                1
+            } else {
+                0
+            })
             >= metadata.trailer_limit_count
-            || TIMING_TRAILER_RESERVE > metadata.trailer_limit_bytes - metadata.header_bytes.len - request.timing_head_bytes;
+            || TIMING_TRAILER_RESERVE > metadata.trailer_limit_bytes
+            - metadata.header_bytes.len - request.timing_head_bytes;
     }
     if slot.trailers_eligible && metadata.trailer_count > 0 {
         let before = request.header_block.len;

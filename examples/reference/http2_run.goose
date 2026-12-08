@@ -99,18 +99,18 @@ fn run_http2_mode(mode: u8[:], port: i32, protocols: silly::ListenerProtocols,
         run_http2_executor(port, protocols, context, signal_token)
     } else if mode == "http2-runtime" {
         var runtime = silly::RuntimeOptions {
-                signal_token: signal_token,
-                listener_protocols: [protocols, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1,
+            signal_token: signal_token,
+            listener_protocols: [protocols, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1,
                 silly::ListenerProtocols.Http1],
-                listener_tls_context: [context.handle, 0, 0, 0],
-                worker: silly::WorkerOptions {
-                    send_informational: test_informational_selector(),
-                    http2_test_observations: test_h2_observations(),
-                    handshakes_max: 4,
-                    ..
-                },
+            listener_tls_context: [context.handle, 0, 0, 0],
+            worker: silly::WorkerOptions {
+                send_informational: test_informational_selector(),
+                http2_test_observations: test_h2_observations(),
+                handshakes_max: 4,
                 ..
-            };
+            },
+            ..
+        };
         var budget_mode: u8[>..] = [];
         env("SILLY_H2_TEST_LIMITS", budget_mode);
         if budget_mode == "6" || budget_mode == "7" {
@@ -120,7 +120,11 @@ fn run_http2_mode(mode: u8[:], port: i32, protocols: silly::ListenerProtocols,
             let required = silly::server_required_buffer_bytes(options);
             assert(required.ok);
             runtime.worker.buffer_bytes_max = required.bytes;
-            runtime.buffer_bytes_max = required.bytes - (if budget_mode == "6" { 1 } else { 0 });
+            runtime.buffer_bytes_max = required.bytes - (if budget_mode == "6" {
+                    1
+                } else {
+                    0
+                });
         }
         silly::serve_runtime("127.0.0.1", port, runtime, 0, http2_worker)
     } else {
@@ -264,4 +268,63 @@ fn run_http2_direct_signal(options: silly::ServerOptions, signal_token: i64) -> 
     }
     silly_transport::close(wake.writer);
     return result;
+}
+
+fn test_server_timing_enabled() -> bool {
+    var enabled: u8[>..] = [];
+    return env("SILLY_TEST_SERVER_TIMING", enabled) && enabled == "1";
+}
+
+fn test_server_timing_routes(router: silly::Router<Route>&) {
+    if !test_server_timing_enabled() {
+        return;
+    }
+    router.server_timing(silly::ServerTiming.On);
+    router.get("/timing-hint-trailers", Route.Service);
+    router.get("/timing-fragmented-trailer", Route.Health);
+    router.scope("/timing-enforce") {
+        group =>
+        group.server_timing(silly::ServerTiming.Enforce);
+        group.get("", Route.Health);
+        group.get("/empty", Route.Health);
+        group.head("", Route.Health);
+        group.get("/204", Route.Health);
+        group.get("/205", Route.Health);
+        group.get("/304", Route.Health);
+    };
+    router.scope("/timing-off") {
+        group =>
+        group.server_timing(silly::ServerTiming.Off);
+        group.get("", Route.Health);
+    };
+    var host_mode: u8[>..] = [];
+    if env("SILLY_TEST_TIMING_HOST", host_mode) && host_mode == "1" {
+        router.alias("localhost");
+        router.alias("127.0.0.1");
+        router.host("timed") {
+            api =>
+            api.alias("timed.silly.test");
+            api.error_policy(7);
+            api.server_timing(silly::ServerTiming.Enforce);
+            api.request_errors(silly::RequestErrorLog.Off);
+            api.cors(silly::CorsPolicy {
+                    origin: "https://client.test",
+                    ..
+                });
+            api.policy = silly::RoutePolicy {
+                method_not_allowed: true,
+                ..
+            };
+            api.get("/ok", Route.Health);
+            api.post("/tiny", Route.CreateWorkspace, silly::RouteOptions {
+                    body_bytes_max: 1,
+                    ..
+                });
+            api.scope("/quiet") {
+                quiet =>
+                quiet.server_timing(silly::ServerTiming.Off);
+                quiet.get("", Route.Health);
+            };
+        };
+    }
 }
