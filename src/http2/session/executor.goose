@@ -134,6 +134,21 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         }, H, L, E);
 }
 
+fn lane_informational(lane: H2LaneResponse, key: TransferKey) -> InformationalOutput {
+    return InformationalOutput {
+        cap: min(lane.head_limit, lane.options.response_head_bytes_max),
+        count_max: lane.options.limits.header_count_max,
+        bytes_max: lane.options.limits.header_bytes_max,
+        line_max: lane.options.limits.header_line_bytes_max,
+        policy: lane.options.send_informational,
+        http2: true,
+        peer_limit: lane.peer_limit,
+        lane_wake: lane.wake,
+        lane_key: key,
+        ..
+    };
+}
+
 fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Request, initial: LaneReply,
     lane: H2LaneResponse) -> LaneReply {
     var reply = initial;
@@ -146,8 +161,11 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         header_bytes: headers,
         output: output,
     };
-    var interim = InformationalOutput { cap: min(lane.head_limit, lane.options.response_head_bytes_max), count_max: lane.options.limits.header_count_max, bytes_max: lane.options.limits.header_bytes_max, line_max: lane.options.limits.header_line_bytes_max, policy: lane.options.send_informational, http2: true, peer_limit: lane.peer_limit, lane_wake: lane.wake, lane_key: reply.key, .. };
-    var offer = InformationalOffer { state: interim, bytes: EMPTY_INFORMATIONAL_STORAGE };
+    var interim = lane_informational(lane, reply.key);
+    var offer = InformationalOffer {
+        state: interim,
+        bytes: EMPTY_INFORMATIONAL_STORAGE
+    };
     var ctx = Context<A, NoStream> {
         request: request,
         response: response,
@@ -188,9 +206,14 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         reply.outcome = ExecutionOutcome.Unavailable;
         return reply;
     }
+    return encode_h2_lane_response(response, request.method, reply, lane);
+}
+
+fn encode_h2_lane_response(response: Response&, method: u8[:], initial: LaneReply, lane: H2LaneResponse) -> LaneReply {
+    var reply = initial;
     var encoded: u8[..H2_HEADER_BLOCK_MAX] = [];
     let plan = h2_encode_response(response, ResponseWireOptions {
-            request_method: request.method,
+            request_method: method,
             ..
         }, lane.peer_limit, encoded);
     if plan.error != ResponseError.None || encoded.len > lane.head_limit
@@ -202,7 +225,7 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
     reply.header_list_bytes = plan.header_list_bytes;
     reply.terminal_bytes = plan.terminal_bytes;
     reply.terminal_header_list = plan.terminal_header_list;
-    reply.body.append(output[..plan.body_bytes]);
+    reply.body.append(response.output[..plan.body_bytes]);
     reply.completion.status = response.status;
     return reply;
 }
@@ -264,7 +287,8 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
             h2_abort_executor_response(storage.http2, session, key);
             return false;
         }
-        let retained = retain_lane_informational(request.informational, h2_informational_payload(storage.http2, key.slot), reply.head, reply.header_list_bytes);
+        let retained = retain_lane_informational(request.informational, h2_informational_payload(storage.http2,
+            key.slot), reply.head, reply.header_list_bytes);
         if retained {
             h2_mark_ready(storage.http2, session, key);
         }

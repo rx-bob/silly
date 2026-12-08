@@ -249,7 +249,10 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
     request.informational.bytes_max = turn.options.limits.header_bytes_max;
     request.informational.line_max = turn.options.limits.header_line_bytes_max;
     request.informational.peer_limit = session.settings.max_header_list_size;
-    var interim = InformationalOffer { state: request.informational, bytes: h2_informational_payload(owner, app.key.slot) };
+    var interim = InformationalOffer {
+        state: request.informational,
+        bytes: h2_informational_payload(owner, app.key.slot)
+    };
     let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
     if !allowed {
         return false;

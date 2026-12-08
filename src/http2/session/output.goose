@@ -83,7 +83,8 @@ fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: 
     let stream .= owner.streams.slots[index];
     let request .= owner.requests[index];
     if request.informational.scheduled < request.informational.used {
-        return h2_schedule_informational(session, request.informational, stream.key, h2_informational_payload(owner, index));
+        return h2_schedule_informational(session, request.informational, stream.key,
+            h2_informational_payload(owner, index));
     }
     let head_end = request.header_block.len - request.terminal_bytes;
     if !request.header_started || request.header_sent < head_end {
@@ -177,14 +178,23 @@ fn h2_schedule_trailer_block(session: H2ConnectionState&, request: H2RequestSlot
     return true;
 }
 
-fn h2_schedule_informational(session: H2ConnectionState&, target: InformationalOutput&, key: H2StreamKey, bytes: u8[:]) -> bool {
+fn h2_schedule_informational(session: H2ConnectionState&, target: InformationalOutput&, key: H2StreamKey,
+    bytes: u8[:]) -> bool {
     let block_end = target.ends[target.block_index];
     let first = target.block_index == 0 && target.scheduled == 0
         || target.block_index > 0 && target.scheduled == target.ends[target.block_index - 1];
     let amount = min(min(session.settings.max_frame_size, H2_FRAME_PAYLOAD), block_end - target.scheduled);
     let end = target.scheduled + amount == block_end;
-    if !h2_offer_start(session.offer, if first { 1 } else { 9 },
-        if end { 4 } else { 0 }, key.stream_id, bytes[target.scheduled..target.scheduled + amount]) {
+    if !h2_offer_start(session.offer, if first {
+            1
+        } else {
+            9
+        },
+        if end {
+            4
+        } else {
+            0
+        }, key.stream_id, bytes[target.scheduled..target.scheduled + amount]) {
         return false;
     }
     session.offer.stream = key;
@@ -193,6 +203,11 @@ fn h2_schedule_informational(session: H2ConnectionState&, target: InformationalO
     if end {
         target.block_index += 1;
     }
-    session.output_continuation = if end { H2StreamKey {} } else { key };
+    session.output_continuation = if end {
+        H2StreamKey {
+        }
+    } else {
+        key
+    };
     return true;
 }

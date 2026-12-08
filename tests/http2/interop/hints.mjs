@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import http2 from 'node:http2';
 import net from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
+import { stopChild, captureLogs, reservePort, awaitListener } from './support.mjs';
 import { hintUpgrade, hintZeroCredit, hintFragmented } from './frames.mjs';
 
 const [binary, certificate, key, directory] = process.argv.slice(2);
@@ -14,43 +13,35 @@ const gate = directory + '/hint-release';
 const first = '</a.css>; rel=preload; as=style';
 const second = '</b.js>; rel=preload; as=script';
 const configured = '</configured.css>; rel=preload; as=style';
+const BODY_BYTES_MAX = 65536;
+const HINTS_MAX = 8;
 
-async function reservePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const port = listener.address().port;
-  listener.close();
-  await once(listener, 'close');
-  return port;
+function captureBody(stream, parts, reject) {
+  let bytes = 0;
+  stream.on('data', chunk => {
+    if (chunk.length > BODY_BYTES_MAX - bytes) {
+      reject(new Error('fixture body capture limit exceeded'));
+      stream.destroy();
+      return;
+    }
+    bytes += chunk.length;
+    parts.push(chunk);
+  });
 }
 
 async function withServer(mode, selector, secure, exercise) {
   const port = await reservePort();
   const args = [mode, String(port), ...(secure ? [certificate, key] : [])];
   const child = spawn(binary, args, {env: {...process.env, SILLY_TEST_INFORMATIONAL: selector, SILLY_TEST_HINT_GATE: gate}, stdio: ['ignore', 'ignore', 'pipe']});
-  let logs = '';
-  child.stderr.on('data', chunk => { logs += chunk.toString(); });
+  const logs = captureLogs(child);
   try {
-    for (let attempt = 0; ; attempt++) {
-      assert(attempt < 150 && child.exitCode === null, logs);
-      const ready = await new Promise(resolve => {
-        const socket = net.connect(port, '127.0.0.1');
-        socket.once('connect', () => { socket.destroy(); resolve(true); });
-        socket.once('error', () => resolve(false));
-      });
-      if (ready) break;
-      await delay(20);
-    }
+    await awaitListener(port, child);
     await exercise(port, secure);
   } catch (error) {
-    console.error(logs);
+    console.error(logs());
     throw error;
   } finally {
-    if (child.exitCode === null) {
-      child.kill('SIGKILL');
-      await once(child, 'exit');
-    }
+    await stopChild(child);
     try { unlinkSync(gate); } catch {}
   }
 }
@@ -62,7 +53,7 @@ function h1(port, secure, path, opt, releaseAfter = 0, agent = undefined, method
     for (const value of opt) headers.push('No-Early-Hints', value);
     const request = (secure ? https : http).request({hostname: '127.0.0.1', port, path, method, headers, rejectUnauthorized: false, agent}, response => {
       const parts = [];
-      response.on('data', chunk => parts.push(chunk));
+      captureBody(response, parts, reject);
       response.on('end', () => resolve({hints, final: response.statusCode, body: Buffer.concat(parts).toString(), headers: response.headers}));
     });
     request.on('information', section => {
@@ -70,6 +61,7 @@ function h1(port, secure, path, opt, releaseAfter = 0, agent = undefined, method
       for (let index = 0; index < section.rawHeaders.length; index += 2) {
         if (section.rawHeaders[index].toLowerCase() === 'link') links.push(section.rawHeaders[index + 1]);
       }
+      assert(hints.length < HINTS_MAX);
       hints.push([section.statusCode, links]);
       if (hints.length === releaseAfter) writeFileSync(gate, 'release');
     });
@@ -89,11 +81,12 @@ async function h2(port, secure, path, opt, releaseAfter = 0, agent = undefined, 
       let headers;
       request.on('headers', section => {
         const links = section.link ? section.link.split(', ') : [];
+        assert(hints.length < HINTS_MAX);
         hints.push([section[':status'], links]);
         if (hints.length === releaseAfter) writeFileSync(gate, 'release');
       });
       request.on('response', value => { headers = value; });
-      request.on('data', chunk => parts.push(chunk));
+      captureBody(request, parts, reject);
       request.on('end', () => resolve({hints, final: headers[':status'], body: Buffer.concat(parts).toString(), headers}));
       request.on('error', reject);
       request.setTimeout(5000, () => request.destroy(new Error('hint HTTP/2 deadline')));
@@ -155,7 +148,7 @@ for (const secure of [false, true]) {
         const wire = await new Promise((resolve, reject) => {
           const socket = net.connect(port, '127.0.0.1', () => socket.write('GET /hint HTTP/1.0\r\nHost: localhost\r\n\r\n'));
           const parts = [];
-          socket.on('data', chunk => parts.push(chunk));
+          captureBody(socket, parts, reject);
           socket.on('end', () => resolve(Buffer.concat(parts).toString()));
           socket.setTimeout(5000, () => socket.destroy(new Error('HTTP/1.0 deadline')));
           socket.on('error', reject);

@@ -163,7 +163,8 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     }
     let was_writable = stream_wants_write(slot, connection);
     if connection.tls_operation != 2 {
-        advance_stream_output(slot, connection, buffers, now, driver.lifecycle.plan.early_fields, driver.lifecycle.plan.bytes, F);
+        advance_stream_output(slot, connection, buffers, now, driver.lifecycle.plan.early_fields,
+            driver.lifecycle.plan.bytes, F);
     }
     if producer.render_error {
         report_request_failure(connection, error_destination(options), "producer_failure", true, 500,
@@ -181,12 +182,20 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
-    if connection.informational.sent == connection.informational.used && service_stream_commit(driver, connection, buffers, F, O) {
+    if connection.informational.sent == connection.informational.used
+        && service_stream_commit(driver, connection, buffers, F, O) {
         return;
     }
     if !was_writable && stream_wants_write(slot, connection) {
         connection.active_ms = now;
     }
+    service_stream_write(driver, connection, buffers, options, now, events, F, O);
+}
+
+fn service_stream_write<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: Connection&,
+    buffers: ConnectionBuffers, options: ServerOptions, now: i64, events: i32) {
+    let slot .= driver.slots[driver.current];
+    let producer .= slot.producer;
     if connection.informational.sent < connection.informational.used {
         if (events & stream_write_interest(connection)) != 0 {
             let interim = write_pending_informational(connection, options.work_bytes_per_turn);
@@ -273,8 +282,17 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
 
 fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
     buffers: ConnectionBuffers, now: i64, configured_fields: const HeaderField[:], configured_bytes: const u8[:]) {
-    var offer = InformationalOffer { state: connection.informational, bytes: connection.informational_bytes, configured_fields: configured_fields, configured_bytes: configured_bytes };
-    let pending: InformationalOffer? = if slot.deferred { offer } else { null };
+    var offer = InformationalOffer {
+        state: connection.informational,
+        bytes: connection.informational_bytes,
+        configured_fields: configured_fields,
+        configured_bytes: configured_bytes
+    };
+    let pending: InformationalOffer? = if slot.deferred {
+        offer
+    } else {
+        null
+    };
     advance_stream_producer(slot, now, pending, F);
     let producer .= slot.producer;
     if producer.render_error || producer.close_required {

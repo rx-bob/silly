@@ -124,7 +124,8 @@ fn response_header_value(value: u8[:]) -> bool {
     return true;
 }
 
-fn append_response_field(head: ClientResponse&, line: u8[:], transfer_coded: bool, informational: bool = false) -> ClientError {
+fn append_response_field(head: ClientResponse&, line: u8[:], transfer_coded: bool,
+    informational: bool = false) -> ClientError {
     let colon = find(line, ":");
     if colon <= 0 || !request_token(line[..colon]) {
         return ClientError.Protocol;
@@ -228,7 +229,12 @@ fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
         },
         ..
     };
-    let raw_facts = if informational { ResponseRawFacts {} } else { response_raw_facts(raw) };
+    let raw_facts = if informational {
+        ResponseRawFacts {
+        }
+    } else {
+        response_raw_facts(raw)
+    };
     head.trailer_announced = raw_facts.trailer_announced;
     var at = first + 2;
     var count: i64 = 0;
@@ -482,7 +488,8 @@ fn take_informational(request: ClientRequest) -> ClientResponse {
         return response_error(client_error(-copied));
     }
     if copied == 0 {
-        return ClientResponse {};
+        return ClientResponse {
+        };
     }
     if copied < 12 {
         return response_error(ClientError.Protocol);

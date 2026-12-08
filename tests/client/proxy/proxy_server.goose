@@ -193,7 +193,10 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
             body_bytes_max: 4 * 1024 * 1024,
             ..
         });
-    const configured = [silly::HeaderView { name: "Link", value: "</configured>" }];
+    const configured = [silly::HeaderView {
+            name: "Link",
+            value: "</configured>"
+        }];
     router.configure_early_hints(configured);
     router.any("/*path", Route.Proxy, silly::RouteOptions {
             body: silly::BodyMode.Streamed,

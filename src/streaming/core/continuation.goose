@@ -47,7 +47,8 @@ fn terminal<S>(slot: Continuation<S>&) -> bool {
         || slot.phase == ContinuationPhase.Failed;
 }
 
-fn resume<S, F>(slot: Continuation<S>&, key: TransferKey, event: StreamEvent, informational_offer: InformationalOffer? = null) -> ResumeResult {
+fn resume<S, F>(slot: Continuation<S>&, key: TransferKey, event: StreamEvent,
+    informational_offer: InformationalOffer? = null) -> ResumeResult {
     if !valid_transfer_key(key) || !key_equal(slot.key, key) {
         return ResumeResult.Stale;
     }
@@ -97,7 +98,8 @@ fn resume<S, F>(slot: Continuation<S>&, key: TransferKey, event: StreamEvent, in
     return result;
 }
 
-fn resume_pending<S, F>(slot: Continuation<S>&, event: StreamEvent, informational_offer: InformationalOffer? = null) -> ResumeResult {
+fn resume_pending<S, F>(slot: Continuation<S>&, event: StreamEvent,
+    informational_offer: InformationalOffer? = null) -> ResumeResult {
     var bytes: u8[0] = [];
     slot.failure.selected = false;
     var writer = ChunkWriter {

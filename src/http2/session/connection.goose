@@ -123,7 +123,8 @@ struct H2RequestSlot {
     discard_body: bool = false,
     head_valid: bool = false,
     response_started: bool = false,
-    informational: InformationalOutput = InformationalOutput {},
+    informational: InformationalOutput = InformationalOutput {
+    },
 }
 
 let EMPTY_H2_CONNECTIONS: H2ConnectionState[0] = [];

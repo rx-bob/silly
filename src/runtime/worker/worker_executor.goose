@@ -5,6 +5,7 @@ import std;
 import src.runtime.core.runtime_control;
 import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_driver;
+import src.server.io.server_buffers;
 
 fn drain_executor_results<Tag, E>(storage: ServerStorage&, options: ServerOptions, driver: NoState&, now: i64) -> bool {
     return false;
@@ -111,6 +112,11 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
             }, E);
         return true;
     }
+    stage_executor_reply(connection, buffers, reply, now);
+    return true;
+}
+
+fn stage_executor_reply<Tag>(connection: Connection&, buffers: ConnectionBuffers, reply: ExecReply<Tag>, now: i64) {
     copy_server_bytes(buffers.head, reply.head);
     copy_server_bytes(buffers.body, reply.body);
     connection.head_bytes = reply.head.len - reply.terminal_bytes;
@@ -122,5 +128,4 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
     connection.close_after_reply = reply.close_after_reply;
     connection.active_ms = now;
     connection.phase = ConnectionPhase.Writing;
-    return true;
 }

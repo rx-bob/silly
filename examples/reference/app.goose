@@ -6,6 +6,7 @@ import tls from "../../packages/tls";
 
 import std;
 
+import.http2_run;
 import.http2_scenarios;
 import tls.hosts.tls_hosts;
 import tls.tls;

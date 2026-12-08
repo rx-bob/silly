@@ -410,7 +410,6 @@ module ProxyFixture
     end
   end
 
-  # Read one field section instead of the ordinary helper which skips 1xx.
   def self.hint_head(socket)
     line = FixtureHTTP.read_line(socket)
     raise "missing hint head" unless line

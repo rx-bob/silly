@@ -69,6 +69,10 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
     if !state.published {
         return proxy_prepare(state, out, F, I);
     }
+    return proxy_read_output(state, status, out, F);
+}
+
+fn proxy_read_output<F>(state: ProxyTransfer&, status: ClientSnapshot, out: silly::ChunkWriter&) -> silly::StreamStep {
     let copied = read(state.upstream, out.bytes);
     if !copied.ok {
         state.failure.error = copied.error;
@@ -118,8 +122,10 @@ fn proxy_forward_informational<F>(state: ProxyTransfer&, out: silly::ChunkWriter
     }
     let result = silly::informational(out, head.status_code, fields);
     match result {
-        Accepted => {},
-        Suppressed => {},
+        Accepted => {
+        },
+        Suppressed => {
+        },
         Limit => {
             state.failure.error = ClientError.Limit;
         },

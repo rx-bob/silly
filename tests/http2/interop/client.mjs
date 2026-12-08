@@ -9,78 +9,10 @@ import tls from 'node:tls';
 import { readFileSync } from 'node:fs';
 import { aggregateCredit, configuredCredit, configuredExecutorSerial, configuredInputPause, continuationAndRefusal, tlsPressure, legacyUpgrade, gracefulDrain } from './frames.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { stopChild, captureLogs, reservePort, awaitListener } from './support.mjs';
 
 const [binary, certificate, key, scopeDirectory] = process.argv.slice(2);
-const LOG_BYTES_MAX = 2 * 1024 * 1024;
 const RESPONSE_BYTES_MAX = 8 * 1024 * 1024;
-
-async function stopChild(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const finished = once(child, 'exit');
-  const deadline = setTimeout(() => child.kill('SIGKILL'), 2000);
-  try {
-    child.kill();
-    await finished;
-  } finally {
-    clearTimeout(deadline);
-  }
-}
-
-function captureLogs(child, forward = false) {
-  const chunks = [];
-  let bytes = 0;
-  let overflow = false;
-  child.stderr.on('data', chunk => {
-    if (overflow) return;
-    if (chunk.length > LOG_BYTES_MAX - bytes) {
-      overflow = true;
-      child.kill();
-      return;
-    }
-    bytes += chunk.length;
-    chunks.push(chunk);
-    if (forward) process.stderr.write(chunk);
-  });
-  return () => {
-    assert(!overflow, 'fixture log capture limit exceeded');
-    return Buffer.concat(chunks, bytes).toString();
-  };
-}
-
-async function reservePort() {
-  const listener = net.createServer();
-  listener.listen(0, '127.0.0.1');
-  await once(listener, 'listening');
-  const { port } = listener.address();
-  listener.close();
-  await once(listener, 'close');
-  return port;
-}
-
-async function awaitListener(port, child) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    assert.equal(child.exitCode, null, 'server exited before becoming ready');
-    assert.equal(child.signalCode, null, 'server stopped before becoming ready');
-    const ready = await new Promise(resolve => {
-      const socket = net.connect(port, '127.0.0.1');
-      socket.once('connect', () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.once('error', () => resolve(false));
-      socket.setTimeout(100, () => {
-        socket.destroy();
-        resolve(false);
-      });
-    });
-    if (ready) {
-      await delay(100);
-      return;
-    }
-    await delay(20);
-  }
-  throw new Error('server startup deadline exceeded');
-}
 
 function collect(stream) {
   return new Promise((resolve, reject) => {

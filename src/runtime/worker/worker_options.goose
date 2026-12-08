@@ -178,7 +178,6 @@ fn valid_runtime_options(options: RuntimeOptions) -> bool {
     return worker_buffer_bytes(options.worker) <= (options.buffer_bytes_max - executor_bytes) / options.workers;
 }
 
-// Measured packed ExecWork is 85863 bytes and ExecReply is 83496 bytes.
 const EXECUTOR_PAYLOAD_SLOT_BYTES = 86016;
 
 fn runtime_executor_payload_bytes(options: RuntimeOptions) -> i64 {
@@ -186,5 +185,6 @@ fn runtime_executor_payload_bytes(options: RuntimeOptions) -> i64 {
         return 0;
     }
     return (options.executor.lanes * (options.executor.queue_max + 6)
-        + options.workers * (options.executor.outstanding_per_owner * (INFORMATIONAL_BLOCKS_MAX + 1) + 3)) * EXECUTOR_PAYLOAD_SLOT_BYTES;
+        + options.workers * (options.executor.outstanding_per_owner * (INFORMATIONAL_BLOCKS_MAX + 1)
+        + 3)) * EXECUTOR_PAYLOAD_SLOT_BYTES;
 }

@@ -1,10 +1,9 @@
-import quill from "../../../../vendors/quill";
-
-import silly from "../../../..";
 import hpack from "../../../../src/http2/hpack";
-
 import observations from "../../observations";
+import quill from "../../../../vendors/quill";
 import saul from "../../../../../saul.goose";
+import silly from "../../../..";
+
 import.subject;
 
 fn main() {

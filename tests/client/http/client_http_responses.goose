@@ -153,7 +153,11 @@ fn interim_limit() {
 fn capture_informational() {
     var client = client_http::start();
     let empty_headers: silly_client::RequestHeader[0] = [];
-    let options = silly_client::RequestOptions { headers: empty_headers, capture_informational: true, .. };
+    let options = silly_client::RequestOptions {
+        headers: empty_headers,
+        capture_informational: true,
+        ..
+    };
     var request = client_http::submit(client, "/interim-gated", options);
     var count: i64 = 0;
     for turn in 2000 {
@@ -168,9 +172,13 @@ fn capture_informational() {
     assert(count == 2);
     assert(!silly_client::response(request).ready);
     let admission = silly_client::take_informational(request);
-    assert(admission.ok && admission.ready && admission.status_code == 100);
+    assert(admission.ok);
+    assert(admission.ready);
+    assert(admission.status_code == 100);
     let first = silly_client::take_informational(request);
-    assert(first.ok && first.ready && first.status_code == 103);
+    assert(first.ok);
+    assert(first.ready);
+    assert(first.status_code == 103);
     assert(first.fields.len == 2);
     assert(silly_client::response_header(first, 0).value == "</one>");
     assert(silly_client::response_header(first, 1).value == "</two>");
@@ -183,31 +191,45 @@ fn capture_informational() {
     let state = silly_client::snapshot(request);
     assert(state.informational_pending == 2);
     let second = silly_client::take_informational(request);
-    assert(second.ok && second.ready && second.status_code == 103);
+    assert(second.ok);
+    assert(second.ready);
+    assert(second.status_code == 103);
     assert(silly_client::get_header(second, "Link").value == "</three>");
     let processing = silly_client::take_informational(request);
-    assert(processing.ok && processing.ready && processing.status_code == 102);
+    assert(processing.ok);
+    assert(processing.ready);
+    assert(processing.status_code == 102);
     assert(processing.fields.len == 0);
     let empty = silly_client::take_informational(request);
-    assert(empty.ok && !empty.ready);
+    assert(empty.ok);
+    assert(!empty.ready);
     let response = silly_client::response(request);
-    assert(response.ok && response.ready && response.status_code == 200);
+    assert(response.ok);
+    assert(response.ready);
+    assert(response.status_code == 200);
     assert(response.interim_count == 4);
     assert(silly_client::get_header(response, "X-Final").value == "only");
     assert(!silly_client::get_header(response, "Link").present);
     let trailer = silly_client::trailers(request);
-    assert(trailer.ok && trailer.ready);
+    assert(trailer.ok);
+    assert(trailer.ready);
     assert(silly_client::get_trailer(trailer, "X-Trailer").value == "excluded");
     let stale = request;
     assert(silly_client::release(request).ok);
     assert(silly_client::take_informational(stale).error == silly_client::ClientError.Stale);
 
+    capture_informational_limits(client, options);
+}
+
+fn capture_informational_limits(client: silly_client::Client, options: silly_client::RequestOptions) {
     var exact = client_http::submit(client, "/interim-exact", options);
     assert(client_http::body(client, exact) == "ok");
     assert(silly_client::snapshot(exact).informational_pending == 16);
     for index in 16 {
         let hint = silly_client::take_informational(exact);
-        assert(hint.ok && hint.ready && hint.status_code == 102);
+        assert(hint.ok);
+        assert(hint.ready);
+        assert(hint.status_code == 102);
     }
     assert(!silly_client::take_informational(exact).ready);
     assert(silly_client::release(exact).ok);
@@ -253,11 +275,13 @@ fn capture_byte_limit() {
         + "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n".len;
     for delta in 2 {
         var client = client_http::start(silly_client::ClientOptions {
-            response_header_bytes_max: exact_bytes - delta, ..
-        });
+                response_header_bytes_max: exact_bytes - delta,
+                ..
+            });
         var request = client_http::submit(client, "/interim-raw-exact", silly_client::RequestOptions {
-            capture_informational: true, ..
-        });
+                capture_informational: true,
+                ..
+            });
         var body: u8[>..] = [];
         let state = client_test::collect(client, request, body);
         if delta == 0 {
@@ -267,7 +291,9 @@ fn capture_byte_limit() {
             assert(state.error == silly_client::ClientError.Limit);
         }
         let hint = silly_client::take_informational(request);
-        assert(hint.ok && hint.ready && hint.status_code == 103);
+        assert(hint.ok);
+        assert(hint.ready);
+        assert(hint.status_code == 103);
         assert(silly_client::release(request).ok);
         client_test::finish(client);
     }

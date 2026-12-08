@@ -48,8 +48,14 @@ fn fail_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&, now: i
     }
 }
 
+struct StreamInputTurn {
+    now: i64,
+    events: i32,
+    offer: InformationalOffer?,
+}
+
 fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
-    buffers: ConnectionBuffers, options: ServerOptions, now: i64, events: i32, offer: InformationalOffer? = null) {
+    buffers: ConnectionBuffers, options: ServerOptions, turn: StreamInputTurn) {
     if !stream_wants_input(slot) {
         return;
     }
@@ -60,7 +66,7 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
     if connection.reader.status == BodyStatus.Complete {
         slot.input_ended = true;
         slot.input_stepped = true;
-        stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.InputEnd, now, offer, F);
+        stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.InputEnd, turn.now, turn.offer, F);
         return;
     }
     if connection.staged_read == connection.staged_bytes && !slot.input_eof {
@@ -69,7 +75,7 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         } else {
             silly_transport::READ
         };
-        if (events & (interest | silly_transport::CLOSED)) == 0 && !stream_tls_input_pending(connection) {
+        if (turn.events & (interest | silly_transport::CLOSED)) == 0 && !stream_tls_input_pending(connection) {
             return;
         }
         let read = connection_read(connection, buffers.staging);
@@ -78,7 +84,7 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             connection.staged_bytes = read.count;
             connection.received_bytes += read.count;
             if read.count > 0 {
-                connection.active_ms = now;
+                connection.active_ms = turn.now;
             }
         } else if read.status == silly_transport::IoStatus.Closed {
             slot.input_eof = true;
@@ -94,7 +100,7 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             slot.input_eof = true;
         }
     }
-    decode_stream_input(slot, connection, buffers, options, now, offer, F);
+    decode_stream_input(slot, connection, buffers, options, turn.now, turn.offer, F);
 }
 
 fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,

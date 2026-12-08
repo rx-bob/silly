@@ -111,6 +111,7 @@ import src.response.responses_types;
 import src.response.responses_ufcs;
 import src.routing.router.access_log_declaration;
 import src.routing.router.completion_router;
+import src.routing.router.early_hints;
 import src.routing.router.route_ufcs;
 import src.routing.router.router;
 import src.routing.server.route_driver;

@@ -14,7 +14,9 @@ async function requestHints(path, optout, expected) {
     const request = session.request({ ':path': path, ...(optout ? { 'no-early-hints': '1' } : {}) });
     const heads = [], chunks = [];
     let headers, trailers, acknowledged = false;
+    let bytes = 0;
     request.on('headers', value => {
+      assert(heads.length < 8);
       heads.push(value);
       if (heads.length === (configured ? 5 : 3) && gated) {
         acknowledged = true;
@@ -26,7 +28,15 @@ async function requestHints(path, optout, expected) {
     });
     request.on('response', value => { headers = value; });
     request.on('trailers', value => { trailers = value; });
-    request.on('data', chunk => chunks.push(chunk));
+    request.on('data', chunk => {
+      if (chunk.length > 65536 - bytes) {
+        reject(new Error('fixture body capture limit exceeded'));
+        request.destroy();
+        return;
+      }
+      bytes += chunk.length;
+      chunks.push(chunk);
+    });
     request.on('error', reject);
     request.on('end', () => resolve({ heads, headers, trailers, acknowledged, body: Buffer.concat(chunks).toString() }));
     request.end();

@@ -446,8 +446,6 @@ export async function gracefulDrain(port, signal, positive, secure = false) {
   }
 }
 
-// These header blocks are encoded without Huffman or dynamic indexing. Inspect
-// each first :status representation and keep the ordinary body parsing separate.
 async function hintHeaders(peer, stream, statuses) {
   for (const status of statuses) {
     const head = await peer.until(item => item.type === 1 && item.stream === stream);
@@ -489,7 +487,6 @@ export async function hintZeroCredit(port, secure) {
     peer.headers(1, request(port, '/hint', false, Buffer.alloc(0), secure));
     await hintHeaders(peer, 1, [103, 102, 200]);
     await peer.ping(item => assert.notEqual(item.type, 0));
-    // Headers on another stream remain available with no DATA window credit.
     const headRequest = request(port, '/hint', false, Buffer.alloc(0), secure);
     const methodHead = Buffer.concat([literal(':method', 'HEAD'), headRequest.subarray(1)]);
     peer.headers(3, methodHead);

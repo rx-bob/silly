@@ -72,7 +72,8 @@ fn arithmetic_bounds() {
         },
         connections_max: 2,
         response_head_bytes_max: 128,
-        buffer_bytes_max: 1024 + 2 * (silly::RESPONSE_TRAILER_OWNER_BYTES + silly::INFORMATIONAL_OWNER_DESCRIPTOR_BYTES),
+        buffer_bytes_max: 1024 + 2 * (silly::RESPONSE_TRAILER_OWNER_BYTES
+            + silly::INFORMATIONAL_OWNER_DESCRIPTOR_BYTES),
         accepts_per_turn: 2,
         body_read_bytes_max: 64,
         ..

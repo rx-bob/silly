@@ -1,6 +1,7 @@
 namespace silly;
 
 import std;
+
 import src.http2.hpack.hpack;
 
 enum SendInformational {
@@ -44,7 +45,12 @@ struct InformationalOutput {
     configured_start: i64 = 0,
     configured_count: i64 = 0,
     lane_wake: i32 = -1,
-    lane_key: TransferKey = TransferKey { owner: -1, slot: -1, connection_generation: 0, request_generation: 0 },
+    lane_key: TransferKey = TransferKey {
+        owner: -1,
+        slot: -1,
+        connection_generation: 0,
+        request_generation: 0
+    },
     used: i64 = 0,
 }
 
@@ -78,7 +84,7 @@ fn informational_valid(fields: HeaderView[:]) -> bool {
     return true;
 }
 
-fn informational<A, S>(ctx: Context<A, S>&, status: i32, fields: HeaderView[:]) -> InformationalResult {
+fn informational<A, S>(ctx: Context<A, S> & , status: i32, fields: HeaderView[:]) -> InformationalResult {
     if status < 102 || status > 199 || !informational_valid(fields) {
         return InformationalResult.Invalid;
     }
@@ -100,7 +106,7 @@ fn check_informational_eligibility(target: InformationalOutput&, request: Reques
     }
 }
 
-fn informational_enabled<A, S>(ctx: Context<A, S>&) -> bool {
+fn informational_enabled<A, S>(ctx: Context<A, S> & ) -> bool {
     let target = ctx.informational_output;
     guard target else {
         return false;
@@ -109,12 +115,17 @@ fn informational_enabled<A, S>(ctx: Context<A, S>&) -> bool {
     return target.state.eligible;
 }
 
-fn publish_informational(offer: InformationalOffer&, status: i32, fields: HeaderView[:], count_max: i64) -> InformationalResult {
+fn publish_informational(offer: InformationalOffer&, status: i32, fields: HeaderView[:],
+    count_max: i64) -> InformationalResult {
     let target .= offer.state;
     if status < 102 || status > 199 || !informational_valid(fields) {
         return InformationalResult.Invalid;
     }
-    let add_count = if status == 103 { target.configured_count } else { 0 };
+    let add_count = if status == 103 {
+        target.configured_count
+    } else {
+        0
+    };
     if !target.eligible || (status == 103 && fields.len == 0 && add_count == 0) {
         return InformationalResult.Suppressed;
     }
@@ -125,21 +136,35 @@ fn publish_informational(offer: InformationalOffer&, status: i32, fields: Header
     combined.append(fields);
     for index in add_count {
         let field = offer.configured_fields[target.configured_start + index];
-        combined.push(HeaderView { name: offer.configured_bytes[field.name_start..field.name_start + field.name_bytes], value: offer.configured_bytes[field.value_start..field.value_start + field.value_bytes] });
+        combined.push(HeaderView {
+                name: offer.configured_bytes[field.name_start..field.name_start + field.name_bytes],
+                value: offer.configured_bytes[field.value_start..field.value_start + field.value_bytes]
+            });
     }
+    return encode_informational(offer, status, combined);
+}
+
+fn encode_informational(offer: InformationalOffer&, status: i32, combined: HeaderView[:]) -> InformationalResult {
+    let target .= offer.state;
     var field_bytes = 0;
     for field in combined {
-        if field.name.len > target.bytes_max - field_bytes || field.value.len > target.bytes_max - field_bytes - field.name.len
+        if field.name.len > target.bytes_max - field_bytes
+            || field.value.len > target.bytes_max - field_bytes - field.name.len
             || field.name.len + field.value.len + 4 > target.line_max {
             return InformationalResult.Limit;
         }
         field_bytes += field.name.len + field.value.len;
     }
-    let capacity = if target.lane_wake >= 0 { target.cap } else { min(target.cap, offer.bytes.len) };
+    let capacity = if target.lane_wake >= 0 {
+        target.cap
+    } else {
+        min(target.cap, offer.bytes.len)
+    };
     let remaining = capacity - target.used;
     var list_bytes = 0;
     if target.http2 {
-        var headers = hpack::HpackFields {};
+        var headers = hpack::HpackFields {
+        };
         if !h2_add_response_field(headers, ":status", str(status)) {
             return InformationalResult.Limit;
         }
@@ -178,7 +203,7 @@ fn retain_encoded_informational(offer: InformationalOffer&, encoded: u8[:], list
     target.used += encoded.len;
 }
 
-fn early_hints<A, S>(ctx: Context<A, S>&, fields: HeaderView[:]) -> InformationalResult {
+fn early_hints<A, S>(ctx: Context<A, S> & , fields: HeaderView[:]) -> InformationalResult {
     return informational(ctx, 103, fields);
 }
 
@@ -195,8 +220,12 @@ fn executing_interim_write_interest(connection: Connection&) -> i32 {
 
 fn write_pending_informational(connection: Connection&, budget: i64) -> WireWrite {
     let target .= connection.informational;
-    var cursor = WireCursor { prefix_sent: target.sent };
-    let parts = WireParts { prefix: connection.informational_bytes[..target.used] };
+    var cursor = WireCursor {
+        prefix_sent: target.sent
+    };
+    let parts = WireParts {
+        prefix: connection.informational_bytes[..target.used]
+    };
     let result = if connection.tls_session == 0 {
         write_wire(connection.socket, cursor, parts, budget)
     } else {

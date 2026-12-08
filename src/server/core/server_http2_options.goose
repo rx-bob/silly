@@ -121,7 +121,9 @@ fn checked_h2_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
         };
     }
     let per_connection = 131200 + H2_MAX_STREAMS * 128;
-    let stream_base = checked_buffer_add(262144 + RESPONSE_TRAILER_OWNER_BYTES + server_h2_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES, server_http2_request_bytes(options));
+    let stream_base = checked_buffer_add(262144 + RESPONSE_TRAILER_OWNER_BYTES
+        + server_h2_informational_capacity(options)
+        + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES, server_http2_request_bytes(options));
     if !stream_base.ok {
         return BufferSizeResult {
             ok: false,
@@ -167,7 +169,8 @@ fn server_required_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
             return per_connection;
         }
     }
-    per_connection = checked_buffer_add(per_connection.bytes, RESPONSE_TRAILER_OWNER_BYTES + server_h1_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES);
+    per_connection = checked_buffer_add(per_connection.bytes, RESPONSE_TRAILER_OWNER_BYTES
+        + server_h1_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES);
     if !per_connection.ok {
         return per_connection;
     }

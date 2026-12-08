@@ -13,6 +13,7 @@ import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.core.server_poll;
 import src.server.io.server_body;
+import src.server.io.server_buffers;
 import src.server.io.server_io;
 import src.server.policy.server_request_errors;
 
@@ -473,25 +474,6 @@ fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], cod
         event.int("transport_code", code);
     }
     deliver_server_diagnostic(destination, level, "tls handshake failed", event.body);
-}
-
-fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64) -> ConnectionBuffers {
-    let input_start = index * options.limits.head_bytes_max;
-    let head_start = index * options.response_head_bytes_max;
-    let body_start = index * options.limits.output_bytes_max;
-    let request_start = index * options.limits.body_bytes_max;
-    let staging_start = index * server_read_bytes(options);
-    let access_start = index * storage.access_header_slots;
-    return ConnectionBuffers {
-        input: storage.input[input_start..input_start + options.limits.head_bytes_max],
-        head: storage.head[head_start..head_start + options.response_head_bytes_max],
-        body: storage.body[body_start..body_start + options.limits.output_bytes_max],
-        request: storage.request[request_start..request_start + options.limits.body_bytes_max],
-        staging: storage.staging[staging_start..staging_start + server_read_bytes(options)],
-        hooks: storage.hooks,
-        informational: storage.informational[min(storage.informational.len, index * server_h1_informational_capacity(options))..min(storage.informational.len, (index + 1) * server_h1_informational_capacity(options))],
-        access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
-    };
 }
 
 fn connection_expired(storage: ServerStorage&, options: ServerOptions, index: i64, now: i64) -> bool {

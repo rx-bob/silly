@@ -71,7 +71,8 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
 }
 
 fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
-    options: ProxyOptions, client: Client, fields: RequestHeader[:], capture_informational: bool = false) -> ClientError {
+    options: ProxyOptions, client: Client, fields: RequestHeader[:],
+    capture_informational: bool = false) -> ClientError {
     var outgoing = RequestOptions {
         method: request.method,
         headers: fields,

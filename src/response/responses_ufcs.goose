@@ -1,13 +1,14 @@
+import.informational;
 import.response;
 import.responses;
 import.responses_types;
-import.informational;
 
-fn early_hints<A, S>(ctx: silly::Context<A, S>&, fields: silly::HeaderView[:]) -> silly::InformationalResult {
+fn early_hints<A, S>(ctx: silly::Context<A, S> & , fields: silly::HeaderView[:]) -> silly::InformationalResult {
     return silly::early_hints(ctx, fields);
 }
 
-fn informational<A, S>(ctx: silly::Context<A, S>&, status: i32, fields: silly::HeaderView[:]) -> silly::InformationalResult {
+fn informational<A, S>(ctx: silly::Context<A, S> & , status: i32,
+    fields: silly::HeaderView[:]) -> silly::InformationalResult {
     return silly::informational(ctx, status, fields);
 }
 

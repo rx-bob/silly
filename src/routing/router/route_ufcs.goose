@@ -1,3 +1,4 @@
+import src.routing.router.early_hints;
 import src.routing.router.router;
 import src.routing.types.route_types;
 

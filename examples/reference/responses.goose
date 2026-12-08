@@ -9,7 +9,10 @@ type Context = silly::Context<silly::NoState, silly::NoStream>;
 
 fn page(ctx: Context&) {
     const fields: silly::HeaderView[1] = [
-        silly::HeaderView { name: "Link", value: "</app.css>; rel=preload; as=style" }
+        silly::HeaderView {
+            name: "Link",
+            value: "</app.css>; rel=preload; as=style"
+        }
     ];
     ctx.early_hints(fields);
     var scratch: u8[>..] = [];

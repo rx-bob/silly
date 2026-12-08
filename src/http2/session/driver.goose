@@ -137,6 +137,12 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
     if result.count > 0 && h2_offer_empty(offer) {
         h2_commit_control_progress(owner, session, offer, turn.now);
     }
+    h2_finish_offer(owner, session, offer, driver, turn, O);
+    return !session.failed || session.control_count > 0 || !h2_offer_empty(offer);
+}
+
+fn h2_finish_offer<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&,
+    offer: H2WriteOffer&, driver: D&, turn: H2Turn&) {
     if h2_offer_empty(offer) && h2_stream_current(owner.streams, offer.stream) {
         let request .= owner.requests[offer.stream.slot];
         if request.cancelled && !h2_stream_key_equal(session.output_continuation, offer.stream) {
@@ -156,7 +162,6 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
             h2_mark_ready(owner, session, offer.stream);
         }
     }
-    return !session.failed || session.control_count > 0 || !h2_offer_empty(offer);
 }
 
 fn h2_commit_control_progress(owner: H2OwnerStorage&, session: H2ConnectionState&, offer: H2WriteOffer&,
