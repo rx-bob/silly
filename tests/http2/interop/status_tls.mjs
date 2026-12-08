@@ -10,6 +10,7 @@ import { awaitListener, reservePort, stopChild, captureLogs } from './support.mj
 
 const [binary, cert, key, caPath] = process.argv.slice(2);
 const ca = readFileSync(caPath);
+const STATUS_BYTES_MAX = 65536;
 const admin = {'x-test-admin': 'status-fixture'};
 
 function h1(port, agent, path, headers = admin) {
@@ -17,7 +18,15 @@ function h1(port, agent, path, headers = admin) {
     const req = https.get({ hostname: '127.0.0.1', servername: 'localhost', port, path, ca,
       agent, headers }, res => {
       const parts = [];
-      res.on('data', b => parts.push(b));
+      let bytes = 0;
+      res.on('data', b => {
+        bytes += b.length;
+        if (bytes > STATUS_BYTES_MAX) {
+          req.destroy(new Error('status body limit exceeded'));
+          return;
+        }
+        parts.push(b);
+      });
       res.on('end', () => resolve({status: res.statusCode, body: Buffer.concat(parts).toString()}));
       res.on('error', reject);
     });
@@ -31,7 +40,15 @@ function h2(session, path) {
     const parts = [];
     let status;
     req.on('response', headers => { status = headers[':status']; });
-    req.on('data', b => parts.push(b));
+    let bytes = 0;
+    req.on('data', b => {
+      bytes += b.length;
+      if (bytes > STATUS_BYTES_MAX) {
+        req.destroy(new Error('status body limit exceeded'));
+        return;
+      }
+      parts.push(b);
+    });
     req.on('end', () => resolve({status, body: Buffer.concat(parts).toString()}));
     req.on('error', reject);
     req.setTimeout(3000, () => req.destroy(new Error('H2 timeout')));
@@ -66,7 +83,6 @@ for (const [mode, setting] of [['http2', undefined], ['http2', 'default'], ['htt
     await once(session, 'connect');
     assert.equal((await h2(session, '/healthz')).status, 200);
     assert.equal((await h1(port, agent, '/healthz')).status, 200);
-    // Deliberately fail one actual TLS handshake. No private token is emitted.
     await new Promise(resolve => {
       const sock = net.connect(port, '127.0.0.1', () => sock.end('not TLS\r\n'));
       sock.on('error', () => {});

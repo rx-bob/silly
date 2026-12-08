@@ -36,7 +36,6 @@ try {
     const second = session.request({':method':'GET', ':path':'/server-status'}, {endStream:false});
     const snapshot = response(first);
     const dashboard = response(second);
-    // Attach rejection handlers before any deadline or server teardown.
     const complete = Promise.all([snapshot, dashboard]);
     complete.catch(() => {});
     for (;;) {

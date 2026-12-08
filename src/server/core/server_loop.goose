@@ -286,7 +286,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     }
     if connection.phase == ConnectionPhase.Handshake {
         service_tls_handshake(connection, now, error_destination(options));
-        status_tls(storage.hooks, connection, now);
+        status_tls(storage.hooks, connection);
         return;
     }
     if service_protocol_connection(storage, options, now, driver, index, buffers, H, E, O) {
@@ -365,10 +365,7 @@ fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerO
         return;
     }
     if connection.phase == ConnectionPhase.Handshake {
-        let source = storage.hooks.status_source;
-        if source && (source.modules & STATUS_SSL) != 0 {
-            source.counters.failed = status_add(source.counters.failed, 1);
-        }
+        status_failed_handshake(storage.hooks.status_source);
     }
     connection.completion.timeout = connection_timeout(connection, options, now);
     request_timeout(connection, connection_buffers(storage, options, index), options, E);

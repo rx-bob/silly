@@ -66,7 +66,7 @@ fn finish_transfer_with<D, O, Q>(connection: Connection&, driver: D&, hooks: Hoo
     }
     connection.completion_pending = false;
     connection.completion.transfer = outcome;
-    status_transfer(hooks, connection.completion, outcome);
+    status_transfer(hooks, outcome);
     status_timing_finish(hooks.status_source, connection.slot, false, connection.generation,
         connection.request_generation, outcome);
     emit_access_records(connection, driver, hooks, Q);

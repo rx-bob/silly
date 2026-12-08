@@ -6,7 +6,7 @@ import src.observability.status.durations;
 import src.observability.status.options;
 import src.observability.status.types;
 
-fn status_transfer(hooks: HookState&, data: const CompletionData&, outcome: TransferOutcome) {
+fn status_transfer(hooks: HookState&, outcome: TransferOutcome) {
     let source = hooks.status_source;
     guard source else {
         return;
@@ -21,7 +21,7 @@ fn status_transfer(hooks: HookState&, data: const CompletionData&, outcome: Tran
     }
 }
 
-fn status_tls(hooks: HookState&, connection: Connection&, now: i64) {
+fn status_tls(hooks: HookState&, connection: Connection&) {
     let source = hooks.status_source;
     guard source else {
         return;

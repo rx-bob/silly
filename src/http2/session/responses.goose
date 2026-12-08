@@ -141,7 +141,7 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
             request.completion.execution = ExecutionOutcome.Abandoned;
         }
         request.completion.transfer = outcome;
-        status_transfer(hooks, request.completion, outcome);
+        status_transfer(hooks, outcome);
         status_timing_finish(hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, outcome);
         h2_observe_terminal(owner, key, request, hooks);
         h2_emit_access_records(request, driver, hooks);

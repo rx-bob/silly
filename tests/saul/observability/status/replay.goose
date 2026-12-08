@@ -136,19 +136,6 @@ fn exercise_views(replay: i64, source: silly::StatusSource&, hooks: silly::HookS
     }
     var out: u8[>..] = [];
     assert(silly::status_json(source, silly::STATUS_ALL, out, 65536));
-    assert(!includes(out, "PRIVATE_TARGET_TOKEN"));
-    assert(!includes(out, "PRIVATE_AUDIT_TOKEN"));
-
-}
-
-fn includes(bytes: u8[:], token: u8[:]) -> bool {
-    if token.len > bytes.len {
-        return false;
-    }
-    for index in bytes.len - token.len + 1 {
-        if bytes[index..index + token.len] == token {
-            return true;
-        }
-    }
-    return false;
+    assert(find(out, "PRIVATE_TARGET_TOKEN") < 0);
+    assert(find(out, "PRIVATE_AUDIT_TOKEN") < 0);
 }

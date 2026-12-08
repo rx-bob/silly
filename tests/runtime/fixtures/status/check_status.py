@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import signal
+import select
 import socket
 import subprocess
 import sys
@@ -11,14 +12,52 @@ import time
 from contextlib import ExitStack
 
 
+STATUS_BYTES_MAX = 65536
+
+
+def read_body(response):
+    body = response.read(STATUS_BYTES_MAX + 1)
+    assert len(body) <= STATUS_BYTES_MAX
+    return body
+
+
+def ready_ports(server):
+    assert select.select([server.stdout], [], [], 5)[0], 'status fixture startup timed out'
+    line = server.stdout.readline(128)
+    assert line.endswith('\n')
+    return tuple(map(int, line.split()))
+
+
 def request(port, path, method="GET", headers=None):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
         connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
-        return response.status, dict(response.getheaders()), response.read()
+        return response.status, dict(response.getheaders()), read_body(response)
     finally:
         connection.close()
+
+
+def owner_connections(site, register):
+    connections = []
+    owners = {}
+    for _ in range(8):
+        connection = http.client.HTTPConnection("127.0.0.1", site, timeout=5)
+        register(connection)
+        connections.append(connection)
+        connection.request("GET", "/owner")
+        response = connection.getresponse()
+        assert response.status == 200
+        owner = int(read_body(response))
+        if owner not in owners:
+            owners[owner] = connection
+        if len(owners) == 2:
+            break
+    assert len(owners) == 2
+    for connection in connections:
+        if connection not in owners.values():
+            connection.close()
+    return owners
 
 
 def check(site, admin):
@@ -60,9 +99,11 @@ def check(site, admin):
         time.sleep(.05)
 
     with ExitStack() as stack:
-        for index in range(2):
-            held = stack.enter_context(socket.create_connection(("127.0.0.1", site), timeout=3))
-            held.sendall((f"POST /work/private-path-{index}?private-query=yes HTTP/1.1\r\n"
+        def register(connection):
+            stack.callback(connection.close)
+        owners = owner_connections(site, register)
+        for index, connection in owners.items():
+            connection.sock.sendall((f"POST /work/private-path-{index}?private-query=yes HTTP/1.1\r\n"
                           "Host: private-authority\r\nAuthorization: private-credential\r\n"
                           "Content-Length: 128\r\n\r\nprivate-body").encode())
         deadline = time.monotonic() + 5
@@ -92,26 +133,15 @@ def check_union(server_path):
     server = subprocess.Popen([server_path], stdout=subprocess.PIPE, text=True, env=env)
     connections = []
     try:
-        site, admin = map(int, server.stdout.readline().split())
-        owners = {}
-        for _ in range(12):
-            conn = http.client.HTTPConnection("127.0.0.1", site, timeout=5)
-            connections.append(conn)
-            conn.request("GET", "/owner")
-            reply = conn.getresponse()
-            assert reply.status == 200
-            owner = int(reply.read())
-            owners[owner] = conn
-            if len(owners) == 2:
-                break
-        assert len(owners) == 2
+        site, admin = ready_ports(server)
+        owners = owner_connections(site, connections.append)
         admin_conn = None
         for _ in range(10):
             conn = http.client.HTTPConnection("127.0.0.1", admin, timeout=3)
             connections.append(conn)
             conn.request("GET", "/server-status/json")
             response = conn.getresponse()
-            body = response.read()
+            body = read_body(response)
             if response.status == 200:
                 admin_conn = conn
                 break
@@ -122,7 +152,7 @@ def check_union(server_path):
             admin_conn.request("GET", "/server-status/json")
             response = admin_conn.getresponse()
             assert response.status == 200
-            return json.loads(response.read())
+            return json.loads(read_body(response))
         deadline = time.monotonic() + 5
         while True:
             first = poll()
@@ -136,12 +166,11 @@ def check_union(server_path):
         def stall():
             held.request("GET", "/stall")
             reply = held.getresponse()
-            result.append((reply.status, reply.read()))
+            result.append((reply.status, read_body(reply)))
         worker = threading.Thread(target=stall)
         worker.start()
         time.sleep(1.35)
         before = time.monotonic()
-        # Reuse the known owner 0 admin connection; owner 1 cannot delay it.
         stale = poll()
         assert time.monotonic() - before < 1.5, stale
         assert not stale["complete"] and 1 in stale["stale"], stale
@@ -165,13 +194,14 @@ def check_union(server_path):
             assert server.wait(timeout=8) == 0
         except subprocess.TimeoutExpired:
             server.kill()
+            server.wait(timeout=3)
             raise
 
 
 def main():
     with subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, text=True) as server:
         try:
-            site, admin = map(int, server.stdout.readline().split())
+            site, admin = ready_ports(server)
             check(site, admin)
         finally:
             server.send_signal(signal.SIGTERM)
@@ -179,6 +209,7 @@ def main():
                 assert server.wait(timeout=8) == 0
             except subprocess.TimeoutExpired:
                 server.kill()
+                server.wait(timeout=3)
                 raise
     print("two-owner status, host isolation, authorization, privacy, query selection and HTML passed")
     check_union(sys.argv[1])
