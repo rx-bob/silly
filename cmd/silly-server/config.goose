@@ -31,6 +31,9 @@ root struct Config {
     },
     address: u8[..ADDRESS_BYTES_MAX] = [],
     port: i32 = 0,
+    max_connections: i64 = default_connections_max(),
+    max_connections_mark: ConfigMark = ConfigMark {
+    },
     has_listener: bool = false,
     has_address: bool = false,
     listen_mark: ConfigMark = ConfigMark {
@@ -64,6 +67,38 @@ fn config_error(message: const u8[:], offset: i64 = -1) -> ConfigResult {
         error: message,
         offset: offset,
     };
+}
+
+fn default_connections_max() -> i64 {
+    let options = silly::ServerOptions {
+    };
+    return options.connections_max;
+}
+
+fn read_max_connections(doc: YamlDocument&, id: i64) -> i64 {
+    return read_bounded_decimal(doc, id, silly_transport::POLL_MAX - 2);
+}
+
+fn read_bounded_decimal(doc: YamlDocument&, id: i64, upper: i64) -> i64 {
+    if !is_scalar(doc, id) || (doc.sources[doc.nodes[id].source].json_flow && doc.nodes[id].quoted) {
+        return 0;
+    }
+    let bytes = yaml_text(doc, id);
+    if bytes.len == 0 {
+        return 0;
+    }
+    var value: i64 = 0;
+    for byte in bytes {
+        if byte < '0' || byte > '9' {
+            return 0;
+        }
+        let digit = (byte - '0')as i64;
+        if digit > upper || value > (upper - digit) / 10 {
+            return 0;
+        }
+        value = value * 10 + digit;
+    }
+    return value;
 }
 
 fn contains_nul(bytes: u8[:]) -> bool {

@@ -8,6 +8,7 @@ import std;
 
 import config;
 import configuration.types;
+import descriptor_budget;
 import site;
 import tls.tls;
 
@@ -27,6 +28,10 @@ root struct PreparedSite {
     },
     address: u8[..255] = [],
     has_address: bool = false,
+    max_connections: i64 = default_connections_max(),
+    executor_options: silly::FileExecutorOptions = standalone_executor_options(),
+    max_connections_mark: PrepareResult = PrepareResult {
+    },
     tls_chain_path: u8[..4096] = [],
     tls_key_path: u8[..4096] = [],
     listen_origin: PrepareResult = PrepareResult {
@@ -42,6 +47,10 @@ root struct PreparedSite {
 
 struct PrepareResult {
     ok: bool = false,
+    descriptor_failure: bool = false,
+    descriptor_connections: i64 = 0,
+    descriptor_decision: DescriptorDecision = DescriptorDecision {
+    },
     error: const u8[:] = "",
     system_error: i32 = 0,
     offset: i64 = -1,
@@ -75,6 +84,12 @@ fn prepare_failure_at(config: Config&, mark: ConfigMark, message: const u8[:], s
 }
 
 fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
+    let defaults = silly::ServerOptions {
+    };
+    var accepts_per_turn = defaults.accepts_per_turn;
+    if prepared.max_connections < accepts_per_turn {
+        accepts_per_turn = prepared.max_connections;
+    }
     return silly::ServerOptions {
         tls_provider: if prepared.tls_context.handle != 0 {
             silly_tls::dispatch()
@@ -84,6 +99,68 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
         tls_context: prepared.tls_context.handle,
         address: prepared.address,
         port: prepared.port,
+        connections_max: prepared.max_connections,
+        accepts_per_turn: accepts_per_turn,
+        ..
+    };
+}
+
+fn site_options_valid_for_listeners(prepared: PreparedSite&, listener_count: i64) -> bool {
+    return server_options_valid_for_listeners(site_options(prepared), listener_count);
+}
+
+fn server_options_valid_for_listeners(options: silly::ServerOptions, listener_count: i64) -> bool {
+    let provider = silly::server_tls_provider(options);
+    return silly::stream_poll_capacity_valid(options.connections_max, listener_count)
+        && silly::valid_server_options(options)
+        && silly_transport::silly_native_tls_inventory_fits(provider, options.connections_max) != 0;
+}
+
+fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::ServerOptions {
+    var options = site_options(prepared);
+    if config.tls_enabled {
+        options.tls_provider = silly_tls::dispatch();
+        options.tls_context = 1;
+    }
+    return options;
+}
+
+fn configured_descriptor_budget(
+    options: silly::ServerOptions,
+    roots: i64,
+    listeners: i64,
+    unix: bool,
+    executor: silly::FileExecutorOptions
+) -> DescriptorBudget {
+    if !server_options_valid_for_listeners(options, listeners) {
+        return DescriptorBudget {
+        };
+    }
+    return descriptor_budget(roots, options.connections_max, listeners, unix, executor);
+}
+
+fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool) -> PrepareResult {
+    let unix = config.listen_kind == ListenKind.Unix;
+    let listeners = listener_budget(unix, config.has_address, config.address);
+    let budget = configured_descriptor_budget(static_site_options(prepared, config), config.actions.len,
+        listeners, unix, prepared.executor_options);
+    if !budget.valid {
+        return prepare_failure_at(config, config.max_connections_mark,
+            "max-connections exceeds application or poll capacity");
+    }
+    if live {
+        let decision = live_descriptor_budget(budget);
+        if !descriptor_startup_allowed(decision) {
+            var failure = prepare_failure_at(config, config.max_connections_mark, descriptor_stage_text(decision.stage),
+                decision.error as i32);
+            failure.descriptor_failure = true;
+            failure.descriptor_connections = config.max_connections;
+            failure.descriptor_decision = decision;
+            return failure;
+        }
+    }
+    return PrepareResult {
+        ok: true,
         ..
     };
 }
@@ -113,8 +190,10 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&) -> PrepareResult 
                 "listen.ssl credential files must be readable and match");
         }
     }
-    if !silly::valid_server_options(site_options(prepared)) {
-        return prepare_failure("invalid listen settings");
+    let listeners = listener_budget(config.listen_kind == ListenKind.Unix, config.has_address, config.address);
+    if !site_options_valid_for_listeners(prepared, listeners) {
+        return prepare_failure_at(config, config.max_connections_mark,
+            "max-connections exceeds application or poll capacity");
     }
     return PrepareResult {
         ok: true,
@@ -155,7 +234,7 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
 }
 
 fn prepare_site(path: const u8[:], prepared: PreparedSite&,
-    router: silly::Router<Route>&) -> silly::RoutePlan<Route>, PrepareResult {
+    router: silly::Router<Route>&, live: bool = false) -> silly::RoutePlan<Route>, PrepareResult {
     var config = Config {
     };
     let loaded = load_config(path, config);
@@ -177,6 +256,8 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
         }
         prepared.address = config.address;
         prepared.has_address = config.has_address;
+        prepared.max_connections = config.max_connections;
+        prepared.max_connections_mark = prepare_failure_at(config, config.max_connections_mark, "");
         prepared.tls_chain_path = config.tls_chain_path;
         prepared.tls_key_path = config.tls_key_path;
         prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
@@ -198,7 +279,10 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
         if plan.issue.error != silly::RouteError.None {
             result = prepare_failure_at(config, mark, "hosts key does not identify a valid host or route");
         } else {
-            result = prepare_resources(prepared, config);
+            result = prepare_descriptor_budget(prepared, config, live);
+            if result.ok {
+                result = prepare_resources(prepared, config);
+            }
             if result.ok {
                 prepared.extensions.append(config.extensions);
             }

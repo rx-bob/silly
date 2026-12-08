@@ -1,0 +1,141 @@
+import cli from "../../../../cmd/silly-server";
+import observations from "../../observations";
+import quill from "../../../../vendors/quill";
+import saul from "../../../../../saul.goose";
+import silly from "../../../..";
+import tls from "../../../../packages/tls";
+
+import std;
+
+import.subject;
+
+fn cases() -> descriptor_subject::Case[] {
+    return [
+        descriptor_subject::Case {
+            name: "equal_soft",
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 34,
+            hard: 35,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 34,
+            hard: 34,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 16,
+            sparse: true,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 16,
+            unlimited: true,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 100,
+            unlimited: true,
+            soft_unlimited: true,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 90,
+            ..
+        },
+        descriptor_subject::Case {
+            connections: 1024,
+            ..
+        },
+        descriptor_subject::Case {
+            connections: 256,
+            ..
+        },
+    ];
+}
+
+fn failure_cases() -> descriptor_subject::Case[] {
+    return [
+        descriptor_subject::Case {
+            soft: 16,
+            failure: 1,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 16,
+            failure: 2,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 16,
+            failure: 3,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 16,
+            failure: 4,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 16,
+            failure: 5,
+            ..
+        },
+        descriptor_subject::Case {
+            soft: 16,
+            failure: 6,
+            ..
+        },
+    ];
+}
+
+fn listener_cases() -> descriptor_subject::Case[] {
+    return [
+        descriptor_subject::Case {
+            roots: 6,
+            connections: 1,
+            has_address: false,
+            ..
+        },
+        descriptor_subject::Case {
+            roots: 4,
+            connections: 16,
+            unix: true,
+            ..
+        },
+        descriptor_subject::Case {
+            address: "localhost",
+            ..
+        },
+    ];
+}
+
+fn::main() {
+    var data: u8[>..] = [];
+    for spec in cases() {
+        descriptor_subject::trace(data, spec);
+    }
+    for spec in failure_cases() {
+        descriptor_subject::trace(data, spec);
+    }
+    for spec in listener_cases() {
+        descriptor_subject::trace(data, spec);
+    }
+    let spec = observations::ReplaySpec {
+        machine: "DescriptorBudget",
+        contract: "transport/descriptor-budget/DescriptorBudget",
+        control_label: "equal_soft",
+        control_field: "required",
+        control_expected: "35",
+        control_replacement: "34",
+        control_name: "required_descriptor_mismatch",
+    };
+    let bundle = observations::open_bundle(spec);
+    defer saul::bundle_free(bundle);
+    let count = observations::replay_observations(bundle, spec, data, false);
+    assert(count == 63);
+    assert(observations::replay_observations(bundle, spec, data, true) == 2);
+    print("DescriptorBudget production replay passed ", count, " rows");
+}

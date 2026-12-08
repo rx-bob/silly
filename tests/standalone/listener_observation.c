@@ -1,6 +1,14 @@
-#define _POSIX_C_SOURCE 200809L
+#ifndef __APPLE__
+#define _GNU_SOURCE
+#endif
 #include <errno.h>
+#include <dlfcn.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/resource.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <grp.h>
 #include <pwd.h>
@@ -9,9 +17,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#ifndef __APPLE__
-#include <dlfcn.h>
-#endif
 
 static void event(char byte) {
     int saved_error = errno;
@@ -195,3 +200,181 @@ static
 }
 
 REGISTER(unlinkat);
+
+static int policy_call(const void *caller, const char *symbol) {
+    if (!getenv("SILLY_DESCRIPTOR_EVENTS_FD")) {
+        return 0;
+    }
+    Dl_info info;
+    if (!dladdr(caller, &info)) {
+        return 0;
+    }
+    if (info.dli_sname && strcmp(info.dli_sname, symbol) == 0) {
+        return 1;
+    }
+    const char *ranges = getenv("SILLY_DESCRIPTOR_RANGES");
+    const char *binary = getenv("SILLY_DESCRIPTOR_BINARY");
+    if (!ranges || !binary || !info.dli_fname || strcmp(info.dli_fname, binary) != 0) {
+        return 0;
+    }
+    const uintptr_t offset = (uintptr_t)caller - (uintptr_t)info.dli_fbase;
+    const char *entry = strstr(ranges, symbol);
+    if (!entry) {
+        return 0;
+    }
+    const char *first = entry + strlen(symbol) + 1;
+    char *separator;
+    errno = 0;
+    const unsigned long long start = strtoull(first, &separator, 16);
+    if (errno || separator == first || *separator != ':') {
+        abort();
+    }
+    const char *second = separator + 1;
+    const unsigned long long end = strtoull(second, &separator, 16);
+    if (errno || separator == second || (*separator != ' ' && *separator != '\0')) {
+        abort();
+    }
+    return offset >= start && offset < end;
+}
+
+static void descriptor_event(char kind, int result, uint64_t soft, uint64_t hard) {
+    const int saved = errno;
+    const char *output = getenv("SILLY_DESCRIPTOR_EVENTS_FD");
+    if (output) {
+        char line[128];
+        const int length = snprintf(line, sizeof line, "%c %d %llu %llu\n", kind, result,
+            (unsigned long long)soft, (unsigned long long)hard);
+        char *end;
+        errno = 0;
+        const long fd = strtol(output, &end, 10);
+        if (errno || end == output || *end != '\0' || fd < 0 || fd > INT_MAX || length <= 0 ||
+            (size_t)length >= sizeof line || write((int)fd, line, (size_t)length) != length) {
+            abort();
+        }
+    }
+    errno = saved;
+}
+
+static int descriptor_fault(const char *stage) {
+    const char *fault = getenv("SILLY_DESCRIPTOR_FAULT");
+    return fault && strcmp(fault, stage) == 0;
+}
+
+#ifdef __GLIBC__
+typedef __rlimit_resource_t DescriptorResource;
+#else
+typedef int DescriptorResource;
+#endif
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(getrlimit)(DescriptorResource resource, struct rlimit *limits) {
+#ifndef __APPLE__
+    int (*real_getrlimit)(DescriptorResource, struct rlimit *);
+    LOOKUP(getrlimit);
+#endif
+    int result = REAL(getrlimit)(resource, limits);
+    int saved_error = errno;
+    if (resource == RLIMIT_NOFILE &&
+        policy_call(__builtin_return_address(0), "silly_descriptor_get")) {
+        if (descriptor_fault("query") ||
+            (descriptor_fault("verify") && result == 0 && limits->rlim_cur >= 32)) {
+            saved_error = EIO;
+            result = -1;
+        }
+        uint64_t soft = 0;
+        uint64_t hard = 0;
+        if (result == 0) {
+            soft = (uint64_t)limits->rlim_cur;
+            hard = (uint64_t)limits->rlim_max;
+        }
+        descriptor_event('g', result, soft, hard);
+    }
+    errno = saved_error;
+    return result;
+}
+
+REGISTER(getrlimit);
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(setrlimit)(DescriptorResource resource, const struct rlimit *limits) {
+#ifndef __APPLE__
+    int (*real_setrlimit)(DescriptorResource, const struct rlimit *);
+    LOOKUP(setrlimit);
+#endif
+    const int policy = resource == RLIMIT_NOFILE &&
+                       policy_call(__builtin_return_address(0), "silly_descriptor_set");
+    int result;
+    if (policy && descriptor_fault("raise")) {
+        errno = EPERM;
+        result = -1;
+    } else if (policy && descriptor_fault("insufficient")) {
+        result = 0;
+    } else {
+        result = REAL(setrlimit)(resource, limits);
+    }
+    const int saved_error = errno;
+    if (policy) {
+        descriptor_event('s', result, (uint64_t)limits->rlim_cur, (uint64_t)limits->rlim_max);
+    }
+    errno = saved_error;
+    return result;
+}
+
+REGISTER(setrlimit);
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(fcntl)(int fd, int command, ...) {
+#ifndef __APPLE__
+    int (*real_fcntl)(int, int, ...);
+    LOOKUP(fcntl);
+#endif
+    if (command == F_GETFD || command == F_GETFL) {
+        int result = REAL(fcntl)(fd, command);
+        int saved_error = errno;
+        if (command == F_GETFD &&
+            policy_call(__builtin_return_address(0), "silly_descriptor_slot")) {
+            if (descriptor_fault("inventory")) {
+                saved_error = EIO;
+                result = -1;
+            }
+            descriptor_event('p', result, (uint64_t)fd, 0);
+        }
+        errno = saved_error;
+        return result;
+    }
+    va_list args;
+    va_start(args, command);
+    int result;
+    switch (command) {
+    case F_SETFD:
+    case F_SETFL:
+    case F_DUPFD:
+#ifdef F_DUPFD_CLOEXEC
+    case F_DUPFD_CLOEXEC:
+#endif
+#ifdef F_SETNOSIGPIPE
+    case F_SETNOSIGPIPE:
+#endif
+        result = REAL(fcntl)(fd, command, va_arg(args, int));
+        break;
+    case F_GETOWN:
+#ifdef F_GETNOSIGPIPE
+    case F_GETNOSIGPIPE:
+#endif
+        result = REAL(fcntl)(fd, command);
+        break;
+    default:
+        result = REAL(fcntl)(fd, command, va_arg(args, void *));
+        break;
+    }
+    va_end(args);
+    return result;
+}
+
+REGISTER(fcntl);

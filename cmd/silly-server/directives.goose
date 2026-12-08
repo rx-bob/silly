@@ -17,7 +17,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[9] = [
+const DIRECTIVES: DirectiveEntry[10] = [
     DirectiveEntry {
         name: "extension",
         scopes: [DirectiveScope.Extension],
@@ -47,6 +47,11 @@ const DIRECTIVES: DirectiveEntry[9] = [
         name: "listen",
         scopes: [DirectiveScope.Global, DirectiveScope.Host],
         shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "max-connections",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "paths",

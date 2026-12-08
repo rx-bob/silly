@@ -1,0 +1,56 @@
+require "LAWS"
+
+implement DescriptorBudget
+  def init() : StepResult(DescriptorBudget)
+    StepResult.accepted(DescriptorBudget.new(additional: 0, required: 0, valid: false, eligible: false, requested: 0, soft: 0, hard: 0, pending: false))
+  end
+
+  on budget(roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, application: Bool) do
+    total = roots + connections + listeners + parent + 4 + slots + workers + workers
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if application and connections > 0 and listeners > 0 and listeners <= 4 and connections + listeners + 1 <= 1024 and parent <= 1 and slots > 0 and workers > 0 and total <= 2147483648
+      base.with(valid: true, additional: total)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+
+  on inspect(occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool) do
+    target = self.additional + occupied
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if self.valid and queried and inventoried
+      known = base.with(required: target, soft: soft, hard: hard)
+      if target <= hard
+        if target <= soft
+          known.with(eligible: true)
+        else
+          known.with(pending: true, requested: target)
+        end
+      else
+        known
+      end
+    elsif self.valid and queried
+      base.with(soft: soft, hard: hard)
+    else
+      base
+    end
+  end
+
+  on confirm(raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648)) do
+    guard self.pending, :no_raise
+    if self.valid and raised and verified and self.required <= soft and self.required <= hard and hard == self.hard
+      self.with(eligible: true, pending: false, soft: soft)
+    else
+      self.with(eligible: false, pending: false, soft: soft)
+    end
+  end
+end
+
+proof :fresh_budget_not_eligible do |s,roots,connections,listeners,parent,slots,workers,application| qed end
+proof :exact_inventory do |s,roots,connections,listeners,parent,slots,workers,application| qed end
+proof :inspect_eligible_has_capacity do |s,occupied,soft,hard,queried,inventoried| qed end
+proof :sufficient_soft_unchanged do |s,occupied,soft,hard,queried,inventoried| qed end
+proof :raise_is_monotone do |s,occupied,soft,hard,queried,inventoried| qed end
+proof :query_and_hard_failure_deny do |s,occupied,soft,hard,queried,inventoried| qed end
+proof :confirmation_has_capacity do |s,raised,verified,soft,hard| qed end
+proof :confirmation_failure_denies do |s,raised,verified,soft,hard| qed end

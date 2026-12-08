@@ -85,6 +85,19 @@ fn activate_site(path: const u8[:], prepared: PreparedSite&, check_only: bool) -
 
 fn activate_ip_site(path: const u8[:], prepared: PreparedSite&, check_only: bool) -> silly_transport::Activation {
     var plan = silly_transport::resolve_endpoints(prepared.address, prepared.port, prepared.has_address);
+    if plan.ready && !site_options_valid_for_listeners(prepared, plan.endpoints.len) {
+        let mark = prepared.max_connections_mark;
+        if mark.source.len > 0 {
+            write_stderr(str(mark.source, ":", mark.line, ":", mark.column, ": "));
+        } else {
+            write_stderr(str(path, ": "));
+        }
+        write_stderr("max-connections exceeds application poll budget for resolved listener count\n");
+        return silly_transport::Activation {
+            error: silly_transport::ActivationError.Capacity,
+            ..
+        };
+    }
     var activation = silly_transport::activate_endpoints(plan, check_only);
     if activation.error == silly_transport::ActivationError.None {
         return activation;

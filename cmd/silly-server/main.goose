@@ -9,6 +9,7 @@ import std;
 
 import activation;
 import cli;
+import descriptor_budget;
 import directives;
 import prepare;
 import report;
@@ -51,7 +52,8 @@ fn::main() {
     };
     var prepared = standalone::PreparedSite {
     };
-    let plan, result = standalone::prepare_site(invocation.path, prepared, router);
+    let plan, result = standalone::prepare_site(invocation.path, prepared, router,
+        invocation.mode == standalone::Mode.Worker || invocation.check_bind);
     if !result.ok {
         standalone::report_prepare_error(invocation.path, result);
         exit(1);
@@ -81,6 +83,25 @@ fn report_prepare_error(path: const u8[:], result: standalone::PrepareResult) {
         write_stderr(str(result.source, ":", result.line, ":", result.column, ": ", result.error));
     } else {
         write_stderr(str(path, ": ", result.error));
+    }
+    if result.descriptor_failure {
+        let decision = result.descriptor_decision;
+        write_stderr(str(" (max-connections ", result.descriptor_connections,
+            ", additional descriptors ", decision.additional));
+        if decision.required > 0 {
+            write_stderr(str(", required/minimum target ", decision.required));
+        } else {
+            write_stderr(str(", minimum target at least ", decision.additional, " (exact target unknown)"));
+        }
+        if decision.known {
+            if decision.stage == standalone::DescriptorStage.Verify && decision.error != 0 {
+                write_stderr(", initial limits");
+            }
+            write_stderr(str(", soft ", standalone::descriptor_limit_text(decision.limits.soft,
+                decision.limits.soft_unlimited), ", hard ", standalone::descriptor_limit_text(decision.limits.hard,
+                decision.limits.hard_unlimited)));
+        }
+        write_stderr(")");
     }
     if result.parent_source.len > 0 {
         write_stderr(str(" (included from ", result.parent_source, ":", result.parent_line, ")"));

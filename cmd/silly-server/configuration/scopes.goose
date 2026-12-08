@@ -171,6 +171,9 @@ fn clear_config(config: Config&) {
     config.listen_mark = ConfigMark {
     };
     config.port = 0;
+    config.max_connections = default_connections_max();
+    config.max_connections_mark = ConfigMark {
+    };
     config.sources.clear();
     config.hosts.clear();
     config.paths.clear();
@@ -197,6 +200,17 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     global.has_listener = listener >= 0;
     if listener >= 0 && !merge_listener(doc, listener, config, result) {
         return result;
+    }
+    let max_connections = member(doc, doc.root, "max-connections");
+    if max_connections >= 0 {
+        config.max_connections_mark = config_mark(doc, max_connections);
+        let value = read_max_connections(doc, max_connections);
+        if value <= 0 {
+            compile_error(result, doc, max_connections,
+                "max-connections requires a positive decimal integer within the poll limit");
+            return result;
+        }
+        config.max_connections = value;
     }
     let hosts = member(doc, doc.root, "hosts");
     if !is_mapping(doc, hosts) || doc.nodes[hosts].first < 0 {
