@@ -93,6 +93,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         limits: router.limits,
         issue: router.issue,
         response_policies: router.response_policies,
+        early_fields: router.early_fields,
         access_log: access,
         host_scopes: router.host_scopes[..router.host_scopes.len],
         host_bindings: router.host_bindings[..router.host_bindings.len],

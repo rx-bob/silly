@@ -168,6 +168,7 @@ fn dispatch_state_route<R, A, H, C>(driver: RouteDriver<R, A> & , ctx: BufferedC
         request: ctx.request,
         response: ctx.response,
         app: driver.app,
+        informational_output: ctx.informational_output,
         audit: ctx.audit,
         logger: ctx.logger,
         route_captures: ctx.route_captures,

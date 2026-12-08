@@ -88,3 +88,7 @@ fn bind_default_host<R>(router: silly::Router<R>&, listener_id: i64, scope_name:
 fn execution<R>(router: silly::Router<R>&, policy: silly::ExecutionClass) {
     silly::execution(router, policy);
 }
+
+fn configure_early_hints<R>(router: silly::Router<R>&, fields: silly::HeaderView[:]) {
+    silly::configure_early_hints(router, fields);
+}

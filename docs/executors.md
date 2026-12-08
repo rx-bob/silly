@@ -89,12 +89,16 @@ the cooperative completion contract.
 payload storage. The conservative payload reservation is:
 
 ```
-(lanes * (queue_max + 6) + workers * (outstanding_per_owner + 3)) * 81920
+(lanes * (queue_max + 6) + workers * (9 * outstanding_per_owner + 3)) * 86016
 ```
 
 It is zero when no executors are configured. Fixed arrays reserve their full 81920-byte
-head/body capacity even when configured admission limits are smaller. Additional terms
-cover explicit lane/producer snapshots and response staging copies. As with the original
+head/body capacity and measured record overhead even when configured admission limits are smaller. Each task may publish at most eight complete interim replies before its independent
+terminal reply. A single FIFO per owner preserves order; only the terminal reply
+returns the outstanding-task permit. The extra reply slots are reserved even when
+no handler offers hints, and the final reservation cannot be consumed by interim
+publications. Additional terms cover explicit lane/producer snapshots and response
+staging copies. As with the original
 slab budget, connection/queue metadata, route storage, native thread stacks and compiler
 scratch space are outside this counter. Queue capacities and route limits still bound
 those logical owners; this is not a process-RSS promise.

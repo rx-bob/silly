@@ -1,6 +1,15 @@
 import.response;
 import.responses;
 import.responses_types;
+import.informational;
+
+fn early_hints<A, S>(ctx: silly::Context<A, S>&, fields: silly::HeaderView[:]) -> silly::InformationalResult {
+    return silly::early_hints(ctx, fields);
+}
+
+fn informational<A, S>(ctx: silly::Context<A, S>&, status: i32, fields: silly::HeaderView[:]) -> silly::InformationalResult {
+    return silly::informational(ctx, status, fields);
+}
 
 fn text<A, S>(ctx: silly::Context<A, S> & , status: i32, payload: u8[:]) {
     silly::text(ctx, status, payload);
@@ -45,4 +54,12 @@ fn trailer<A, S>(ctx: silly::Context<A, S> & , name: u8[:], value: u8[:]) {
 
 fn declare_trailer<A, S>(ctx: silly::Context<A, S> & , name: u8[:]) {
     silly::declare_trailer(ctx, name);
+}
+
+fn informational(out: silly::ChunkWriter&, status: i32, fields: silly::HeaderView[:]) -> silly::InformationalResult {
+    return silly::informational(out, status, fields);
+}
+
+fn early_hints(out: silly::ChunkWriter&, fields: silly::HeaderView[:]) -> silly::InformationalResult {
+    return silly::early_hints(out, fields);
 }

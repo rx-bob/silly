@@ -123,6 +123,7 @@ struct H2RequestSlot {
     discard_body: bool = false,
     head_valid: bool = false,
     response_started: bool = false,
+    informational: InformationalOutput = InformationalOutput {},
 }
 
 let EMPTY_H2_CONNECTIONS: H2ConnectionState[0] = [];
@@ -134,6 +135,7 @@ struct H2OwnerStorage {
     requests: H2RequestSlot[:] = EMPTY_H2_REQUESTS,
     request_payload: u8[:] = EMPTY_H2_BYTES,
     response_payload: u8[:] = EMPTY_H2_BYTES,
+    informational_payload: u8[:] = EMPTY_H2_BYTES,
     test_observations: i64 = 0,
     dispatches_left: i64 = -1,
     streams: H2StreamOwner = H2StreamOwner {
@@ -152,6 +154,11 @@ struct H2Turn {
 fn h2_request_payload(owner: H2OwnerStorage&, slot: i64) -> u8[:] {
     let stride = owner.request_payload.len / owner.requests.len;
     return owner.request_payload[slot * stride..(slot + 1) * stride];
+}
+
+fn h2_informational_payload(owner: H2OwnerStorage&, slot: i64) -> u8[:] {
+    let stride = owner.informational_payload.len / owner.requests.len;
+    return owner.informational_payload[slot * stride..(slot + 1) * stride];
 }
 
 fn h2_response_payload(owner: H2OwnerStorage&, slot: i64) -> u8[:] {
@@ -243,8 +250,14 @@ fn h2_slot_ready(owner: H2OwnerStorage&, session: H2ConnectionState&, index: i64
     let stream .= owner.streams.slots[index];
     let request .= owner.requests[index];
     if stream.phase == H2StreamPhase.Free || stream.key.connection_slot != session.streams.slot
-        || stream.key.connection_generation != session.generation || !request.response_ready || request.cancelled
+        || stream.key.connection_generation != session.generation || request.cancelled
         || stream.phase == H2StreamPhase.HalfClosedLocal {
+        return false;
+    }
+    if request.informational.scheduled < request.informational.used {
+        return true;
+    }
+    if !request.response_ready {
         return false;
     }
     let head_end = request.header_block.len - request.terminal_bytes;

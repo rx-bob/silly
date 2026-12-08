@@ -12,16 +12,16 @@ fn initialize_executor_mailboxes(options: ExecutorOptions, owners: i64) {
     assert(owners <= 4);
     qlimit<LaneTask<ExecutorLane0>>(options.queue_max);
     qlimit<LaneStop<ExecutorLane0>>(1);
-    qlimit<ExecReply<IoOwner0>>(options.outstanding_per_owner);
+    qlimit<ExecReply<IoOwner0>>(options.outstanding_per_owner * (INFORMATIONAL_BLOCKS_MAX + 1));
     qlimit<LaneTask<ExecutorLane1>>(options.queue_max);
     qlimit<LaneStop<ExecutorLane1>>(1);
-    qlimit<ExecReply<IoOwner1>>(options.outstanding_per_owner);
+    qlimit<ExecReply<IoOwner1>>(options.outstanding_per_owner * (INFORMATIONAL_BLOCKS_MAX + 1));
     qlimit<LaneTask<ExecutorLane2>>(options.queue_max);
     qlimit<LaneStop<ExecutorLane2>>(1);
-    qlimit<ExecReply<IoOwner2>>(options.outstanding_per_owner);
+    qlimit<ExecReply<IoOwner2>>(options.outstanding_per_owner * (INFORMATIONAL_BLOCKS_MAX + 1));
     qlimit<LaneTask<ExecutorLane3>>(options.queue_max);
     qlimit<LaneStop<ExecutorLane3>>(1);
-    qlimit<ExecReply<IoOwner3>>(options.outstanding_per_owner);
+    qlimit<ExecReply<IoOwner3>>(options.outstanding_per_owner * (INFORMATIONAL_BLOCKS_MAX + 1));
     qlimit<ExecutorReport>(8);
 }
 

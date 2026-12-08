@@ -49,7 +49,7 @@ fn fail_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&, now: i
 }
 
 fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
-    buffers: ConnectionBuffers, options: ServerOptions, now: i64, events: i32) {
+    buffers: ConnectionBuffers, options: ServerOptions, now: i64, events: i32, offer: InformationalOffer? = null) {
     if !stream_wants_input(slot) {
         return;
     }
@@ -60,7 +60,7 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
     if connection.reader.status == BodyStatus.Complete {
         slot.input_ended = true;
         slot.input_stepped = true;
-        stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.InputEnd, now, F);
+        stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.InputEnd, now, offer, F);
         return;
     }
     if connection.staged_read == connection.staged_bytes && !slot.input_eof {
@@ -94,11 +94,11 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             slot.input_eof = true;
         }
     }
-    decode_stream_input(slot, connection, buffers, options, now, F);
+    decode_stream_input(slot, connection, buffers, options, now, offer, F);
 }
 
 fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
-    buffers: ConnectionBuffers, options: ServerOptions, now: i64) {
+    buffers: ConnectionBuffers, options: ServerOptions, now: i64, offer: InformationalOffer? = null) {
     var decoded: u8[4096] = [0; 4096];
     let capacity = min(decoded.len, slot.producer.limits.pending_bytes_max);
     let result = read_body(connection.reader,
@@ -120,7 +120,7 @@ fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         slot.input_stepped = true;
         stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.Input {
                 bytes: decoded[..result.produced],
-            }, now, F);
+            }, now, offer, F);
     } else if slot.input_eof && connection.staged_read == connection.staged_bytes
         && connection.reader.status != BodyStatus.Complete {
         finish_body(connection.reader);
@@ -135,6 +135,6 @@ fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
     } else if connection.reader.status == BodyStatus.Complete {
         slot.input_ended = true;
         slot.input_stepped = true;
-        stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.InputEnd, now, F);
+        stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.InputEnd, now, offer, F);
     }
 }

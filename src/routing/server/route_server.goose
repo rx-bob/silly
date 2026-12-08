@@ -157,10 +157,19 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
         };
     }
     if selected.result == RouteMatchResult.Matched {
+        let entry = plan.entries[selected.route_id];
+        let offer = ctx.informational_output;
+        if offer && entry.early_count > 0 {
+            offer.state.configured_start = entry.early_start;
+            offer.state.configured_count = entry.early_count;
+            offer.configured_fields = plan.early_fields;
+            offer.configured_bytes = plan.bytes;
+        }
         var routed = Context<A, S> {
             request: ctx.request,
             response: ctx.response,
             app: ctx.app,
+            informational_output: ctx.informational_output,
             stream_start: ctx.stream_start,
             audit: ctx.audit,
             logger: ctx.logger,
@@ -168,6 +177,11 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
             ..
         };
         coordinate_endpoint(routed, plan.entries[selected.route_id].action, H, C);
+        let pending = routed.stream_start;
+        if offer && entry.early_count > 0 && pending && pending.selected && pending.defer_headers {
+            check_informational_eligibility(offer.state, routed.request);
+            publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS, routed.response.limits.header_count_max);
+        }
     } else if selected.result == RouteMatchResult.GeneratedOptions
         || selected.result == RouteMatchResult.MethodNotAllowed {
         route_method_reply(plan, ctx, selected);

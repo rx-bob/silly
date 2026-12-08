@@ -40,4 +40,5 @@ for current in debug optimized; do
     fi
     "$goose_bin" build examples/reference/app.goose --offline "$flag" -o "$root/reference-$current"
     node tests/http2/interop/client.mjs "$root/reference-$current" "$root/server.pem" "$root/server.key" "$root"
+    node tests/http2/interop/hints.mjs "$root/reference-$current" "$root/server.pem" "$root/server.key" "$root"
 done

@@ -102,6 +102,7 @@ import src.request.query.url;
 import src.request.request;
 import src.response.html;
 import src.response.html_ufcs;
+import src.response.informational;
 import src.response.response;
 import src.response.response_errors;
 import src.response.responses;

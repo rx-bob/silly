@@ -27,6 +27,7 @@ struct ServerStorage {
     interests: i32[:],
     events: i32[:],
     hooks: HookState&,
+    informational: u8[:] = EMPTY_INFORMATIONAL_STORAGE,
     access_headers: HeaderField[:] = EMPTY_ACCESS_HEADER_STORAGE,
     access_header_slots: i64 = 0,
     service_cursor: i64 = 0,
@@ -280,6 +281,14 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     if connection.phase == ConnectionPhase.Executing {
+        if connection.informational.sent < connection.informational.used && (events & (silly_transport::WRITE | connection.tls_want)) != 0 {
+            let interim = write_pending_informational(connection, options.work_bytes_per_turn);
+            if interim.status == WireStatus.Failed || interim.status == WireStatus.InvalidState {
+                finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+                release_connection(connection);
+            }
+            return;
+        }
         read_executing(connection, buffers.staging, events, options.work_bytes_per_turn,
             error_destination(options));
         if connection.phase == ConnectionPhase.Free {
@@ -477,6 +486,7 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
         request: storage.request[request_start..request_start + options.limits.body_bytes_max],
         staging: storage.staging[staging_start..staging_start + server_read_bytes(options)],
         hooks: storage.hooks,
+        informational: storage.informational[min(storage.informational.len, index * server_h1_informational_capacity(options))..min(storage.informational.len, (index + 1) * server_h1_informational_capacity(options))],
         access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
     };
 }

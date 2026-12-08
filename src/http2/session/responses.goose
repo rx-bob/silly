@@ -140,7 +140,6 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
             request.completion.execution = ExecutionOutcome.Abandoned;
         }
         request.completion.transfer = outcome;
-        request.completion.wire_bytes = request.response_sent;
         h2_observe_terminal(owner, key, request, hooks);
         h2_emit_access_records(request, driver, hooks);
         access_record(hooks.logger, request.completion, hooks.log_owner, request.response_started);
@@ -243,7 +242,15 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         header_bytes: headers,
         output: output,
     };
-    let allowed, result = h2_invoke_response(request, response, turn, driver, app, H, O);
+    request.informational.policy = turn.options.send_informational;
+    request.informational.http2 = true;
+    request.informational.cap = turn.options.response_head_bytes_max;
+    request.informational.count_max = turn.options.limits.header_count_max;
+    request.informational.bytes_max = turn.options.limits.header_bytes_max;
+    request.informational.line_max = turn.options.limits.header_line_bytes_max;
+    request.informational.peer_limit = session.settings.max_header_list_size;
+    var interim = InformationalOffer { state: request.informational, bytes: h2_informational_payload(owner, app.key.slot) };
+    let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
     if !allowed {
         return false;
     }
@@ -277,7 +284,7 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
 }
 
 fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, turn: H2Turn&, driver: D&,
-    app: H2ApplicationRequest) -> bool, ResponseFailure {
+    app: H2ApplicationRequest, interim: InformationalOffer&) -> bool, ResponseFailure {
     var failure = ResponseFailure {
     };
     if request.admission.status != 0 {
@@ -305,6 +312,7 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
             request: app.request,
             response: response,
             app: state,
+            informational_output: interim,
             audit: request.completion,
             logger: turn.options.resolved_logger,
         };

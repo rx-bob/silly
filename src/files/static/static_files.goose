@@ -85,6 +85,7 @@ fn select_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: Stati
         request: ctx.request,
         response: ctx.response,
         app: ctx.app,
+        informational_output: ctx.informational_output,
         stream_start: pending,
         audit: ctx.audit,
         route_captures: ctx.route_captures

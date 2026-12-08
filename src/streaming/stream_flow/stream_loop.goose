@@ -203,7 +203,9 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
         if stream_timeout(slot, connection, options, now) == TimeoutKind.None
             && (slot.deferred || slot.framing == ResponseFraming.Chunked || slot.framing == ResponseFraming.Close
             || (slot.framing == ResponseFraming.Fixed && slot.fixed_remaining > 0)) {
-            read_stream_input(slot, connection, buffers, options, now, events, F);
+            var interim = InformationalOffer { state: connection.informational, bytes: connection.informational_bytes, configured_fields: driver.lifecycle.plan.early_fields, configured_bytes: driver.lifecycle.plan.bytes };
+            let offer: InformationalOffer? = if slot.deferred { interim } else { null };
+            read_stream_input(slot, connection, buffers, options, now, events, offer, F);
         }
         if !was_writable && stream_wants_write(slot, connection) {
             connection.active_ms = now;

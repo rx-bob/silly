@@ -78,12 +78,14 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
             prefix_sent: connection.head_sent,
             ..
         };
-        stream_commit(slot.producer, slot.producer.continuation.key);
         let result = connection_wire_write(connection, cursor, WireParts {
                 prefix: head[..connection.head_bytes],
                 ..
             }, budget);
         connection.head_sent = cursor.prefix_sent;
+        if result.count > 0 {
+            stream_commit(slot.producer, slot.producer.continuation.key);
+        }
 
         return result;
     }
@@ -161,7 +163,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
     }
     let was_writable = stream_wants_write(slot, connection);
     if connection.tls_operation != 2 {
-        advance_stream_output(slot, connection, buffers, now, F);
+        advance_stream_output(slot, connection, buffers, now, driver.lifecycle.plan.early_fields, driver.lifecycle.plan.bytes, F);
     }
     if producer.render_error {
         report_request_failure(connection, error_destination(options), "producer_failure", true, 500,
@@ -179,11 +181,23 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
-    if service_stream_commit(driver, connection, buffers, F, O) {
+    if connection.informational.sent == connection.informational.used && service_stream_commit(driver, connection, buffers, F, O) {
         return;
     }
     if !was_writable && stream_wants_write(slot, connection) {
         connection.active_ms = now;
+    }
+    if connection.informational.sent < connection.informational.used {
+        if (events & stream_write_interest(connection)) != 0 {
+            let interim = write_pending_informational(connection, options.work_bytes_per_turn);
+            if interim.count > 0 {
+                connection.active_ms = now;
+            }
+            if interim.status == WireStatus.Failed || interim.status == WireStatus.InvalidState {
+                finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
+            }
+        }
+        return;
     }
     if !producer.commit_requested || (events & stream_write_interest(connection)) == 0
         || (connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE) {
@@ -258,8 +272,10 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
 }
 
 fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
-    buffers: ConnectionBuffers, now: i64) {
-    advance_stream_producer(slot, now, F);
+    buffers: ConnectionBuffers, now: i64, configured_fields: const HeaderField[:], configured_bytes: const u8[:]) {
+    var offer = InformationalOffer { state: connection.informational, bytes: connection.informational_bytes, configured_fields: configured_fields, configured_bytes: configured_bytes };
+    let pending: InformationalOffer? = if slot.deferred { offer } else { null };
+    advance_stream_producer(slot, now, pending, F);
     let producer .= slot.producer;
     if producer.render_error || producer.close_required {
         return;
@@ -278,7 +294,7 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         }
 
         if slot.framing == ResponseFraming.None || slot.fixed_remaining == 0 {
-            advance_stream_producer(slot, now, F);
+            advance_stream_producer(slot, now, null, F);
         }
     }
     if slot.fixed_remaining >= 0 && (stream_pending_bytes(producer) > slot.fixed_remaining
@@ -287,7 +303,7 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
     }
 }
 
-fn advance_stream_producer<S, F>(slot: StreamSlot<S>&, now: i64) {
+fn advance_stream_producer<S, F>(slot: StreamSlot<S>&, now: i64, offer: InformationalOffer?) {
     let producer .= slot.producer;
     if !slot.deferred && (slot.framing == ResponseFraming.None
         || (slot.framing == ResponseFraming.Fixed && slot.fixed_remaining == 0)) {
@@ -297,7 +313,7 @@ fn advance_stream_producer<S, F>(slot: StreamSlot<S>&, now: i64) {
     } else if !slot.input_stepped && !slot.ending
         && (stream_pending_bytes(producer) == 0 || producer.duplex)
         && !terminal(producer.continuation) {
-        stream_resume(producer, producer.continuation.key, StreamEvent.Ready, now, F);
+        stream_resume(producer, producer.continuation.key, StreamEvent.Ready, now, offer, F);
     }
 }
 

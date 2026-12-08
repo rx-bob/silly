@@ -139,3 +139,26 @@ limit change is checked before beginning a trailer block.
 The writer preserves the original byte spans and cursor across partial writes
 and TLS retries. A response without trailers retains ordinary framing and
 completion, including the five-byte last chunk of an ordinary H1 stream.
+
+### Live informational prefix
+
+The request owner retains up to eight informational blocks with a cumulative
+encoded bound of min(response_head_bytes_max, 32768) bytes; an executor lane
+additionally uses its response-head limit (at most 16384). The ordinary field
+count, byte and line limits apply. Each accepted block is complete before
+publication. The prefix is written before the final response; final headers,
+body and terminal trailer storage remain separate. H1 retries retain the
+actual prefix offset and frozen TLS offer. H2 encodes :status first and lower
+case field names, and schedules HEADERS and CONTINUATION with no END_STREAM;
+DATA credit is unaffected. H2 scheduling and positive acknowledgement have
+distinct offsets. A fragmented block stays contiguous. Actual successful
+stream frame writes, including informational bytes, contribute to wire
+accounting; final commitment still requires final output progress.
+
+Owner slabs are reserved at startup only for capable protocols, with no
+per-request allocation. A final-only buffered request does not look up
+No-Early-Hints, construct a field list, enqueue a block, or perform an
+informational write. The production projection in
+`tests/response/informational_test.goose` exercises the ordinary handler
+through application_reply and checks the untouched policy, descriptor count,
+wire cursor and bytes.

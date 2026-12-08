@@ -81,12 +81,68 @@ fn initialize_http2(seed: i64, owner: silly::Owner) -> silly::NoState {
     };
 }
 
+const HINT_FIELDS: silly::HeaderView[2] = [
+    silly::HeaderView { name: "Link", value: "</a.css>; rel=preload; as=style" },
+    silly::HeaderView { name: "Link", value: "</b.js>; rel=preload; as=script" }
+];
+const CONFIGURED_HINT_FIELDS: silly::HeaderView[1] = [
+    silly::HeaderView { name: "Link", value: "</configured.css>; rel=preload; as=style" }
+];
+
+fn test_informational_selector() -> silly::SendInformational {
+    var value: u8[>..] = [];
+    env("SILLY_TEST_INFORMATIONAL", value);
+    if value == "all" {
+        return silly::SendInformational.All;
+    }
+    if value == "none" {
+        return silly::SendInformational.None;
+    }
+    return silly::SendInformational.ExceptH1;
+}
+
+fn hint_gate_released() -> bool {
+    var gate: u8[>..] = [];
+    if !env("SILLY_TEST_HINT_GATE", gate) {
+        return true;
+    }
+    return file_exists(gate);
+}
+
+fn wait_hint_gate() -> bool {
+    for index in 400 {
+        if hint_gate_released() {
+            return true;
+        }
+        let fds: i32[1] = [-1];
+        let interests: i32[1] = [0];
+        var events: i32[1] = [0];
+        silly_transport::poll(fds, interests, events, 10);
+    }
+    return false;
+}
+
+fn hint_route(ctx: Context&) {
+    let offered = ctx.early_hints(HINT_FIELDS);
+    if (ctx.request.target == "/hint-held" || ctx.request.target == "/hint-serialized") && offered == silly::InformationalResult.Accepted {
+        if !wait_hint_gate() {
+            ctx.text(500, "gate timeout");
+            return;
+        }
+    }
+    let empty_fields: silly::HeaderView[0] = [];
+    ctx.informational(102, empty_fields);
+    ctx.text(200, "hint-final");
+}
+
 fn http2_routes(router: silly::Router<Route>&) {
     routes(router);
     router.get("/trailers", Route.Trailers);
     router.get("/empty-trailers", Route.EmptyTrailers);
     router.get("/large", Route.Stream);
     router.get("/pressure", Route.Stream);
+    router.get("/hint", Route.Service);
+    router.configure_early_hints(CONFIGURED_HINT_FIELDS);
     http2_headers_routes(router);
 }
 
@@ -101,7 +157,9 @@ fn http2_headers_routes(router: silly::Router<Route>&) {
 }
 
 fn http2_handle(ctx: Context&, route: Route) {
-    if route == Route.Stream {
+    if ctx.request.target == "/hint" || ctx.request.target == "/hint-held" || ctx.request.target == "/hint-serialized" {
+        hint_route(ctx);
+    } else if route == Route.Stream {
         if ctx.request.target == "/pressure" {
             assert(silly::begin_response(ctx.response, 200) == silly::ResponseError.None);
             let chunk: u8[4096] = ['x'; 4096];
@@ -135,6 +193,8 @@ fn http2_stream_routes(router: silly::Router<Route>&, app: silly::NoState&) {
     router.get("/healthz", Route.Health);
     router.get("/stream/:id", Route.Stream);
     router.get("/deferred", Route.Service);
+    router.get("/hint-deferred", Route.Service);
+    router.configure_early_hints(CONFIGURED_HINT_FIELDS);
     router.get("/trailers", Route.Trailers);
     router.get("/empty-trailers", Route.EmptyTrailers);
     router.get("/stream-trailers", Route.StreamTrailers);
@@ -158,6 +218,7 @@ fn http2_stream_handle(ctx: silly::Context<silly::NoState, StreamState> & , rout
         assert(ctx.stream(200, StreamState {
                 payload: "deferred",
                 deferred: true,
+                hint_gate: ctx.request.target == "/hint-deferred",
                 ..
             }) == silly::ResponseError.None);
         let sink = ctx.stream_start;
@@ -197,6 +258,15 @@ fn http2_stream_step(state: StreamState&, event: silly::StreamEvent, out: silly:
             },
         }
     }
+    if state.hint_gate && !state.metadata_sent && event == silly::StreamEvent.Ready {
+        if !state.hint_sent {
+            out.early_hints(HINT_FIELDS);
+            state.hint_sent = true;
+        }
+        if !hint_gate_released() {
+            return silly::StreamStep.Wait { wake: silly::Wake.After { delay_ms: 10 } };
+        }
+    }
     if state.deferred && !state.metadata_sent && event == silly::StreamEvent.Ready {
         let metadata = out.metadata;
         guard metadata else {
@@ -229,6 +299,10 @@ fn executor_routes(router: silly::Router<Route>&, app: silly::NoState&) {
     router.get("/healthz", Route.Health);
     router.get("/large", Route.Stream);
     router.get("/pressure", Route.Stream);
+    router.get("/hint", Route.Service, options);
+    router.get("/hint-held", Route.Service, options);
+    router.configure_early_hints(CONFIGURED_HINT_FIELDS);
+    router.get("/hint-serialized", Route.Service, silly::RouteOptions { execution: silly::Execution.Serialized { lane: "hints" } });
     http2_headers_routes(router);
     router.post("/api/workspaces", Route.CreateWorkspace, silly::RouteOptions {
             execution: silly::Execution.Lane {
@@ -258,12 +332,15 @@ fn run_http2_executor(port: i32, protocols: silly::ListenerProtocols,
             silly::ListenerProtocols.Http1],
             listener_tls_context: [context.handle, 0, 0, 0],
             worker: silly::WorkerOptions {
+                send_informational: test_informational_selector(),
                 http2_test_observations: test_h2_observations(),
                 handshakes_max: 4,
                 ..
             },
             executor: silly::ExecutorOptions {
+                serialized_name: "hints",
                 lanes: 1,
+                outstanding_per_owner: if test_informational_selector() == silly::SendInformational.All { 1 } else { 8 },
                 ..
             },
             ..
@@ -306,6 +383,7 @@ fn run_http2(argv: u8[:][:]) {
         var app = silly::NoState {
         };
         silly::serve<Route, silly::NoState, StreamState>(silly::ServerOptions {
+                send_informational: test_informational_selector(),
                 protocols: protocols,
                 http2_test_observations: test_h2_observations(),
                 tls_context: context.handle,
@@ -323,6 +401,7 @@ fn run_http2(argv: u8[:][:]) {
                 silly::ListenerProtocols.Http1],
                 listener_tls_context: [context.handle, 0, 0, 0],
                 worker: silly::WorkerOptions {
+                    send_informational: test_informational_selector(),
                     http2_test_observations: test_h2_observations(),
                     handshakes_max: 4,
                     ..
@@ -346,6 +425,7 @@ fn run_http2(argv: u8[:][:]) {
 fn run_http2_direct(port: i32, protocols: silly::ListenerProtocols,
     context: silly_tls::Context, signal_token: i64 = 0) -> silly::ServerResult {
     var options = silly::ServerOptions {
+        send_informational: test_informational_selector(),
         protocols: protocols,
         http2_test_observations: test_h2_observations(),
         tls_context: context.handle,
@@ -413,6 +493,7 @@ fn run_http2_shared(argv: u8[:][:]) {
             }, 0, 0],
             listener_tls_context: [context.handle, context.handle, 0, 0],
             worker: silly::WorkerOptions {
+                send_informational: test_informational_selector(),
                 http2_test_observations: test_h2_observations(),
                 handshakes_max: 4,
                 ..

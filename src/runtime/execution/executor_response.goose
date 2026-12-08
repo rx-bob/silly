@@ -8,6 +8,7 @@ import src.runtime.worker.worker_options;
 
 struct LaneReply {
     key: TransferKey,
+    informational: bool = false,
     outcome: ExecutionOutcome = ExecutionOutcome.Completed,
     head: u8[..16384] = [],
     body: u8[..65536] = [],
@@ -49,6 +50,8 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
         response_policy: work.response_policy,
         ..
     };
+    connection.informational.lane_key = work.key;
+    connection.informational.lane_wake = start.owner_writers[work.key.owner];
     connection.completion.execution = ExecutionOutcome.Completed;
     scan_head(connection.scan, work.head, options.limits);
     var input = work.head;

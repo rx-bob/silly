@@ -17,6 +17,7 @@ struct WorkerOptions {
     owned_access_log_registry: bool = false,
     error_log_sink: i64 = 0,
     error_log_system_error: i32 = 0,
+    send_informational: SendInformational = SendInformational.ExceptH1,
     http2_test_observations: bool = false,
     listener_protocols: ListenerProtocols[4] = [ListenerProtocols.Http1; 4],
     listener_tls_provider: i64[4] = [0; 4],
@@ -71,6 +72,7 @@ fn worker_server_options(options: WorkerOptions) -> ServerOptions {
         error_log_sink: options.error_log_sink,
         error_log_system_error: options.error_log_system_error,
         log_resolved: options.log_resolved,
+        send_informational: options.send_informational,
         http2_test_observations: options.http2_test_observations,
         listener_protocols: options.listener_protocols,
         listener_tls_provider: options.listener_tls_provider,
@@ -116,6 +118,7 @@ fn worker_options(options: ServerOptions) -> WorkerOptions {
         error_log_sink: options.error_log_sink,
         error_log_system_error: options.error_log_system_error,
         log_resolved: options.log_resolved,
+        send_informational: options.send_informational,
         http2_test_observations: options.http2_test_observations,
         listener_protocols: options.listener_protocols,
         listener_tls_provider: options.listener_tls_provider,
@@ -175,10 +178,13 @@ fn valid_runtime_options(options: RuntimeOptions) -> bool {
     return worker_buffer_bytes(options.worker) <= (options.buffer_bytes_max - executor_bytes) / options.workers;
 }
 
+// Measured packed ExecWork is 85863 bytes and ExecReply is 83496 bytes.
+const EXECUTOR_PAYLOAD_SLOT_BYTES = 86016;
+
 fn runtime_executor_payload_bytes(options: RuntimeOptions) -> i64 {
     if options.executor.lanes == 0 {
         return 0;
     }
     return (options.executor.lanes * (options.executor.queue_max + 6)
-        + options.workers * (options.executor.outstanding_per_owner + 3)) * (16384 + 65536 + 16);
+        + options.workers * (options.executor.outstanding_per_owner * (INFORMATIONAL_BLOCKS_MAX + 1) + 3)) * EXECUTOR_PAYLOAD_SLOT_BYTES;
 }

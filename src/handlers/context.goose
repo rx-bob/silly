@@ -4,6 +4,7 @@ struct Context<A, S> {
     request: const Request&,
     response: Response&,
     app: A&,
+    informational_output: InformationalOffer? = null,
     stream_start: StreamStart<S>? = null,
     audit: CompletionData? = null,
     logger: const quill::Logger? = null,

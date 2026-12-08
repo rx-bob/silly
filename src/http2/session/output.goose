@@ -12,6 +12,7 @@ struct H2WriteOffer {
     sent: i64 = 0,
     payload_sent: i64 = 0,
     data: bool = false,
+    informational: bool = false,
     stream: H2StreamKey = H2StreamKey {
     },
     end_stream: bool = false,
@@ -29,6 +30,7 @@ fn h2_offer_start(offer: H2WriteOffer&, kind: u8, flags: u8, id: i64, payload: u
     offer.sent = 0;
     offer.payload_sent = 0;
     offer.data = kind == 0;
+    offer.informational = false;
     offer.end_stream = (flags & 1) != 0;
     offer.stream = H2StreamKey {
     };
@@ -80,6 +82,9 @@ fn h2_offer_progress(offer: H2WriteOffer&, count: i64) -> i64 {
 fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: i64) -> bool {
     let stream .= owner.streams.slots[index];
     let request .= owner.requests[index];
+    if request.informational.scheduled < request.informational.used {
+        return h2_schedule_informational(session, request.informational, stream.key, h2_informational_payload(owner, index));
+    }
     let head_end = request.header_block.len - request.terminal_bytes;
     if !request.header_started || request.header_sent < head_end {
         let first = !request.header_started;
@@ -169,5 +174,25 @@ fn h2_schedule_trailer_block(session: H2ConnectionState&, request: H2RequestSlot
     } else {
         key
     };
+    return true;
+}
+
+fn h2_schedule_informational(session: H2ConnectionState&, target: InformationalOutput&, key: H2StreamKey, bytes: u8[:]) -> bool {
+    let block_end = target.ends[target.block_index];
+    let first = target.block_index == 0 && target.scheduled == 0
+        || target.block_index > 0 && target.scheduled == target.ends[target.block_index - 1];
+    let amount = min(min(session.settings.max_frame_size, H2_FRAME_PAYLOAD), block_end - target.scheduled);
+    let end = target.scheduled + amount == block_end;
+    if !h2_offer_start(session.offer, if first { 1 } else { 9 },
+        if end { 4 } else { 0 }, key.stream_id, bytes[target.scheduled..target.scheduled + amount]) {
+        return false;
+    }
+    session.offer.stream = key;
+    session.offer.informational = true;
+    target.scheduled += amount;
+    if end {
+        target.block_index += 1;
+    }
+    session.output_continuation = if end { H2StreamKey {} } else { key };
     return true;
 }

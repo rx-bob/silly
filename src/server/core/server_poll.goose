@@ -53,7 +53,9 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
                 silly_transport::WRITE
             },
             Executing => {
-                if connection.staged_bytes - connection.staged_read < storage.staging.len / storage.connections.len {
+                if connection.informational.sent < connection.informational.used {
+                    silly_transport::WRITE
+                } else if connection.staged_bytes - connection.staged_read < storage.staging.len / storage.connections.len {
                     silly_transport::READ
                 } else {
                     0

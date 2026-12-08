@@ -109,3 +109,60 @@ The request's existing header count and byte limits apply cumulatively.
 Never depend on receipt of a trailer for the response to be usable: intermediaries
 can omit optional completion fields. See [response framing](response_wire.md)
 and [stream completion](streaming.md).
+
+## Informational responses (including 103 Early Hints)
+
+A handler may offer a complete informational field section before selecting its
+final response. For example:
+
+```goose
+const hints: silly::HeaderView[2] = [
+    silly::HeaderView { name: "Link", value: "</app.css>; rel=preload; as=style" },
+    silly::HeaderView { name: "Link", value: "</app.js>; rel=preload; as=script" }
+];
+
+fn page(ctx: Context&) {
+    let offered = ctx.early_hints(hints);
+    ctx.text(200, "page");
+}
+```
+
+`ctx.early_hints(fields)` is shorthand for `ctx.informational(103, fields)`.
+The result is `InformationalResult.Accepted`, `Suppressed`, `Invalid`,
+`Limit`, or `Inactive`. Accepted means an ordered, bounded offer to the
+request owner, not a guarantee that the peer received it. The supplied views
+are borrowed only for the call. Names and values are validated atomically;
+connection-specific and framing fields are invalid. Repeated end-to-end fields
+retain their order. Explicit statuses are 102–199; 100 Continue and 101
+Switching Protocols belong to the request-admission and upgrade paths.
+An empty 103 is suppressed; other empty informational statuses are valid.
+After final selection, a context offer is inactive. The final response API
+remains independent of the informational result.
+
+Set `send_informational` on ServerOptions or WorkerOptions:
+
+| Selector | HTTP/1.0 | HTTP/1.1 | HTTP/2 (including h2c stream 1) |
+| --- | --- | --- | --- |
+| ExceptH1 (default) | Suppressed | Suppressed | Eligible |
+| All | Suppressed | Eligible | Eligible |
+| None | Suppressed | Suppressed | Suppressed |
+
+The first case-insensitive `No-Early-Hints` request field controls the
+request: exactly ASCII `1` after trimming optional whitespace suppresses all
+discretionary informational statuses. Values `0` and `01` do not suppress.
+When a field occurs twice, the first value wins.
+
+Use `router.configure_early_hints(fields)` immediately after a route
+registration to attach owned, early-only fields to that route. They are
+appended after the offered fields on every 103, never on 102 or final headers.
+A deferred route receives one additional configured-only 103 when it starts
+waiting for final metadata; a buffered final does not produce an automatic
+block. Registration copies the fields into the router's bounded storage.
+
+A deferred producer can offer the same statuses with
+`out.early_hints(fields)` or `out.informational(status, fields)` on its
+ChunkWriter while the final head is still deferred. The owner writes after
+the callback yields; a buffered executor-lane or serialized handler publishes
+to its owner immediately, even before its final return. Only the owner writes
+to the socket. Applications should still select their normal final response
+when a hint is suppressed or cannot fit.

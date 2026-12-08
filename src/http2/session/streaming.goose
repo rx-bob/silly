@@ -233,7 +233,7 @@ fn h2_stream_server_timer<R, A, S>(storage: ServerStorage&, options: ServerOptio
 }
 
 fn h2_stream_input<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: H2StreamSlot&,
-    session: H2ConnectionState&, body: u8[:], now: i64) -> bool {
+    session: H2ConnectionState&, body: u8[:], now: i64, offer: InformationalOffer? = null) -> bool {
     if !request.stream_input || session.control_count >= H2_CONTROL_CAP - 1 {
         return false;
     }
@@ -244,13 +244,13 @@ fn h2_stream_input<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: 
         let event = StreamEvent.Input {
             bytes: body[request.input_delivered..end],
         };
-        if stream_resume(producer, key, event, now, F) == ResumeResult.Applied {
+        if stream_resume(producer, key, event, now, offer, F) == ResumeResult.Applied {
             request.input_delivered = end;
             h2_update_stream_credit(session, stream, request);
             return true;
         }
     } else if stream.phase == H2StreamPhase.HalfClosedRemote && !request.input_end_delivered
-        && stream_resume(producer, key, StreamEvent.InputEnd, now, F) == ResumeResult.Applied {
+        && stream_resume(producer, key, StreamEvent.InputEnd, now, offer, F) == ResumeResult.Applied {
         request.input_end_delivered = true;
         h2_release_streaming_permit(session, request);
         return true;
@@ -259,7 +259,7 @@ fn h2_stream_input<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: 
 }
 
 fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session: H2ConnectionState&,
-    key: H2StreamKey, now: i64) -> bool {
+    key: H2StreamKey, now: i64, configured_fields: const HeaderField[:], configured_bytes: const u8[:]) -> bool {
     let request .= owner.requests[key.slot];
     let stream .= owner.streams.slots[key.slot];
     let producer .= slot.producer;
@@ -282,9 +282,12 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
         return h2_finish_stream_producer(slot, request, session, key, F);
     }
     let body = h2_request_payload(owner, key.slot);
-    let input = h2_stream_input(slot, request, stream, session, body, now, F);
+    var offer = InformationalOffer { state: request.informational, bytes: h2_informational_payload(owner, key.slot), configured_fields: configured_fields, configured_bytes: configured_bytes };
+    offer.state.peer_limit = session.settings.max_header_list_size;
+    let pending: InformationalOffer? = if slot.deferred { offer } else { null };
+    let input = h2_stream_input(slot, request, stream, session, body, now, pending, F);
     if !input && !terminal(producer.continuation) && stream_pending_bytes(producer) == 0 {
-        stream_resume(producer, transfer, StreamEvent.Ready, now, F);
+        stream_resume(producer, transfer, StreamEvent.Ready, now, pending, F);
     }
     if producer.render_error || producer.close_required {
         return false;
@@ -384,7 +387,7 @@ fn service_h2_stream_producers<R, A, S, F, O>(storage: ServerStorage&, options: 
         }
         let session .= storage.http2.connections[key.connection_slot];
         let server_timer_before = h2_stream_after_timer(slot);
-        if !h2_advance_stream(slot, storage.http2, session, key, now, F) {
+        if !h2_advance_stream(slot, storage.http2, session, key, now, driver.lifecycle.plan.early_fields, driver.lifecycle.plan.bytes, F) {
             cancel_stream_slot(slot, F);
             h2_remove_producer(storage.http2.streams, index);
             h2_reset_request(storage.http2, session, key.stream_id, 2, driver, storage.hooks, O);

@@ -117,13 +117,19 @@ fn h2_write_ready<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
         return false;
     }
     if result.count > 0 {
+        let before = offer.sent;
         let payload = h2_offer_progress(offer, result.count);
         assert(payload >= 0);
         connection.active_ms = turn.now;
         session.write_progress_ms = turn.now;
         if h2_stream_current(owner.streams, offer.stream) {
             let request .= owner.requests[offer.stream.slot];
-            request.response_started = true;
+            if offer.informational {
+                request.informational.sent += max(0, offer.sent - 9) - max(0, before - 9);
+            } else {
+                request.response_started = true;
+            }
+            request.completion.wire_bytes += result.count;
             request.response_sent += payload;
         }
     }

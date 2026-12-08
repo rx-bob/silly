@@ -17,6 +17,8 @@ struct StreamState {
     sent: bool = false,
     echo: bool = false,
     deferred: bool = false,
+    hint_gate: bool = false,
+    hint_sent: bool = false,
     metadata_sent: bool = false,
     trailers: bool = false,
 }

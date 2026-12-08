@@ -87,12 +87,21 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
         output: output,
         ..
     };
+    connection.informational.policy = options.send_informational;
+    connection.informational.minor = wire_options.http_minor;
+    connection.informational.cap = options.response_head_bytes_max;
+    connection.informational.count_max = options.limits.header_count_max;
+    connection.informational.bytes_max = options.limits.header_bytes_max;
+    connection.informational.line_max = options.limits.header_line_bytes_max;
+    connection.informational_bytes = buffers.informational;
+    var interim = InformationalOffer { state: connection.informational, bytes: buffers.informational };
     var app = NoState {
     };
     var ctx = BufferedContext {
         request: request,
         response: response,
         app: app,
+        informational_output: interim,
         audit: connection.completion,
         logger: options.resolved_logger,
     };
