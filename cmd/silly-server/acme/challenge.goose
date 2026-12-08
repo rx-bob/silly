@@ -8,6 +8,7 @@ import acme.store;
 import activation;
 import config;
 import configuration.types;
+import descriptor_budget;
 import managed.supervisor;
 import prepare;
 import privilege;
@@ -19,10 +20,10 @@ extern fn silly_acme_read_challenge(dir: i32, token: const u8[:], output: u8[:])
 
 struct AcmeChallengeApp {
     directory: i32,
-    hosts: const HostConfig[:],
+    hosts:     const HostConfig[:],
 }
 
-fn acme_challenge_handler(ctx: silly::Context<AcmeChallengeApp, silly::NoStream> & , route: i64) {
+fn acme_challenge_handler(ctx: silly::Context<AcmeChallengeApp, silly::NoStream>&, route: i64) {
     let prefix = "/.well-known/acme-challenge/";
     let raw = ctx.request.target;
     var normalized: u8[255] = [0; 255];
@@ -63,6 +64,10 @@ fn acme_challenge_handler(ctx: silly::Context<AcmeChallengeApp, silly::NoStream>
 }
 
 fn acme_challenge_service(path: const u8[:], count: i64, control: silly_transport::Descriptor) -> bool {
+    if !descriptor_startup_allowed(live_descriptor_budget(acme_challenge_descriptor_budget())) {
+        write_stderr("silly-server: ACME challenge descriptor budget unavailable\n");
+        return false;
+    }
     var config = Config {
     };
     if !load_config(path, config).ok || !config.acme.enabled {
@@ -84,7 +89,7 @@ fn acme_challenge_service(path: const u8[:], count: i64, control: silly_transpor
         return false;
     }
     var root = silly_transport::Descriptor {
-        fd: fd as i32
+        fd: fd as i32,
     };
     defer silly_transport::close(root);
     var activation = SiteActivation {
@@ -94,7 +99,7 @@ fn acme_challenge_service(path: const u8[:], count: i64, control: silly_transpor
     }
     var app = AcmeChallengeApp {
         directory: fd as i32,
-        hosts: config.hosts
+        hosts:     config.hosts,
     };
     var identity = ServiceIdentity {
     };
@@ -125,13 +130,13 @@ fn acme_challenge_service(path: const u8[:], count: i64, control: silly_transpor
 
 fn acme_serve_challenge(app: AcmeChallengeApp&, activation: SiteActivation&,
     control: silly_transport::Descriptor) -> bool {
-    var entries: silly::RouteEntry<i64>[>..] = [];
-    var segments: silly::RouteSegment[>..] = [];
-    var bytes: u8[>..] = [];
+    var entries:  silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..]    = [];
+    var bytes:    u8[>..]                     = [];
     var router = silly::Router<i64> {
-        entries: entries,
+        entries:  entries,
         segments: segments,
-        bytes: bytes,
+        bytes:    bytes,
         ..
     };
     router.any("/*rest", 0);
@@ -140,11 +145,11 @@ fn acme_serve_challenge(app: AcmeChallengeApp&, activation: SiteActivation&,
         return false;
     }
     let options = silly::ServerOptions {
-        connections_max: 16,
+        connections_max: ACME_CHALLENGE_CONNECTIONS,
         limits: silly::Limits {
-            head_bytes_max: 8192,
+            head_bytes_max:   8192,
             header_bytes_max: 8192,
-            body_bytes_max: 0,
+            body_bytes_max:   0,
             output_bytes_max: 8192,
             ..
         },

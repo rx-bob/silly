@@ -14,18 +14,18 @@ enum AcmeActivationResult {
 
 struct AcmeSelection {
     revision: i64 = 0,
-    version: i64 = 0,
+    version:  i64 = 0,
 }
 
 struct AcmeSubmission {
-    revision: i64,
-    version: i64,
-    complete: bool,
+    revision:  i64,
+    version:   i64,
+    complete:  bool,
     validated: bool,
 }
 
 fn activate_acme_set<Prepare, Pause, Persist, Grant, Abort, Restore, Resume, Retire>(
-    selected: AcmeSelection&, submission: AcmeSubmission, has_active: bool
+    selected: AcmeSelection&, submission: AcmeSubmission, has_active: bool,
 ) -> AcmeActivationResult {
     if submission.revision != selected.revision || submission.version <= selected.version {
         return AcmeActivationResult.Ignored;
@@ -33,9 +33,6 @@ fn activate_acme_set<Prepare, Pause, Persist, Grant, Abort, Restore, Resume, Ret
     if !submission.complete || !submission.validated {
         return AcmeActivationResult.Rejected;
     }
-    // A candidate owns a pinned set through READY. Only after the old owner
-    // acknowledges PAUSE can the durable selection change; abort first reaps
-    // the candidate and then restores selection before permitting RESUME.
     var result = AcmeActivationResult.GrantFailed;
     var attempted = false;
     var restored = true;

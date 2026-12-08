@@ -5,6 +5,7 @@ import silly from "../..";
 import std;
 
 const DESCRIPTOR_DOMAIN = 2147483648;
+const ACME_CHALLENGE_CONNECTIONS = 16;
 
 enum DescriptorStage {
     Ready,
@@ -18,26 +19,26 @@ enum DescriptorStage {
 }
 
 struct DescriptorBudget {
-    valid: bool = false,
-    additional: i64 = 0,
+    valid:      bool = false,
+    additional: i64  = 0,
 }
 
 struct DescriptorLimits {
-    soft: u64 = 0,
-    hard: u64 = 0,
+    soft:           u64  = 0,
+    hard:           u64  = 0,
     soft_unlimited: bool = false,
     hard_unlimited: bool = false,
-    error: i64 = 0,
+    error:          i64  = 0,
 }
 
 struct DescriptorDecision {
-    stage: DescriptorStage = DescriptorStage.Budget,
-    additional: i64 = 0,
-    required: i64 = 0,
+    stage:      DescriptorStage = DescriptorStage.Budget,
+    additional: i64             = 0,
+    required:   i64             = 0,
     limits: DescriptorLimits = DescriptorLimits {
     },
     known: bool = false,
-    error: i64 = 0,
+    error: i64  = 0,
 }
 
 extern fn silly_descriptor_get(output: u64[:]) -> i64;
@@ -62,12 +63,12 @@ fn listener_budget(unix: bool, has_address: bool, address: const u8[:]) -> i64 {
 }
 
 fn descriptor_budget(
-    roots: i64,
+    roots:       i64,
     connections: i64,
-    listeners: i64,
-    unix: bool,
-    executor: silly::FileExecutorOptions,
-    process: i64 = 0
+    listeners:   i64,
+    unix:        bool,
+    executor:    silly::FileExecutorOptions,
+    process:     i64 = 0,
 ) -> DescriptorBudget {
     if !silly::stream_poll_capacity_valid(connections, listeners)
         || roots < 0 || process < 0 || executor.capacity <= 0 || executor.workers <= 0 {
@@ -89,7 +90,7 @@ fn descriptor_budget(
         total += term;
     }
     return DescriptorBudget {
-        valid: true,
+        valid:      true,
         additional: total,
     };
 }
@@ -98,11 +99,11 @@ fn descriptor_limits() -> DescriptorLimits {
     var raw: u64[4] = [0; 4];
     let error = silly_descriptor_get(raw);
     return DescriptorLimits {
-        soft: raw[0],
-        hard: raw[1],
+        soft:           raw[0],
+        hard:           raw[1],
         soft_unlimited: raw[2] == 1,
         hard_unlimited: raw[3] == 1,
-        error: error,
+        error:          error,
     };
 }
 
@@ -230,23 +231,31 @@ fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i6
         };
     }
     let ownership = (if unix {
-            1
-        } else {
-            0
-        }) + (if pid {
-            3
-        } else {
-            0
-        });
+        1
+    } else {
+        0
+    }) + (if pid {
+        3
+    } else {
+        0
+    });
     let master = 2 * listeners + ownership + 5;
     let additional = if challenge > 0 {
-        max(master + 3, listeners + 2 * challenge + ownership + 5)
+        max(max(master + 3, listeners + 2 * challenge + ownership + 5),
+            challenge + 1 + acme_challenge_descriptor_budget().additional)
     } else {
         master
     };
     return DescriptorBudget {
-        valid: true,
-        additional: additional
+        valid:      true,
+        additional: additional,
+    };
+}
+
+fn acme_challenge_descriptor_budget() -> DescriptorBudget {
+    return DescriptorBudget {
+        valid:      true,
+        additional: ACME_CHALLENGE_CONNECTIONS + 2,
     };
 }
 
@@ -266,7 +275,7 @@ fn managed_worker_descriptor_budget(budget: DescriptorBudget, listeners: i64, un
         0
     };
     return DescriptorBudget {
-        valid: true,
+        valid:      true,
         additional: budget.additional - listeners - parent - pid_lease - 4,
     };
 }

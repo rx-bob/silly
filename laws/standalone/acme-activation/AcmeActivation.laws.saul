@@ -1,7 +1,5 @@
 # One writer and one serialized handoff. Validation, durable atomic replacement,
 # and worker acknowledgement are external observations, not cryptographic proofs.
-# Trace: 1=prepare, 2=pause, 3=persist, 4=grant, 5=abort,
-# 6=restore, 7=resume, 8=retire.
 machine AcmeActivation
   field revision: Nat
   field selected: Nat

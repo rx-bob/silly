@@ -43,7 +43,7 @@ extern fn silly_managed_socket(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
 extern fn silly_managed_validate_control(fd: i32) -> i64;
 
 struct Generation {
-    pid: i32 = -1,
+    pid:                 i32 = -1,
     retirement_deadline: i64 = 0,
     control: silly_transport::Descriptor = silly_transport::Descriptor {
     },
@@ -78,9 +78,9 @@ fn managed_send(control: silly_transport::Descriptor, command: u8) -> bool {
 }
 
 fn managed_receive(control: silly_transport::Descriptor, timeout_ms: i32) -> i64 {
-    var fds: i32[1] = [control.fd];
+    var fds:       i32[1] = [control.fd];
     var interests: i32[1] = [silly_transport::READ];
-    var events: i32[1] = [0];
+    var events:    i32[1] = [0];
     let deadline = silly_transport::monotonic_ms().count + timeout_ms;
     while true {
         if silly_managed_stopping() != 0 {
@@ -128,8 +128,8 @@ fn managed_listener_match(prepared: PreparedSite&, count: i32, activation: SiteA
     var matched: bool[4] = [false; 4];
     for index in count {
         let fd = index + 4;
-        var fields: i32[3] = [0; 3];
-        var bytes: u8[108] = [0; 108];
+        var fields: i32[3]  = [0; 3];
+        var bytes:  u8[108] = [0; 108];
         let length = silly_managed_socket(fd, fields, bytes);
         if length < 0 || silly_managed_cloexec(fd) != 0 {
             write_stderr(str("silly-server: fd ", fd, " listener inspection failed: ", length, "\n"));
@@ -156,8 +156,8 @@ fn managed_listener_match(prepared: PreparedSite&, count: i32, activation: SiteA
             }
         }
         activation.listeners.push(silly_transport::Descriptor {
-                fd: fd
-            });
+            fd: fd,
+        });
     }
     activation.ready = site_options_valid_for_listeners(prepared, count);
     return activation.ready;
@@ -175,7 +175,6 @@ fn managed_candidate_settings(prepared: PreparedSite&, control: silly_transport:
     return managed_wait(control, 0);
 }
 
-// The worker loads this immutable version, not the mutable selected manifest.
 fn managed_candidate_version(control: silly_transport::Descriptor) -> i64 {
     var version: i64 = 0;
     for _ in 20 {
@@ -344,11 +343,11 @@ fn managed_replace_transaction(entry: const u8[:], path: const u8[:], prepared: 
     }
     let result = if transaction {
         activate_acme_set(selected, AcmeSubmission {
-                revision: selected.revision,
-                version: version,
-                complete: true,
-                validated: true,
-            }, active.pid > 0, prepare, pause, persist, grant, abort, restore, resume, retire)
+            revision:  selected.revision,
+            version:   version,
+            complete:  true,
+            validated: true,
+        }, active.pid > 0, prepare, pause, persist, grant, abort, restore, resume, retire)
     } else if handoff_generation(active.pid > 0, prepare, pause, grant, abort, resume, retire) {
         AcmeActivationResult.Activated
     } else {
@@ -403,9 +402,9 @@ fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
             pending = false;
             managed_replace(entry, path, prepared, activation, active, draining);
         }
-        var fds: i32[1] = [active.control.fd];
+        var fds:       i32[1] = [active.control.fd];
         var interests: i32[1] = [silly_transport::READ];
-        var events: i32[1] = [0];
+        var events:    i32[1] = [0];
         silly_transport::poll(fds, interests, events, 100);
     }
     return managed_stop_generations(active, draining);
@@ -494,8 +493,8 @@ fn managed_daemon(entry: const u8[:], path: const u8[:]) -> bool {
         return false;
     }
     var generation = Generation {
-        pid: pid as i32,
-        control: pair.reader
+        pid:     pid as i32,
+        control: pair.reader,
     };
     let ready = managed_receive(pair.reader, 20000);
     if ready != 'A' && ready != 'B' {

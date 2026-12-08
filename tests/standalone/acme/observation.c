@@ -1,4 +1,3 @@
-// Setup-scoped test observation only; no instrumentation in the server.
 #ifndef __APPLE__
 #define _GNU_SOURCE
 #endif

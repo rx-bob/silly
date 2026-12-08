@@ -1,11 +1,14 @@
 """Isolated local custom-loader lifecycle and TLS generation fixture."""
 from collections import Counter
+import contextlib
 import hashlib
 import http.client
 import os
 import pwd
+import resource
 from pathlib import Path
 import signal
+import shutil
 import socket
 import ssl
 import subprocess
@@ -121,7 +124,6 @@ def observe_setup(root):
     events = root / "observations"
     events.touch()
     if os.geteuid() == 0:
-        # Only the observation log and public files need the dropped UID.
         root.chmod(0o755)
         nobody = pwd.getpwnam("nobody")
         os.chown(events, nobody.pw_uid, nobody.pw_gid)
@@ -150,7 +152,6 @@ def owned_processes(pid):
 
 
 def request_workload(port_number, name, trust, pid, events, label):
-    # Settle connection retirement and then measure only the exercise window.
     time.sleep(0.8)
     descriptors = owned_processes(pid)
     start = len(events.read_bytes())
@@ -172,6 +173,63 @@ def request_workload(port_number, name, trust, pid, events, label):
     print(f"{label}: 32 reused + 32 fresh; ACME file, CA connect, supervisor IPC, challenge opens: 0; FD inventories {descriptors}")
 
 
+def descriptor_limit(limit):
+    def apply():
+        resource.setrlimit(resource.RLIMIT_NOFILE, (limit, limit))
+    return apply
+
+
+def bootstrap_boundary(binary, config, challenge_port):
+    args = [binary, "-m", "master", "-c", str(config)]
+    target = 3 + 1 + 1 + 1 + 16 + 1
+    failed = subprocess.run(args, preexec_fn=descriptor_limit(target - 1),
+                            capture_output=True, text=True, timeout=10)
+    assert failed.returncode and "master descriptor budget unavailable" in failed.stderr
+    assert not (config.parent / "state").exists()
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen(args, preexec_fn=descriptor_limit(target), stdout=output, stderr=output)
+        try:
+            path = "/.well-known/acme-challenge/" + TOKEN
+            eventually(lambda: challenge(challenge_port, path) == (200, AUTHORIZATION))
+            with contextlib.ExitStack() as held:
+                for _ in range(15):
+                    connection = http.client.HTTPConnection("127.0.0.1", challenge_port, timeout=1)
+                    held.callback(connection.close)
+                    connection.request("GET", path, headers={"Host": NAMES[0]})
+                    response = connection.getresponse()
+                    assert response.status == 200 and response.read() == AUTHORIZATION
+                    assert connection.sock is not None
+                assert challenge(challenge_port, path) == (200, AUTHORIZATION)
+        finally:
+            process.terminate()
+            result = process.wait(15)
+            output.seek(0)
+            assert result == 0, output.read().decode()
+    print(f"ACME real master hard limit {target - 1} rejected; exact {target} served HTTP-01 at 16 simultaneous connections")
+
+
+def worker_boundary(binary, config, challenge_port, target):
+    root = config.parent
+    log_path = root / "boundary.log"
+    command = root / "command"
+    with log_path.open("w+") as output:
+        process = subprocess.Popen([binary, "-m", "master", "-c", str(config)],
+                                   preexec_fn=descriptor_limit(target - 1), stdout=output, stderr=output)
+        try:
+            path = "/.well-known/acme-challenge/" + TOKEN
+            eventually(lambda: challenge(challenge_port, path) == (200, AUTHORIZATION))
+            command.write_text("first")
+            eventually(lambda: "insufficient hard limit" in log_path.read_text())
+            assert not any((root / "state").rglob("selected"))
+            assert challenge(challenge_port, path) == (200, AUTHORIZATION)
+        finally:
+            process.terminate()
+            assert process.wait(15) == 0, log_path.read_text()
+    command.unlink()
+    shutil.rmtree(root / "state")
+    print(f"ACME worker hard limit {target - 1} rejected candidate; challenge remained live")
+
+
 def run(binary):
     with tempfile.TemporaryDirectory(prefix="silly-acme-activation-") as temporary:
         root = Path(temporary)
@@ -191,6 +249,7 @@ def run(binary):
         tls_port, challenge_port = port(), port()
         config = root / "site.yaml"
         config.write_text(f"""
+max-connections: 8
 acme:
   email: tls-admin@example.test
   accept-tos: YES
@@ -214,10 +273,14 @@ hosts:
         assert not (root / "state").exists()
         worker = subprocess.run([binary, "-m", "worker", "-c", str(config)], capture_output=True, text=True)
         assert worker.returncode and "-m master" in worker.stderr
+        bootstrap_boundary(binary, config, challenge_port)
+        worker_target = 3 + 2 + 2 + 8 + 4 + 16 + 2 - 1
+        worker_boundary(binary, config, challenge_port, worker_target)
         env, events = observe_setup(root)
         log_path = root / "server.log"
         with log_path.open("w+") as log:
-            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log, env=env)
+            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log, env=env,
+                                       preexec_fn=descriptor_limit(worker_target))
             try:
                 path = "/.well-known/acme-challenge/" + TOKEN
                 eventually(lambda: challenge(challenge_port, path, NAMES[0] + f":{challenge_port}") == (200, AUTHORIZATION))
@@ -241,8 +304,6 @@ hosts:
                 assert challenge_counts == {"H": 1}, challenge_counts
                 print("challenge-only observation: 1 token open, 0 application ACME operations")
 
-                # An ordinary path collision prevents creation of the manifest temp file.
-                # The candidate has already reached READY when persistence fails.
                 blocked = namespace / ".selected.tmp"
                 blocked.mkdir()
                 (root / "command").write_text("second")
@@ -251,8 +312,6 @@ hosts:
                 for name in NAMES:
                     assert tls_body(tls_port, name, root / "first" / f"{name}.crt") == old[name]
                 blocked.rmdir()
-                # A fixed-resource configuration mismatch rejects the prepared
-                # worker before the manifest can change.
                 original_config = config.read_text()
                 config.write_text(original_config.replace(f"challenge-port: {challenge_port}",
                                                           f"challenge-port: {port()}"))
@@ -265,15 +324,14 @@ hosts:
                 (root / "command").unlink()
                 process.terminate()
                 assert process.wait(15) == 0
-                # Leave unchanged valid loader outputs so automatic startup
-                # rechecking cannot independently retry the corrected candidate.
                 for name in NAMES:
                     for suffix in (".crt", ".key"):
                         source = root / "first" / (name + suffix)
                         target = namespace / "certificates" / (name + suffix)
                         target.write_bytes(source.read_bytes())
                 process = subprocess.Popen([binary, "-m", "master", "-c", str(config)],
-                                           stdout=log, stderr=log, env=env)
+                                           stdout=log, stderr=log, env=env,
+                                           preexec_fn=descriptor_limit(worker_target))
                 for name in NAMES:
                     assert eventually(lambda: tls_body(tls_port, name, root / "first" / f"{name}.crt")) == old[name]
                 assert manifest.read_bytes() == original
@@ -298,6 +356,7 @@ hosts:
                             new = eventually(lambda: tls_body(tls_port, name, root / "second" / f"{name}.crt"))
                             assert new[0] != old[name][0] and new[1] == old[name][1]
                         assert hashlib.sha256(prefix + response.read()).digest() == hashlib.sha256(slow_body).digest()
+                print(f"ACME exact worker hard limit {worker_target} activated, renewed, and drained")
                 committed = manifest.read_bytes()
                 assert committed != original
                 (root / "command").write_text("duplicate")
@@ -337,7 +396,8 @@ hosts:
 
         (root / "command").unlink()
         with log_path.open("a") as log:
-            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log, env=env)
+            process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log, env=env,
+                                       preexec_fn=descriptor_limit(worker_target))
             try:
                 for name in NAMES:
                     assert eventually(lambda: tls_body(tls_port, name, root / "second" / f"{name}.crt"))[1] == b"stable fixture body"
