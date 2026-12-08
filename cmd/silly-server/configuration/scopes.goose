@@ -113,12 +113,11 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
         return false;
     }
     let listen = member(doc, id, "listen");
-    if (listen < 0 && !global.has_listener) || (listen >= 0 && !merge_listener(doc, listen, config)) {
-        return compile_error(result, doc, if listen >= 0 {
-                listen
-            } else {
-                id
-            }, "host requires a compatible listener");
+    if listen < 0 && !global.has_listener {
+        return compile_error(result, doc, id, "host requires a compatible listener");
+    }
+    if listen >= 0 && !merge_listener(doc, listen, config, result) {
+        return false;
     }
     var host = HostConfig {
         mark: config_mark(doc, key),
@@ -153,6 +152,19 @@ fn compile_config(doc: YamlDocument&, config: Config&) -> ConfigResult {
 }
 
 fn clear_config(config: Config&) {
+    config.listen_kind = ListenKind.Tcp;
+    config.unix_path.clear();
+    config.unix_owner.clear();
+    config.unix_group.clear();
+    config.unix_permission = -1;
+    config.unix_path_mark = ConfigMark {
+    };
+    config.unix_owner_mark = ConfigMark {
+    };
+    config.unix_group_mark = ConfigMark {
+    };
+    config.unix_permission_mark = ConfigMark {
+    };
     config.address.clear();
     config.has_listener = false;
     config.has_address = false;
@@ -183,8 +195,7 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     }
     let listener = member(doc, doc.root, "listen");
     global.has_listener = listener >= 0;
-    if listener >= 0 && !merge_listener(doc, listener, config) {
-        compile_error(result, doc, listener, "listen requires a valid host, numeric port and TLS paths");
+    if listener >= 0 && !merge_listener(doc, listener, config, result) {
         return result;
     }
     let hosts = member(doc, doc.root, "hosts");

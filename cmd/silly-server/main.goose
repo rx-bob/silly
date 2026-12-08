@@ -61,7 +61,7 @@ fn::main() {
         ok = standalone::worker(invocation.path, prepared, plan);
     } else if invocation.check_bind {
         var activation = standalone::activate_site(invocation.path, prepared, true);
-        ok = activation.error == silly_transport::ActivationError.None;
+        ok = activation.ready;
     }
     let closed = standalone::close_prepared_site(prepared);
     if !closed {

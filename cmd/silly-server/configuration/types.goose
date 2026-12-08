@@ -8,6 +8,15 @@ const CONFIG_PATHS_MAX = 1024;
 const CONFIG_EXTENSION_SCOPE_MAX = 128;
 const CONFIG_MATERIALIZED_RULES_MAX = 65536;
 
+const UNIX_PATH_STORAGE = 255;
+const ACCOUNT_NAME_BYTES_MAX = 255;
+const PERMISSION_BITS_MAX = 511;
+
+enum ListenKind {
+    Tcp,
+    Unix,
+}
+
 struct ConfigSource {
     path: u8[..4096] = [],
     parent_path: u8[..4096] = [],

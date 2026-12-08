@@ -128,7 +128,7 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 
 | Directive | Scope | Value |
 | --- | --- | --- |
-| `listen` | global, host | numeric port or endpoint map |
+| `listen` | global, host | numeric port or TCP/Unix mapping |
 | `hosts` | global | host map |
 | `paths` | host | prefix map |
 | `file.dir` | path | directory path |
@@ -138,9 +138,10 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | `silly.file` | extension | media type |
 | `stash` | all | inert YAML value |
 
-There is one logical TCP listener, shared by every host. Host-local
+There is one logical listener, shared by every host. Host-local
 listener declarations must agree with the global listener or with one
-another if no global listener is supplied. A scalar port or a map omitting
+another if no global listener is supplied. TCP and Unix listeners cannot be
+mixed. A TCP scalar port or a TCP map omitting
 `host` binds all available IPv4 and IPv6 wildcard interfaces, not just
 loopback. **To retain previous loopback-only exposure**, specify
 `listen: {host: 127.0.0.1, port: 8080}`. For IPv6 loopback use
@@ -152,6 +153,71 @@ The numeric port must be 1–65535 (named services are rejected).
 Startup rejects resolver errors, an empty endpoint set, more than four
 distinct endpoints or any socket setup/bind failure. A partial activation
 is rolled back; all endpoints must succeed before serving begins.
+
+### Filesystem Unix sockets
+
+From the launch directory, create a service-managed parent and a document root:
+
+```sh
+mkdir -p run public
+printf 'hello\n' > public/hello.txt
+```
+
+Save this as `silly.conf`:
+
+```yaml
+listen:
+  type: unix
+  port: run/http.sock
+  permission: 660
+hosts:
+  one.test:
+    paths:
+      /:
+        file.dir: public
+```
+
+```sh
+silly-server -t -c silly.conf
+silly-server -t --check-bind -c silly.conf
+silly-server -c silly.conf
+# In another terminal:
+curl --fail --unix-socket run/http.sock http://one.test/hello.txt
+```
+
+The pathname is used exactly as written, relative to the process working
+directory (even inside an included configuration). Resource and TLS paths
+retain their existing defining-file rule. The maximum is the platform's
+`sockaddr_un.sun_path` size minus one terminating byte: 103 bytes on macOS
+and 107 on Linux. Multibyte characters count in bytes. Abstract sockets and
+trailing slashes are not supported.
+
+The optional `permission` is octal in YAML and JSON (`660`, `0660` in YAML,
+or quoted `"0660"`), accepting only the ordinary rwx bits from 0000 through
+0777. Explicit zero is allowed. If omitted, socket creation follows the
+process umask. `owner` and `group` are account names, at most 255 bytes each.
+An owner alone selects that account's primary group; an explicit group
+requires an owner. With neither, the kernel chooses uid and gid, including
+parent directory group inheritance. The operator needs permission to change
+the requested uid, gid and mode. No process credentials or umask are changed.
+
+Ordinary `-t` validates syntax and prepares static/TLS resources offline;
+it does not resolve accounts, inspect the socket pathname, or bind.
+`-t --check-bind` performs actual socket acquisition, account resolution and
+metadata changes, then removes its own socket before success. The worker
+also removes its own socket on normal shutdown. Shared TLS settings and
+host dispatch apply to Unix connections just as to TCP connections.
+
+Unlike H2O, Silly never removes pre-existing names to bind a listener.
+A stale socket left after a hard kill must be removed by the operator only
+after verifying that the worker is stopped. Use a service-managed parent
+directory whose entries are not concurrently changed during an identity
+check and mutation. Cleanup compares the no-follow directory-entry identity
+and preserves missing or replaced entries; POSIX identity checks followed
+by unlink are not atomic under concurrent untrusted changes. A cleanup
+failure is reported with the pathname. The parent needs read, search and
+write access and is not created automatically. Mixed distinct TCP and Unix listeners, per-host sockets or
+TLS contexts, Unix upstreams and peer credentials are outside this profile.
 
 Host selection uses Silly's exact/wildcard binding rules, with the first
 configured host as fallback. Paths use the existing normalized ordered

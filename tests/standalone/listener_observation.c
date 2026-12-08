@@ -2,6 +2,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <grp.h>
+#include <pwd.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -26,6 +29,18 @@ static void event(char byte) {
     errno = saved_error;
 }
 
+static void observe_bind(int fd, const struct sockaddr *addr) {
+    if (addr->sa_family == AF_UNIX) {
+        int status = fcntl(fd, F_GETFL);
+        int flags = fcntl(fd, F_GETFD);
+        if (status < 0 || flags < 0 || !((unsigned int)status & O_NONBLOCK) ||
+            !((unsigned int)flags & FD_CLOEXEC)) {
+            abort();
+        }
+    }
+    event('b');
+}
+
 #ifdef __APPLE__
 static int observed_resolve(
     const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
@@ -34,7 +49,7 @@ static int observed_resolve(
 }
 
 static int observed_bind(int fd, const struct sockaddr *addr, socklen_t len) {
-    event('b');
+    observe_bind(fd, addr);
     return bind(fd, addr, len);
 }
 
@@ -67,7 +82,116 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len) {
         abort();
     }
     memcpy(&real, &symbol, sizeof real);
-    event('b');
+    observe_bind(fd, addr);
     return real(fd, addr, len);
 }
 #endif
+
+static void path_event(const char *path, char key) {
+    if (strcmp(path, "http.sock") == 0) {
+        event(key);
+    }
+}
+
+#ifdef __APPLE__
+#define OBSERVED(name) observed_##name
+#define REAL(name) name
+#define REGISTER(name) INTERPOSE(observed_##name, name)
+#else
+#define OBSERVED(name) name
+#define REAL(name) real_##name
+#define REGISTER(name)
+#define LOOKUP(name)                                                                               \
+    void *symbol = dlsym(RTLD_NEXT, #name);                                                        \
+    _Static_assert(sizeof real_##name == sizeof symbol, "Function pointer ABI");                   \
+    if (!symbol) {                                                                                 \
+        abort();                                                                                   \
+    }                                                                                              \
+    memcpy(&real_##name, &symbol, sizeof symbol)
+#endif
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(getpwnam_r)(
+        const char *name, struct passwd *entry, char *buf, size_t size, struct passwd **result) {
+#ifndef __APPLE__
+    int (*real_getpwnam_r)(const char *, struct passwd *, char *, size_t, struct passwd **);
+    LOOKUP(getpwnam_r);
+#endif
+    event('u');
+    return REAL(getpwnam_r)(name, entry, buf, size, result);
+}
+
+REGISTER(getpwnam_r);
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(getgrnam_r)(
+        const char *name, struct group *entry, char *buf, size_t size, struct group **result) {
+#ifndef __APPLE__
+    int (*real_getgrnam_r)(const char *, struct group *, char *, size_t, struct group **);
+    LOOKUP(getgrnam_r);
+#endif
+    event('g');
+    return REAL(getgrnam_r)(name, entry, buf, size, result);
+}
+
+REGISTER(getgrnam_r);
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(fstatat)(int fd, const char *name, struct stat *status, int flags) {
+#ifndef __APPLE__
+    int (*real_fstatat)(int, const char *, struct stat *, int);
+    LOOKUP(fstatat);
+#endif
+    path_event(name, 'i');
+    return REAL(fstatat)(fd, name, status, flags);
+}
+
+REGISTER(fstatat);
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(fchownat)(int fd, const char *name, uid_t uid, gid_t gid, int flags) {
+#ifndef __APPLE__
+    int (*real_fchownat)(int, const char *, uid_t, gid_t, int);
+    LOOKUP(fchownat);
+#endif
+    path_event(name, 'o');
+    return REAL(fchownat)(fd, name, uid, gid, flags);
+}
+
+REGISTER(fchownat);
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(fchmodat)(int fd, const char *name, mode_t mode, int flags) {
+#ifndef __APPLE__
+    int (*real_fchmodat)(int, const char *, mode_t, int);
+    LOOKUP(fchmodat);
+#endif
+    path_event(name, 'm');
+    return REAL(fchmodat)(fd, name, mode, flags);
+}
+
+REGISTER(fchmodat);
+
+#ifdef __APPLE__
+static
+#endif
+    int OBSERVED(unlinkat)(int fd, const char *name, int flags) {
+#ifndef __APPLE__
+    int (*real_unlinkat)(int, const char *, int);
+    LOOKUP(unlinkat);
+#endif
+    path_event(name, 'd');
+    return REAL(unlinkat)(fd, name, flags);
+}
+
+REGISTER(unlinkat);

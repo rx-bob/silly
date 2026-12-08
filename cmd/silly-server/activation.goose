@@ -7,7 +7,83 @@ import std;
 
 import prepare;
 
-fn activate_site(path: const u8[:], prepared: PreparedSite&, check_only: bool) -> silly_transport::Activation {
+struct SiteActivation {
+    ready: bool = false,
+    listeners: silly_transport::Descriptor[..4] = [],
+    unix: silly_transport::UnixActivation = silly_transport::UnixActivation {
+    },
+}
+
+fn report_unix_activation(path: const u8[:], prepared: PreparedSite&, result: silly_transport::UnixActivation&) {
+    if result.stage != silly_transport::UnixStage.None {
+        let mark = match result.stage {
+            Owner => prepared.unix_owner_origin,
+            Group => prepared.unix_group_origin,
+            Ownership => prepared.unix_owner_origin,
+            Permission => prepared.unix_permission_origin,
+            _ => prepared.unix_path_origin,
+        };
+        if mark.source.len > 0 {
+            write_stderr(str(mark.source, ":", mark.line, ":", mark.column, ": "));
+        } else {
+            write_stderr(str(path, ": "));
+        }
+        let stage = match result.stage {
+            Owner => "owner lookup",
+            Group => "group lookup",
+            Parent => "parent open",
+            Socket => "socket setup",
+            Bind => "bind",
+            Capture => "identity capture",
+            Ownership => "ownership",
+            Permission => "permission",
+            Listen => "listen",
+            None => "",
+        };
+        write_stderr(str("listen: ", stage, " failed for ", prepared.unix_path));
+        let lookup = result.stage == silly_transport::UnixStage.Owner
+            || result.stage == silly_transport::UnixStage.Group;
+        if lookup && result.error == silly_transport::silly_unix_account_buffer_error() {
+            write_stderr(str(" (account lookup buffer limit, system error ", result.error, ")"));
+        } else if result.error != 0 {
+            write_stderr(str(" (system error ", result.error, ")"));
+        } else if lookup {
+            write_stderr(" (account not found)");
+        }
+        if mark.parent_source.len > 0 {
+            write_stderr(str(" (included from ", mark.parent_source, ":", mark.parent_line, ")"));
+        }
+        write_stderr("\n");
+    }
+    if result.cleanup_failed {
+        write_stderr(str(path, ": listen: Unix cleanup failed for ", prepared.unix_path,
+            " (system error ", result.cleanup_error, ")\n"));
+    }
+    if result.retained_path {
+        write_stderr(str(path, ": listen: possible retained Unix socket ", prepared.unix_path, "\n"));
+    }
+}
+
+fn activate_site(path: const u8[:], prepared: PreparedSite&, check_only: bool) -> SiteActivation {
+    var result = SiteActivation {
+    };
+    if prepared.listen_kind == ListenKind.Unix {
+        result.unix = silly_transport::acquire_unix(prepared.unix_path, prepared.unix_owner,
+            prepared.unix_group, prepared.unix_permission, check_only);
+        report_unix_activation(path, prepared, result.unix);
+        result.ready = result.unix.stage == silly_transport::UnixStage.None && !result.unix.cleanup_failed;
+        if result.ready && !check_only {
+            result.listeners.push(silly_transport::take_unix_listener(result.unix));
+        }
+    } else {
+        let ip = activate_ip_site(path, prepared, check_only);
+        result.ready = ip.error == silly_transport::ActivationError.None;
+        result.listeners = ip.listeners;
+    }
+    return result;
+}
+
+fn activate_ip_site(path: const u8[:], prepared: PreparedSite&, check_only: bool) -> silly_transport::Activation {
     var plan = silly_transport::resolve_endpoints(prepared.address, prepared.port, prepared.has_address);
     var activation = silly_transport::activate_endpoints(plan, check_only);
     if activation.error == silly_transport::ActivationError.None {

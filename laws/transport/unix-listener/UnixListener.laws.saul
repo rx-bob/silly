@@ -1,0 +1,56 @@
+# Outcomes are correct OS observations. Managed parent remains stable during
+# each identity check and mutation; dev/ino remain stable for the owned entry.
+# fail: 0 success, 1 owner, 2 group, 3 parent, 4 socket, 5 bind, 6 capture,
+# 7 ownership, 8 permission, 9 listen.
+# Identity: 1 same, 2 different, 3 missing, 4 unavailable.
+machine UnixListener
+  field stage: Nat
+  field published: Nat
+  field owned: Bool
+  field parent: Bool
+  field closed: Nat
+  field unlinked: Nat
+  field cleanup_failed: Bool
+  field retained: Bool
+  field started: Bool
+  init()
+  action acquire(fail: Nat, check: Bool, unlink_ok: Bool)
+  action retire(identity: Nat, unlink_ok: Bool)
+
+  law :publish_only_complete do |s: UnixListener, fail: Nat, check: Bool, unlink_ok: Bool|
+    case s.acquire(fail, check, unlink_ok)
+    when StepResult.accepted(n) then if fail == 0 and not check then n.published == 1 and n.owned and n.parent else n.published == 0 and not n.owned and not n.parent end
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :capture_failure_retained do |s: UnixListener, fail: Nat, check: Bool, unlink_ok: Bool|
+    case s.acquire(fail, check, unlink_ok)
+    when StepResult.accepted(n) then implies fail == 6, n.retained and n.unlinked == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :cleanup_error_preserves_stage do |s: UnixListener, fail: Nat, check: Bool, unlink_ok: Bool|
+    case s.acquire(fail, check, unlink_ok)
+    when StepResult.accepted(n) then if fail == 6 or (fail == 0 and not check) then true elsif fail == 0 or fail >= 7 then implies not unlink_ok, n.stage == fail and n.cleanup_failed and n.retained and not n.parent else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :retire_only_matching do |s: UnixListener, identity: Nat, unlink_ok: Bool|
+    case s.retire(identity, unlink_ok)
+    when StepResult.accepted(n) then if s.owned and identity == 1 then n.unlinked == s.unlinked + 1 else n.unlinked == s.unlinked end
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :consume_ownership do |s: UnixListener, identity: Nat, unlink_ok: Bool|
+    case s.retire(identity, unlink_ok)
+    when StepResult.accepted(n) then not n.owned and not n.parent and n.published == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :retirement_idempotent do |s: UnixListener, identity: Nat, unlink_ok: Bool|
+    case s.retire(identity, unlink_ok)
+    when StepResult.accepted(n) then implies not s.owned and not s.parent and s.published == 0, n.closed == s.closed and n.unlinked == s.unlinked and n.cleanup_failed == s.cleanup_failed and n.retained == s.retained
+    when StepResult.rejected(_) then true
+    end
+  end
+end

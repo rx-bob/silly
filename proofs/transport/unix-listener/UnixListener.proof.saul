@@ -1,0 +1,52 @@
+require "LAWS"
+
+implement UnixListener
+  def init() : StepResult(UnixListener)
+    StepResult.accepted(UnixListener.new(stage: 0, published: 0, owned: false, parent: false, closed: 0, unlinked: 0, cleanup_failed: false, retained: false, started: false))
+  end
+
+  on acquire(fail: Nat, check: Bool, unlink_ok: Bool) do
+    guard not self.started and fail <= 9, :already_started
+    if fail == 6
+      self.with(started: true, stage: fail, published: 0, owned: false, parent: false, closed: 2, unlinked: 0, retained: true)
+    elsif fail == 0 and not check
+      self.with(started: true, published: 1, owned: true, parent: true)
+    elsif fail == 0 or fail >= 7
+      self.with(started: true, stage: fail, published: 0, owned: false, parent: false, closed: 2, unlinked: 1, cleanup_failed: not unlink_ok, retained: not unlink_ok)
+    elsif fail >= 5
+      self.with(started: true, stage: fail, published: 0, owned: false, parent: false, closed: 2, unlinked: 0, retained: fail == 6)
+    elsif fail == 4
+      self.with(started: true, stage: fail, published: 0, owned: false, parent: false, closed: 1, unlinked: 0)
+    else
+      self.with(started: true, stage: fail, published: 0, owned: false, parent: false, closed: 0, unlinked: 0)
+    end
+  end
+
+  on retire(identity: Nat, unlink_ok: Bool) do
+    guard self.started and identity >= 1 and identity <= 4, :invalid
+    if self.owned
+      if identity == 1
+        self.with(owned: false, parent: false, published: 0, closed: self.closed + 2, unlinked: self.unlinked + 1, cleanup_failed: not unlink_ok, retained: not unlink_ok)
+      elsif identity == 4
+        self.with(owned: false, parent: false, published: 0, closed: self.closed + 2, cleanup_failed: true, retained: true)
+      else
+        self.with(owned: false, parent: false, published: 0, closed: self.closed + 2)
+      end
+    else
+      self.with(owned: false, parent: false, published: 0)
+    end
+  end
+end
+
+proof :publish_only_complete do |s,fail,check,unlink_ok| qed end
+proof :capture_failure_retained do |s,fail,check,unlink_ok| qed end
+proof :cleanup_error_preserves_stage do |s,fail,check,unlink_ok| qed end
+proof :retire_only_matching do |s,identity,unlink_ok| qed end
+proof :consume_ownership do |s,identity,unlink_ok|
+  if s.owned
+    qed
+  else
+    qed
+  end
+end
+proof :retirement_idempotent do |s,identity,unlink_ok| qed end

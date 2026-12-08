@@ -197,6 +197,7 @@ import src.transport.listen_endpoints;
 import src.transport.memory_transport;
 import src.transport.transfer_key;
 import src.transport.transport;
+import src.transport.unix_listener;
 import src.utf8;
 
 type Logger = quill::Logger;

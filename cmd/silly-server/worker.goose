@@ -95,7 +95,7 @@ fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<
     wake: silly_transport::Descriptor) -> bool {
     let options = site_options(prepared);
     var activation = activate_site(path, prepared, false);
-    if activation.error != silly_transport::ActivationError.None {
+    if !activation.ready {
         var owned_wake = wake;
         let closed = silly_transport::close(owned_wake);
         if closed.status != silly_transport::IoStatus.Ready {
@@ -124,5 +124,7 @@ fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<
     if !result.ok {
         worker_error(path, result.message, result.system_error);
     }
-    return result.ok;
+    silly_transport::retire_unix(activation.unix);
+    report_unix_activation(path, prepared, activation.unix);
+    return result.ok && !activation.unix.cleanup_failed;
 }
