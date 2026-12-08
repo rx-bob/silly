@@ -5,6 +5,7 @@ import silly from "../../..";
 import std;
 
 import config;
+import configuration.acme;
 import configuration.extensions;
 import configuration.listen;
 import configuration.members;
@@ -204,15 +205,20 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     if listen < 0 && !global.has_listener {
         return compile_error(result, doc, id, "host requires a compatible listener");
     }
-    if listen >= 0 && !merge_listener(doc, listen, config, result) {
-        return false;
-    }
     var host = HostConfig {
         mark: config_mark(doc, key),
         path_start: config.paths.len,
     };
     if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
         return compile_error(result, doc, key, "invalid host or host budget exceeded");
+    }
+    if listen >= 0 {
+        if !merge_listener(doc, listen, config, host, result) {
+            return false;
+        }
+    } else {
+        host.tls_chain_path = config.tls_chain_path;
+        host.tls_key_path = config.tls_key_path;
     }
     let paths = member(doc, id, "paths");
     if !is_mapping(doc, paths) || doc.nodes[paths].first < 0 {
@@ -240,6 +246,8 @@ fn compile_config(doc: YamlDocument&, config: Config&) -> ConfigResult {
 }
 
 fn clear_config(config: Config&) {
+    config.acme = AcmeConfig {
+    };
     config.listen_kind = ListenKind.Tcp;
     config.unix_path.clear();
     config.unix_owner.clear();
@@ -301,12 +309,15 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
         return result;
     }
-    if !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result) {
+    if !read_acme(doc, config.acme, result)
+        || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result) {
         return result;
     }
     let listener = member(doc, doc.root, "listen");
     global.has_listener = listener >= 0;
-    if listener >= 0 && !merge_listener(doc, listener, config, result) {
+    var global_host = HostConfig {
+    };
+    if listener >= 0 && !merge_listener(doc, listener, config, global_host, result) {
         return result;
     }
     let max_connections = member(doc, doc.root, "max-connections");
@@ -332,6 +343,6 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
         }
         edge = doc.edges[edge].next;
     }
-    result.ok = true;
+    result.ok = validate_acme_hosts(doc, hosts, config, result);
     return result;
 }

@@ -107,10 +107,10 @@ def cli_checks(binary, cwd, helper):
     version = invoke(binary, cwd, "--version", contains="TLS key exchanges", env=report_env)
     assert invoke(binary, cwd, "-v", env=report_env) == version
     expected_directives = [
-        "crash-handler", "crash-handler.wait-pipe-close", "error-log", "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
+        "acme", "crash-handler", "crash-handler.wait-pipe-close", "error-log", "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
         "max-connections", "paths", "pid-file", "silly.file", "stash", "user"]
     if sys.platform.startswith("linux"):
-        expected_directives.insert(0, "capabilities")
+        expected_directives.insert(1, "capabilities")
     assert invoke(binary, cwd, "--list-directives", env=report_env).splitlines() == expected_directives
     report_groups = version.split("TLS key exchanges", 1)[1].splitlines()[1:]
     assert report_groups and sorted(set(report_groups)) == report_groups

@@ -143,6 +143,7 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 
 | Directive | Scope | Value |
 | --- | --- | --- |
+| `acme` | global | ACME account, CA directory and HTTP-01 listener settings |
 | `capabilities` | global | Linux sequence; currently `CAP_NET_BIND_SERVICE` only |
 | `listen` | global, host | numeric port or TCP/Unix mapping |
 | `max-connections` | global | positive decimal integer, default 16 |
@@ -375,6 +376,47 @@ curl -i -H 'Host: two.test' localhost:8080/b.logbook
 The first and third content types are text/plain with UTF-8 charset;
 the second is application/octet-stream. Bodies come from the respective
 prepared roots.
+
+## Automatic certificates with ACME
+
+Configure an account once, then select automatic issuance for each DNS host
+with an empty host-level `listen.ssl` map. Replace the example hostname and
+email with your own. The service must receive public TCP port 80 traffic for
+HTTP-01 validation and TCP port 443 traffic for HTTPS.
+
+```yaml
+acme:
+  email: tls-admin@example.org
+  accept-tos: YES
+  state-dir: ./acme-state
+  directory-url: https://acme-staging-v02.api.letsencrypt.org/directory
+hosts:
+  www.example.org:
+    listen: {port: 443, ssl: {}}
+    paths:
+      /: {file.dir: ./public}
+```
+
+```sh
+silly-server -t -c site.yaml
+silly-server -m master -c site.yaml
+```
+
+The account requires an email and explicit `accept-tos: YES`. The default
+directory URL is Let's Encrypt staging. Set `directory-url` to your chosen
+production HTTPS endpoint after verifying issuance and renewal in staging.
+Put private `state-dir` outside all public document roots. Its default is
+`acme-state` beside the declaring configuration file. The optional
+`directory-ca-file` selects the trust anchor for the CA's HTTPS endpoint.
+An optional `loader` names a custom executable. Relative state, trust and
+loader paths resolve against the file declaring the value.
+
+The managed sites share a TCP listener. Their HTTP-01 listener uses the same
+bind address and defaults to port 80. Set `challenge-port` when a frontend
+forwards public port 80 or a private test CA performs validation on a
+different port. Managed identifiers come from the configured DNS hosts.
+Use ASCII A-labels for internationalized names. Manual certificate and
+key pairs may share the TLS endpoint with managed names.
 
 ## HTTPS and ownership
 
