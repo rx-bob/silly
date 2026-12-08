@@ -90,17 +90,30 @@ fn take_stream_listener_set(listeners: silly_transport::Descriptor[:]) -> silly_
 fn run_prepared_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
+    return run_controlled_stream_server_set<R, A, S>(options, listeners, wake, false, plan, app, H, F, L);
+}
+
+fn run_controlled_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
+    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, managed: bool,
+    plan: RoutePlan<R>, app: A&) -> ServerResult {
     var owned_listeners = take_stream_listener_set(listeners);
     var resolved = options;
     let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
-    let result = run_prepared_resolved_stream_server_set<R, A, S>(resolved, owned_listeners, wake, plan, app, H, F, L);
+    let result = run_controlled_resolved_stream_server_set<R, A, S>(resolved, owned_listeners, wake, managed,
+        plan, app, H, F, L);
     finish_server_log(resolved, result, outer, owned);
     return result;
 }
 
 fn run_prepared_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
+    plan: RoutePlan<R>, app: A&) -> ServerResult {
+    return run_controlled_resolved_stream_server_set<R, A, S>(options, listeners, wake, false, plan, app, H, F, L);
+}
+
+fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
+    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, managed: bool,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var owned_listeners = listeners;
     var owned_wake = wake;
@@ -145,7 +158,7 @@ fn run_prepared_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOpti
 
     fn drive_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor[:],
         control: silly_transport::Descriptor, state: StreamDriver<R, A, S> & ) -> ServerResult {
-        let result = stream_server_loop(storage, settings, incoming, control, state, dispatch, F, observe);
+        let result = controlled_stream_loop(storage, settings, incoming, control, managed, state, dispatch, F, observe);
         for &slot in state.slots {
             cancel_stream_slot(slot, F);
         }
