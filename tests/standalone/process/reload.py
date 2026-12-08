@@ -223,31 +223,57 @@ def run(binary, mode, replacement=None, use_tls=False):
             old.close()
             wait_for(lambda: old_worker not in children(master))
             steady_traffic(port, b"new", events, master, tls)
-            conf.write_text("malformed: [")
-            os.kill(master, signal.SIGHUP)
-            wait_for(lambda: "candidate preparation or handoff failed" in (cwd / "error.log").read_text())
-            assert get(port, tls=tls) == b"new"
             good = configure(port, "old", use_tls)
-            prior_failures = (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
-            conf.write_text(good.replace("pid-file: silly.pid", "pid-file: different.pid"))
-            os.kill(master, signal.SIGHUP)
-            wait_for(lambda: (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
-                     > prior_failures)
-            assert get(port, tls=tls) == b"new" and not (cwd / "different.pid").exists()
+            log = cwd / "error.log"
+
+            def rejected(expected_diagnostic=None):
+                prior = log.read_text()
+                os.kill(master, signal.SIGHUP)
+                wait_for(lambda: log.read_text().count("candidate preparation or handoff failed")
+                         > prior.count("candidate preparation or handoff failed"))
+                assert get(port, tls=tls) == b"new"
+                assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
+                if expected_diagnostic:
+                    assert expected_diagnostic in log.read_text()[len(prior):]
+
+            conf.write_text("malformed: [")
+            assert subprocess.run([str(entry), "-t"], cwd=cwd, capture_output=True,
+                                  timeout=15).returncode != 0
+            rejected()
+            conf.write_text(good.replace("file.dir: old", "file.dir: missing"))
+            rejected()
+            alternate_port = port + 1
+            if port == 65535:
+                alternate_port = port - 1
+            for text in (good.replace("pid-file: silly.pid", "pid-file: different.pid"),
+                         good.replace(f"port: {port}", f"port: {alternate_port}"),
+                         good.replace("error-log: error.log", "error-log: different.log")):
+                conf.write_text(text)
+                rejected("restart required")
+                assert not (cwd / "different.pid").exists()
+                assert not (cwd / "different.log").exists()
+            if use_tls:
+                subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                                "-subj", "/CN=other", "-keyout", str(cwd / "other-key.pem"),
+                                "-out", str(cwd / "other-cert.pem")],
+                               check=True, capture_output=True, timeout=20)
+                conf.write_text(good.replace("key-file: key.pem", "key-file: other-key.pem"))
+                rejected()
             conf.write_text(good)
+            assert subprocess.run([str(entry), "-t"], cwd=cwd, capture_output=True,
+                                  timeout=15).returncode == 0
             saved = cwd / "good-server"
             os.rename(entry, saved)
+            rejected("replacement spawn failed")
             entry.write_bytes(b"not an executable")
-            prior_failures = (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
-            os.kill(master, signal.SIGHUP)
-            wait_for(lambda: (cwd / "error.log").read_text().count("candidate preparation or handoff failed")
-                     > prior_failures)
-            assert get(port, tls=tls) == b"new"
+            rejected("replacement spawn failed")
             os.replace(saved, entry)
             os.kill(master, signal.SIGHUP)
             wait_for(lambda: get(port, tls=tls) == b"old")
             assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
             print(f"{mode} ({'TLS' if use_tls else 'plain'}): old SHA256 {digest.hex()}, reload/rollback/retry stable PID {master}")
+            os.kill(master, signal.SIGHUP)
+            os.kill(master, signal.SIGHUP)
         except Exception:
             if (cwd / "error.log").exists():
                 print((cwd / "error.log").read_text(), file=sys.stderr)
@@ -307,6 +333,36 @@ def unix_listener(binary):
                 proc.terminate()
                 proc.wait(timeout=40)
 
+def replica_exit(binary):
+    with tempfile.TemporaryDirectory(prefix="silly-managed-replica-") as directory:
+        cwd = pathlib.Path(directory)
+        if os.geteuid() == 0:
+            cwd.chmod(0o755)
+        for name in ("old", "new"):
+            (cwd / name).mkdir()
+            (cwd / name / "index.txt").write_text(name)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        (cwd / "silly.conf").write_text(configure(port, "old"))
+        proc = subprocess.Popen([binary, "-m", "master"], cwd=cwd)
+        try:
+            wait_for(lambda: get(port) == b"old")
+            worker = wait_for(lambda: next(iter(children(proc.pid)), None))
+            os.kill(worker, signal.SIGTERM)
+            assert proc.wait(timeout=40) != 0
+            assert not (cwd / "silly.pid").exists()
+            assert "active worker exited unexpectedly" in (cwd / "error.log").read_text()
+            with socket.socket() as listener:
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                listener.bind(("127.0.0.1", port))
+            print("Unexpected active worker exit is diagnosed and master ownership released")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=40)
+
+
 def descriptor_roles(binary):
     with tempfile.TemporaryDirectory(prefix="silly-managed-budget-") as directory:
         cwd = pathlib.Path(directory)
@@ -362,3 +418,4 @@ if __name__ == "__main__":
     if "--tls" not in sys.argv:
         unix_listener(os.path.abspath(arguments[0]))
         descriptor_roles(os.path.abspath(arguments[0]))
+        replica_exit(os.path.abspath(arguments[0]))
