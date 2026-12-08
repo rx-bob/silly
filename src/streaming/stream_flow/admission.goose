@@ -31,16 +31,16 @@ fn stream_admission_command(current: StreamAdmission, command: u8) -> StreamAdmi
     if current == StreamAdmission.Waiting && command == 'G' {
         return StreamAdmission.Accepting;
     }
-    if current == StreamAdmission.Accepting && command == 'P' {
-        return StreamAdmission.Paused;
-    }
-    if current == StreamAdmission.Paused {
+    if current == StreamAdmission.Accepting || current == StreamAdmission.Paused {
+        if command == 'P' {
+            return StreamAdmission.Paused;
+        }
         if command == 'U' {
             return StreamAdmission.Accepting;
         }
-        if command == 'D' {
-            return StreamAdmission.Draining;
-        }
+    }
+    if current == StreamAdmission.Paused && command == 'D' {
+        return StreamAdmission.Draining;
     }
     return StreamAdmission.Invalid;
 }
