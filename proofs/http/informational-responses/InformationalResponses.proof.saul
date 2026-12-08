@@ -1,0 +1,78 @@
+require "LAWS"
+
+implement InformationalResponses
+  def init() : StepResult(InformationalResponses)
+    StepResult.accepted(InformationalResponses.new(generation: 0, eligible: false, accepted: 0, blocks: 0, acknowledged: 0, completed: 0, final_selected: 0, final_committed: false, committed_status: 0, cancelled: false, terminal: false, end1: 0, end2: 0, end3: 0, end4: 0, end5: 0, end6: 0, end7: 0, end8: 0))
+  end
+
+  on start(generation: Nat, protocol: Nat, selector: Nat, first_opt_out: Nat) do
+    guard generation > self.generation and (self.generation == 0 or self.terminal), :generation
+    InformationalResponses.new(generation: generation, eligible: eligible(protocol,selector,first_opt_out), accepted: 0, blocks: 0, acknowledged: 0, completed: 0, final_selected: 0, final_committed: false, committed_status: 0, cancelled: false, terminal: false, end1: 0, end2: 0, end3: 0, end4: 0, end5: 0, end6: 0, end7: 0, end8: 0)
+  end
+
+  on offer(generation: Nat, status: Nat, field_count: Nat, valid: Bool, bytes: Nat) do
+    if offerable(self,generation,status,field_count,valid,bytes)
+      self.with(accepted: self.accepted + bytes, blocks: self.blocks + 1,
+        end1: if self.blocks == 0 then self.accepted + bytes else self.end1 end,
+        end2: if self.blocks == 1 then self.accepted + bytes else self.end2 end,
+        end3: if self.blocks == 2 then self.accepted + bytes else self.end3 end,
+        end4: if self.blocks == 3 then self.accepted + bytes else self.end4 end,
+        end5: if self.blocks == 4 then self.accepted + bytes else self.end5 end,
+        end6: if self.blocks == 5 then self.accepted + bytes else self.end6 end,
+        end7: if self.blocks == 6 then self.accepted + bytes else self.end7 end,
+        end8: if self.blocks == 7 then self.accepted + bytes else self.end8 end)
+    else
+      self
+    end
+  end
+
+  on advance(generation: Nat, count: Nat) do
+    guard generation == self.generation, :generation
+    guard self.cancelled == false, :cancelled
+    guard not self.terminal and not self.final_committed, :inactive
+    guard self.acknowledged + count <= self.accepted, :range
+    self.with(acknowledged: self.acknowledged + count, completed: acknowledged_blocks(self,self.acknowledged + count))
+  end
+
+  on select_final(generation: Nat, status: Nat) do
+    guard generation == self.generation and not self.cancelled and not self.terminal and self.final_selected == 0, :inactive
+    guard status >= 200 and status <= 599, :status
+    self.with(final_selected: status)
+  end
+
+  on final_advance(generation: Nat, count: Nat) do
+    guard generation == self.generation and not self.cancelled and not self.terminal, :inactive
+    guard self.final_selected >= 200 and self.acknowledged == self.accepted, :prefix
+    self.with(final_committed: self.final_committed or count > 0, committed_status: if count > 0 then self.final_selected else self.committed_status end)
+  end
+
+  on complete(generation: Nat) do
+    guard generation == self.generation and not self.terminal and self.final_committed, :inactive
+    self.with(terminal: true)
+  end
+
+  on cancel(generation: Nat) do
+    if generation == self.generation and not self.terminal
+      self.with(cancelled: true, terminal: true)
+    else
+      self
+    end
+  end
+end
+
+proof :policy_matrix do |s,generation,protocol,selector,first_opt_out| qed end
+proof :suppressed_invalid_or_stale_preserves_output do |s,generation,status,field_count,valid,bytes| qed end
+proof :publication_appends_to_existing_prefix do |s,generation,status,field_count,valid,bytes| qed end
+proof :interim_progress_is_ordered_and_nonterminal do |s,generation,count| qed end
+proof :completion_requires_full_boundary do |s,generation,count| qed end
+proof :zero_progress_stable do |s,generation| qed end
+proof :final_commit_requires_complete_prefix_and_positive_write do |s,generation,count| qed end
+proof :committed_status_requires_final_progress do |s,generation,count| qed end
+proof :stale_or_cancelled_cannot_advance do |s,generation,count| qed end
+proof :cancelled_cannot_advance do |s,generation,count| qed end
+proof :cancel_preserves_written_prefix do |s,generation| qed end
+proof :reachable_policy_witnesses do qed end
+proof :reachable_ordered_success do qed end
+proof :reachable_suppression do qed end
+proof :reachable_partial_boundary do qed end
+proof :reachable_complete_boundary do qed end
