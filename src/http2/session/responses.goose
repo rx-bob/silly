@@ -24,6 +24,7 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
     request.completion.http2 = true;
     request.completion.scope = admission.host.scope;
     request.completion.route_id = admission.route_id;
+    request.completion.raw_suffix_start = admission.raw_suffix_start;
     request.completion.selection = admission.selection;
     request.completion.method.append(parsed.method[..min(request.completion.method.cap, parsed.method.len)]);
     request.completion.target.append(parsed.target[..min(request.completion.target.cap, parsed.target.len)]);
@@ -134,6 +135,9 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
     }
     let request .= owner.requests[key.slot];
     request.cancelled = outcome == TransferOutcome.Cancelled;
+    if request.cancelled {
+        cancel_h2_prefix_reply(owner, key, driver, hooks, O);
+    }
     if outcome == TransferOutcome.Delivered && request.head_valid {
         h2_delay_note_delivery(session);
     }
@@ -148,7 +152,7 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
         h2_emit_access_records(request, driver, hooks);
         access_record(hooks.logger, request.completion, hooks.log_owner, request.response_started);
         observe_server(driver, hooks, ServerEvent.TransferFinished {
-                completion: request.completion
+                completion: request.completion,
             }, O);
     }
     h2_release_permits(session, request);
@@ -199,6 +203,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
         host: driver_selected_host(driver, request.admission.host),
         host_selection: request.admission.host,
         route_id: request.admission.route_id,
+        raw_suffix_start: request.admission.raw_suffix_start,
         method: parsed.method,
         target: parsed.target,
         headers: views,
@@ -208,7 +213,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
             RequestBody.Streamed
         } else {
             RequestBody.Buffered {
-                bytes: body[..request.request_count]
+                bytes: body[..request.request_count],
             }
         },
     };
@@ -260,11 +265,14 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
     request.informational.peer_limit = session.settings.max_header_list_size;
     var interim = InformationalOffer {
         state: request.informational,
-        bytes: h2_informational_payload(owner, app.key.slot)
+        bytes: h2_informational_payload(owner, app.key.slot),
     };
     let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
     if !allowed {
         return false;
+    }
+    if park_h2_prefix_reply(driver, owner, app.key, turn) {
+        return true;
     }
     var failure = result;
     if failure.kind != ResponseFailureKind.None {
@@ -338,12 +346,15 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
         }
         h2_select_stream_slot(driver, turn.options, app.key);
         H(driver, ctx);
+        if prefix_reply_pending(driver) {
+            return true, failure;
+        }
         request.completion.status = response.status;
         request.completion.handler_outcome = handler_outcome(response, RouteSelection.Matched);
-        if request.completion.selection == CompletionSelection.Matched {
+        if request.completion.selection == CompletionSelection.Matched || request.completion.handler_ran {
             request.completion.handler_ran = true;
             observe_server(driver, turn.hooks, ServerEvent.HandlerFinished {
-                    completion: request.completion
+                    completion: request.completion,
                 }, O);
         }
         failure = response_failure(response, driver_streaming(driver));

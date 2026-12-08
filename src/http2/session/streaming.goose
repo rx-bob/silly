@@ -181,7 +181,7 @@ fn h2_producer_ready<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: H
     if request.stream_input && (pending == 0 || producer.duplex)
         && ((request.input_delivered < request.request_count
         && stream_event_ready(producer, StreamEvent.Input {
-            bytes: ""
+            bytes: "",
         }, now))
         || (stream.phase == H2StreamPhase.HalfClosedRemote && !request.input_end_delivered
         && stream_event_ready(producer, StreamEvent.InputEnd, now))) {
@@ -198,6 +198,13 @@ fn h2_stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions, driv
         let slot .= driver.slots[options.connections_max + index];
         let request .= storage.http2.requests[index];
         let stream = storage.http2.streams.slots[index];
+        if slot.start.prefix_pending {
+            if stream.phase == H2StreamPhase.Free || request.cancelled {
+                return 0;
+            }
+            timeout = min(timeout, max(0, slot.prefix_poll_at - now));
+            continue;
+        }
         if slot.active && (stream.phase == H2StreamPhase.Free || request.cancelled) {
             return 0;
         }
@@ -237,6 +244,9 @@ fn h2_stream_server_timer<R, A, S>(storage: ServerStorage&, options: ServerOptio
             continue;
         }
         let slot .= driver.slots[options.connections_max + index];
+        if slot.start.prefix_pending {
+            return true;
+        }
         if !slot.active || terminal(slot.producer.continuation) {
             continue;
         }
@@ -325,7 +335,7 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
         state: request.informational,
         bytes: h2_informational_payload(owner, key.slot),
         configured_fields: advance.configured_fields,
-        configured_bytes: advance.configured_bytes
+        configured_bytes: advance.configured_bytes,
     };
     offer.state.peer_limit = session.settings.max_header_list_size;
     let pending: InformationalOffer? = if slot.deferred {
@@ -335,7 +345,7 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
     };
     let input = h2_stream_input(slot, request, stream, session, body, H2StreamInputTurn {
             now: advance.now,
-            offer: pending
+            offer: pending,
         }, F);
     if !input && !terminal(producer.continuation) && stream_pending_bytes(producer) == 0 {
         stream_resume(producer, transfer, StreamEvent.Ready, advance.now, pending, F);
@@ -431,11 +441,15 @@ fn h2_remove_producer(owner: H2StreamOwner&, index: i64) {
     }
 }
 
-fn service_h2_stream_producers<R, A, S, F, O>(storage: ServerStorage&, options: ServerOptions,
+fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) {
     let active = storage.http2.streams.producer_active;
     for index in active {
         let slot .= driver.slots[options.connections_max + index];
+        if slot.start.prefix_pending {
+            service_h2_pending_prefix(storage, options, driver, index, now, H, F, O);
+            continue;
+        }
         if !slot.active {
             h2_remove_producer(storage.http2.streams, index);
             continue;
@@ -459,7 +473,7 @@ fn service_h2_stream_producers<R, A, S, F, O>(storage: ServerStorage&, options: 
         if !h2_advance_stream(slot, storage.http2, session, key, H2StreamAdvance {
                 now: now,
                 configured_fields: driver.lifecycle.plan.early_fields,
-                configured_bytes: driver.lifecycle.plan.bytes
+                configured_bytes: driver.lifecycle.plan.bytes,
             }, F) {
             cancel_stream_slot(slot, F);
             h2_remove_producer(storage.http2.streams, index);
@@ -477,14 +491,4 @@ fn service_h2_stream_producers<R, A, S, F, O>(storage: ServerStorage&, options: 
             h2_mark_ready(storage.http2, session, key);
         }
     }
-}
-
-fn h2_stream_after_timer<S>(slot: StreamSlot<S>&) -> bool {
-    if terminal(slot.producer.continuation) {
-        return false;
-    }
-    return match slot.producer.continuation.wake {
-        After _ => true,
-        _ => false,
-    };
 }

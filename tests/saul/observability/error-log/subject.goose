@@ -9,6 +9,8 @@ enum Route {
     Page
 }
 
+const EMPTY_ROUTE_ACTIONS: Route[0] = [];
+
 struct Formatted {
 }
 
@@ -85,6 +87,7 @@ fn select(connection: silly::Connection&, global: bool, host: i64, path: i64, sc
         },
         issue: silly::RouteIssue {
         },
+        prefix_actions: EMPTY_ROUTE_ACTIONS,
         response_policies: policies,
         ..
     };

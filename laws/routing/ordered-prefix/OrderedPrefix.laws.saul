@@ -1,0 +1,279 @@
+# Cursor model assumes a validated nonempty immutable host-local action range and an admitted generation.
+machine OrderedPrefixCursor
+  # phase: 0 pending, 1 ready, 2 accepted, 3 exhausted, 4 failed, 5 cancelled.
+  field phase: Nat
+  field cursor: Nat
+  field action_count: Nat
+  field generation: Nat
+  field matched_prefix: Nat
+  field attempts: Nat
+  init(generation: Nat, action_count: Nat, matched_prefix: Nat)
+  action wait()
+  action ready(generation: Nat)
+  action decline(generation: Nat)
+  action accept(generation: Nat)
+  action fail(generation: Nat)
+  action cancel()
+  action stale_ready(generation: Nat)
+
+  law :decline_advances_once do |s: OrderedPrefixCursor, generation: Nat|
+    case s.decline(generation)
+    when StepResult.accepted(n) then
+      implies s.phase == 1 and generation == s.generation and s.cursor + 1 <= s.action_count,
+        n.cursor == s.cursor + 1 and n.attempts == s.attempts + 1
+    when StepResult.rejected(_) then not (s.phase == 1 and generation == s.generation and s.cursor + 1 <= s.action_count)
+    end
+  end
+
+  law :pending_wait_does_not_publish do |s: OrderedPrefixCursor|
+    case s.wait()
+    when StepResult.accepted(n) then
+      implies s.phase == 0, n.phase == 0 and n.cursor == s.cursor and n.attempts == s.attempts and n.matched_prefix == s.matched_prefix
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :accept_selects_terminal_state do |s: OrderedPrefixCursor, generation: Nat|
+    case s.accept(generation)
+    when StepResult.accepted(n) then implies s.phase == 1 and generation == s.generation,
+      n.phase == 2 and n.cursor == s.cursor and n.attempts == s.attempts + 1
+    when StepResult.rejected(_) then not (s.phase == 1 and generation == s.generation)
+    end
+  end
+
+  law :exhaustion_is_single_terminal do |s: OrderedPrefixCursor, generation: Nat|
+    case s.decline(generation)
+    when StepResult.accepted(n) then
+      implies s.phase == 1 and generation == s.generation and s.cursor + 1 == s.action_count,
+        n.phase == 3 and n.cursor == s.action_count and n.attempts == s.attempts + 1
+    when StepResult.rejected(_) then not (s.phase == 1 and generation == s.generation and s.cursor + 1 <= s.action_count)
+    end
+  end
+
+  law :stale_completion_does_not_advance do |s: OrderedPrefixCursor, generation: Nat|
+    case s.stale_ready(generation)
+    when StepResult.accepted(n) then implies generation != s.generation,
+      n.phase == s.phase and n.cursor == s.cursor and n.attempts == s.attempts
+    when StepResult.rejected(_) then generation == s.generation
+    end
+  end
+
+  law :cursor_bound_on_decline do |s: OrderedPrefixCursor, generation: Nat|
+    case s.decline(generation)
+    when StepResult.accepted(n) then n.cursor <= n.action_count and n.cursor == s.cursor + 1 and n.matched_prefix == s.matched_prefix
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :terminal_accept_requires_ready do |s: OrderedPrefixCursor, generation: Nat|
+    case s.accept(generation)
+    when StepResult.accepted(n) then s.phase == 1 and generation == s.generation and n.matched_prefix == s.matched_prefix
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :terminal_fail_requires_ready do |s: OrderedPrefixCursor, generation: Nat|
+    case s.fail(generation)
+    when StepResult.accepted(n) then s.phase == 1 and generation == s.generation and n.phase == 4 and n.cursor == s.cursor and n.matched_prefix == s.matched_prefix
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :ready_does_not_reopen_nonpending do |s: OrderedPrefixCursor, generation: Nat|
+    case s.ready(generation)
+    when StepResult.accepted(n) then if s.phase == 0 and generation == s.generation then n.phase == 1 and n.cursor == s.cursor and n.matched_prefix == s.matched_prefix else n == s end
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :cancel_only_before_terminal do |s: OrderedPrefixCursor|
+    case s.cancel()
+    when StepResult.accepted(n) then (s.phase == 0 or s.phase == 1) and n.phase == 5 and n.cursor == s.cursor and n.matched_prefix == s.matched_prefix
+    when StepResult.rejected(_) then true
+    end
+  end
+
+end
+
+
+# Candidates have unique canonical keys per validated host. Boundary classes:
+# 0=miss, 1=exact, 2=next slash, 3=key ends slash. A common path cannot have
+# distinct eligible keys of equal length. Host selection belongs to VirtualHost.
+def prefix_eligible(host: Nat, scope: Nat, boundary: Nat) : Bool
+  host == scope and boundary >= 1 and boundary <= 3
+end
+
+def prefix_reference_wins(host: Nat, scope: Nat, boundary: Nat, candidate: Nat, best: Nat, found: Bool) : Bool
+  prefix_eligible(host, scope, boundary) and (not found or candidate > best)
+end
+
+def prefix_reference_length(eligible: Bool, candidate: Nat, best: Nat) : Nat
+  if eligible and candidate > best then candidate else best end
+end
+
+# Pairwise winner under the validated ordering relation. Equal eligible lengths
+# refer to the same identity; this is the conflict-free key assumption.
+type PrefixPairOrder
+  left_shorter
+  same_length
+  left_longer
+end
+
+def prefix_pair_reverse(order: PrefixPairOrder) : PrefixPairOrder
+  case order
+  when PrefixPairOrder.left_shorter then PrefixPairOrder.left_longer
+  when PrefixPairOrder.same_length then PrefixPairOrder.same_length
+  when PrefixPairOrder.left_longer then PrefixPairOrder.left_shorter
+  end
+end
+
+type PrefixEligibility
+  no
+  yes
+end
+
+def prefix_pair_choice(left: Nat, right: Nat, ea: PrefixEligibility, eb: PrefixEligibility, order: PrefixPairOrder) : Nat
+  case ea
+  when PrefixEligibility.no then
+    case eb
+    when PrefixEligibility.no then 0
+    when PrefixEligibility.yes then right
+    end
+  when PrefixEligibility.yes then
+    case eb
+    when PrefixEligibility.no then left
+    when PrefixEligibility.yes then
+      case order
+      when PrefixPairOrder.left_shorter then right
+      when PrefixPairOrder.same_length then left
+      when PrefixPairOrder.left_longer then left
+      end
+    end
+  end
+end
+
+law :prefix_pair_order_independent do |a: Nat, b: Nat, ea: PrefixEligibility, eb: PrefixEligibility, order: PrefixPairOrder|
+  implies order != PrefixPairOrder.same_length or a == b or ea == PrefixEligibility.no or eb == PrefixEligibility.no, prefix_pair_choice(a, b, ea, eb, order) == prefix_pair_choice(b, a, eb, ea, prefix_pair_reverse(order))
+end
+
+machine OrderedPrefixSelector
+  field host: Nat
+  field found: Bool
+  field identity: Nat
+  field length: Nat
+  init(host: Nat)
+  action consider(scope: Nat, identity: Nat, length: Nat, boundary: Nat)
+
+  law :selector_matches_reference do |s: OrderedPrefixSelector, scope: Nat, identity: Nat, length: Nat, boundary: Nat|
+    case s.consider(scope, identity, length, boundary)
+    when StepResult.accepted(n) then
+      if prefix_reference_wins(s.host, scope, boundary, length, s.length, s.found) then n.found and n.identity == identity and n.length == length and n.host == s.host else n == s end
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ineligible_or_foreign_candidate_preserves_winner do |s: OrderedPrefixSelector, scope: Nat, identity: Nat, length: Nat, boundary: Nat|
+    case s.consider(scope, identity, length, boundary)
+    when StepResult.accepted(n) then implies not prefix_eligible(s.host, scope, boundary), n == s
+    when StepResult.rejected(_) then false
+    end
+  end
+
+end
+
+# Parser fixes origin/absolute path and literal query bounds; tokenization
+# supplies one literal byte or one valid escape; malformed escapes are literals.
+# Decoded bytes are appended once, never interpreted as further escape tokens.
+# The source identity remains unchanged, with byte-level mapping checked in Goose.
+def prefix_token_width(escaped: Bool) : Nat
+  if escaped then 3 else 1 end
+end
+
+machine OrderedPrefixDecode
+  field raw_identity: Nat
+  field consumed: Nat
+  field decoded: Nat
+  field last_byte: Nat
+  field budget: Nat
+  init(raw_identity: Nat, budget: Nat)
+  action decode(byte: Nat, escaped: Bool)
+
+  law :literal_token_is_single_step do |s: OrderedPrefixDecode, byte: Nat|
+    case s.decode(byte, false)
+    when StepResult.accepted(n) then n.last_byte == byte and n.decoded == s.decoded + 1 and n.consumed == s.consumed + 1 and n.raw_identity == s.raw_identity and n.consumed <= s.budget
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :escaped_token_is_single_step do |s: OrderedPrefixDecode, byte: Nat|
+    case s.decode(byte, true)
+    when StepResult.accepted(n) then n.last_byte == byte and n.decoded == s.decoded + 1 and n.consumed == s.consumed + 3 and n.raw_identity == s.raw_identity and n.consumed <= s.budget
+    when StepResult.rejected(_) then true
+    end
+  end
+end
+
+# Stack represents retained segment lengths in reverse order. Empty segments
+# represent repeated slashes. Kind: 0=ordinary, 1=empty, 2=dot, 3=parent.
+# Root is the empty stack. Parent drops one segment or clamps. A terminal
+# dot/parent retains the directory annotation. Input is already tokenized.
+def prefix_empty_stack() : List(Nat)
+  List.nil
+end
+
+def prefix_stack_parent(stack: List(Nat)) : List(Nat)
+  case stack
+  when List.nil then List.nil
+  when List.cons(_head, tail) then tail
+  end
+end
+
+def prefix_reference_segment(stack: List(Nat), kind: Nat, bytes: Nat) : List(Nat)
+  if kind == 0 then List.cons(bytes, stack)
+  elsif kind == 1 then List.cons(0, stack)
+  elsif kind == 3 then prefix_stack_parent(stack)
+  else stack
+  end
+end
+
+machine OrderedPrefixSegments
+  field raw_identity: Nat
+  field stack: List(Nat)
+  field directory: Bool
+  field visited: Nat
+  field budget: Nat
+  init(raw_identity: Nat, budget: Nat)
+  action segment(kind: Nat, bytes: Nat, terminal: Bool)
+
+  law :ordinary_segment_pushes do |s: OrderedPrefixSegments, bytes: Nat|
+    case s.segment(0, bytes, false)
+    when StepResult.accepted(n) then n.stack == prefix_reference_segment(s.stack, 0, bytes) and n.raw_identity == s.raw_identity and n.visited == s.visited + 1 and n.visited <= s.budget
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :empty_segment_retained do |s: OrderedPrefixSegments, terminal: Bool|
+    case s.segment(1, 0, terminal)
+    when StepResult.accepted(n) then n.stack == prefix_reference_segment(s.stack, 1, 0) and n.raw_identity == s.raw_identity
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :dot_segment_skipped do |s: OrderedPrefixSegments, terminal: Bool|
+    case s.segment(2, 0, terminal)
+    when StepResult.accepted(n) then n.stack == prefix_reference_segment(s.stack, 2, 0) and n.directory == terminal and n.raw_identity == s.raw_identity
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :parent_pops_once do |s: OrderedPrefixSegments, terminal: Bool|
+    case s.segment(3, 0, terminal)
+    when StepResult.accepted(n) then n.stack == prefix_reference_segment(s.stack, 3, 0) and n.directory == terminal and n.raw_identity == s.raw_identity
+    when StepResult.rejected(_) then true
+    end
+  end
+end
+
+law :root_parent_clamps do
+  prefix_stack_parent(prefix_empty_stack()) == prefix_empty_stack()
+end

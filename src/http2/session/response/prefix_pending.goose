@@ -1,0 +1,149 @@
+namespace silly;
+
+import src.http2.session.connection;
+import src.http2.session.responses;
+import src.http2.session.streaming;
+import src.streaming.core.stream_driver;
+import src.streaming.stream_flow.stream_transport;
+
+fn park_h2_prefix_reply(driver: NoState&, owner: H2OwnerStorage&, key: H2StreamKey, turn: H2Turn&) -> bool {
+    return false;
+}
+
+fn park_h2_prefix_reply<R>(driver: RoutePlan<R>&, owner: H2OwnerStorage&, key: H2StreamKey, turn: H2Turn&) -> bool {
+    return false;
+}
+
+fn park_h2_prefix_reply<R, A>(driver: RouteDriver<R, A> & , owner: H2OwnerStorage&,
+    key: H2StreamKey, turn: H2Turn&) -> bool {
+    return false;
+}
+
+fn park_h2_prefix_reply<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStorage&,
+    key: H2StreamKey, turn: H2Turn&) -> bool {
+    return false;
+}
+
+fn park_h2_prefix_reply<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2OwnerStorage&,
+    key: H2StreamKey, turn: H2Turn&) -> bool {
+    let slot .= driver.slots[driver.current];
+    if !slot.start.prefix_pending {
+        return false;
+    }
+    slot.prefix_generation = key.connection_generation;
+    slot.prefix_request_generation = key.slot_generation;
+    slot.prefix_poll_at = turn.now + 1;
+    owner.requests[key.slot].stream_dispatched = true;
+    if !h2_stream_producer_active(owner.streams, key.slot) {
+        owner.streams.producer_active.push(key.slot);
+    }
+    return true;
+}
+
+fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
+    driver: StreamDriver<R, A, S> & , index: i64, now: i64) {
+    let slot .= driver.slots[options.connections_max + index];
+    let key = storage.http2.streams.slots[index].key;
+    let request .= storage.http2.requests[index];
+    if !h2_stream_current(storage.http2.streams, key)
+        || !prefix_lookup_current(slot, key.connection_generation, key.slot_generation) || request.cancelled {
+        cancel_stream_slot(slot, F);
+        h2_remove_producer(storage.http2.streams, index);
+        return;
+    }
+    if now < slot.prefix_poll_at {
+        return;
+    }
+    let result = file_status(slot.start.prefix_file);
+    if result.status == FileStatus.Pending {
+        slot.prefix_poll_at = now + 1;
+        return;
+    }
+    let head = h2_request_head(request.headers);
+    let parsed = head.parsed;
+    var cookie: u8[>..] = [];
+    var views: HeaderView[>..] = [];
+    h2_request_views(request.headers, parsed, cookie, views);
+    let header_index = h2_request_index(views);
+    let body = h2_request_payload(storage.http2, index);
+    let app_request = Request {
+        server_timing: request.policy.server_timing,
+        listener_id: request.completion.listener_id,
+        host: driver_selected_host(driver, request.admission.host),
+        host_selection: request.admission.host,
+        route_id: request.admission.route_id,
+        raw_suffix_start: request.admission.raw_suffix_start,
+        method: parsed.method,
+        target: parsed.target,
+        headers: views,
+        header_index: header_index,
+        body_framing: parsed.framing,
+        body_state: RequestBody.Buffered {
+            bytes: body[..request.request_count]
+        },
+        ..
+    };
+    var turn = H2Turn {
+        options: options,
+        hooks: storage.hooks,
+        now: now,
+        ..
+    };
+    let session .= storage.http2.connections[key.connection_slot];
+    h2_remove_producer(storage.http2.streams, index);
+    slot.start.prefix_resume = true;
+    if !h2_application_reply(storage.http2, session, turn, driver, H2ApplicationRequest {
+            key: key,
+            request: app_request,
+            streaming_input: false,
+            queued_outcome: ExecutionOutcome.None,
+        }, H, default_response_error, O) {
+        cancel_stream_slot(slot, F);
+        h2_reset_request(storage.http2, session, key.stream_id, 2, driver, storage.hooks, O);
+    } else {
+        h2_mark_ready(storage.http2, session, key);
+    }
+}
+
+fn h2_stream_after_timer<S>(slot: StreamSlot<S>&) -> bool {
+    if terminal(slot.producer.continuation) {
+        return false;
+    }
+    return match slot.producer.continuation.wake {
+        After _ => true,
+        _ => false,
+    };
+}
+
+fn cancel_h2_prefix_reply<O>(owner: H2OwnerStorage&, key: H2StreamKey,
+    driver: NoState&, hooks: HookState&) {
+}
+
+fn cancel_h2_prefix_reply<R, O>(owner: H2OwnerStorage&, key: H2StreamKey,
+    driver: RoutePlan<R>&, hooks: HookState&) {
+}
+
+fn cancel_h2_prefix_reply<R, A, O>(owner: H2OwnerStorage&, key: H2StreamKey,
+    driver: RouteDriver<R, A> & , hooks: HookState&) {
+}
+
+fn cancel_h2_prefix_reply<R, A, O>(owner: H2OwnerStorage&, key: H2StreamKey,
+    driver: LifecycleDriver<R, A> & , hooks: HookState&) {
+}
+
+fn cancel_h2_prefix_reply<R, A, S, O>(owner: H2OwnerStorage&, key: H2StreamKey,
+    driver: StreamDriver<R, A, S> & , hooks: HookState&) {
+    let slot_index = driver.slots.len - owner.requests.len + key.slot;
+    let slot .= driver.slots[slot_index];
+    if !prefix_lookup_current(slot, key.connection_generation, key.slot_generation) {
+        return;
+    }
+    cancel_prefix_lookup(slot);
+    let completion .= owner.requests[key.slot].completion;
+    completion.handler_outcome = HandlerOutcome.Failed {
+        error: ResponseError.Transport
+    };
+    observe_server(driver, hooks, ServerEvent.HandlerFinished {
+            completion: completion
+        }, O);
+}

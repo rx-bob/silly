@@ -6,6 +6,9 @@ import src.streaming.core.stream;
 import src.streaming.core.stream_contract;
 
 struct StreamSlot<S> {
+    prefix_generation: u64 = 0,
+    prefix_request_generation: u64 = 0,
+    prefix_poll_at: i64 = 0,
     active: bool = false,
     deferred: bool = false,
     retained_limits: Limits = Limits {
@@ -83,4 +86,59 @@ fn permit_inline<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
 
 fn global_request_errors<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
     return global_request_errors(driver.lifecycle);
+}
+
+fn park_prefix_reply(driver: NoState&, connection: Connection&, options: ServerOptions) -> bool {
+    return false;
+}
+
+fn park_prefix_reply<R>(driver: RoutePlan<R>&, connection: Connection&, options: ServerOptions) -> bool {
+    return false;
+}
+
+fn park_prefix_reply<R, A>(driver: RouteDriver<R, A> & , connection: Connection&, options: ServerOptions) -> bool {
+    return false;
+}
+
+fn park_prefix_reply<R, A>(driver: LifecycleDriver<R, A> & , connection: Connection&, options: ServerOptions) -> bool {
+    return false;
+}
+
+fn park_prefix_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Connection&,
+    options: ServerOptions) -> bool {
+    let slot .= driver.slots[driver.current];
+    if !slot.start.prefix_pending {
+        return false;
+    }
+    slot.prefix_generation = connection.generation;
+    slot.prefix_request_generation = connection.request_generation;
+    slot.prefix_poll_at = connection.turn_ms + 1;
+    connection.execution_deadline = connection.turn_ms + options.write_timeout_ms;
+    connection.phase = ConnectionPhase.Executing;
+    return true;
+}
+
+fn prefix_reply_pending(driver: NoState&) -> bool {
+    return false;
+}
+
+fn prefix_reply_pending<R>(driver: RoutePlan<R>&) -> bool {
+    return false;
+}
+
+fn prefix_reply_pending<R, A>(driver: RouteDriver<R, A> & ) -> bool {
+    return false;
+}
+
+fn prefix_reply_pending<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
+    return false;
+}
+
+fn prefix_reply_pending<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
+    return driver.slots[driver.current].start.prefix_pending;
+}
+
+fn prefix_lookup_current<S>(slot: StreamSlot<S>&, connection_generation: u64, request_generation: u64) -> bool {
+    return slot.start.prefix_pending && slot.prefix_generation == connection_generation
+        && slot.prefix_request_generation == request_generation;
 }

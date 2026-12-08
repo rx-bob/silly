@@ -27,6 +27,18 @@ fn route_capture_name(name: u8[:]) -> bool {
     return true;
 }
 
+fn route_prefix_literal(path: u8[:]) -> bool {
+    if !route_path_syntax(path) {
+        return false;
+    }
+    for byte in path {
+        if byte == ':' || byte == '*' {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn compile_route_segments(segments: RouteSegment[>..]&, path: u8[:], limits: RouteLimits) -> RouteError {
     if !route_path_syntax(path) {
         return RouteError.InvalidPath;
@@ -101,7 +113,7 @@ fn compile_route_segment(segment: RouteSegment&, path: u8[:], end: i64) -> Route
 fn conflicting_route<R>(router: Router<R>&, method: u8[:], path: u8[:], segments: RouteSegment[:]) {
     for index in router.entries.len {
         let entry = router.entries[index];
-        if entry.scope != router.current_scope
+        if entry.is_prefix || entry.scope != router.current_scope
             || method != router.bytes[entry.method_start..entry.method_start + entry.method_bytes] {
             continue;
         }

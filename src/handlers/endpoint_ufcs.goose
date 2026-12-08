@@ -20,3 +20,7 @@ fn reject_empty<A, S>(ctx: silly::Context<A, S> & , status: i32) {
 fn reject<A, S>(ctx: silly::Context<A, S> & ) {
     silly::reject(ctx);
 }
+
+fn decline<A, S>(ctx: silly::Context<A, S> & ) {
+    silly::decline(ctx);
+}

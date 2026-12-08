@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.files.core.file_types;
 import src.streaming.metadata.stream_metadata_types;
 
 enum StreamError {
@@ -13,11 +14,11 @@ enum StreamError {
 enum StreamEvent {
     Ready,
     Input {
-        bytes: const u8[:]
+        bytes: const u8[:],
     },
     InputEnd,
     InputFailed {
-        reason: StreamError
+        reason: StreamError,
     },
     Cancelled,
 }
@@ -26,24 +27,24 @@ enum Wake {
     Ready,
     Input,
     InputAfter {
-        delay_ms: i64
+        delay_ms: i64,
     },
     After {
-        delay_ms: i64
+        delay_ms: i64,
     },
 }
 
 enum StreamStep {
     Chunk {
         flush: bool,
-        next: Wake
+        next: Wake,
     },
     Wait {
-        wake: Wake
+        wake: Wake,
     },
     Done,
     Failed {
-        reason: StreamError
+        reason: StreamError,
     },
 }
 
@@ -65,6 +66,11 @@ struct ChunkWriter {
 }
 
 struct StreamStart<S> {
+    prefix_pending: bool = false,
+    prefix_resume: bool = false,
+    prefix_action: i64 = -1,
+    prefix_file: OwnedFile = OwnedFile {
+    },
     selected: bool = false,
     pending_bytes_max: i64 = 4096,
     input: bool = false,

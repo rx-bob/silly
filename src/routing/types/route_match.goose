@@ -2,6 +2,7 @@ namespace silly;
 
 import src.routing.types.route_compile;
 import src.routing.types.route_plan;
+import src.routing.types.route_prefix;
 import src.routing.types.route_types;
 
 fn request_authority(target: u8[:], fields: HeaderView[:]) -> const u8[:] {
@@ -130,7 +131,14 @@ fn route_request_path(target: u8[:]) -> const u8[:] {
     }
     var start: i64 = 0;
     if parsed.target_form == TargetForm.Absolute {
-        start = head_byte_index(target, ':', 0) + 3 + parsed.authority.len;
+        if parsed.target_scheme == TargetScheme.Http {
+            start = 7 + parsed.authority.len;
+        } else {
+            start = 8 + parsed.authority.len;
+        }
+        if start < target.len && target[start] != '/' {
+            return "/";
+        }
     }
     var end = target.len;
     for index in start..target.len {
@@ -231,6 +239,9 @@ fn route_select<R>(plan: RoutePlan<R>, scope: i64, method: u8[:], path: u8[:]) -
             result.route_id = selected;
         }
     }
+    if result.result == RouteMatchResult.NotFound {
+        return prefix_select(plan, scope, path);
+    }
     return result;
 }
 
@@ -246,7 +257,8 @@ fn route_find<R>(plan: RoutePlan<R>, scope: i64, path: u8[:], method: u8[:], acc
     var index = route_scope_first(plan, scope);
     while index >= 0 {
         let registered = route_method(plan, index);
-        if (method.len == 0 || registered == method || (accept_any && registered.len == 0))
+        if !plan.entries[index].is_prefix
+            && (method.len == 0 || registered == method || (accept_any && registered.len == 0))
             && route_entry_matches(plan, plan.entries[index], path) {
             if selected < 0 || route_precedes(plan, index, selected) {
                 selected = index;

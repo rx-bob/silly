@@ -846,3 +846,7 @@ int64_t silly_files_listing(int64_t epoch, int64_t token, files_bytes output) {
 int32_t silly_files_retryable(int32_t error) {
     return error == EAGAIN || error == EWOULDBLOCK;
 }
+
+int32_t silly_files_absent(int32_t error) {
+    return error == ENOENT;
+}

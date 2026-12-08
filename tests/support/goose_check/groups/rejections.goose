@@ -4,7 +4,7 @@ struct Rejection {
     source: const u8[:],
     diagnostic: const u8[:]
 }
-const REJECTIONS: Rejection[28] = [
+const REJECTIONS: Rejection[30] = [
     Rejection {
         source: "tests/lifetimes/requests/borrowed_queue_rejected.goose",
         diagnostic: "queue elements must be flat"
@@ -104,6 +104,14 @@ const REJECTIONS: Rejection[28] = [
     Rejection {
         source: "tests/lifetimes/query/route_capture_reset_rejected.goose",
         diagnostic: "cannot clear target while value is still used"
+    },
+    Rejection {
+        source: "tests/lifetimes/routing/prefix_actions_clear_rejected.goose",
+        diagnostic: "cannot clear router.prefix_actions while plan is still used"
+    },
+    Rejection {
+        source: "tests/lifetimes/routing/prefix_actions_mutation_rejected.goose",
+        diagnostic: "cannot assign through this path (const, or a read-only instantiation, §9.5)"
     },
     Rejection {
         source: "tests/lifetimes/routing/route_plan_clear_rejected.goose",

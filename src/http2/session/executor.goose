@@ -118,6 +118,7 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         host: driver_selected_host(driver, work.host_selection),
         host_selection: work.host_selection,
         route_id: work.completion.route_id,
+        raw_suffix_start: work.completion.raw_suffix_start,
         method: parsed.method,
         target: parsed.target,
         headers: views,

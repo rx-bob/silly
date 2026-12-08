@@ -14,6 +14,8 @@ enum ExecRoute {
     RootLane,
     ApiLane,
     WebLane,
+    PrefixDecline,
+    PrefixAccept,
 }
 
 struct ExecApp {
@@ -86,15 +88,25 @@ fn define_exec(router: silly::Router<ExecRoute>&, app: ExecApp&) {
                 body_bytes_max: 16,
                 ..
             });
+        web.prefix("/queued", [ExecRoute.PrefixDecline, ExecRoute.PrefixAccept], lane_opt);
     };
 }
 
 fn handle_exec(ctx: silly::Context<ExecApp, silly::NoStream> & , route: ExecRoute) {
     assert(ctx.app.lane);
+    if route == ExecRoute.PrefixDecline {
+        assert(ctx.request.target == "/queued/%69cons?mode=blue");
+        ctx.decline();
+    }
     assert(qput(ExecEntered {
             route_id: ctx.request.route_id,
             scope: ctx.request.host_selection.scope,
         }));
+    if route == ExecRoute.PrefixAccept {
+        assert(ctx.request.raw_suffix_start == 7);
+        ctx.text(200, ctx.request.target);
+        return;
+    }
     let id = ctx.param("id");
     let body = str("host=", ctx.request.host, "|scope=", ctx.request.host_selection.scope,
         "|route=", ctx.request.route_id, "|id=", id.value);
@@ -104,6 +116,22 @@ fn handle_exec(ctx: silly::Context<ExecApp, silly::NoStream> & , route: ExecRout
 }
 
 fn observe_exec(app: ExecApp&, event: silly::Lifecycle<ExecRoute>) -> silly::HookResult {
+    match event {
+        HandlerFinished done => {
+            if done.completion.data.target == "/queued/%69cons?mode=blue" {
+                match done.completion.route {
+                    Application selected => {
+                        assert(selected.route == ExecRoute.PrefixAccept);
+                    },
+                    _ => {
+                        assert(false);
+                    },
+                }
+            }
+        },
+        _ => {
+        },
+    }
     return silly::HookResult.Ok;
 }
 
@@ -189,6 +217,8 @@ fn test_executor_propagation() {
     assert(e2.route_id == 2);
     assert(e2.scope == 2);
 
+    check_prefix_lane(p);
+
     let r_413 = roundtrip(p,
         "POST /lane/bad HTTP/1.1\r\nHost: api.example.com\r\nContent-Length: 6\r\nConnection: close\r\n\r\n123456");
     assert(starts_with(r_413, "HTTP/1.1 413 "));
@@ -207,6 +237,18 @@ fn test_executor_propagation() {
     assert(done.ok);
     assert(thread_wait(runtime));
     silly_transport::close(wake.writer);
+}
+
+fn check_prefix_lane(port: i32) {
+    let request = str("POST /queued/%69cons?mode=blue HTTP/1.1\r\nHost: web.example.com\r\n",
+        "Content-Length: 2\r\nConnection: close\r\n\r\nok");
+    let response = roundtrip(port, request);
+    assert(starts_with(response, "HTTP/1.1 200 "));
+    assert(response_body(response) == "/queued/%69cons?mode=blue");
+    let entered, present = qget<ExecEntered>(DEADLINE_MS);
+    assert(present);
+    assert(entered.route_id == 3);
+    assert(entered.scope == 2);
 }
 
 enum StreamRoute {

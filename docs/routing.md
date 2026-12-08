@@ -196,3 +196,38 @@ whitespace checks pass. Linux execution was blocked before launch: Docker left a
 containers in Created, including a minimal network-free probe. No Linux results are
 claimed for E3.S2. The full rerun script is `/tmp/silly-e3s2-linux/run.sh`; Docker cleanup
 also stalled for scratch containers `330d0a07164b`, `e3e0b8cc176d`, `cd4e5ce959d2`.
+
+## Ordered path prefixes
+
+A host-local prefix declaration contains a typed action slice and one admission policy:
+
+```goose
+fn routes(router: silly::Router<Action>&) {
+    router.prefix("/assets", [Action.Files, Action.Page]);
+}
+```
+
+The prepared prefix index selects the longest eligible normalized key. An exact key
+or its slash-delimited descendants qualify; a key ending in slash also qualifies
+by direct prefix comparison. The router does not redirect a bare prefix. Prefix
+normalization decodes valid percent escapes once, retains byte case, plus signs,
+repeated slashes and trailing slashes, and resolves complete dot segments.
+The original request target and query remain raw. Legacy raw routes, including
+generated method responses and an explicit catch-all, have priority on mixed hosts.
+Their capture semantics remain unchanged. Use prefix declarations alone for
+configuration-driven paths. Prefix chains share one route's options.
+
+Rank 17 can compile ordered YAML path declarations into these same typed actions.
+The Phase 3 release gate remains rank 27: install a release artifact on a clean
+target, validate two hosts, reload under traffic (including a failed reload),
+verify old-generation drain/new-generation admission, and renew a certificate
+against a test CA.
+
+The production-path cost fixture prepares the plan once. It selects and dispatches
+32 unchanged and 32 rewritten paths, half immediate hits and half two-action
+exhaustions. Each group performs 48 typed callbacks and 32 endpoint cleanups;
+the shorter parent prefix is never invoked. Canonical lookup borrows the raw
+path; rewritten lookup uses bounded scratch on the request turn. The prepared
+index is host-local and sorted once at setup, and admitted dispatch uses the
+representative route and raw suffix identity without another prefix lookup.
+These counts establish work bounds, not throughput.

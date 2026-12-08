@@ -120,6 +120,7 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,
+        raw_suffix_start: connection.completion.raw_suffix_start,
         method: parsed.method,
         target: parsed.target,
         headers: fields,

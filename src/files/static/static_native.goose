@@ -9,3 +9,5 @@ extern fn silly_files_list(epoch: i64, token: i64, entries: i64, bytes: i64) -> 
 extern fn silly_files_listing(epoch: i64, token: i64, output: u8[:]) -> i64;
 
 extern fn silly_files_retryable(error: i32) -> i32;
+
+extern fn silly_files_absent(error: i32) -> i32;

@@ -14,7 +14,17 @@ import src.streaming.core.stream_failure;
 import src.streaming.core.stream_input;
 import src.streaming.metadata.stream_metadata;
 
+fn cancel_prefix_lookup<S>(slot: StreamSlot<S>&) {
+    if slot.start.prefix_pending {
+        close_file(slot.start.prefix_file);
+        slot.start.prefix_pending = false;
+        slot.start.prefix_resume = false;
+        slot.start.state = default<S>();
+    }
+}
+
 fn cancel_stream_slot<S, F>(slot: StreamSlot<S>&) {
+    cancel_prefix_lookup(slot);
     if slot.active {
         stream_cancel(slot.producer, slot.producer.continuation.key, F);
         clear_completion_trailers(slot.producer.continuation.metadata);
@@ -291,7 +301,7 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
                             ending.resize(ending.len - 2, 0);
                             append_wire_field(ending, HeaderView {
                                     name: "Server-Timing",
-                                    value: late
+                                    value: late,
                                 });
                             ending.append("\r\n");
                         }
@@ -314,7 +324,7 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         state: connection.informational,
         bytes: connection.informational_bytes,
         configured_fields: configured_fields,
-        configured_bytes: configured_bytes
+        configured_bytes: configured_bytes,
     };
     let pending: InformationalOffer? = if slot.deferred {
         offer
