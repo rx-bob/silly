@@ -252,9 +252,12 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
-        command(config, str("run-standalone-", mode), [argument(python[..]),
+        if command(config, str("run-standalone-", mode), [argument(python[..]),
             "tests/standalone/worker.py", binary(config, source, mode), directory, helper,
-            binary(config, consumer, mode)]);
+            binary(config, consumer, mode)]) {
+            command(config, str("run-descriptor-standalone-", mode), [argument(python[..]),
+                "tests/standalone/descriptor/descriptor_worker.py", binary(config, source, mode), directory]);
+        }
     }
 }
 

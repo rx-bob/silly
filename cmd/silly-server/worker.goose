@@ -30,7 +30,7 @@ fn finish_executor(executor: silly::FileExecutor&) -> bool {
 }
 
 fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>) -> bool {
-    var started = silly::start_file_executor();
+    var started = silly::start_file_executor(prepared.executor_options);
     if !started.ok {
         worker_error(path, "file executor startup failed", started.error);
         return false;

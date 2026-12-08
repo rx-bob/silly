@@ -1,0 +1,70 @@
+# Stable descriptor table and limits during the single-threaded preflight;
+# distinct occupied and vacant observations and trustworthy successful results.
+# Counts represent bounded roots, connections, listeners and executor owners.
+# Occupied is the observed count below the candidate (or exhausted hard) bound;
+# the first sufficient candidate therefore contains exactly additional vacancies.
+# Unlimited limits are represented by a sufficiently large finite bound.
+# External consumers, ENFILE and allocation failures after handoff are excluded.
+machine DescriptorBudget
+  field additional: Nat
+  field required: Nat
+  field valid: Bool
+  field eligible: Bool
+  field requested: Nat
+  field soft: Nat
+  field hard: Nat
+  field pending: Bool
+  init()
+  action budget(roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, application: Bool)
+  action inspect(occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool)
+  action confirm(raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648))
+
+  law :fresh_budget_not_eligible do |s: DescriptorBudget, roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, application: Bool|
+    case s.budget(roots,connections,listeners,parent,slots,workers,application)
+    when StepResult.accepted(n) then not n.eligible and not n.pending
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :exact_inventory do |s: DescriptorBudget, roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, application: Bool|
+    case s.budget(roots,connections,listeners,parent,slots,workers,application)
+    when StepResult.accepted(n) then implies n.valid, n.additional == roots + connections + listeners + parent + 4 + slots + workers + workers
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :inspect_eligible_has_capacity do |s: DescriptorBudget, occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool|
+    case s.inspect(occupied,soft,hard,queried,inventoried)
+    when StepResult.accepted(n) then implies n.eligible, (s.valid and queried and inventoried) and n.required == s.additional + occupied and n.required <= soft and n.required <= hard
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :sufficient_soft_unchanged do |s: DescriptorBudget, occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool|
+    case s.inspect(occupied,soft,hard,queried,inventoried)
+    when StepResult.accepted(n) then implies s.valid and queried and inventoried and s.additional + occupied <= hard and s.additional + occupied <= soft, n.eligible and n.requested == 0 and n.soft == soft and n.hard == hard
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :raise_is_monotone do |s: DescriptorBudget, occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool|
+    case s.inspect(occupied,soft,hard,queried,inventoried)
+    when StepResult.accepted(n) then implies n.pending, not (n.requested <= soft) and n.requested <= hard and n.hard == hard
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :query_and_hard_failure_deny do |s: DescriptorBudget, occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool|
+    case s.inspect(occupied,soft,hard,queried,inventoried)
+    when StepResult.accepted(n) then implies not (s.valid and queried and inventoried) or not (s.additional + occupied <= hard), not n.eligible and not n.pending
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :confirmation_has_capacity do |s: DescriptorBudget, raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648)|
+    case s.confirm(raised,verified,soft,hard)
+    when StepResult.accepted(n) then implies n.eligible, (s.valid and raised and verified and s.required <= soft and s.required <= hard and hard == s.hard) and n.required == s.required and n.hard == s.hard
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :confirmation_failure_denies do |s: DescriptorBudget, raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648)|
+    case s.confirm(raised,verified,soft,hard)
+    when StepResult.accepted(n) then implies not (s.valid and raised and verified and s.required <= soft and s.required <= hard and hard == s.hard), not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+end

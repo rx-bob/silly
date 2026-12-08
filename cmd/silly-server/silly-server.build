@@ -1,1 +1,3 @@
 dylibs_linux = ["c=libc.so.6"];
+
+c_sources = ["../../native/descriptor_limit.c"];

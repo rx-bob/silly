@@ -31,6 +31,7 @@ Save this as `silly.conf`:
 
 ```yaml
 listen: 8080
+max-connections: 8
 hosts:
   localhost:
     paths:
@@ -50,6 +51,7 @@ The equivalent JSON flow document is also accepted:
 ```json
 {
   "listen": {"port": 8080},
+  "max-connections": 8,
   "hosts": {"localhost": {"paths": {"/": {"file.dir": "public"}}}}
 }
 ```
@@ -57,10 +59,23 @@ The equivalent JSON flow document is also accepted:
 `-c FILE`, `--conf FILE`, and `--conf=FILE` select the configuration.
 `-m worker` (default) serves; `-m test`, `--mode=test` and `-t/--test`
 validate without resolving names, probing families or binding. Add `--check-bind`
-to explicit test mode to check current availability after offline preparation;
-all sockets are released before success is reported. This reserves no port. `-h/--help`, `-v/--version` and
+to explicit test mode to check worker descriptor capacity before preparing
+resources, then check current bind availability; all sockets are released before success is reported. This reserves no port. `-h/--help`, `-v/--version` and
 `--list-directives` report capabilities without reading a configuration.
 The binary uses the source-tree identifier until a release is packaged.
+
+`max-connections` sets one worker-wide connection pool shared by all hosts,
+listeners, protocols and keep-alive clients. It accepts a positive decimal
+integer. Omission keeps the existing 16 slots. The worker pauses accepts while
+all slots are occupied; unadmitted clients may wait in the operating system backlog.
+Startup rejects values that exceed the poll or application buffer capacity,
+before opening site roots or TLS credentials. The process descriptor limit is
+checked separately before worker resources are acquired.
+
+JSON flow requires an unquoted JSON integer. YAML accepts a decimal scalar,
+including a quoted decimal string. The value also follows YAML aliases, merge
+keys and `!env` substitution. `--list-directives` prints it alphabetically
+with the other supported global directives.
 
 ## Configuration profile
 
@@ -129,6 +144,7 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | Directive | Scope | Value |
 | --- | --- | --- |
 | `listen` | global, host | numeric port or TCP/Unix mapping |
+| `max-connections` | global | positive decimal integer, default 16 |
 | `hosts` | global | host map |
 | `paths` | host | prefix map |
 | `file.dir` | path | directory path |
@@ -328,6 +344,8 @@ export SAUL_DIR=/path/to/libsaul
 export SAUL_GOOSE_DIR=/path/to/saul.goose
 sh tests/saul/config/layered/verify.sh
 sh tests/saul/transport/listener-activation/verify.sh
+sh tests/saul/transport/unix-listener/verify.sh
+sh tests/saul/transport/descriptor-budget/verify.sh
 sh tests/saul/verify.sh
 goose build tests/support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group all --mode both
@@ -355,6 +373,54 @@ in-process fail-then-prepare loop checks descriptor reuse and closure.
 The legacy fixture retains JSON, HTTPS, occupied ports, signals and
 ordinary method coverage. These are behavior/ownership checks, not
 throughput measurements.
+
+The descriptor fixture uses child-only `RLIMIT_NOFILE` settings. It checks a
+real soft-limit raise while preserving the child's hard limit and the test
+runner's limits, succeeds with repeated roots that exceed the original soft
+limit, and rejects hard-limit shortages before TCP bind or Unix socket-path
+creation. `--check-bind` performs the live check; offline `-t` performs no
+descriptor-limit query, inventory or update. A test-only libc observer writes
+policy calls through a descriptor opened before lowering the child limit. It
+confirms startup counts remain unchanged during 32 persistent requests and 32
+fresh connections. The same fixture checks inherited descriptors, TLS and
+single-slot admission, where a second client waits until the first keep-alive
+connection closes. The DescriptorBudget contract contains eight symbolic laws,
+with 63 production replay observations and a negative control that must fail
+specifically on the required descriptor target.
+
+Silly keeps its embedded server default of 16 connections and computes a
+finite requirement:
+`A = R + C + L + U + 4 + F + 2W`. `R` counts every `file.dir` action, even
+repeated paths. `C` is `max-connections`. `L` is the supported listener bound:
+one for Unix or an explicit numeric address, two when TCP host is omitted,
+and four for a hostname. `U` is one for the Unix parent descriptor and zero
+otherwise. The two wake/coordinator pairs use four descriptors. `F` and `W`
+are the file executor queue capacity (16) and worker count (1). `F` allows one
+retained file per queue slot, including close-pending jobs; each worker also
+needs two scratch descriptors while walking gzip paths.
+
+For numeric TCP with one root, three standard descriptors and the default
+16-connection pool, `A` is 40 and the sufficient soft target is 43. With
+`max-connections: 8`, `A` is 32 and target is 35. The planner probes from
+descriptor zero and counts each occupied descriptor number once; gaps count
+as free positions. It raises only soft to the smallest sufficient finite
+target and preserves hard. It never lowers either limit. There is no rollback
+to the previous soft limit. The limit change affects only this executable
+process and remains until exit, including if later setup fails. A hard
+shortage or failed query, inventory, raise or
+confirmation prevents activation. A wildcard or hostname can resolve to
+fewer addresses than reserved, so that headroom can remain unused.
+
+H2O's worker default is 1024 connections. In worker mode it checks the
+connection ceiling against hard nofile, may raise soft to hard, tries
+`OPEN_MAX` on Darwin and warns when its syscall fails. Silly computes a finite
+target and rejects an insufficient hard limit
+instead of raising to the entire hard ceiling. Operators control the process
+hard limit and should leave headroom for application descriptors outside this
+inventory. Worker mode and explicit `--test --check-bind` perform the live
+check; offline `-t` validates configuration, roots, TLS and static capacity
+without querying, inventorying or changing descriptor limits. The separate
+rank 27 release check still needs validation under a specified process limit.
 
 ## Pending Phase 3 release check
 

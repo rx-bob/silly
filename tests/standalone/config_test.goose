@@ -9,6 +9,7 @@ import cli.configuration.types;
 import cli.configuration.unix_listener;
 
 fn::main() {
+    check_max_connections();
     check_listen_forms();
     check_unix_forms();
     check_unix_validation();
@@ -62,6 +63,65 @@ fn::main() {
         let result = standalone::parse_config("silly.conf", input, config);
         assert(!result.ok);
         assert(result.error.len > 0);
+    }
+}
+
+fn check_max_connections() {
+    let suffix = "\nhosts: {one.test: {paths: {/: {file.dir: public}}}}";
+    for value in["1", "8", "16", "1022"] {
+        var config = standalone::Config {
+        };
+        let input = str("listen: 8080\nmax-connections: ", value, suffix);
+        assert(standalone::parse_config("site.conf", input, config).ok);
+        var expected: i64 = 0;
+        if value == "1" {
+            expected = 1;
+        } else if value == "8" {
+            expected = 8;
+        } else if value == "16" {
+            expected = 16;
+        } else {
+            expected = 1022;
+        }
+        assert(config.max_connections == expected);
+    }
+    var omitted = standalone::Config {
+    };
+    assert(standalone::parse_config("site.conf", str("listen: 8080", suffix), omitted).ok);
+    assert(omitted.max_connections == 16);
+    let invalid = [
+        "0",
+        "-1",
+        "+1",
+        "1.5",
+        "1tail",
+        "1023",
+        "9223372036854775807",
+        "''",
+        "[]",
+        "{value: 1}",
+    ];
+    for value in invalid {
+        var config = standalone::Config {
+        };
+        let input = str("listen: 8080\nmax-connections: ", value, suffix);
+        let result = standalone::parse_config("site.conf", input, config);
+        assert(!result.ok);
+        assert(result.line == 2);
+        assert(config.hosts.len == 0);
+    }
+    var quoted_json = standalone::Config {
+    };
+    let json = str("{\"listen\":8080,\"max-connections\":\"8\",\"hosts\":{",
+        "\"one.test\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}");
+    assert(!standalone::parse_config("site.json", json, quoted_json).ok);
+    for input in[
+        "listen: 8080\nhosts: {one.test: {max-connections: 8, paths: {/: {file.dir: public}}}}",
+        "listen: 8080\nmax-connections: {value: 8}\nhosts: {one.test: {paths: {/: {file.dir: public}}}}",
+    ] {
+        var config = standalone::Config {
+        };
+        assert(!standalone::parse_config("site.conf", input, config).ok);
     }
 }
 

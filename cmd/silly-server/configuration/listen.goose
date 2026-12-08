@@ -9,24 +9,7 @@ import configuration.unix_listener;
 import yaml.reader;
 
 fn read_port(doc: YamlDocument&, id: i64) -> i32 {
-    if !is_scalar(doc, id) {
-        return 0;
-    }
-    if doc.sources[doc.nodes[id].source].json_flow && doc.nodes[id].quoted {
-        return 0;
-    }
-    let bytes = yaml_text(doc, id);
-    var port = 0;
-    for byte in bytes {
-        if byte < '0' || byte > '9' {
-            return 0;
-        }
-        port = port * 10 + (byte - '0');
-        if port > 65535 {
-            return 0;
-        }
-    }
-    return port as i32;
+    return read_bounded_decimal(doc, id, 65535)as i32;
 }
 
 fn read_resource<Buffer>(doc: YamlDocument&, id: i64, output: Buffer&) -> bool {
