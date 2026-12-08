@@ -76,6 +76,35 @@ fn policy_selection() {
     assert(rejected.server_timing == silly::ServerTiming.Enforce && rejected.method_not_allowed);
 }
 
+fn policy_limits() {
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var capped = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        limits: silly::RouteLimits {
+            response_policies_max: 0,
+            ..
+        },
+        ..
+    };
+    capped.server_timing(silly::ServerTiming.On);
+    assert(capped.issue.error == silly::RouteError.PolicyLimit);
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    router.server_timing(silly::ServerTiming.Off);
+    let plan = silly::prepare(router);
+    assert(!plan.server_timing_enabled);
+    router.server_timing(silly::ServerTiming.Enforce);
+    assert(router.issue.error == silly::RouteError.AlreadyPrepared);
+}
+
 fn arithmetic() {
     var facts = silly::TimingFacts {
         accepted_ms: 5,
@@ -272,6 +301,7 @@ fn checked_budget() {
 
 fn::main() {
     server_timing_test::policy_selection();
+    server_timing_test::policy_limits();
     server_timing_test::arithmetic();
     server_timing_test::work_counts();
     server_timing_test::checked_budget();

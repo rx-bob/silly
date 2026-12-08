@@ -102,11 +102,11 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
     }
     owner.streams.producer_active.push(stage.key.slot);
     request.stream_output = true;
-    request.stream_input = stage.input && slot.input_enabled && !request.output_finished;
-    request.stream_dispatched = true;
     if slot.deferred {
         request.output_finished = false;
     }
+    request.stream_input = stage.input && slot.input_enabled && !request.output_finished;
+    request.stream_dispatched = true;
     h2_mark_ready(owner, session, stage.key);
     return true;
 }
