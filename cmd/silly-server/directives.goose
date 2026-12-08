@@ -1,52 +1,77 @@
 namespace standalone;
 
-import silly from "../..";
-
 import os;
 
-enum Directive {
-    FileDir,
-    Hosts,
-    Listen,
-    Paths,
+import yaml.nodes;
+
+enum DirectiveScope {
+    Global,
+    Host,
+    Path,
+    Extension,
 }
 
 struct DirectiveEntry {
     name: const u8[:],
-    directive: Directive,
+    scopes: DirectiveScope[..4],
+    shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[4] = [
+const DIRECTIVES: DirectiveEntry[9] = [
+    DirectiveEntry {
+        name: "extension",
+        scopes: [DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "file.custom-handler",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Mapping]
+    },
     DirectiveEntry {
         name: "file.dir",
-        directive: Directive.FileDir
+        scopes: [DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "file.dirlisting",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "hosts",
-        directive: Directive.Hosts
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "listen",
-        directive: Directive.Listen
+        scopes: [DirectiveScope.Global, DirectiveScope.Host],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "paths",
-        directive: Directive.Paths
+        scopes: [DirectiveScope.Host],
+        shapes: [YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "silly.file",
+        scopes: [DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "stash",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
     },
 ];
 
-fn directive_name(directive: Directive) -> const u8[:] {
+fn directive_allowed(name: const u8[:], scope: DirectiveScope, kind: YamlKind) -> bool {
     for entry in DIRECTIVES {
-        if entry.directive == directive {
-            return entry.name;
+        if entry.name == name {
+            return entry.scopes.contains(scope) && entry.shapes.contains(kind);
         }
     }
-    assert(false);
-    return "";
-}
-
-fn directive_member(object: silly::JsonValue, directive: Directive) -> silly::JsonMember {
-    return silly::json_member(object, directive_name(directive), silly::JsonDuplicate.Reject);
+    return false;
 }
 
 fn list_directives() {

@@ -28,7 +28,14 @@ enum StaticPhase {
     Inline
 }
 
+struct StaticExtension {
+    suffix: u8[..256] = [],
+    media: u8[..480] = [],
+}
+
 struct FileMount {
+    extension_start: i64 = 0,
+    extension_count: i64 = 0,
     executor: FileExecutor = FileExecutor {
     },
     root: FileRoot = FileRoot {

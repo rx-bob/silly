@@ -8,6 +8,7 @@ import std;
 
 import prepare;
 import shutdown;
+import silly.src.files.static.static_extensions;
 import site;
 
 fn worker_error(path: const u8[:], message: const u8[:], code: i32 = 0) {
@@ -33,7 +34,9 @@ fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Rou
         worker_error(path, "file executor startup failed", started.error);
         return false;
     }
-    prepared.mount.executor = started.executor;
+    for index in prepared.app.mounts.len {
+        prepared.app.mounts[index].executor = started.executor;
+    }
     let served = serve_site(path, prepared, plan);
     let finished = finish_executor(started.executor);
     if !finished {
@@ -100,9 +103,24 @@ fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<
         }
         return false;
     }
-    let result = silly::run_prepared_stream_server<Route, silly::FileMount, silly::StaticTransfer>(
-        options, listener.descriptor, wake, plan, prepared.mount,
-        handle_site, silly::static_file_step, site_lifecycle);
+    fn site_media(state: silly::StaticTransfer&) {
+        if state.mount.extension_count == 0 {
+            silly::default_static_media(state);
+            return;
+        }
+        let start = state.mount.extension_start;
+        silly::append_static_media(state.transfer.content_type,
+            prepared.extensions[start..start + state.mount.extension_count], state.path);
+    }
+
+    fn site_file_step(state: silly::StaticTransfer&, event: silly::StreamEvent,
+        out: silly::ChunkWriter&) -> silly::StreamStep {
+        return silly::static_file_step_with_media(state, event, out,
+            silly::default_file_validator, silly::default_static_policy, site_media);
+    }
+    let result = silly::run_prepared_stream_server<Route, SiteApp, silly::StaticTransfer>(
+        options, listener.descriptor, wake, plan, prepared.app,
+        handle_site, site_file_step, site_lifecycle);
     if !result.ok {
         worker_error(path, result.message, result.system_error);
     }

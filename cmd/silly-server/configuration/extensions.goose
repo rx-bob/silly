@@ -1,0 +1,176 @@
+namespace standalone;
+
+import silly from "../../..";
+
+import std;
+
+import config;
+import configuration.members;
+import configuration.types;
+import directives;
+import silly.src.files.static.static_extensions;
+import yaml.reader;
+
+fn normalize_extension(doc: YamlDocument&, id: i64, extension: silly::StaticExtension&) -> bool {
+    if !is_scalar(doc, id) {
+        return false;
+    }
+    let suffix = yaml_text(doc, id);
+    if suffix == "default" {
+        return true;
+    }
+    if suffix.len < 2 || suffix.len > extension.suffix.cap || suffix[0] != '.' {
+        return false;
+    }
+    for i in suffix.len {
+        var byte = suffix[i];
+        if byte <= 32 || byte >= 127 || byte == '/' || (i > 0 && byte == '.') {
+            return false;
+        }
+        if byte >= 'A' && byte <= 'Z' {
+            byte += 'a' - 'A';
+        }
+        extension.suffix.push(byte);
+    }
+    return true;
+}
+
+fn add_extension(doc: YamlDocument&, id: i64, media: const u8[:], entries: silly::StaticExtension[>..]&) -> bool {
+    var extension = silly::StaticExtension {
+    };
+    if !normalize_extension(doc, id, extension) {
+        return false;
+    }
+    for existing in entries {
+        if existing.suffix == extension.suffix {
+            return false;
+        }
+    }
+    if entries.len >= CONFIG_EXTENSION_SCOPE_MAX {
+        return false;
+    }
+    extension.media.append(media);
+    entries.push(extension);
+    return true;
+}
+
+fn read_extension(doc: YamlDocument&, id: i64, entries: silly::StaticExtension[>..]&) -> bool {
+    if !is_mapping(doc, id) {
+        return false;
+    }
+    var edge = doc.nodes[id].first;
+    while edge >= 0 {
+        let item = doc.edges[edge];
+        if !directive_allowed(yaml_text(doc, item.key), DirectiveScope.Extension, doc.nodes[item.value].kind) {
+            return false;
+        }
+        edge = item.next;
+    }
+    let selector = member(doc, id, "extension");
+    let handler = member(doc, id, "silly.file");
+    if selector < 0 || !is_scalar(doc, handler) {
+        return false;
+    }
+    let media = yaml_text(doc, handler);
+    if media.len > 480 || !silly::valid_body_type(media) {
+        return false;
+    }
+    if doc.nodes[selector].kind == YamlKind.Sequence {
+        var edge = doc.nodes[selector].first;
+        if edge < 0 {
+            return false;
+        }
+        while edge >= 0 {
+            if !add_extension(doc, doc.edges[edge].value, media, entries) {
+                return false;
+            }
+            edge = doc.edges[edge].next;
+        }
+        return true;
+    }
+    return add_extension(doc, selector, media, entries);
+}
+
+fn read_extensions(doc: YamlDocument&, id: i64, settings: Settings&) -> bool {
+    if id < 0 {
+        return true;
+    }
+    var local: silly::StaticExtension[>..] = [];
+    if !read_extension(doc, id, local) {
+        return false;
+    }
+    for rule in local {
+        var found = false;
+        for i in settings.extensions.len {
+            if settings.extensions[i].suffix == rule.suffix {
+                settings.extensions[i] = rule;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            if settings.extensions.len >= CONFIG_EXTENSION_SCOPE_MAX {
+                return false;
+            }
+            settings.extensions.push(rule);
+        }
+    }
+    sort_extensions(settings.extensions);
+    return true;
+}
+
+fn inherit_settings(parent: Settings&) -> Settings {
+    var settings = Settings {
+        has_listener: parent.has_listener,
+        listing: parent.listing
+    };
+    settings.extensions.append(parent.extensions);
+    return settings;
+}
+
+fn sort_extensions(entries: silly::StaticExtension[>..]&) {
+    for i in entries.len {
+        var index = i;
+        while index > 0 && silly::static_suffix_before(entries[index].suffix, entries[index - 1].suffix) {
+            let current = entries[index];
+            entries[index] = entries[index - 1];
+            entries[index - 1] = current;
+            index -= 1;
+        }
+    }
+}
+
+fn same_extension_table(a: const silly::StaticExtension[:], b: const silly::StaticExtension[:]) -> bool {
+    if a.len != b.len {
+        return false;
+    }
+    for i in a.len {
+        if a[i].suffix != b[i].suffix || a[i].media != b[i].media {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn retain_extensions(config: Config&, action: ActionConfig&, settings: Settings&) -> bool {
+    if settings.extensions.len > CONFIG_MATERIALIZED_RULES_MAX - config.materialized_rules {
+        return false;
+    }
+    config.materialized_rules += settings.extensions.len;
+    action.extension_count = settings.extensions.len;
+    action.extension_start = config.extensions.len;
+    if config.actions.len > 0 {
+        let previous = config.actions[config.actions.len - 1];
+        let finish = previous.extension_start + previous.extension_count;
+        let previous_rules = config.extensions[previous.extension_start..finish];
+        if same_extension_table(previous_rules, settings.extensions) {
+            action.extension_start = previous.extension_start;
+            return true;
+        }
+    }
+    if settings.extensions.len > CONFIG_EXTENSIONS_MAX - config.extensions.len {
+        return false;
+    }
+    config.extensions.append(settings.extensions);
+    return true;
+}

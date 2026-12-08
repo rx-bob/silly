@@ -1,0 +1,196 @@
+namespace standalone;
+
+import silly from "../../..";
+
+import std;
+
+import config;
+import configuration.extensions;
+import configuration.listen;
+import configuration.members;
+import configuration.types;
+import directives;
+import yaml.reader;
+
+fn read_settings(
+    doc: YamlDocument&,
+    id: i64,
+    scope: DirectiveScope,
+    settings: Settings&,
+    result: ConfigResult&
+) -> bool {
+    if !is_mapping(doc, id) {
+        return compile_error(result, doc, id, "scope must be a mapping");
+    }
+    var edge = doc.nodes[id].first;
+    while edge >= 0 {
+        let key = doc.edges[edge].key;
+        if !directive_allowed(yaml_text(doc, key), scope, doc.nodes[doc.edges[edge].value].kind) {
+            return compile_error(result, doc, key, "unknown, wrong-scope or wrong-shape directive");
+        }
+        edge = doc.edges[edge].next;
+    }
+    let listing = member(doc, id, "file.dirlisting");
+    if listing >= 0 {
+        if !is_scalar(doc, listing) {
+            return compile_error(result, doc, listing, "file.dirlisting requires ON or OFF");
+        }
+        let value = yaml_text(doc, listing);
+        if value != "ON" && value != "OFF" {
+            return compile_error(result, doc, listing, "file.dirlisting requires ON or OFF");
+        }
+        settings.listing = if value == "ON" {
+            silly::DirectoryPolicy.List
+        } else {
+            silly::DirectoryPolicy.Reject
+        };
+    }
+    let handler = member(doc, id, "file.custom-handler");
+    if !read_extensions(doc, handler, settings) {
+        return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
+    }
+    return true;
+}
+
+fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config&, result: ConfigResult&) -> bool {
+    var settings = inherit_settings(parent);
+    if !read_settings(doc, id, DirectiveScope.Path, settings, result) {
+        return false;
+    }
+    var action = ActionConfig {
+        mark: config_mark(doc, member(doc, id, "file.dir")),
+        directory_policy: settings.listing
+    };
+    let root = member(doc, id, "file.dir");
+    if !read_resource(doc, root, action.root_path) {
+        return compile_error(result, doc, id, "path requires nonempty file.dir");
+    }
+    if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
+        return compile_error(result, doc, id, "compiled action or extension budget exceeded");
+    }
+    config.actions.push(action);
+    return true;
+}
+
+fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
+    config: Config&, result: ConfigResult&) -> bool {
+    var path = PathConfig {
+        mark: config_mark(doc, key),
+        action_start: config.actions.len
+    };
+    if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
+        return compile_error(result, doc, key, "invalid path prefix");
+    }
+    if config.paths.len >= CONFIG_PATHS_MAX {
+        return compile_error(result, doc, key, "compiled path budget exceeded");
+    }
+    if doc.nodes[id].kind == YamlKind.Sequence {
+        var edge = doc.nodes[id].first;
+        while edge >= 0 {
+            if config.actions.len - path.action_start >= 64 {
+                return compile_error(result, doc, id, "path action chain budget exceeded");
+            }
+            if !compile_action(doc, doc.edges[edge].value, settings, config, result) {
+                return false;
+            }
+            edge = doc.edges[edge].next;
+        }
+    } else if !compile_action(doc, id, settings, config, result) {
+        return false;
+    }
+    path.action_count = config.actions.len - path.action_start;
+    if path.action_count == 0 {
+        return compile_error(result, doc, id, "path requires at least one action");
+    }
+    config.paths.push(path);
+    return true;
+}
+
+fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
+    config: Config&, result: ConfigResult&) -> bool {
+    var settings = inherit_settings(global);
+    if !read_settings(doc, id, DirectiveScope.Host, settings, result) {
+        return false;
+    }
+    let listen = member(doc, id, "listen");
+    if (listen < 0 && !global.has_listener) || (listen >= 0 && !merge_listener(doc, listen, config)) {
+        return compile_error(result, doc, id, "host requires a compatible numeric listener");
+    }
+    var host = HostConfig {
+        mark: config_mark(doc, key),
+        path_start: config.paths.len
+    };
+    if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
+        return compile_error(result, doc, key, "invalid host or host budget exceeded");
+    }
+    let paths = member(doc, id, "paths");
+    if !is_mapping(doc, paths) || doc.nodes[paths].first < 0 {
+        return compile_error(result, doc, id, "host requires nonempty paths");
+    }
+    var edge = doc.nodes[paths].first;
+    while edge >= 0 {
+        if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
+            return false;
+        }
+        edge = doc.edges[edge].next;
+    }
+    host.path_count = config.paths.len - host.path_start;
+    config.hosts.push(host);
+    return true;
+}
+
+fn compile_config(doc: YamlDocument&, config: Config&) -> ConfigResult {
+    clear_config(config);
+    let result = compile_candidate(doc, config);
+    if !result.ok {
+        clear_config(config);
+    }
+    return result;
+}
+
+fn clear_config(config: Config&) {
+    config.address.clear();
+    config.port = 0;
+    config.sources.clear();
+    config.hosts.clear();
+    config.paths.clear();
+    config.actions.clear();
+    config.extensions.clear();
+    config.materialized_rules = 0;
+    config.tls_enabled = false;
+    config.tls_mark = ConfigMark {
+    };
+    config.tls_chain_path.clear();
+    config.tls_key_path.clear();
+}
+
+fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
+    retain_sources(doc, config);
+    var result = ConfigResult {
+    };
+    var global = Settings {
+    };
+    if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
+        return result;
+    }
+    let listener = member(doc, doc.root, "listen");
+    global.has_listener = listener >= 0;
+    if listener >= 0 && !merge_listener(doc, listener, config) {
+        compile_error(result, doc, listener, "listen requires a numeric endpoint and valid TLS paths");
+        return result;
+    }
+    let hosts = member(doc, doc.root, "hosts");
+    if !is_mapping(doc, hosts) || doc.nodes[hosts].first < 0 {
+        compile_error(result, doc, doc.root, "configuration requires nonempty hosts");
+        return result;
+    }
+    var edge = doc.nodes[hosts].first;
+    while edge >= 0 {
+        if !compile_host(doc, doc.edges[edge].key, doc.edges[edge].value, global, config, result) {
+            return result;
+        }
+        edge = doc.edges[edge].next;
+    }
+    result.ok = true;
+    return result;
+}
