@@ -4,6 +4,11 @@
 # First matching request field: 1 means exactly ASCII "1" after OWS, other values do not opt out.
 # Accepted sizes are logical head bytes (H1 serialized head, H2 HPACK payload).
 # Local admission 100/upgrade 101 remain outside the discretionary machine.
+# Cancel models release, not receipt of a reset request. If HTTP/2 has started a
+# contiguous header block, ingress cancellation forbids new publications but the
+# framing owner must finish that block before release; its final acknowledgement
+# and release are one atomic advance_cancel observation. Earlier drain writes are
+# ordinary advances. The replay independently checks this contiguous-block rule.
 machine InformationalResponses
   field generation: Nat
   field eligible: Bool
@@ -33,6 +38,7 @@ machine InformationalResponses
   action final_advance(generation: Nat, count: Nat)
   action complete(generation: Nat)
   action cancel(generation: Nat)
+  action advance_cancel(generation: Nat, count: Nat)
 
   law :policy_matrix do |s: InformationalResponses, generation: Nat, protocol: Nat, selector: Nat, first_opt_out: Nat|
     case s.start(generation,protocol,selector,first_opt_out)
@@ -110,6 +116,20 @@ machine InformationalResponses
     when StepResult.rejected(_) then true
     end
   end
+  law :drain_cancel_releases_at_acknowledged_boundary do |s: InformationalResponses, generation: Nat, count: Nat|
+    case s.advance_cancel(generation,count)
+    when StepResult.accepted(n) then n.acknowledged == s.acknowledged + count and n.acknowledged <= s.accepted and n.completed == acknowledged_blocks(s,s.acknowledged + count) and n.cancelled and n.terminal and n.final_committed == s.final_committed and n.committed_status == s.committed_status
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :drain_cancel_closes_block do |s: InformationalResponses, generation: Nat, count: Nat|
+    case s.advance_cancel(generation,count)
+    when StepResult.accepted(n) then closed_boundary(s,s.acknowledged + count) == true
+    when StepResult.rejected(_) then true
+    end
+  end
+
   law :reachable_ordered_success do
     case InformationalResponses.new(generation: 1, eligible: true, accepted: 0, blocks: 0, acknowledged: 0, completed: 0, final_selected: 0, final_committed: false, committed_status: 0, cancelled: false, terminal: false, end1: 0, end2: 0, end3: 0, end4: 0, end5: 0, end6: 0, end7: 0, end8: 0).offer(1,103,1,true,5)
     when StepResult.accepted(n) then n.accepted == 5 and n.blocks == 1 and n.end1 == 5 and not n.final_committed
@@ -146,6 +166,10 @@ end
 
 def eligible(protocol: Nat, selector: Nat, first_opt_out: Nat) : Bool
   first_opt_out != 1 and (selector == 1 and (protocol == 1 or protocol == 2) or selector == 0 and protocol == 2)
+end
+
+def closed_boundary(s: InformationalResponses, acknowledged: Nat) : Bool
+  acknowledged == s.end1 or acknowledged == s.end2 or acknowledged == s.end3 or acknowledged == s.end4 or acknowledged == s.end5 or acknowledged == s.end6 or acknowledged == s.end7 or acknowledged == s.end8
 end
 
 def acknowledged_blocks(s: InformationalResponses, acknowledged: Nat) : Nat

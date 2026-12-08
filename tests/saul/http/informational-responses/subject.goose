@@ -368,6 +368,14 @@ fn drive_h2(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::
             wire_total += 9;
             assert(owner.requests[0].informational.sent == 1);
             progress(output, "h2-interim-partial-payload", h2_projection(owner, key, completed, outcome), 1);
+            if cancel {
+                silly::h2_complete_request(owner, session, key, driver, hooks, silly::TransferOutcome.Cancelled, observer);
+                assert(owner.requests[0].cancelled && outcome.count == 0);
+                assert(silly::h2_stream_current(owner.streams, key));
+                assert(session.offer.sent == 10 && !silly::h2_offer_empty(session.offer));
+                assert(owner.requests[0].informational.scheduled < FIRST_H2_BYTES);
+                assert(!silly::h2_slot_ready(owner, session, key.slot));
+            }
         }
         let prefix = frame.len;
         turn.options.work_bytes_per_turn = 1024;
@@ -395,16 +403,28 @@ fn drive_h2(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::
             completed += 1;
             encoded.clear();
         }
-        assert(outcome.count == 0 && !owner.requests[0].response_started);
+        assert(!owner.requests[0].response_started);
         assert(session.window.send == 0 && owner.streams.slots[0].window.send == 0);
-        progress(output, "h2-interim-fragment", h2_projection(owner, key, completed, outcome),
-            h2_payload_received(frame) - max(0, prefix - 9));
+        let payload_progress = h2_payload_received(frame) - max(0, prefix - 9);
         if cancel && completed == 1 {
-            silly::h2_complete_request(owner, session, key, driver, hooks, silly::TransferOutcome.Cancelled, observer);
             assert(outcome.count == 1 && outcome.cancelled);
-            generation_action(output, "h2-cancel", h2_projection(owner, key, completed, outcome), "cancel");
+            assert(!silly::h2_stream_current(owner.streams, key));
+            assert(owner.requests[0].informational.sent == FIRST_H2_BYTES);
+            assert(owner.requests[0].informational.scheduled == FIRST_H2_BYTES);
+            assert(owner.requests[0].informational.used == FIRST_H2_BYTES + SECOND_H2_BYTES);
+            assert(!silly::h2_schedule_output(owner, session));
+            empty_socket(reader);
+            let projection = h2_projection(owner, key, completed, outcome);
+            row(output, "h2-drain-cancel", str("{\"name\":\"advance_cancel\",\"args\":[",
+                projection.generation, ",", payload_progress, "]}"), projection);
             return;
         }
+        assert(outcome.count == 0);
+        if cancel {
+            assert(owner.requests[0].cancelled && silly::h2_stream_current(owner.streams, key));
+            assert(owner.requests[0].informational.scheduled <= FIRST_H2_BYTES);
+        }
+        progress(output, "h2-interim-fragment", h2_projection(owner, key, completed, outcome), payload_progress);
     }
     if enabled {
         assert(completed == 2 && owner.requests[0].informational.sent == FIRST_H2_BYTES + SECOND_H2_BYTES);

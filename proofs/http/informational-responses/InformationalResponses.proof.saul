@@ -58,6 +58,15 @@ implement InformationalResponses
       self
     end
   end
+  on advance_cancel(generation: Nat, count: Nat) do
+    guard generation == self.generation, :generation
+    guard self.cancelled == false, :cancelled
+    guard not self.terminal and not self.final_committed, :inactive
+    guard count > 0 and self.acknowledged + count <= self.accepted, :range
+    guard closed_boundary(self,self.acknowledged + count) == true, :boundary
+    self.with(acknowledged: self.acknowledged + count, completed: acknowledged_blocks(self,self.acknowledged + count), cancelled: true, terminal: true)
+  end
+
 end
 
 proof :policy_matrix do |s,generation,protocol,selector,first_opt_out| qed end
@@ -71,6 +80,8 @@ proof :committed_status_requires_final_progress do |s,generation,count| qed end
 proof :stale_or_cancelled_cannot_advance do |s,generation,count| qed end
 proof :cancelled_cannot_advance do |s,generation,count| qed end
 proof :cancel_preserves_written_prefix do |s,generation| qed end
+proof :drain_cancel_releases_at_acknowledged_boundary do |s,generation,count| qed end
+proof :drain_cancel_closes_block do |s,generation,count| qed end
 proof :reachable_policy_witnesses do qed end
 proof :reachable_ordered_success do qed end
 proof :reachable_suppression do qed end

@@ -21,7 +21,7 @@ fn main() {
     let bundle = observations::open_bundle(spec);
     defer saul::bundle_free(bundle);
     let rows = observations::replay_observations(bundle, spec, data, false);
-    assert(rows == 126);
+    assert(rows == 125);
     print("informational responses production replay rows=", rows);
     let rejected = observations::replay_observations(bundle, spec, data, true);
     assert(rejected == 6);
