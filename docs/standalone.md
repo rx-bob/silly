@@ -679,6 +679,10 @@ Unix socket ownership/permissions, PID path or error-log requires a full stop
 and restart; candidate failure leaves the previous viable owner serving.
 A successful candidate is held until the previous owner acknowledges pause,
 and the previous owner retires only after the replacement becomes active.
+The master allows up to 500 milliseconds of paused-owner settling after
+activation, so connections accepted immediately before pause can complete
+normal TLS negotiation and header processing. The old listener stays
+disabled; once retirement starts no new H1 request dispatch is allowed.
 Existing admitted HTTP/1 and HTTP/2 responses have up to 30 seconds to finish
 before cancellation. Cold startup and individual admission acknowledgements
 have bounded waits (15 seconds); the daemon launcher allows 20 seconds for

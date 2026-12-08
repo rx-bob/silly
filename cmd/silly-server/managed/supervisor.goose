@@ -222,6 +222,17 @@ fn managed_discard(generation: Generation&) {
     }
 }
 
+// A connection accepted just before PAUSE may still be negotiating TLS or
+// sending its first header. The new owner is already ACTIVE, so keep the old
+// listener paused during this bounded settle interval before irreversible D.
+// This serves existing sockets only and adds no work to the request path.
+fn settle_paused_owner() {
+    let deadline = silly_transport::monotonic_ms().count + 500;
+    while silly_managed_stopping() == 0 && silly_transport::monotonic_ms().count < deadline {
+        sleep_ms(10);
+    }
+}
+
 fn managed_replace(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     activation: SiteActivation&, active: Generation&, draining: Generation&) -> bool {
     var candidate = Generation {
@@ -265,6 +276,7 @@ fn managed_replace(entry: const u8[:], path: const u8[:], prepared: PreparedSite
 
     fn retire() {
         draining = active;
+        settle_paused_owner();
         managed_send(draining.control, 'D');
         // EOF has the same bounded retirement meaning as D. Closing here also
         // prevents a retiring worker from retaining a stale supervisor channel.
