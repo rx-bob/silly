@@ -88,8 +88,8 @@ order:
 
 - `proxy.idle`: downstream request start to backend transfer start.
 - `proxy.connect`: backend transfer start to request readiness.
-- `proxy.request`: request readiness to the first observed outbound request bytes.
-- `proxy.process`: outbound request bytes to the first final response head.
+- `proxy.request`: request readiness to the observed end of the outbound request.
+- `proxy.process`: observed request-send end to the first final response head.
 - `proxy.response`: final response head to successful backend transfer completion.
 - `proxy.total`: request readiness to successful backend transfer completion.
 
