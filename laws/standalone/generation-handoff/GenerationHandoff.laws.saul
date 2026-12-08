@@ -1,0 +1,130 @@
+# One master owns its listener and PID leases and runs one handoff at a time.
+# Each generation has a private ordered channel. The worker acknowledgement is
+# issued by its single poll owner after setup or admission change. Discard waits
+# for confirmed child exit before admission can resume on the old channel.
+# Stages 0..8: initial, ready, paused, granted, failed, discarded, resumed,
+# retired, transaction finished. Owners are observed independently.
+machine GenerationHandoff
+  field previous: Bool
+  field stage: Nat
+  field ready: Bool
+  field old_accepts: Bool
+  field candidate_accepts: Bool
+  field discarded: Bool
+  field retired: Bool
+  field finish_request: Bool
+  field selected: Bool
+  init(previous: Bool)
+  action prepare(ok: Bool)
+  action pause(applied: Bool, acknowledged: Bool)
+  action grant(applied: Bool, acknowledged: Bool)
+  action abort_candidate()
+  action resume_previous(live: Bool)
+  action retire_previous()
+  action finish(selected: Bool)
+  action request(phase: Nat, producer: Bool, prefix: Bool, expired: Bool)
+
+  law :prepare_preserves_admission do |s: GenerationHandoff, ok: Bool|
+    case s.prepare(ok)
+    when StepResult.accepted(n) then n.old_accepts == s.old_accepts and n.ready == ok
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :paused_before_grant do |s: GenerationHandoff, applied: Bool, acknowledged: Bool|
+    case s.pause(applied, acknowledged)
+    when StepResult.accepted(n) then implies acknowledged, not n.old_accepts and not n.candidate_accepts and n.ready
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :grant_is_exclusive do |s: GenerationHandoff, applied: Bool, acknowledged: Bool|
+    case s.grant(applied, acknowledged)
+    when StepResult.accepted(n) then not n.old_accepts and n.ready and (implies acknowledged, n.candidate_accepts)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :ambiguous_grant_disposed_before_resume do |s: GenerationHandoff|
+    case s.abort_candidate()
+    when StepResult.accepted(n) then n.discarded and not n.candidate_accepts and n.old_accepts == s.old_accepts
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :recovery_restores_only_previous do |s: GenerationHandoff, live: Bool|
+    case s.resume_previous(live)
+    when StepResult.accepted(n) then n.previous and n.discarded and not n.candidate_accepts and n.old_accepts == live
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :old_drains_only_after_selection do |s: GenerationHandoff|
+    case s.retire_previous()
+    when StepResult.accepted(n) then n.retired and n.ready and n.candidate_accepts and not n.old_accepts
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :failed_reload_preserves_exclusivity do |s: GenerationHandoff, selected: Bool|
+    case s.finish(selected)
+    when StepResult.accepted(n) then (implies not selected, n.discarded and not n.candidate_accepts and not n.retired) and (implies selected, n.ready and n.candidate_accepts and not n.old_accepts)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :admitted_response_can_finish do |s: GenerationHandoff, phase: Nat, producer: Bool, prefix: Bool|
+    case s.request(phase, producer, prefix, false)
+    when StepResult.accepted(n) then n.finish_request == (producer or prefix or phase == 1 or phase == 2)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :deadline_ends_retention do |s: GenerationHandoff, phase: Nat, producer: Bool, prefix: Bool|
+    case s.request(phase, producer, prefix, true)
+    when StepResult.accepted(n) then not n.finish_request
+    when StepResult.rejected(_) then true
+    end
+  end
+end
+
+# A bounded message belongs to the kernel channel on which it arrived.
+# The serving owner processes a control event before listener events from the
+# same poll. Terminal gates leave the poll loop or remove its control interest.
+# Gates: 0 waiting, 1 accepting, 2 paused, 3 draining, 4 invalid.
+machine AdmissionChannel
+  field gate: Nat
+  field acknowledgement: Nat
+  init()
+  action deliver(own_channel: Bool, command: Nat)
+  law :foreign_message_never_selects do |s: AdmissionChannel, command: Nat|
+    case s.deliver(false, command)
+    when StepResult.accepted(n) then n.gate == s.gate and n.acknowledgement == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :stop_preempts_wait_pause_and_accept do |s: AdmissionChannel|
+    case s.deliver(true, 88)
+    when StepResult.accepted(n) then n.gate == 3 and n.acknowledgement == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :lost_master_closes_admission do |s: AdmissionChannel|
+    case s.deliver(true, 0)
+    when StepResult.accepted(n) then n.gate == 3 and n.acknowledgement == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :grant_ack_means_accepting do |s: AdmissionChannel, own_channel: Bool, command: Nat|
+    case s.deliver(own_channel, command)
+    when StepResult.accepted(n) then implies n.acknowledgement == 65, n.gate == 1
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :pause_ack_means_paused do |s: AdmissionChannel, own_channel: Bool, command: Nat|
+    case s.deliver(own_channel, command)
+    when StepResult.accepted(n) then implies n.acknowledgement == 81, n.gate == 2
+    when StepResult.rejected(_) then true
+    end
+  end
+end

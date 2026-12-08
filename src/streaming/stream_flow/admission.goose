@@ -76,6 +76,10 @@ fn receive_stream_admission(control: silly_transport::Descriptor, current: Strea
     return next;
 }
 
+fn managed_drain_expired(now: i64, deadline: i64) -> bool {
+    return now >= deadline;
+}
+
 fn managed_h1_finishes(phase: ConnectionPhase, producer: bool, prefix: bool) -> bool {
     return producer || prefix || phase == ConnectionPhase.Writing || phase == ConnectionPhase.Closing;
 }

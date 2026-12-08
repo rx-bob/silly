@@ -1,0 +1,127 @@
+require "LAWS"
+
+implement GenerationHandoff
+  def init(previous: Bool) : StepResult(GenerationHandoff)
+    StepResult.accepted(GenerationHandoff.new(previous: previous, stage: 0, ready: false, old_accepts: previous, candidate_accepts: false, discarded: false, retired: false, finish_request: false, selected: false))
+  end
+  on prepare(ok: Bool) do
+    guard self.stage == 0, :prepare_once
+    self.with(stage: if ok then 1 else 4 end, ready: ok)
+  end
+  on pause(applied: Bool, acknowledged: Bool) do
+    guard self.stage == 1 and self.previous, :requires_previous
+    guard self.ready, :unready
+    guard not self.candidate_accepts, :candidate_already_serving
+    guard implies acknowledged, applied, :ack_without_pause
+    self.with(stage: if acknowledged then 2 else 4 end, old_accepts: not applied)
+  end
+  on grant(applied: Bool, acknowledged: Bool) do
+    guard self.ready, :requires_ready
+    guard not self.old_accepts, :requires_exclusive
+    guard not self.discarded, :requires_live
+    guard (self.previous and self.stage == 2) or (not self.previous and self.stage == 1), :requires_pause
+    guard implies acknowledged, applied, :ack_without_grant
+    self.with(stage: if acknowledged then 3 else 4 end, candidate_accepts: applied)
+  end
+  on abort_candidate() do
+    guard self.stage == 4 and not self.discarded, :abort_failure_once
+    self.with(stage: 5, candidate_accepts: false, discarded: true)
+  end
+  on resume_previous(live: Bool) do
+    guard self.stage == 5, :resume_after_disposal
+    guard self.previous, :no_previous
+    guard self.discarded, :candidate_live
+    guard not self.candidate_accepts, :candidate_accepting
+    self.with(stage: 6, old_accepts: live)
+  end
+  on retire_previous() do
+    guard self.stage == 3 and self.previous, :retire_after_commit
+    guard self.ready, :requires_ready
+    guard self.candidate_accepts, :requires_grant
+    guard not self.old_accepts, :requires_pause
+    self.with(stage: 7, retired: true)
+  end
+  on finish(selected: Bool) do
+    guard implies selected, (self.previous and self.stage == 7) or (not self.previous and self.stage == 3), :incomplete_selection
+    guard implies selected, self.ready and self.candidate_accepts and not self.old_accepts, :unready_selected
+    guard implies not selected, self.discarded and not self.candidate_accepts and not self.retired, :failed_without_disposal
+    guard implies not selected, self.stage == 6 or (self.stage == 5 and (not self.previous or self.old_accepts)), :incomplete_recovery
+    self.with(stage: 8, selected: selected)
+  end
+  on request(phase: Nat, producer: Bool, prefix: Bool, expired: Bool) do
+    guard self.retired and self.stage == 8, :requires_retirement
+    self.with(finish_request: not expired and (producer or prefix or phase == 1 or phase == 2))
+  end
+end
+
+proof :prepare_preserves_admission do |s, ok| qed end
+
+proof :paused_before_grant do |s, applied, acknowledged|
+  if acknowledged
+    if applied
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :grant_is_exclusive do |s, applied, acknowledged|
+  if acknowledged
+    if applied
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :ambiguous_grant_disposed_before_resume do |s| qed end
+
+proof :recovery_restores_only_previous do |s, live| qed end
+
+proof :old_drains_only_after_selection do |s| qed end
+
+proof :failed_reload_preserves_exclusivity do |s, selected|
+  if selected
+    qed
+  else
+    qed
+  end
+end
+
+proof :admitted_response_can_finish do |s, phase, producer, prefix| qed end
+
+proof :deadline_ends_retention do |s, phase, producer, prefix| qed end
+
+implement AdmissionChannel
+  def init() : StepResult(AdmissionChannel)
+    StepResult.accepted(AdmissionChannel.new(gate: 0, acknowledgement: 0))
+  end
+  on deliver(own_channel: Bool, command: Nat) do
+    guard self.gate <= 2, :terminal
+    if not own_channel
+      self.with(acknowledgement: 0)
+    elsif command == 0 or command == 88
+      self.with(gate: 3, acknowledgement: 0)
+    elsif (self.gate == 0 and command == 71) or ((self.gate == 1 or self.gate == 2) and command == 85)
+      self.with(gate: 1, acknowledgement: 65)
+    elsif (self.gate == 1 or self.gate == 2) and command == 80
+      self.with(gate: 2, acknowledgement: 81)
+    elsif self.gate == 2 and command == 68
+      self.with(gate: 3, acknowledgement: 0)
+    else
+      self.with(gate: 4, acknowledgement: 0)
+    end
+  end
+end
+
+proof :foreign_message_never_selects do |s,command| qed end
+proof :stop_preempts_wait_pause_and_accept do |s| qed end
+proof :lost_master_closes_admission do |s| qed end
+proof :grant_ack_means_accepting do |s,own_channel,command| qed end
+proof :pause_ack_means_paused do |s,own_channel,command| qed end

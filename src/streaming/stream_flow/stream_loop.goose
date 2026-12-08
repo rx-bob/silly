@@ -107,7 +107,7 @@ fn controlled_stream_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
         prepare_stream_listener_set(storage, listeners, control.admission != StreamAdmission.Accepting);
         var timeout = stream_poll(storage, options, driver, before.count);
         if draining && managed {
-            if before.count >= control.deadline {
+            if managed_drain_expired(before.count, control.deadline) {
                 cancel_h1_streams_for_drain(storage, driver, F, O);
                 break;
             }
