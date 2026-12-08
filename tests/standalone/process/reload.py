@@ -162,6 +162,11 @@ def run(binary, mode, replacement=None, use_tls=False):
             else:
                 old_worker = wait_for(lambda: next(iter(children(master)), None))
             assert running_image(master, original_image, events)
+            if os.geteuid() == 0:
+                worker_uid = subprocess.check_output(["ps", "-o", "uid=", "-p", str(old_worker)], text=True)
+                assert int(worker_uid.strip()) != 0
+                if use_tls:
+                    assert (cwd / "key.pem").stat().st_mode & 0o077 == 0
             steady_traffic(port, b"old", events, master, tls)
 
             old = connect(port, 15, tls)
@@ -207,6 +212,9 @@ def run(binary, mode, replacement=None, use_tls=False):
                 new_worker = wait_for(lambda: next((pid for pid in children(master)
                                                      if running_image(pid, new_image, events)), None))
                 assert new_worker != old_worker
+                if os.geteuid() == 0:
+                    worker_uid = subprocess.check_output(["ps", "-o", "uid=", "-p", str(new_worker)], text=True)
+                    assert int(worker_uid.strip()) != 0
                 assert running_image(master, original_image, events)
                 print(f"{mode}: executable inode {original_image} -> {new_image}, worker {old_worker} -> {new_worker}")
 
