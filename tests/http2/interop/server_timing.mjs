@@ -5,7 +5,7 @@ import http2 from 'node:http2';
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import { awaitListener, captureLogs, reservePort, stopChild } from './support.mjs';
-import { timingCredit, timingFragmented, timingUpgrade, timingPeerLimit } from './frames.mjs';
+import { timingCredit, timingFragmented, timingUpgrade, timingPeerLimit, timingLargeTrailer } from './frames.mjs';
 
 const [binary, cert, key, caFile] = process.argv.slice(2);
 const ca = readFileSync(caFile);
@@ -166,6 +166,7 @@ async function budget(mode, enabled, small = false) {
       if (enabled) timing(result,'ok',2);
       else assert.equal(result.head['server-timing'],undefined);
     } finally { session.destroy(); }
+    if (enabled && mode === "http2" && !small) await timingLargeTrailer(port);
     const observed = readLogs();
     assert.match(observed, new RegExp('server timing storage.*transport=h1.*slots=' + (enabled ? (small ? 4 : 16) : 0)));
     assert.match(observed, new RegExp('server timing storage.*transport=h2.*slots=' + (enabled ? 4 : 0)));

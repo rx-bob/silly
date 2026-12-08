@@ -178,6 +178,20 @@ fn work_counts() {
     assert(small.error == silly::ResponseError.None);
     assert(small.framing == silly::ResponseFraming.Fixed);
     assert(!connection.timing_pending);
+    h1.clear();
+    let ample = silly::prepare_timed_h1_head_with(h1,response,options,1024,connection,-1,clock,render);
+    assert(ample.error == silly::ResponseError.None && connection.timing_pending);
+    // Conservative obligation: 160 bytes for generated timing, 5-byte
+    // ordinary chunk terminator and 20 bytes of chunk framing.
+    let exact = h1.len + silly::TIMING_TRAILER_RESERVE + 5 + 20;
+    h1.clear();
+    let fits = silly::prepare_timed_h1_head_with(h1,response,options,exact,connection,-1,clock,render);
+    assert(fits.error == silly::ResponseError.None && connection.timing_pending);
+    assert(fits.framing == silly::ResponseFraming.Chunked);
+    h1.clear();
+    let one_less = silly::prepare_timed_h1_head_with(h1,response,options,exact-1,connection,-1,clock,render);
+    assert(one_less.error == silly::ResponseError.None && !connection.timing_pending);
+    assert(one_less.framing == silly::ResponseFraming.Fixed && find(h1,"Server-Timing:") >= 0);
     response.limits.header_count_max = 1;
     h1.clear();
     h2.clear();

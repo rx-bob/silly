@@ -617,3 +617,29 @@ export async function timingPeerLimit(port) {
     console.log('Server-Timing optional H2 late field omitted on a reduced peer field budget without stranding stream');
   } finally { peer.socket.destroy(); }
 }
+
+export async function timingLargeTrailer(port) {
+  const peer = await connect(port);
+  try {
+    peer.headers(1,request(port,'/timing-fragmented-trailer'));
+    const head = await peer.until(item => item.type === 1 && item.stream === 1);
+    assert.equal(head.flags & 1,0);
+    const body = [];
+    const leading = await peer.until(item => item.type === 1 && item.stream === 1 && (item.flags & 1) !== 0,
+      item => { if (item.type === 0 && item.stream === 1) body.push(item.payload); });
+    assert.equal(Buffer.concat(body).toString(),'ok');
+    assert.equal(leading.payload.length,16384);
+    assert.equal(leading.flags & 4,0);
+    const continuation = await peer.next();
+    assert.equal(continuation.stream,1);
+    assert.equal(continuation.type,9);
+    assert.equal(continuation.flags,4);
+    const block = Buffer.concat([leading.payload,continuation.payload]);
+    assert(block.includes(Buffer.from('x-large')));
+    assert(block.includes(Buffer.alloc(16360,'x')));
+    assert(block.includes(Buffer.from('server-timing')));
+    assert(block.includes(Buffer.from('response;dur=')));
+    await peer.ping();
+    console.log('Server-Timing legal 16384-byte trailing HEADERS plus CONTINUATION passed');
+  } finally { peer.socket.destroy(); }
+}

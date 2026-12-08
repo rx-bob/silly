@@ -158,6 +158,7 @@ fn test_server_timing_routes(router: silly::Router<Route>&) {
     }
     router.server_timing(silly::ServerTiming.On);
     router.get("/timing-hint-trailers", Route.Service);
+    router.get("/timing-fragmented-trailer", Route.Health);
     router.scope("/timing-enforce") {
         group =>
         group.server_timing(silly::ServerTiming.Enforce);
@@ -269,6 +270,10 @@ fn http2_handle(ctx: Context&, route: Route) {
     let empty = timing_empty_status(ctx.request.target);
     if empty != 0 {
         ctx.respond_empty(empty);
+    } else if ctx.request.target == "/timing-fragmented-trailer" {
+        ctx.text(200, "ok");
+        let large: u8[16360] = ['x'; 16360];
+        ctx.trailer("X-Large", large);
     } else if ctx.request.target == "/timing-hint-trailers" {
         ctx.early_hints(HINT_FIELDS);
         ctx.text(200, "hint-trailers");
