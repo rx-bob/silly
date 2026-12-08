@@ -21,7 +21,9 @@ checkfree fn copy_server_bytes(target: u8[:], source: u8[:]) {
 }
 
 fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions, driver: D&) {
-    status_reply_timing(connection, buffers.hooks.status_source);
+    if !prefix_reply_pending(driver) {
+        status_reply_timing(connection, buffers.hooks.status_source);
+    }
     if connection.execution_lane >= 0 {
         let outcome = queue_execution(driver, connection, buffers);
         connection.completion.execution = outcome;
@@ -53,6 +55,7 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,
+        raw_suffix_start: connection.completion.raw_suffix_start,
         method: parsed.method,
         target: parsed.target,
         headers: fields,
@@ -123,7 +126,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
     prepare_application_informational(connection, buffers, options, wire_options);
     var interim = InformationalOffer {
         state: connection.informational,
-        bytes: buffers.informational
+        bytes: buffers.informational,
     };
     var app = NoState {
     };
@@ -142,6 +145,10 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
         };
     }
     H(driver, ctx);
+    if park_prefix_reply(driver, connection, options) {
+        return ResponseFailure {
+        };
+    }
     observe_application_reply(connection, buffers.hooks, response, driver, O);
     if buffers.hooks.failure != HookResult.Ok {
         return ResponseFailure {
@@ -178,7 +185,7 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
 fn observe_application_reply<D, O>(connection: Connection&, hooks: HookState&, response: Response&, driver: D&) {
     connection.completion.status = response.status;
     connection.completion.handler_outcome = handler_outcome(response, RouteSelection.Matched);
-    if connection.completion.selection == CompletionSelection.Matched {
+    if connection.completion.selection == CompletionSelection.Matched || connection.completion.handler_ran {
         connection.completion.handler_ran = true;
         observe_server(driver, hooks, ServerEvent.HandlerFinished {
                 completion: connection.completion,
@@ -379,7 +386,7 @@ fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, st
         var suffix: u8[>..] = [];
         append_wire_field(suffix, HeaderView {
                 name: "Server-Timing",
-                value: late
+                value: late,
             });
         suffix.append("\r\n");
         copy_server_bytes(head[offset..], suffix);

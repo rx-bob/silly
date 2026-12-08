@@ -187,8 +187,10 @@ fn validate_stream_entry(options: ServerOptions, listener: silly_transport::Desc
 
 fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: BufferedContext&) {
     let slot .= driver.slots[driver.current];
-    slot.start = StreamStart<S> {
-    };
+    if !slot.start.prefix_resume {
+        slot.start = StreamStart<S> {
+        };
+    }
     var typed = Context<A, S> {
         request: ctx.request,
         response: ctx.response,

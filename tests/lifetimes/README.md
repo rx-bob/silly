@@ -31,6 +31,8 @@ fragment for each rejected fixture in debug and optimized builds.
 | `resizable_stream_rejected.goose` | `default<T>() needs a fixed-size type` |
 | `response_policy_clear_rejected.goose` | `cannot clear router while plan is still used` |
 | `route_capture_reset_rejected.goose` | `cannot clear target while value is still used` |
+| `prefix_actions_clear_rejected.goose` | `cannot clear router.prefix_actions while plan is still used` |
+| `prefix_actions_mutation_rejected.goose` | `cannot assign through this path` |
 | `route_plan_clear_rejected.goose` | `cannot clear bytes while plan is still used` |
 | `route_plan_mutation_rejected.goose` | `cannot assign through this path` |
 | `scoped_views.goose` | Success without copy-on-return warnings. |

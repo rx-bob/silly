@@ -31,6 +31,8 @@ struct RouteLimits {
     host_bytes_max: i64 = 255,
     access_logs_max: i64 = 256,
     access_log_scopes_max: i64 = 512,
+    prefix_actions_max: i64 = 4096,
+    prefix_chain_actions_max: i64 = 64,
 }
 
 const HOST_SCOPES_MAX = 32;
@@ -66,6 +68,10 @@ enum RouteError {
     InvalidListener,
     HostScopeLimit,
     HostBindingLimit,
+    PrefixActionLimit,
+    PrefixChainLimit,
+    DuplicatePrefix,
+    EmptyPrefixChain,
 }
 struct RouteIssue {
     error: RouteError = RouteError.None,
@@ -105,6 +111,9 @@ struct RouteEntry<R> {
     early_count: i64 = 0,
     scope: i64 = 0,
     scope_next: i64 = -1,
+    is_prefix: bool = false,
+    prefix_action_start: i64 = -1,
+    prefix_action_count: i64 = 0,
 }
 
 struct HostScope {
@@ -113,6 +122,8 @@ struct HostScope {
     first_route: i64 = -1,
     last_route: i64 = -1,
     route_count: i64 = 0,
+    prefix_start: i64 = 0,
+    prefix_count: i64 = 0,
 }
 enum HostPatternKind {
     Exact,
@@ -161,6 +172,7 @@ struct HostDeclaration {
 const EMPTY_HOST_DECLARATIONS: HostDeclaration[0] = [];
 const EMPTY_HOST_SCOPES: HostScope[0] = [];
 const EMPTY_HOST_BINDINGS: HostBinding[0] = [];
+const EMPTY_PREFIX_INDEX: i64[0] = [];
 root struct Router<R> {
     entries: RouteEntry<R>[>..]&,
     segments: RouteSegment[>..]&,
@@ -189,6 +201,8 @@ root struct Router<R> {
     access_log_formats: AccessLogFormat[>..] = [],
     access_log_path_scopes: AccessLogPathScope[>..] = [],
     access_log_route_scopes: i64[>..] = [],
+    prefix_actions: R[>..] = [],
+    prefix_index: i64[>..] = [],
     access_log_path_selections: AccessLogSelection[>..] = [],
     response_policies: ResponsePolicyEntry[>..] = [],
     early_fields: HeaderField[>..] = [],
@@ -204,6 +218,8 @@ struct RoutePlan<R> {
     issue: RouteIssue,
     response_policies: const ResponsePolicyEntry[:] = EMPTY_RESPONSE_POLICIES,
     early_fields: const HeaderField[:] = EMPTY_INFORMATIONAL_FIELDS,
+    prefix_actions: const R[:],
+    prefix_index: const i64[:] = EMPTY_PREFIX_INDEX,
     access_log: AccessLogPlan = AccessLogPlan {
     },
     host_scopes: const HostScope[:] = EMPTY_HOST_SCOPES,
@@ -232,6 +248,9 @@ struct RouteMatch {
     result: RouteMatchResult = RouteMatchResult.NotFound,
     route_id: i64 = -1,
     scope: i64 = 0,
+    prefix_action_start: i64 = -1,
+    prefix_action_count: i64 = 0,
+    raw_suffix_start: i64 = -1,
 }
 fn valid_route_limits(limits: RouteLimits) -> bool {
     return limits.routes_max >= 0 && limits.path_bytes_max > 0 && limits.segments_max >= 0
@@ -240,6 +259,7 @@ fn valid_route_limits(limits: RouteLimits) -> bool {
         && limits.host_scopes_max >= 0 && limits.host_scopes_max <= HOST_SCOPES_MAX
         && limits.host_bindings_max >= 0 && limits.host_bindings_max <= HOST_BINDINGS_MAX
         && limits.host_bytes_max > 0 && limits.access_logs_max >= 0
+        && limits.prefix_actions_max >= 0 && limits.prefix_chain_actions_max >= 0
         && limits.access_logs_max <= ACCESS_LOG_SELECTION_MAX
         && limits.access_log_scopes_max >= 1 && limits.access_log_scopes_max <= ACCESS_LOG_PATH_SCOPES_MAX;
 }

@@ -128,3 +128,29 @@ keep native startup/operations/cleanup on their owning lane, choose explicit lim
 and wire lifecycle facts into application logs. Use the
 [migration matrix](migration_notes.md) for deliberate protocol changes; no domain
 port or production deployment is performed by these examples.
+
+## Ordered prefix candidates
+
+The typed application callback may explicitly decline a prefix attempt before
+selecting output:
+
+```goose
+fn handle(ctx: silly::Context<App, silly::StaticTransfer>&, action: Action) {
+    match action {
+        Files => { silly::try_static_mount(ctx, ctx.app.assets); },
+        Page => { ctx.text(200, "asset page"); },
+    }
+}
+```
+
+For buffered candidates, call `ctx.decline()` only while the response remains
+empty. A silent return is still an error; an explicit 404 is a final response.
+Declining never rolls back application effects or rewinds consumed input. The
+selected chain alone is evaluated, not shorter prefixes.
+
+The streaming static mount adapter submits a rooted lookup to the existing file
+executor before a final response is selected. A positive absence can advance the
+same chain; a successful lookup transfers its original file token. Other file
+failures terminate the attempt. Static directories may choose a slash redirect;
+the new prefix adapter uses 301 and retains the query. Ordinary standalone
+`static_mount_response` callers retain their existing behavior.

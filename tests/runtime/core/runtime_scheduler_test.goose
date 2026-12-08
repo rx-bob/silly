@@ -5,6 +5,8 @@ import silly from "../../..";
 
 import std;
 
+const EMPTY_ROUTE_ACTIONS: i32[0] = [];
+
 const EMPTY_ENTRIES: silly::RouteEntry<i32>[0] = [];
 const EMPTY_SEGMENTS: silly::RouteSegment[0] = [];
 
@@ -254,6 +256,7 @@ fn empty_plan() -> silly::RoutePlan<i32> {
         },
         issue: silly::RouteIssue {
         },
+        prefix_actions: EMPTY_ROUTE_ACTIONS,
         ..
     };
 }

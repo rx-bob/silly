@@ -34,6 +34,7 @@ struct Request {
     host_selection: HostSelection = HostSelection {
     },
     route_id: i64 = -1,
+    raw_suffix_start: i64 = -1,
     method: const u8[:],
     target: const u8[:],
     headers: const HeaderView[:] = EMPTY_REQUEST_HEADERS,

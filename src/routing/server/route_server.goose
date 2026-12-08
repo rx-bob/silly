@@ -99,6 +99,7 @@ fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & )
             result: RouteMatchResult.Matched,
             route_id: ctx.request.route_id,
             scope: plan.entries[ctx.request.route_id].scope,
+            raw_suffix_start: ctx.request.raw_suffix_start,
         };
     }
     let audit = ctx.audit;
@@ -145,6 +146,7 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
     let audit = ctx.audit;
     if audit {
         audit.route_id = selected.route_id;
+        audit.prefix_action_id = -1;
         audit.selection = if selected.result == RouteMatchResult.Matched {
             CompletionSelection.Matched
         } else if selected.result == RouteMatchResult.NotFound {
@@ -157,44 +159,7 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
         };
     }
     if selected.result == RouteMatchResult.Matched {
-        let entry = plan.entries[selected.route_id];
-        let offer = ctx.informational_output;
-        if offer && entry.early_count > 0 {
-            offer.state.configured_start = entry.early_start;
-            offer.state.configured_count = entry.early_count;
-            offer.configured_fields = plan.early_fields;
-            offer.configured_bytes = plan.bytes;
-        }
-        var routed = Context<A, S> {
-            status_source: if entry.status_view == StatusView.None {
-                null
-            } else {
-                ctx.status_source
-            },
-            status_view: entry.status_view,
-            status_modules: entry.status_modules,
-            status_path: if entry.status_view == StatusView.None {
-                ""
-            } else {
-                route_path(plan, selected.route_id)
-            },
-            request: ctx.request,
-            response: ctx.response,
-            app: ctx.app,
-            informational_output: ctx.informational_output,
-            stream_start: ctx.stream_start,
-            audit: ctx.audit,
-            logger: ctx.logger,
-            route_captures: route_captures(plan, selected.route_id, ctx.request.target),
-            ..
-        };
-        coordinate_endpoint(routed, plan.entries[selected.route_id].action, H, C);
-        let pending = routed.stream_start;
-        if offer && entry.early_count > 0 && pending && pending.selected && pending.defer_headers
-            && routed.response.phase == ResponsePhase.Prepared && routed.response.mode == ResponseBodyMode.Stream {
-            check_informational_eligibility(offer.state, routed.request);
-            publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS, routed.response.limits.header_count_max);
-        }
+        dispatch_matched_route(plan, ctx, selected, H, C);
     } else if selected.result == RouteMatchResult.GeneratedOptions
         || selected.result == RouteMatchResult.MethodNotAllowed {
         route_method_reply(plan, ctx, selected);
@@ -204,6 +169,58 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
         route_empty_reply(ctx, 414);
     } else {
         route_empty_reply(ctx, 400);
+    }
+}
+
+fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & , selected: RouteMatch) {
+    let entry = plan.entries[selected.route_id];
+    let offer = ctx.informational_output;
+    if offer && entry.early_count > 0 {
+        offer.state.configured_start = entry.early_start;
+        offer.state.configured_count = entry.early_count;
+        offer.configured_fields = plan.early_fields;
+        offer.configured_bytes = plan.bytes;
+    }
+    var routed = Context<A, S> {
+        status_source: if entry.status_view == StatusView.None {
+            null
+        } else {
+            ctx.status_source
+        },
+        status_view: entry.status_view,
+        status_modules: entry.status_modules,
+        status_path: if entry.status_view == StatusView.None {
+            ""
+        } else {
+            route_path(plan, selected.route_id)
+        },
+        request: ctx.request,
+        response: ctx.response,
+        app: ctx.app,
+        informational_output: ctx.informational_output,
+        stream_start: ctx.stream_start,
+        audit: ctx.audit,
+        logger: ctx.logger,
+        route_captures: if entry.is_prefix {
+            RouteCaptures {
+            }
+        } else {
+            route_captures(plan, selected.route_id, ctx.request.target)
+        },
+        prefix_attempt: entry.is_prefix,
+        prefix_suffix_start: selected.raw_suffix_start,
+        ..
+    };
+    if entry.is_prefix {
+        dispatch_prefix_actions(plan, routed, entry, H, C);
+    } else {
+        coordinate_endpoint(routed, entry.action, H, C);
+    }
+    let pending = routed.stream_start;
+    if offer && entry.early_count > 0 && pending && pending.selected && pending.defer_headers
+        && routed.response.phase == ResponsePhase.Prepared && routed.response.mode == ResponseBodyMode.Stream {
+        check_informational_eligibility(offer.state, routed.request);
+        publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS, routed.response.limits.header_count_max);
     }
 }
 
@@ -233,4 +250,57 @@ fn route_empty_reply<A, S>(ctx: Context<A, S> & , status: i32) {
     if begin_response(ctx.response, status) == ResponseError.None {
         prepare_response(ctx.response);
     }
+}
+
+fn dispatch_prefix_actions<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ,
+    entry: RouteEntry<R>) {
+    let audit = ctx.audit;
+    let pending = ctx.stream_start;
+    var first = entry.prefix_action_start;
+    let end = entry.prefix_action_start + entry.prefix_action_count;
+    if pending && pending.prefix_resume {
+        first = pending.prefix_action;
+        if first < entry.prefix_action_start || first >= end {
+            close_file(pending.prefix_file);
+            pending.prefix_pending = false;
+            pending.prefix_resume = false;
+            pending.state = default<S>();
+            fail_response(ctx.response, ResponseError.InvalidState);
+            C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
+            return;
+        }
+        if audit {
+            audit.prefix_action_id = first;
+        }
+        pending.prefix_resume = false;
+        pending.prefix_pending = false;
+        let disposition = complete_prefix_file(ctx);
+        if disposition != AttemptDisposition.Declined {
+            C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
+            return;
+        }
+        first += 1;
+    }
+    for action_id in first..end {
+        if audit {
+            audit.prefix_action_id = action_id;
+            audit.handler_ran = true;
+        }
+        ctx.attempt_disposition = AttemptDisposition.Final;
+        endpoint(ctx, plan.prefix_actions[action_id], H);
+        if ctx.attempt_disposition == AttemptDisposition.Pending && pending {
+            pending.prefix_action = action_id;
+            return;
+        }
+        if ctx.attempt_disposition != AttemptDisposition.Declined {
+            C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
+            return;
+        }
+    }
+    if audit {
+        audit.selection = CompletionSelection.NotFound;
+        audit.prefix_action_id = -1;
+    }
+    route_empty_reply(ctx, 404);
+    C(ctx.app, handler_outcome(ctx.response, RouteSelection.NotFound));
 }

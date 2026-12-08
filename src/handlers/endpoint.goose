@@ -57,3 +57,29 @@ fn reject_empty<A, S>(ctx: Context<A, S> & , status: i32) {
     respond_empty(ctx, status);
     return from silly::endpoint;
 }
+
+fn clean_prefix_attempt<A, S>(ctx: Context<A, S> & ) -> bool {
+    let response = ctx.response;
+    if !ctx.prefix_attempt || response.phase != ResponsePhase.Empty || response.status != 0
+        || response.error != ResponseError.None || response.header_fields.len != 0
+        || response.header_bytes.len != 0 || response.output.len != 0 || response.sent_bytes != 0
+        || response.mode != ResponseBodyMode.Buffered || response.trailer_count != 0 {
+        return false;
+    }
+    let pending = ctx.stream_start;
+    if pending && (pending.selected || pending.prefix_pending) {
+        return false;
+    }
+    let offer = ctx.informational_output;
+    return !offer || (offer.state.blocks == 0 && offer.state.sent == 0);
+}
+
+// Explicitly leave the current endpoint without selecting a response.
+fn decline<A, S>(ctx: Context<A, S> & ) {
+    if clean_prefix_attempt(ctx) {
+        ctx.attempt_disposition = AttemptDisposition.Declined;
+    } else if ctx.response.phase != ResponsePhase.Failed && ctx.response.phase != ResponsePhase.Cancelled {
+        fail_response(ctx.response, ResponseError.InvalidState);
+    }
+    return from silly::endpoint;
+}

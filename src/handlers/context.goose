@@ -3,6 +3,12 @@ namespace silly;
 import src.observability.status.options;
 import src.observability.status.snapshot;
 
+enum AttemptDisposition {
+    Final,
+    Declined,
+    Pending,
+}
+
 struct Context<A, S> {
     status_source: StatusSource? = null,
     status_view: StatusView = StatusView.None,
@@ -17,6 +23,9 @@ struct Context<A, S> {
     logger: const quill::Logger? = null,
     route_captures: RouteCaptures = RouteCaptures {
     },
+    prefix_attempt: bool = false,
+    attempt_disposition: AttemptDisposition = AttemptDisposition.Final,
+    prefix_suffix_start: i64 = -1,
 }
 
 fn param<A, S>(ctx: Context<A, S> & , name: u8[:]) -> FieldValue {
@@ -54,7 +63,7 @@ enum HandlerOutcome {
     RouteNotFound,
     MissingResponse,
     Failed {
-        error: ResponseError
+        error: ResponseError,
     },
 }
 
@@ -82,7 +91,7 @@ fn body_view<A, S>(ctx: Context<A, S> & ) -> BodyView {
 fn handler_outcome(response: Response, selection: RouteSelection) -> HandlerOutcome {
     if response.phase == ResponsePhase.Failed || response.phase == ResponsePhase.Cancelled {
         return HandlerOutcome.Failed {
-            error: response.error
+            error: response.error,
         };
     }
     if response.phase == ResponsePhase.Prepared {
@@ -93,7 +102,7 @@ fn handler_outcome(response: Response, selection: RouteSelection) -> HandlerOutc
     }
     if response.phase != ResponsePhase.Empty && response.phase != ResponsePhase.Preparing {
         return HandlerOutcome.Failed {
-            error: ResponseError.InvalidState
+            error: ResponseError.InvalidState,
         };
     }
     return HandlerOutcome.MissingResponse;
@@ -103,12 +112,12 @@ fn convert_error<A, S, E, F>(ctx: Context<A, S> & , error: E) -> HandlerOutcome 
     if ctx.response.phase == ResponsePhase.Committed {
         cancel_response(ctx.response, ResponseError.Application);
         return HandlerOutcome.Failed {
-            error: ResponseError.Application
+            error: ResponseError.Application,
         };
     }
     if ctx.response.phase != ResponsePhase.Empty {
         return HandlerOutcome.Failed {
-            error: ResponseError.AlreadyStarted
+            error: ResponseError.AlreadyStarted,
         };
     }
     F(ctx, error);

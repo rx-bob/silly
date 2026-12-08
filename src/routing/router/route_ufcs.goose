@@ -1,4 +1,5 @@
 import src.routing.router.early_hints;
+import src.routing.router.prefix;
 import src.routing.router.router;
 import src.routing.router.status;
 import src.routing.types.route_types;
@@ -49,6 +50,12 @@ fn any<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
     silly::any(router, path, action, options);
+}
+
+fn prefix<R>(router: silly::Router<R>&, path: u8[:], actions: R[:],
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::prefix(router, path, actions, options);
 }
 
 fn scope<R, F>(router: silly::Router<R>&, prefix: u8[:]) {

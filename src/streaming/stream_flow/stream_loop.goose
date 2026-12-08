@@ -21,6 +21,9 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
     for index in storage.connections.len {
         let slot .= driver.slots[index];
         let connection .= storage.connections[index];
+        if slot.start.prefix_pending {
+            timeout = min(timeout, max(0, slot.prefix_poll_at - now));
+        }
         if !slot.active {
             let server_timer = h2_stream_server_timer(storage, options, driver, index);
             timeout = min(timeout, server_connection_wait_ms_with_work(storage, options, index, now,
@@ -112,11 +115,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
             draining = true;
             active_listener.fd = -1;
             active_wake.fd = -1;
-            for index in storage.connections.len {
-                if !storage.connections[index].h2_active {
-                    cancel_stream_slot(driver.slots[index], F);
-                }
-            }
+            cancel_h1_streams_for_drain(storage, driver, F, O);
             begin_direct_drain(storage, driver, clock.count, O);
             status_tick(storage, options, clock.count, true);
             continue;
@@ -129,7 +128,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
         }
         status_tick(storage, options, clock.count, draining);
         service_stream_slots(storage, options, driver, clock.count, H, F, O);
-        service_h2_stream_producers(storage, options, driver, clock.count, F, O);
+        service_h2_stream_producers(storage, options, driver, clock.count, H, F, O);
     }
     return ServerResult {
         ok: true,
@@ -151,6 +150,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
         let connection .= storage.connections[index];
         h2_reap_stale(storage.http2, connection, index, driver, storage.hooks, O);
         if connection.phase == ConnectionPhase.Free {
+            cancel_stream_slot(driver.slots[index], F);
             continue;
         }
         driver.current = index;
@@ -159,7 +159,11 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
         let events = storage.events[index + 2];
         tls_observe_ready(connection, connection.poll_generation, events);
         let server_timer = h2_stream_server_timer(storage, options, driver, index);
-        if !slot.active && events == 0 && !owner_input_pending(storage, index)
+        if slot.start.prefix_pending && now < slot.prefix_poll_at && events == 0
+            && connection_timeout(connection, options, now) == TimeoutKind.None {
+            continue;
+        }
+        if !slot.active && !slot.start.prefix_pending && events == 0 && !owner_input_pending(storage, index)
             && server_connection_timeout_with_work(storage, options, index, now, server_timer)
             == TimeoutKind.None {
             continue;
@@ -174,7 +178,9 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
             storage.service_pending = true;
             return;
         }
-        if slot.active {
+        if slot.start.prefix_pending {
+            service_pending_prefix(storage, options, driver, now, H, F, O);
+        } else if slot.active {
             service_active_stream(storage, options, driver, now, F, O);
         } else {
             service_connection(storage, options, now, driver, index, server_timer, H, default_response_error, O);
@@ -211,7 +217,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
                 state: connection.informational,
                 bytes: connection.informational_bytes,
                 configured_fields: driver.lifecycle.plan.early_fields,
-                configured_bytes: driver.lifecycle.plan.bytes
+                configured_bytes: driver.lifecycle.plan.bytes,
             };
             let offer: InformationalOffer? = if slot.deferred {
                 interim
@@ -221,7 +227,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
             read_stream_input(slot, connection, buffers, options, StreamInputTurn {
                     now: now,
                     events: events,
-                    offer: offer
+                    offer: offer,
                 }, F);
         }
         if !was_writable && stream_wants_write(slot, connection) {
@@ -271,4 +277,70 @@ fn stream_accept_ready(storage: ServerStorage&, options: ServerOptions,
         ok: true,
         ..
     };
+}
+
+fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
+    driver: StreamDriver<R, A, S> & , now: i64) {
+    let index = driver.current;
+    let connection .= storage.connections[index];
+    let slot .= driver.slots[index];
+    let buffers = connection_buffers(storage, options, index);
+    if !prefix_lookup_current(slot, connection.generation, connection.request_generation) {
+        cancel_stream_slot(slot, F);
+        return;
+    }
+    read_executing(connection, buffers.staging, storage.events[index + 2], options.work_bytes_per_turn,
+        error_destination(options));
+    if connection.phase == ConnectionPhase.Free {
+        finish_pending_prefix_handler(connection, driver, storage.hooks, O);
+        cancel_stream_slot(slot, F);
+        connection.completion.execution = ExecutionOutcome.None;
+        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+        return;
+    }
+    if connection_timeout(connection, options, now) != TimeoutKind.None {
+        finish_pending_prefix_handler(connection, driver, storage.hooks, O);
+        // This request owns a file-executor attempt, not a queued app lane.
+        connection.phase = ConnectionPhase.Writing;
+        finish_stream_connection(driver, connection, storage.hooks, TransferOutcome.Cancelled, F, O);
+        return;
+    }
+    if now < slot.prefix_poll_at {
+        return;
+    }
+    let result = file_status(slot.start.prefix_file);
+    if result.status == FileStatus.Pending {
+        slot.prefix_poll_at = now + 1;
+        return;
+    }
+    slot.start.prefix_resume = true;
+    connection.turn_ms = now;
+    build_reply(connection, buffers, options, driver, H, default_response_error, O);
+    if slot.start.selected {
+        cancel_stream_slot(slot, F);
+    }
+}
+
+fn finish_pending_prefix_handler<R, A, S, O>(connection: Connection&, driver: StreamDriver<R, A, S> & ,
+    hooks: HookState&) {
+    connection.completion.handler_outcome = HandlerOutcome.Failed {
+        error: ResponseError.Transport
+    };
+    observe_server(driver, hooks, ServerEvent.HandlerFinished {
+            completion: connection.completion
+        }, O);
+}
+
+fn cancel_h1_streams_for_drain<R, A, S, F, O>(storage: ServerStorage&, driver: StreamDriver<R, A, S> & ) {
+    for index in storage.connections.len {
+        if !storage.connections[index].h2_active {
+            let connection .= storage.connections[index];
+            let slot .= driver.slots[index];
+            if prefix_lookup_current(slot, connection.generation, connection.request_generation) {
+                finish_pending_prefix_handler(connection, driver, storage.hooks, O);
+                connection.phase = ConnectionPhase.Writing;
+            }
+            cancel_stream_slot(slot, F);
+        }
+    }
 }

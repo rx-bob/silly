@@ -44,6 +44,7 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
     connection.completion.listener_id = connection.listener_id;
     connection.completion.scope = admission.host.scope;
     connection.completion.route_id = admission.route_id;
+    connection.completion.raw_suffix_start = admission.raw_suffix_start;
     connection.completion.selection = admission.selection;
     connection.host_selection = admission.host;
     select_access_capture(connection, driver, parsed, index, buffers, admission);

@@ -15,8 +15,15 @@ fn route_completion<R, A>(driver: LifecycleDriver<R, A> & , data: CompletionData
     var route: CompletionRoute<R> = CompletionRoute<R>.Unavailable {
     };
     if data.selection == CompletionSelection.Matched && data.route_id >= 0 && data.route_id < driver.plan.entries.len {
+        let entry = driver.plan.entries[data.route_id];
+        let action = data.prefix_action_id;
         route = CompletionRoute<R>.Application {
-            route: driver.plan.entries[data.route_id].action,
+            route: if entry.is_prefix && action >= entry.prefix_action_start
+                && action - entry.prefix_action_start < entry.prefix_action_count {
+                driver.plan.prefix_actions[action]
+            } else {
+                entry.action
+            },
         };
     } else if data.selection == CompletionSelection.Generated {
         route = CompletionRoute<R>.Generated {

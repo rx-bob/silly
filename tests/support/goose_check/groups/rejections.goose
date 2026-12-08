@@ -106,6 +106,14 @@ const REJECTIONS: Rejection[28] = [
         diagnostic: "cannot clear target while value is still used"
     },
     Rejection {
+        source: "tests/lifetimes/routing/prefix_actions_clear_rejected.goose",
+        diagnostic: "cannot clear router.prefix_actions while plan is still used"
+    },
+    Rejection {
+        source: "tests/lifetimes/routing/prefix_actions_mutation_rejected.goose",
+        diagnostic: "cannot assign through this path (const, or a read-only instantiation, §9.5)"
+    },
+    Rejection {
         source: "tests/lifetimes/routing/route_plan_clear_rejected.goose",
         diagnostic: "cannot clear bytes while plan is still used"
     },

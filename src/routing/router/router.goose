@@ -27,6 +27,9 @@ fn add<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R, options: Ro
         var resolved = options;
         resolved.execution = inherited_execution(router.current_execution, options.execution);
         retain_route(router, method, joined, action, resolved, segments);
+        if router.issue.error == RouteError.None {
+            link_legacy_route(router, router.entries.len - 1);
+        }
     }
 }
 
@@ -92,7 +95,6 @@ fn retain_route<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R,
             });
     }
 
-    let route_id = router.entries.len;
     host_scope_root(router);
     let scope = router.current_scope;
     router.entries.push(RouteEntry<R> {
@@ -111,6 +113,11 @@ fn retain_route<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R,
             scope_next: -1,
         });
     router.access_log_route_scopes.push(router.current_access_path_scope);
+    router.host_scopes[scope].route_count += 1;
+}
+
+fn link_legacy_route<R>(router: Router<R>&, route_id: i64) {
+    let scope = router.entries[route_id].scope;
     let previous = router.host_scopes[scope].last_route;
     if previous >= 0 {
         router.entries[previous].scope_next = route_id;
@@ -118,7 +125,6 @@ fn retain_route<R>(router: Router<R>&, method: u8[:], path: u8[:], action: R,
         router.host_scopes[scope].first_route = route_id;
     }
     router.host_scopes[scope].last_route = route_id;
-    router.host_scopes[scope].route_count += 1;
 }
 
 fn host_scope_root<R>(router: Router<R>&) -> i64 {
