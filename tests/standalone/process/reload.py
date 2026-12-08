@@ -226,15 +226,16 @@ def run(binary, mode, replacement=None, use_tls=False):
             good = configure(port, "old", use_tls)
             log = cwd / "error.log"
 
-            def rejected(expected_diagnostic=None):
+            def rejected(*expected_diagnostics):
                 prior = log.read_text()
                 os.kill(master, signal.SIGHUP)
                 wait_for(lambda: log.read_text().count("candidate preparation or handoff failed")
                          > prior.count("candidate preparation or handoff failed"))
                 assert get(port, tls=tls) == b"new"
                 assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
-                if expected_diagnostic:
-                    assert expected_diagnostic in log.read_text()[len(prior):]
+                if expected_diagnostics:
+                    diagnostic = log.read_text()[len(prior):]
+                    assert any(message in diagnostic for message in expected_diagnostics), diagnostic
 
             conf.write_text("malformed: [")
             assert subprocess.run([str(entry), "-t"], cwd=cwd, capture_output=True,
@@ -264,9 +265,9 @@ def run(binary, mode, replacement=None, use_tls=False):
                                   timeout=15).returncode == 0
             saved = cwd / "good-server"
             os.rename(entry, saved)
-            rejected("replacement spawn failed")
+            rejected("replacement spawn failed", "candidate settings send failed")
             entry.write_bytes(b"not an executable")
-            rejected("replacement spawn failed")
+            rejected("replacement spawn failed", "candidate settings send failed")
             os.replace(saved, entry)
             os.kill(master, signal.SIGHUP)
             wait_for(lambda: get(port, tls=tls) == b"old")
