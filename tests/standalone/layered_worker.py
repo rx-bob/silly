@@ -153,7 +153,7 @@ def layered_checks(binary):
         path = site / "silly.conf"
         path.write_text(SITE)
         with socket.socket() as occupied:
-            occupied.bind(("127.0.0.1", 0))
+            occupied.bind(("0.0.0.0", 0))
             occupied.listen()
             port = occupied.getsockname()[1]
             env = dict(os.environ, SILLY_PORT=str(port))

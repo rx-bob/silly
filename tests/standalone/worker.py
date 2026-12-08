@@ -63,9 +63,9 @@ def raw_head(port):
         assert not body, wire
 
 
-def launch(binary, cwd, path, port, context=None):
+def launch(binary, cwd, path, port, context=None, env=None):
     process = subprocess.Popen([binary, "--conf", str(path)], cwd=cwd,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     deadline = time.monotonic() + 10
     try:
         while time.monotonic() < deadline:
@@ -125,7 +125,7 @@ def cli_checks(binary, cwd, helper):
         if groups and "implemented provider groups" in version:
             assert groups == set(report_groups), (groups, report_groups)
     for args in (("-x",), ("-c",), ("--mode",), ("--conf=",), ("positional",),
-                 ("--help", "--unknown"), ("--mode=unknown",), ("-m", "worker", "-t")):
+                 ("--help", "--unknown"), ("--check-bind",), ("--check-bind", "-m", "worker"), ("--check-bind", "-t", "--help"), ("--mode=unknown",), ("-m", "worker", "-t")):
         invoke(binary, cwd, *args, ok=False)
     for mode in ("master", "daemon"):
         invoke(binary, cwd, f"--mode={mode}", ok=False, contains="unsupported")
@@ -138,8 +138,8 @@ def invalid_config_checks(binary, cwd, path, valid):
         b'{"listen":1,"l\\u0069sten":2}',
     ]
     changes = [
-        ("listen", {"host": "localhost", "port": 8080}),
-        ("listen", {"host": "999.1.1.1", "port": 8080}),
+        ("listen", {"host": "bad host", "port": 8080}),
+        ("listen", {"host": "a..b", "port": 8080}),
         ("listen", {"host": "127.0.0.1", "port": 0}),
         ("listen", {"host": "127.0.0.1", "port": 65536}),
         ("listen", {"host": "127.0.0.1", "port": 80.1}),
@@ -173,6 +173,154 @@ def invalid_config_checks(binary, cwd, path, valid):
     invoke(binary, cwd, "-t", "-c", str(path), ok=False)
 
 
+def endpoint_checks(binary, cwd, site, path, context):
+    library = site / ("listener_observation.dylib" if sys.platform == "darwin" else "listener_observation.so")
+    source = Path(__file__).with_name("listener_observation.c").resolve()
+    flags = ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-fPIC", "-ldl"]
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", *flags, str(source), "-o", str(library)], check=True)
+    event_file = site / "listener-events"
+    preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+    env = dict(os.environ, **{preload: str(library), "SILLY_LISTENER_OBSERVATIONS": str(event_file)})
+    second = site / "second"
+    second.mkdir()
+    (second / "hello.txt").write_bytes(b"second\n")
+    families = ["127.0.0.1"]
+    try:
+        with socket.socket(socket.AF_INET6) as test:
+            test.bind(("::1", 0))
+        families.append("::1")
+    except OSError:
+        print("IPv6 loopback unavailable")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    config = {"listen": port, "hosts": {
+        "one.test": {"paths": {"/": {"file.dir": "public"}}},
+        "two.test": {"paths": {"/": {"file.dir": "second"}}}}}
+    for host in ("localhost", "unresolved.invalid"):
+        config["listen"] = {"host": host, "port": port}
+        write_config(path, config)
+        event_file.write_bytes(b"")
+        invoke(binary, cwd, "-t", "-c", str(path), contains="configuration OK", env=env)
+        assert event_file.read_bytes() == b""
+    invalid = copy.deepcopy(config)
+    invalid["hosts"]["one.test"]["paths"]["/"]["file.dir"] = "missing"
+    write_config(path, invalid)
+    event_file.write_bytes(b"")
+    invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, env=env)
+    assert event_file.read_bytes() == b""
+    config["listen"] = {"host": "localhost", "port": port}
+    write_config(path, config)
+    event_file.write_bytes(b"")
+    invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), contains="configuration OK", env=env)
+    startup = event_file.read_bytes()
+    assert startup.count(b"r") == 1 and startup.count(b"b") >= 1, startup
+    event_file.write_bytes(b"")
+    process = launch(binary, cwd, path, port, env=env)
+    try:
+        startup = event_file.read_bytes()
+        assert startup.count(b"r") == 1 and startup.count(b"b") >= 1, startup
+        eligible = list(dict.fromkeys(row[4][0] for row in socket.getaddrinfo(
+            "localhost", port, socket.AF_UNSPEC, socket.SOCK_STREAM, socket.IPPROTO_TCP,
+            socket.AI_PASSIVE | socket.AI_NUMERICSERV | socket.AI_ADDRCONFIG)))
+        assert startup.count(b"b") == len(eligible), (startup, eligible)
+        for address in eligible:
+            for _ in range(16):
+                conn = http.client.HTTPConnection(address, port, timeout=3)
+                try:
+                    for host, body in (("one.test", b"hello\n"), ("two.test", b"second\n")):
+                        conn.request("GET", "/hello.txt", headers={"Host": host})
+                        response = conn.getresponse()
+                        assert response.status == 200 and response.read() == body
+                finally:
+                    conn.close()
+        assert event_file.read_bytes() == startup
+        stop(process, signal.SIGTERM)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+    config["listen"] = port
+    write_config(path, config)
+    if len(families) == 2:
+        with socket.socket(socket.AF_INET6) as occupied:
+            occupied.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            occupied.bind(("::", port))
+            occupied.listen()
+            invoke(binary, cwd, "-t", "-c", str(path), contains="configuration OK")
+            invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains="1/2 acquired")
+            invoke(binary, cwd, "-c", str(path), ok=False, contains="1/2 acquired")
+            include = cwd / "listener.yml"
+            include.write_text(f"port: {port}\n")
+            path.write_text("listen: !file listener.yml\nhosts: {one.test: {paths: {/: {file.dir: public}}}}")
+            invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains="included from")
+            write_config(path, config)
+            with socket.socket() as released:
+                released.bind(("127.0.0.1", port))
+    for tls in (False, True):
+        config["listen"] = {"port": port, "ssl": {"certificate-file": "server.pem", "key-file": "server.key"}} if tls else port
+        write_config(path, config)
+        invoke(binary, cwd, "--check-bind", "--mode=test", "-c", str(path), contains="configuration OK")
+        event_file.write_bytes(b"")
+        process = launch(binary, cwd, path, port, context=context if tls else None, env=env)
+        startup = event_file.read_bytes()
+        assert startup.count(b"r") == 0 and startup.count(b"b") == len(families), startup
+        try:
+            for address in families:
+                for _ in range(8):
+                    sock = socket.create_connection((address, port), timeout=3)
+                    if tls:
+                        sock = context.wrap_socket(sock, server_hostname="localhost")
+                    conn = http.client.HTTPConnection("localhost", port, timeout=3)
+                    conn.sock = sock
+                    try:
+                        for host, body in (("one.test", b"hello\n"), ("two.test", b"second\n"), ("fallback.test", b"hello\n")):
+                            conn.request("GET", "/hello.txt", headers={"Host": host})
+                            response = conn.getresponse()
+                            assert response.status == 200 and response.read() == body
+                    finally:
+                        conn.close()
+            assert event_file.read_bytes() == startup
+            stop(process, signal.SIGTERM)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    if len(families) == 2:
+        for selected, excluded in (("127.0.0.1", "::1"), ("::1", "127.0.0.1")):
+            config["listen"] = {"host": selected, "port": port}
+            write_config(path, config)
+            event_file.write_bytes(b"")
+            process = subprocess.Popen([binary, "-c", str(path)], cwd=cwd, env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 10
+                while True:
+                    assert process.poll() is None, process.communicate()
+                    try:
+                        conn = http.client.HTTPConnection(selected, port, timeout=1)
+                        conn.request("GET", "/hello.txt", headers={"Host": "two.test"})
+                        response = conn.getresponse()
+                        assert response.status == 200 and response.read() == b"second\n"
+                        conn.close()
+                        break
+                    except OSError:
+                        assert time.monotonic() < deadline
+                        time.sleep(.03)
+                try:
+                    with socket.create_connection((excluded, port), timeout=.3):
+                        raise AssertionError("unconfigured family bound")
+                except OSError:
+                    pass
+                assert event_file.read_bytes() == b"rb"
+                stop(process, signal.SIGTERM)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+    print("wildcard shared hosts, rollback and TLS families:", families)
+
+
 def run(binary, credentials, helper, consumer):
     command = ["otool", "-L", consumer] if sys.platform == "darwin" else ["ldd", consumer]
     linked = subprocess.run(command, text=True, capture_output=True, check=True, timeout=10).stdout
@@ -201,8 +349,10 @@ def run(binary, credentials, helper, consumer):
                 invoke(binary, current, *args, contains="configuration OK")
             assert before == sorted(str(item.relative_to(base)) for item in base.rglob("*"))
             invoke(binary, cwd, "-c", str(path), ok=False, contains="bind")
+            invoke(binary, cwd, "--check-bind", "-t", "-c", str(path), ok=False, contains="0/1 acquired")
             invalid_config_checks(binary, cwd, path, config)
             write_config(path, config)
+        invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), contains="configuration OK")
         process = launch(binary, cwd, path, port)
         try:
             assert request(port, "HEAD") == (200, "6", b"")
@@ -262,6 +412,7 @@ def run(binary, credentials, helper, consumer):
             if process.poll() is None:
                 process.kill()
                 process.communicate()
+        endpoint_checks(binary, cwd, site, path, context)
     layered_checks(binary)
     print("standalone executable CLI, pinned roots, HTTP/TLS, offline validation, and signals passed")
 

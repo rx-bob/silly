@@ -34,16 +34,18 @@ fn read_resource<Buffer>(doc: YamlDocument&, id: i64, output: Buffer&) -> bool {
 fn read_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
     if is_scalar(doc, id) {
         config.port = read_port(doc, id);
-        config.address.append("127.0.0.1");
         return config.port > 0;
     }
     if !allowed_members(doc, id, ["host", "port", "ssl"]) {
         return false;
     }
     let address = member(doc, id, "host");
-    if !is_string(doc, address) || !copy_bounded(config.address, yaml_text(doc, address), ADDRESS_BYTES_MAX)
-        || !silly_transport::valid_numeric_address(config.address) {
-        return false;
+    if address >= 0 {
+        config.has_address = true;
+        if !is_string(doc, address) || !copy_bounded(config.address, yaml_text(doc, address), ADDRESS_BYTES_MAX)
+            || !valid_listen_host(config.address) {
+            return false;
+        }
     }
     config.port = read_port(doc, member(doc, id, "port"));
     if config.port == 0 {
@@ -71,9 +73,12 @@ fn merge_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
     if !read_listener(doc, id, candidate) {
         return false;
     }
-    if config.address.len > 0 {
+    if config.has_listener {
         return equivalent_listener(config, candidate);
     }
+    config.has_listener = true;
+    config.has_address = candidate.has_address;
+    config.listen_mark = config_mark(doc, id);
     config.address = candidate.address;
     config.port = candidate.port;
     config.tls_enabled = candidate.tls_enabled;
@@ -81,4 +86,35 @@ fn merge_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
     config.tls_chain_path = candidate.tls_chain_path;
     config.tls_key_path = candidate.tls_key_path;
     return true;
+}
+
+fn valid_listen_host(host: const u8[:]) -> bool {
+    if silly_transport::valid_numeric_address(host) {
+        return true;
+    }
+    var label = 0;
+    var numeric = true;
+    for index in host.len {
+        let byte = host[index];
+        if byte != '.' && (byte < '0' || byte > '9') {
+            numeric = false;
+        }
+        if byte == '.' {
+            if label == 0 || host[index - 1] == '-' {
+                return false;
+            }
+            label = 0;
+        } else {
+            let alnum = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+                || (byte >= '0' && byte <= '9');
+            if !alnum && (byte != '-' || label == 0) {
+                return false;
+            }
+            label += 1;
+            if label > 63 {
+                return false;
+            }
+        }
+    }
+    return !numeric && host.len > 0 && host[host.len - 1] != '-';
 }

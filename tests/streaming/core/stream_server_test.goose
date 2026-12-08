@@ -22,7 +22,7 @@ enum Route {
     Sequence,
     Before,
     After,
-    Waiting
+    Waiting,
 }
 struct State {
     route: Route,
@@ -38,19 +38,19 @@ struct Record {
     },
 }
 struct Acquired {
-    peer: i32
+    peer: i32,
 }
 struct Released {
     route: Route,
     cancelled: bool,
-    calls: i64
+    calls: i64,
 }
 struct Waiting {
-    value: bool = true
+    value: bool = true,
 }
 struct Stopped {
     ok: bool,
-    app: App
+    app: App,
 }
 
 fn define(router: silly::Router<Route>&, app: App&) {
@@ -65,7 +65,7 @@ fn handle(ctx: Context&, route: Route) {
     var pair = silly_transport::wake_pair();
     assert(pair.status == silly_transport::IoStatus.Ready);
     assert(qput(Acquired {
-            peer: pair.writer.fd
+            peer: pair.writer.fd,
         }));
     var state = State {
         route: route,
@@ -90,7 +90,7 @@ fn release(state: State&, cancelled: bool) {
     assert(qput(Released {
             route: state.route,
             cancelled: cancelled,
-            calls: state.calls
+            calls: state.calls,
         }));
 }
 
@@ -106,7 +106,7 @@ fn step(state: State&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> s
     state.calls += 1;
     if state.route == Route.Before || (state.route == Route.After && state.calls == 2) {
         return silly::StreamStep.Failed {
-            reason: silly::StreamError.Input
+            reason: silly::StreamError.Input,
         };
     }
     if state.route == Route.Waiting {
@@ -115,8 +115,8 @@ fn step(state: State&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> s
             }));
         return silly::StreamStep.Wait {
             wake: silly::Wake.After {
-                delay_ms: 10000
-            }
+                delay_ms: 10000,
+            },
         };
     }
     if state.calls == 4 {
@@ -128,8 +128,8 @@ fn step(state: State&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> s
     return silly::StreamStep.Chunk {
         flush: state.calls == 2,
         next: silly::Wake.After {
-            delay_ms: 1
-        }
+            delay_ms: 1,
+        },
     };
 }
 
@@ -152,7 +152,7 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
         TransferFinished done => {
             assert(handler_finished);
             app.transfers += 1;
-            assert(app.transfers == app.handlers);
+            assert(app.transfers <= app.handlers);
             data = done.completion.data;
             kind = 3;
         },
@@ -164,7 +164,7 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     }
     assert(qput(Record {
             kind: kind,
-            data: data
+            data: data,
         }));
     return silly::HookResult.Ok;
 }
@@ -210,15 +210,68 @@ thread_fn serve(listener: i32, wake: i32) {
     assert(plan.issue.error == silly::RouteError.None);
     let result = silly::run_prepared_stream_server<Route, App, State>(options(),
         silly_transport::Descriptor {
-            fd: listener
+            fd: listener,
         }, silly_transport::Descriptor {
-            fd: wake
+            fd: wake,
         },
         plan, app, handle, step, lifecycle);
     assert(qput(Stopped {
             ok: result.ok,
+            app: app,
+        }));
+}
+
+thread_fn serve_set(first: i32, second: i32, wake: i32) {
+    var app = App {
+    };
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    define(router, app);
+    let plan = silly::prepare(router);
+    assert(plan.issue.error == silly::RouteError.None);
+    var listeners: silly_transport::Descriptor[2] = [
+        silly_transport::Descriptor {
+            fd: first
+        },
+        silly_transport::Descriptor {
+            fd: second
+        },
+    ];
+    var settings = options();
+    settings.log_config.level = quill::OFF;
+    settings.accepts_per_turn = 1;
+    let result = silly::run_prepared_stream_server_set<Route, App, State>(settings, listeners,
+        silly_transport::Descriptor {
+            fd: wake
+        }, plan, app, handle, step, lifecycle);
+    assert(listeners[0].fd == -1);
+    assert(listeners[1].fd == -1);
+    assert(qput(Stopped {
+            ok: result.ok,
             app: app
         }));
+}
+
+fn both_ready(first: silly_transport::Descriptor&, second: silly_transport::Descriptor&) {
+    var peer1 = acquired();
+    record(2);
+    var peer2 = acquired();
+    record(2);
+    let response1 = body_socket::receive_closed(first);
+    let response2 = body_socket::receive_closed(second);
+    assert(find(response1, "abc") >= 0);
+    assert(find(response2, "abc") >= 0);
+    assert(record(3).transfer == silly::TransferOutcome.Delivered);
+    assert(record(3).transfer == silly::TransferOutcome.Delivered);
+    released(peer1, Route.Sequence, false, 4, true);
+    released(peer2, Route.Sequence, false, 4);
 }
 
 fn record(kind: i32) -> silly::CompletionData {
@@ -232,11 +285,12 @@ fn acquired() -> silly_transport::Descriptor {
     let item, present = qget<Acquired>(10000);
     assert(present);
     return silly_transport::Descriptor {
-        fd: item.peer
+        fd: item.peer,
     };
 }
 
-fn released(peer: silly_transport::Descriptor&, route: Route, cancelled: bool, calls: i64) {
+fn released(peer: silly_transport::Descriptor&, route: Route, cancelled: bool, calls: i64,
+    allow_more: bool = false) {
     let item, present = qget<Released>(10000);
     assert(present);
     assert(item.route == route);
@@ -245,8 +299,10 @@ fn released(peer: silly_transport::Descriptor&, route: Route, cancelled: bool, c
     var bytes: u8[1] = [0];
     assert(silly_transport::read(peer, bytes).status == silly_transport::IoStatus.Closed);
     silly_transport::close(peer);
-    let extra, duplicate = qpoll<Released>();
-    assert(!duplicate);
+    if !allow_more {
+        let extra, duplicate = qpoll<Released>();
+        assert(!duplicate);
+    }
 }
 
 fn ordinary(port: i32, route: Route, minor: i32) {
@@ -318,12 +374,82 @@ fn six_argument_shape() {
     assert(app.starts == 0);
 }
 
+fn multi_descriptor_regressions() {
+    assert(silly::stream_poll_capacity_valid(1022, 1));
+    assert(!silly::stream_poll_capacity_valid(1023, 1));
+    assert(silly::stream_poll_capacity_valid(1019, 4));
+    assert(!silly::stream_poll_capacity_valid(1020, 4));
+    var first_listener = silly_transport::listen("127.0.0.1", 0, 8);
+    var second_listener = silly_transport::listen("127.0.0.1", 0, 8);
+    assert(first_listener.status == silly_transport::IoStatus.Ready);
+    assert(second_listener.status == silly_transport::IoStatus.Ready);
+    let first_port = silly_transport::local_port(first_listener.descriptor);
+    let second_port = silly_transport::local_port(second_listener.descriptor);
+    assert(first_port.status == silly_transport::IoStatus.Ready);
+    assert(second_port.status == silly_transport::IoStatus.Ready);
+    var set_wake = silly_transport::wake_pair();
+    assert(set_wake.status == silly_transport::IoStatus.Ready);
+    var first_socket = body_socket::connect(first_port.count as i32);
+    var second_socket = body_socket::connect(second_port.count as i32);
+    body_socket::send_bytes(first_socket,
+        connection_socket::request("GET", "/sequence", 1, "Connection: close\r\n"));
+    body_socket::send_bytes(second_socket,
+        connection_socket::request("GET", "/sequence", 1, "Connection: close\r\n"));
+    let set_worker = thread_spawn(serve_set, first_listener.descriptor.fd,
+        second_listener.descriptor.fd, set_wake.reader.fd);
+    first_listener.descriptor.fd = -1;
+    second_listener.descriptor.fd = -1;
+    set_wake.reader.fd = -1;
+    record(1);
+    both_ready(first_socket, second_socket);
+    assert(silly_transport::notify(set_wake.writer).status == silly_transport::IoStatus.Ready);
+    record(4);
+    let set_result, set_present = qget<Stopped>(10000);
+    assert(set_present);
+    assert(set_result.ok);
+    assert(set_result.app.handlers == 2);
+    assert(set_result.app.transfers == 2);
+    assert(thread_wait(set_worker));
+    silly_transport::close(set_wake.writer);
+    silly_transport::close(first_socket);
+    silly_transport::close(second_socket);
+    var shutdown_first = silly_transport::listen("127.0.0.1", 0, 8);
+    var shutdown_second = silly_transport::listen("127.0.0.1", 0, 8);
+    assert(shutdown_first.status == silly_transport::IoStatus.Ready);
+    assert(shutdown_second.status == silly_transport::IoStatus.Ready);
+    let shutdown_port = silly_transport::local_port(shutdown_first.descriptor);
+    assert(shutdown_port.status == silly_transport::IoStatus.Ready);
+    var shutdown_wake = silly_transport::wake_pair();
+    assert(shutdown_wake.status == silly_transport::IoStatus.Ready);
+    var queued = body_socket::connect(shutdown_port.count as i32);
+    body_socket::send_bytes(queued,
+        connection_socket::request("GET", "/sequence", 1, "Connection: close\r\n"));
+    assert(silly_transport::notify(shutdown_wake.writer).status == silly_transport::IoStatus.Ready);
+    let shutdown_worker = thread_spawn(serve_set, shutdown_first.descriptor.fd,
+        shutdown_second.descriptor.fd, shutdown_wake.reader.fd);
+    shutdown_first.descriptor.fd = -1;
+    shutdown_second.descriptor.fd = -1;
+    shutdown_wake.reader.fd = -1;
+    record(1);
+    let shutdown_response = body_socket::receive_closed(queued);
+    assert(shutdown_response == "");
+    record(4);
+    let shutdown_result, shutdown_present = qget<Stopped>(10000);
+    assert(shutdown_present);
+    assert(shutdown_result.ok);
+    assert(shutdown_result.app.handlers == 0);
+    assert(thread_wait(shutdown_worker));
+    silly_transport::close(queued);
+    silly_transport::close(shutdown_wake.writer);
+}
+
 fn run() {
     qlimit<Record>(16);
     qlimit<Acquired>(2);
     qlimit<Released>(2);
     qlimit<Waiting>(2);
     qlimit<Stopped>(1);
+    multi_descriptor_regressions();
     var listener = silly_transport::listen("127.0.0.1", 0, 8);
     assert(listener.status == silly_transport::IoStatus.Ready);
     let port = silly_transport::local_port(listener.descriptor);

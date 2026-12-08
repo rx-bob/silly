@@ -1,0 +1,72 @@
+require "LAWS"
+
+implement ListenerActivation
+  def init() : StepResult(ListenerActivation)
+    StepResult.accepted(ListenerActivation.new(count: 0, first: 0, second: 0, third: 0, fourth: 0, failed: false, ready: false, pending: 0, published: 0, released: 0))
+  end
+
+  on observe(key: Nat) do
+    guard not self.ready and not self.failed and key != 0, :not_collecting
+    if key == self.first or key == self.second or key == self.third or key == self.fourth
+      self
+    elsif self.count == 0
+      self.with(count: 1, first: key)
+    elsif self.count == 1
+      self.with(count: 2, second: key)
+    elsif self.count == 2
+      self.with(count: 3, third: key)
+    elsif self.count == 3
+      self.with(count: 4, fourth: key)
+    else
+      self.with(failed: true)
+    end
+  end
+
+  on finish() do
+    guard not self.ready, :already_finished
+    if self.failed or self.count == 0
+      self.with(failed: true)
+    else
+      self.with(ready: true)
+    end
+  end
+
+  on acquire(success: Bool) do
+    guard self.ready and not self.failed and self.published == 0 and self.pending < self.count and self.released == 0, :cannot_acquire
+    if success
+      self.with(pending: self.pending + 1, published: 0)
+    else
+      self.with(failed: true, pending: 0, published: 0, released: self.released + self.pending)
+    end
+  end
+
+  on handoff(check_only: Bool) do
+    guard self.ready and not self.failed and self.pending == self.count and self.published == 0 and self.released == 0 and self.count > 0, :not_complete
+    if check_only
+      self.with(pending: 0, published: 0, released: self.released + self.pending)
+    else
+      self.with(pending: 0, published: self.count)
+    end
+  end
+end
+
+proof :duplicates_preserve_order do |s,key| qed end
+proof :bounded_selection do |s,key| qed end
+proof :acquisition_not_published do |s,success| qed end
+proof :failed_acquisition_releases_pending do |s,success|
+  if success
+    qed
+  else
+    qed
+  end
+end
+proof :complete_handoff_single_owner do |s,check_only|
+  if check_only
+    qed
+  else
+    qed
+  end
+end
+
+proof :new_keys_append_stably do |s,key| qed end
+proof :empty_resolution_fails do |s| qed end

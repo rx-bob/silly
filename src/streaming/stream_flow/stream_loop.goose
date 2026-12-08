@@ -10,6 +10,7 @@ import src.streaming.core.stream_deadlines;
 import src.streaming.core.stream_driver;
 import src.streaming.core.stream_input;
 import src.streaming.stream_flow.stream_transport;
+import src.transport.listen_endpoints;
 
 fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) -> i32 {
@@ -70,10 +71,10 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
 }
 
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
-    listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
+    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
     driver: StreamDriver<R, A, S> & ) -> ServerResult {
     var draining = false;
-    var active_listener = listener;
+    var active_listeners = copy_stream_listener_set(listeners);
     var active_wake = wake;
     while !draining || direct_h2_remaining(storage.connections) {
         if storage.hooks.failure != HookResult.Ok {
@@ -88,7 +89,8 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
                 ..
             };
         }
-        prepare_poll(storage, active_listener, active_wake);
+        prepare_poll(storage, active_listeners[0], active_wake);
+        prepare_stream_listener_set(storage, active_listeners, draining);
         let timeout = stream_poll(storage, options, driver, before.count);
         let result = silly_transport::poll(storage.fds, storage.interests, storage.events, timeout);
         if result.status == silly_transport::IoStatus.Interrupted {
@@ -113,7 +115,9 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
         }
         if !draining && storage.events[1] != 0 {
             draining = true;
-            active_listener.fd = -1;
+            for index in active_listeners.len {
+                active_listeners[index].fd = -1;
+            }
             active_wake.fd = -1;
             cancel_h1_streams_for_drain(storage, driver, F, O);
             begin_direct_drain(storage, driver, clock.count, O);
@@ -121,7 +125,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
             continue;
         }
         if !draining {
-            let accepted = stream_accept_ready(storage, options, listener, clock.count);
+            let accepted = stream_accept_ready_set(storage, options, listeners, clock.count);
             if !accepted.ok {
                 return accepted;
             }
@@ -129,6 +133,113 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
         status_tick(storage, options, clock.count, draining);
         service_stream_slots(storage, options, driver, clock.count, H, F, O);
         service_h2_stream_producers(storage, options, driver, clock.count, H, F, O);
+    }
+    return ServerResult {
+        ok: true,
+        ..
+    };
+}
+
+fn copy_stream_listener_set(listeners: silly_transport::Descriptor[:]) -> silly_transport::Descriptor[..] {
+    var active: silly_transport::Descriptor[..] = [..listeners.len];
+    active.resize(listeners.len, silly_transport::Descriptor {
+        });
+    for index in listeners.len {
+        active[index] = listeners[index];
+    }
+    return active;
+}
+
+fn prepare_stream_listener_set(storage: ServerStorage&, active: silly_transport::Descriptor[:], draining: bool) {
+    let can_accept = !draining && available_connection(storage.connections) >= 0;
+    for index in active.len {
+        let poll_index = stream_listener_poll_index(storage.connections.len, index);
+        storage.fds[poll_index] = active[index].fd;
+        storage.interests[poll_index] = if can_accept {
+            silly_transport::READ
+        } else {
+            0
+        };
+        storage.events[poll_index] = 0;
+    }
+}
+
+fn stream_accept_ready_set(storage: ServerStorage&, options: ServerOptions,
+    listeners: silly_transport::Descriptor[:], now: i64) -> ServerResult {
+    if stream_listener_set_failed(storage, listeners) {
+        return ServerResult {
+            ok: false,
+            error: ServerError.Listen,
+            message: "listener failed",
+            ..
+        };
+    }
+    if available_connection(storage.connections) < 0 {
+        return ServerResult {
+            ok: true,
+            ..
+        };
+    }
+    return accept_stream_listener_set(storage, options, listeners, now);
+}
+
+fn stream_listener_poll_index(connection_count: i64, listener_index: i64) -> i64 {
+    if listener_index == 0 {
+        return 0;
+    }
+    return connection_count + 1 + listener_index;
+}
+
+fn stream_listener_set_failed(storage: ServerStorage&, listeners: silly_transport::Descriptor[:]) -> bool {
+    for index in listeners.len {
+        let poll_index = stream_listener_poll_index(storage.connections.len, index);
+        if (storage.events[poll_index] & (silly_transport::ERROR | silly_transport::CLOSED)) != 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn accept_stream_listener_set(storage: ServerStorage&, options: ServerOptions,
+    listeners: silly_transport::Descriptor[:], now: i64) -> ServerResult {
+    assert(listeners.len > 0);
+    assert(listeners.len <= silly_transport::ENDPOINT_MAX);
+    var attempt_count: i64 = 0;
+    var scanned: i64 = 0;
+    var cursor = storage.listener_cursor % listeners.len;
+    var blocked: bool[silly_transport::ENDPOINT_MAX] = [false; silly_transport::ENDPOINT_MAX];
+    while attempt_count < options.accepts_per_turn && available_connection(storage.connections) >= 0 {
+        if scanned == listeners.len {
+            break;
+        }
+        let index = cursor;
+        cursor = (cursor + 1) % listeners.len;
+        scanned += 1;
+        let poll_index = stream_listener_poll_index(storage.connections.len, index);
+        if !blocked[index] && (storage.events[poll_index] & silly_transport::READ) != 0 {
+            var one = options;
+            one.accepts_per_turn = 1;
+            let result = accept_connections(storage.connections, listeners[index], one, now,
+                storage.hooks.status_source);
+            if result.status != silly_transport::IoStatus.Ready
+                && result.status != silly_transport::IoStatus.WouldBlock
+                && result.status != silly_transport::IoStatus.Interrupted {
+                return ServerResult {
+                    ok: false,
+                    error: ServerError.Accept,
+                    message: "accept failed",
+                    system_error: result.error,
+                    ..
+                };
+            }
+            if result.count > 0 {
+                attempt_count += result.count;
+                scanned = 0;
+                storage.listener_cursor = cursor;
+            } else {
+                blocked[index] = true;
+            }
+        }
     }
     return ServerResult {
         ok: true,
@@ -323,10 +434,10 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
 fn finish_pending_prefix_handler<R, A, S, O>(connection: Connection&, driver: StreamDriver<R, A, S> & ,
     hooks: HookState&) {
     connection.completion.handler_outcome = HandlerOutcome.Failed {
-        error: ResponseError.Transport
+        error: ResponseError.Transport,
     };
     observe_server(driver, hooks, ServerEvent.HandlerFinished {
-            completion: connection.completion
+            completion: connection.completion,
         }, O);
 }
 

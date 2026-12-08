@@ -11,12 +11,16 @@ import yaml.reader;
 
 let CONFIG_BYTES_MAX = 65536;
 let CONFIG_PATH_BYTES_MAX = 4096;
-let ADDRESS_BYTES_MAX = 46;
+let ADDRESS_BYTES_MAX = 255;
 let HOST_BYTES_MAX = 255;
 
 root struct Config {
     address: u8[..ADDRESS_BYTES_MAX] = [],
-    port: i32 = 8080,
+    port: i32 = 0,
+    has_listener: bool = false,
+    has_address: bool = false,
+    listen_mark: ConfigMark = ConfigMark {
+    },
     sources: ConfigSource[>..] = [],
     hosts: HostConfig[>..] = [],
     paths: PathConfig[>..] = [],

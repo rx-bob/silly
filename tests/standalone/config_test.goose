@@ -7,6 +7,7 @@ import std;
 import cli.config;
 
 fn::main() {
+    check_listen_forms();
     check_layered();
     check_validation();
     check_failed_replacement();
@@ -15,7 +16,8 @@ fn::main() {
     let basic = standalone::parse_config("/site/silly.conf",
         "{\"listen\":8080,\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}", basic_config);
     assert(basic.ok);
-    assert(basic_config.address == "127.0.0.1");
+    assert(!basic_config.has_address);
+    assert(basic_config.address.len == 0);
     assert(basic_config.port == 8080);
     assert(basic_config.hosts[0].name == "localhost");
     assert(basic_config.actions[0].root_path == "/site/public");
@@ -112,4 +114,37 @@ fn check_failed_replacement() {
     assert(config.hosts.len == 0);
     assert(config.extensions.len == 0);
     assert(config.sources.len == 0);
+}
+
+fn check_listen_forms() {
+    let suffix = "\nhosts: {one.test: {paths: {/: {file.dir: public}}}}";
+    let label = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let long = str(label, ".", label, ".", label, ".", label);
+    assert(long.len == 255);
+    for host in["localhost", "Example.TEST.", "::1", "127.0.0.1", long[..]] {
+        var config = standalone::Config {
+        };
+        let input = str("listen: {host: '", host, "', port: 8080}", suffix);
+        let result = standalone::parse_config("site.conf", input, config);
+        assert(result.ok);
+        assert(config.has_address);
+        assert(config.address == host);
+    }
+    for host in["", "a..b", "bad host", "-name", "999.1.1.1", str(long, ".")[..]] {
+        var config = standalone::Config {
+        };
+        let input = str("listen: {host: '", host, "', port: 8080}", suffix);
+        let result = standalone::parse_config("site.conf", input, config);
+        assert(!result.ok);
+        assert(result.line > 0);
+        assert(!config.has_listener);
+        assert(config.address.len == 0);
+    }
+    var config = standalone::Config {
+    };
+    assert(standalone::parse_config("site.conf", str("listen: {port: 8080}", suffix), config).ok);
+    assert(config.has_listener);
+    assert(!config.has_address);
+    assert(standalone::parse_config("site.conf",
+        "hosts: {one.test: {listen: 8080, paths: {/: {file.dir: a}}}, two.test: {listen: {port: 8080}, paths: {/: {file.dir: b}}}}", config).ok);
 }

@@ -17,7 +17,7 @@ fn read_settings(
     id: i64,
     scope: DirectiveScope,
     settings: Settings&,
-    result: ConfigResult&
+    result: ConfigResult&,
 ) -> bool {
     if !is_mapping(doc, id) {
         return compile_error(result, doc, id, "scope must be a mapping");
@@ -59,7 +59,7 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     }
     var action = ActionConfig {
         mark: config_mark(doc, member(doc, id, "file.dir")),
-        directory_policy: settings.listing
+        directory_policy: settings.listing,
     };
     let root = member(doc, id, "file.dir");
     if !read_resource(doc, root, action.root_path) {
@@ -76,7 +76,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
     var path = PathConfig {
         mark: config_mark(doc, key),
-        action_start: config.actions.len
+        action_start: config.actions.len,
     };
     if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
         return compile_error(result, doc, key, "invalid path prefix");
@@ -114,11 +114,15 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     }
     let listen = member(doc, id, "listen");
     if (listen < 0 && !global.has_listener) || (listen >= 0 && !merge_listener(doc, listen, config)) {
-        return compile_error(result, doc, id, "host requires a compatible numeric listener");
+        return compile_error(result, doc, if listen >= 0 {
+                listen
+            } else {
+                id
+            }, "host requires a compatible listener");
     }
     var host = HostConfig {
         mark: config_mark(doc, key),
-        path_start: config.paths.len
+        path_start: config.paths.len,
     };
     if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
         return compile_error(result, doc, key, "invalid host or host budget exceeded");
@@ -150,6 +154,10 @@ fn compile_config(doc: YamlDocument&, config: Config&) -> ConfigResult {
 
 fn clear_config(config: Config&) {
     config.address.clear();
+    config.has_listener = false;
+    config.has_address = false;
+    config.listen_mark = ConfigMark {
+    };
     config.port = 0;
     config.sources.clear();
     config.hosts.clear();
@@ -176,7 +184,7 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     let listener = member(doc, doc.root, "listen");
     global.has_listener = listener >= 0;
     if listener >= 0 && !merge_listener(doc, listener, config) {
-        compile_error(result, doc, listener, "listen requires a numeric endpoint and valid TLS paths");
+        compile_error(result, doc, listener, "listen requires a valid host, numeric port and TLS paths");
         return result;
     }
     let hosts = member(doc, doc.root, "hosts");

@@ -102,16 +102,27 @@ fn run_server_storage<D, E, H, O>(options: ServerOptions, listener: silly_transp
 
 fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
-    return run_owned_server_storage_loop(options, listener, wake, driver, hooks, O, Loop);
+    var listeners: silly_transport::Descriptor[1] = [listener];
+    fn single_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor[:],
+        control: silly_transport::Descriptor, state: D&) -> ServerResult {
+        return Loop(storage, settings, incoming[0], control, state);
+    }
+    return run_server_storage_set_loop(options, listeners, wake, driver, hooks, E, H, O, single_loop);
 }
 
-fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
+fn run_server_storage_set_loop<D, E, H, O, Loop>(options: ServerOptions,
+    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
+    driver: D&, hooks: HookState&) -> ServerResult {
+    return run_owned_server_storage_set_loop(options, listeners, wake, driver, hooks, O, Loop);
+}
+
+fn run_owned_server_storage_set_loop<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
     if !server_http2_enabled(options) {
         h2_observe_storage(options, 0, 0, 0, 0);
         var empty = H2OwnerStorage {
         };
-        return run_owner_status_storage(options, listener, wake, driver, hooks, empty, O, Loop);
+        return run_owner_status_storage(options, listeners, wake, driver, hooks, empty, O, Loop);
     }
     let h2_connections_count = options.connections_max;
     let h2_stream_count = server_http2_stream_capacity(options);
@@ -163,10 +174,10 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
         streams: copy(h2_stream_owner),
         ..
     };
-    return run_owner_status_storage(options, listener, wake, driver, hooks, http2, O, Loop);
+    return run_owner_status_storage(options, listeners, wake, driver, hooks, http2, O, Loop);
 }
 
-fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
+fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage) -> ServerResult {
     let access = driver_access_plan(driver);
     let access_render_count = access.formats.len * ACCESS_LOG_RECORD_MAX;
@@ -208,7 +219,7 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
     let staging_count = connection_count * server_read_bytes(options);
     var staging: u8[..] = [..staging_count];
     staging.resize(staging_count, 0);
-    let poll_count = connection_count + 2;
+    let poll_count = connection_count + listeners.len + 1;
     var fds: i32[..] = [..poll_count];
     fds.resize(poll_count, -1);
     var interests: i32[..] = [..poll_count];
@@ -235,7 +246,7 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
         http2: copy(http2),
         ..
     };
-    return run_owner_loop(storage, options, listener, wake, driver, O, Loop);
+    return run_owner_loop(storage, options, listeners, wake, driver, O, Loop);
 }
 
 fn bind_access_storage(serving_hooks: HookState&, input: u8[:], access_headers: HeaderField[:],
@@ -262,11 +273,11 @@ fn bind_owner_timing(connections: Connection[:], timing: TimingFacts[:], options
     }
 }
 
-fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
+fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage&) -> ServerResult {
     let demand = status_storage_demand(options, http2.requests.len);
     if demand.sources == 0 {
-        return run_owned_http1_storage(options, listener, wake, driver, hooks, copy(http2), O, Loop);
+        return run_owned_http1_storage(options, listeners, wake, driver, hooks, copy(http2), O, Loop);
     }
     var status: StatusSource[..] = [..demand.sources];
     status.resize(demand.sources, StatusSource {
@@ -303,12 +314,12 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listener: silly_
         source.h2_phases = h2_phases;
         serving_hooks.status_source .= source;
     }
-    return run_owned_http1_storage(options, listener, wake, driver, serving_hooks, copy(http2), O, Loop);
+    return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(http2), O, Loop);
 }
 
 fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
-    listener: silly_transport::Descriptor, wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
-    var owned_listener = listener;
+    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
+    var owned_listeners = listeners;
     var owned_wake = wake;
     let serving_hooks .= storage.hooks;
     serving_hooks.logger = options.resolved_logger;
@@ -320,7 +331,7 @@ fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
     if serving_hooks.status_source != null {
         status_tick(storage, options, status_clock());
     }
-    let result = Loop(storage, options, owned_listener, owned_wake, driver);
+    let result = Loop(storage, options, owned_listeners, owned_wake, driver);
     for index in storage.connections.len {
         h2_cancel_connection(storage.http2, index, driver, serving_hooks, O);
         let connection .= storage.connections[index];
@@ -328,13 +339,25 @@ fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
         release_connection(connection);
     }
     observe_server(driver, serving_hooks, ServerEvent.Stop, O);
-    silly_transport::close(owned_listener);
+    close_server_listener_set(owned_listeners);
     silly_transport::close(owned_wake);
     return if serving_hooks.failure == HookResult.Ok {
         result
     } else {
         hook_server_result(serving_hooks)
     };
+}
+
+fn close_server_listener_set(listeners: silly_transport::Descriptor[:]) {
+    for index in listeners.len {
+        let fd = listeners[index].fd;
+        for later in listeners.len {
+            if later > index && listeners[later].fd == fd {
+                listeners[later].fd = -1;
+            }
+        }
+        silly_transport::close(listeners[index]);
+    }
 }
 
 fn serve_buffered<H>(options: ServerOptions) -> ServerResult {
