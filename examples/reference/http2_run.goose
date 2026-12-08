@@ -152,6 +152,10 @@ fn run_http2_direct(port: i32, protocols: silly::ListenerProtocols,
         options.limits.head_bytes_max = 16 * 1024;
         options.limits.body_bytes_max = 64 * 1024;
         options.limits.output_bytes_max = 64 * 1024;
+        options.server_timing_enabled = test_server_timing_enabled();
+        let required = silly::server_required_buffer_bytes(options);
+        assert(required.ok);
+        options.buffer_bytes_max = required.bytes;
     }
     var budget_mode: u8[>..] = [];
     env("SILLY_H2_TEST_LIMITS", budget_mode);

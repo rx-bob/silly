@@ -782,8 +782,10 @@ Stream metadata grows 29,668 to 29,748 bytes for the two proxy snapshots.
 Executor work and reply fit in the existing 86,016-byte reserved payload slot.
 
 The independent Phase 2 script includes exact-budget accept/one-byte-short
-startup rejection for default and small owner profiles, TLS with a verified disposable
-CA and ALPN, H1 persistence and H2 multiplexing on the same small-budget listener, actual
+startup rejection for default and small owner profiles. Its small mixed TLS
+listener uses the checked budget (7,280,192 bytes, including TLS and H1
+informational reservation), verifies the disposable CA and ALPN, and proves
+H1 persistence and H2 multiplexing on that same listener. It also tests actual
 zero DATA credit and restoration, cancellation and capacity reuse, GOAWAY
 drain, informational responses, and application/timing trailers. The H2
 timing fixture proves the delayed final body boundary independently from

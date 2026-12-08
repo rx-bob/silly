@@ -256,6 +256,17 @@ fn checked_budget() {
     assert(small.ok && small.bytes == 3020352);
     options.server_timing_enabled = false;
     assert(silly::server_required_buffer_bytes(options).bytes == 3019584);
+    options.server_timing_enabled = true;
+    options.send_informational = silly::SendInformational.All;
+    options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
+        tls_provider: 1,
+        limits: silly::Http2Limits {
+            max_streams: 4,
+            ..
+        },
+        ..
+    };
+    assert(silly::server_required_buffer_bytes(options).bytes == 7280192);
     print("timing checked owner budgets verified");
 }
 
