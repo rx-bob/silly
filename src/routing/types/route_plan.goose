@@ -95,6 +95,8 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         response_policies: router.response_policies,
         early_fields: router.early_fields,
         access_log: access,
+        status_modules: router.status_modules,
+        status_duration_stats: router.status_duration_stats,
         host_scopes: router.host_scopes[..router.host_scopes.len],
         host_bindings: router.host_bindings[..router.host_bindings.len],
         host_listeners: host_listeners,

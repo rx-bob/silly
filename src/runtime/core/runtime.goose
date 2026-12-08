@@ -221,6 +221,7 @@ fn spawn_runtime_workers<C, W>(options: RuntimeOptions, handle: ShutdownHandle&,
                 executor: options.executor,
                 lane_writers: writers,
                 listener_count: listener_count,
+                owner_count: workers.len,
             }, seed);
         workers[owner].reader.fd = -1;
         start_runtime_monitor(workers[owner], false, owner, handle.reports_writer.fd);

@@ -9,6 +9,7 @@ import src.http2.session.requests;
 import src.http2.session.responses;
 import src.http2.wire.frames;
 import src.http2.wire.settings;
+import src.observability.status.counters;
 import src.server.core.server_options;
 import src.server.io.server_io;
 
@@ -245,6 +246,8 @@ fn h2c_reserve<D>(owner: H2OwnerStorage&, connection: Connection&, buffers: Conn
     let request .= owner.requests[key.slot];
     request = H2RequestSlot {
     };
+    status_h2_from_header(buffers.hooks.status_source, connection, key, true);
+    status_timing_phase(buffers.hooks.status_source, key.slot, true, key.slot_generation, 1, 2);
     request.headers = decoded;
     if !h2_prepare_request(request, connection, options, driver) {
         h2_stream_release(owner.streams, session.streams, key);

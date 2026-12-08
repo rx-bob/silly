@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.observability.status.counters;
 import src.server.core.server_access_log;
 import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
@@ -215,6 +216,10 @@ fn service_stream_write<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connect
     let result = stream_socket_write(slot, connection, buffers.head, options.work_bytes_per_turn);
     connection.completion.wire_bytes += result.count;
     if result.count > 0 {
+        if !connection.response_started {
+            status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
+                connection.request_generation, 4);
+        }
         connection.response_started = true;
         connection.active_ms = now;
     }

@@ -1,0 +1,111 @@
+# Two owners share one runtime epoch. Peer reports exercise the current and a foreign
+# epoch, monotonic sequences and the 1000 ms freshness boundary. The fresh peer owns
+# two H2 streams in a saturated, draining session. Local H1 occupancy ranges 0..33.
+# A view snapshots the public JSON on demand. A later owner transition leaves that
+# observation unchanged until the next view.
+def status_population(rows: Nat, omitted: Nat, fresh: Bool) : Nat
+  rows + omitted + (if fresh then 2 else 0 end)
+end
+
+machine StatusSnapshot
+  field sequence: Nat
+  field peer_total: Nat
+  field pending: Bool
+  field delivered: Nat
+  field cancelled: Nat
+  field timed: Nat
+  field rows: Nat
+  field omitted: Nat
+  field fresh: Bool
+  field owners: Nat
+  field missing_peer: Bool
+  field stale_peer: Bool
+  field main_visible: Bool
+  field events_visible: Bool
+  field saturated: Nat
+  field draining: Nat
+  field listed: Nat
+  field clipped: Nat
+  init()
+  action expire()
+  action view(main: Bool, allow_events: Bool)
+  action publish(epoch: Nat, sequence: Nat)
+  action start()
+  action finish(delivered: Bool)
+  action stale_timing()
+  action sample(rows: Nat)
+  invariant :bounded_rows do |s: StatusSnapshot|
+    s.rows <= 32
+  end
+  invariant :completed_samples do |s: StatusSnapshot|
+    s.timed == s.delivered
+  end
+  law :newer_same_epoch do |s: StatusSnapshot, epoch: Nat, sequence: Nat|
+    case s.publish(epoch, sequence)
+    when StepResult.accepted(n) then if epoch == 1 and sequence > s.sequence then n.sequence == sequence and n.peer_total == sequence and n.fresh else n.sequence == s.sequence and n.peer_total == s.peer_total end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :expiration do |s: StatusSnapshot|
+    case s.expire()
+    when StepResult.accepted(n) then not n.fresh and n.sequence == s.sequence
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :public_coverage_and_disclosure do |s: StatusSnapshot, main: Bool, allow_events: Bool|
+    case s.view(main, allow_events)
+    when StepResult.accepted(n) then n.main_visible == main and n.events_visible == allow_events and n.missing_peer == (s.sequence == 0) and n.stale_peer == (s.sequence > 0 and not s.fresh) and (if s.fresh then n.owners == 2 else n.owners == 1 end) and (if main and s.fresh then n.saturated == 1 and n.draining == 2 else n.saturated == 0 and n.draining == 0 end)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :clipped_merge_preserves_all_rows do |s: StatusSnapshot, main: Bool, allow_events: Bool|
+    case s.view(main, allow_events)
+    when StepResult.accepted(n) then if status_population(s.rows, s.omitted, s.fresh) <= 32 then n.listed == status_population(s.rows, s.omitted, s.fresh) and n.clipped == 0 else n.listed == 32 and n.clipped == status_population(s.rows, s.omitted, s.fresh) - 32 end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :h1_stale_time_inert do |s: StatusSnapshot|
+    case s.stale_timing()
+    when StepResult.accepted(n) then n.pending == s.pending and n.timed == s.timed and n.delivered == s.delivered
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :terminal_once do |s: StatusSnapshot, delivered: Bool|
+    case s.finish(delivered)
+    when StepResult.accepted(n) then not n.pending and (if s.pending and delivered then n.delivered == s.delivered + 1 and n.timed == s.timed + 1 and n.cancelled == s.cancelled else if s.pending then n.delivered == s.delivered and n.timed == s.timed and n.cancelled == s.cancelled + 1 else n.delivered == s.delivered and n.timed == s.timed and n.cancelled == s.cancelled end end)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :clipping_keeps_total do |s: StatusSnapshot, rows: Nat|
+    case s.sample(rows)
+    when StepResult.accepted(n) then if rows <= 32 then n.rows == rows and n.omitted == 0 else n.rows == 32 and n.omitted == 1 end
+    when StepResult.rejected(_) then true
+    end
+  end
+end
+
+# One actual H2 slot, two stream generations and either timing policy at startup.
+# Counts here cover the projected finite trace, below saturating i64 boundaries.
+machine StatusLease
+  field generation: Nat
+  field live: Bool
+  field enabled: Bool
+  field delivered: Nat
+  field cancelled: Nat
+  field timed: Nat
+  init(enabled: Bool)
+  action acquire()
+  action terminal(generation: Nat, delivered: Bool)
+  law :lease_terminal_generation do |s: StatusLease, generation: Nat, delivered: Bool|
+    case s.terminal(generation, delivered)
+    when StepResult.accepted(n) then if s.live and s.generation == generation then not n.live and (if delivered then n.delivered == s.delivered + 1 and n.cancelled == s.cancelled and (if s.enabled then n.timed == s.timed + 1 else n.timed == s.timed end) else n.cancelled == s.cancelled + 1 and n.delivered == s.delivered and n.timed == s.timed end) else n.live == s.live and n.delivered == s.delivered and n.cancelled == s.cancelled and n.timed == s.timed end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :lease_reuse_advances_generation do |s: StatusLease|
+    case s.acquire()
+    when StepResult.accepted(n) then n.live and n.generation == s.generation + 1 and n.timed == s.timed
+    when StepResult.rejected(_) then not (not s.live and s.generation < 2)
+    end
+  end
+end

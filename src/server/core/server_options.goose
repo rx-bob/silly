@@ -3,6 +3,7 @@ namespace silly;
 import quill from "../../../vendors/quill";
 
 import src.http2.session.streams;
+import src.observability.status.options;
 import src.server.connection.server_errors;
 import src.server.core.server_diagnostics;
 import src.server.core.server_http2_options;
@@ -251,6 +252,13 @@ enum ListenerProtocols {
 }
 
 struct ServerOptions {
+    status_modules: i64 = 0,
+    status_duration_stats: bool = false,
+    status_owner: i64 = 0,
+    status_expected: i64 = 1,
+    status_listener_count: i64 = 1,
+    status_epoch: i64 = 0,
+    status_started: i64 = -1,
     log_config: quill::Config = DEFAULT_SERVER_LOG,
     log_selection: ServerLog = ServerLog.Configured,
     resolved_logger: quill::Logger = DISABLED_LOGGER,
@@ -310,6 +318,12 @@ struct ServerResult {
 }
 
 fn valid_server_options(options: ServerOptions) -> bool {
+    if options.status_modules < 0 || (options.status_modules & STATUS_ALL) != options.status_modules
+        || options.status_expected < 1 || options.status_expected > 4
+        || options.status_owner < 0 || options.status_owner >= options.status_expected
+        || options.status_listener_count < 1 || options.status_listener_count > 4 {
+        return false;
+    }
     if (h2_listener(options.protocols) && options.tls_provider != 0)
         || (server_tls_provider(options) == 0) != (options.tls_context == 0) {
         return false;

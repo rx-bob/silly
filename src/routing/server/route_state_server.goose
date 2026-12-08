@@ -157,7 +157,10 @@ fn run_prepared_resolved_server_with_cleanup_and_errors<R, A, H, C, E>(options: 
         }
         return route_failure(plan.issue);
     }
-    return run_server_state_with_errors(options, listener, wake, driver, E) {
+    var settings = options;
+    settings.status_modules = plan.status_modules;
+    settings.status_duration_stats = plan.status_duration_stats;
+    return run_server_state_with_errors(settings, listener, wake, driver, E) {
         routes,
         ctx => dispatch_state_route(routes, ctx, H, C)
     };
@@ -168,6 +171,7 @@ fn dispatch_state_route<R, A, H, C>(driver: RouteDriver<R, A> & , ctx: BufferedC
         request: ctx.request,
         response: ctx.response,
         app: driver.app,
+        status_source: ctx.status_source,
         informational_output: ctx.informational_output,
         audit: ctx.audit,
         logger: ctx.logger,

@@ -2,6 +2,7 @@ namespace silly;
 
 import src.http2.session.streams;
 import src.http2.session.windows;
+import src.observability.status.options;
 import src.server.core.server_options;
 import src.streaming.core.continuation;
 
@@ -182,7 +183,53 @@ fn server_required_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
     if !h2.ok {
         return h2;
     }
-    return checked_buffer_add(base.bytes, h2.bytes);
+    let ordinary = checked_buffer_add(base.bytes, h2.bytes);
+    if !ordinary.ok {
+        return ordinary;
+    }
+    let status = status_buffer_bytes(options);
+    if !status.ok {
+        return status;
+    }
+    return checked_buffer_add(ordinary.bytes, status.bytes);
+}
+
+fn status_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
+    if options.status_modules == 0 && !options.status_duration_stats {
+        return BufferSizeResult {
+            ok: true,
+            ..
+        };
+    }
+    if options.status_expected < 1 || options.status_expected > 4 {
+        return BufferSizeResult {
+            ok: false
+        };
+    }
+    let peers = checked_buffer_mul(options.status_expected, 16384);
+    if !peers.ok {
+        return peers;
+    }
+    let fixed = checked_buffer_add(196608, peers.bytes);
+    if !fixed.ok {
+        return fixed;
+    }
+    if !options.status_duration_stats && (options.status_modules & STATUS_REQUESTS) == 0 {
+        return fixed;
+    }
+    let slots = checked_buffer_add(options.connections_max, server_http2_stream_capacity(options));
+    if !slots.ok {
+        return slots;
+    }
+    let sidecars = checked_buffer_mul(slots.bytes, if options.status_duration_stats {
+            64
+        } else {
+            32
+        });
+    if !sidecars.ok {
+        return sidecars;
+    }
+    return checked_buffer_add(fixed.bytes, sidecars.bytes);
 }
 
 fn protocol_tls_provider(protocols: ListenerProtocols, legacy: i64) -> i64 {

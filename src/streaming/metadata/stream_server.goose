@@ -84,7 +84,10 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
     var owned_listener = listener;
     var owned_wake = wake;
-    let ready = validate_stream_entry(options, owned_listener, owned_wake, plan.issue);
+    var resolved = options;
+    resolved.status_modules = plan.status_modules;
+    resolved.status_duration_stats = plan.status_duration_stats;
+    let ready = validate_stream_entry(resolved, owned_listener, owned_wake, plan.issue);
     if !ready.ok {
         return ready;
     }
@@ -127,7 +130,6 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
         }
         return result;
     }
-    var resolved = options;
     let access = prepare_direct_access(resolved, driver);
     defer close_local_access_registry(options.access_log_registry == 0, resolved.access_log_registry);
     if !access.ok {
@@ -195,6 +197,7 @@ fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: Buff
         audit: ctx.audit,
         logger: ctx.logger,
         route_captures: ctx.route_captures,
+        status_source: ctx.status_source,
     };
     dispatch_route(driver.lifecycle.plan, typed, H);
     if slot.start.selected && slot.start.defer_headers {

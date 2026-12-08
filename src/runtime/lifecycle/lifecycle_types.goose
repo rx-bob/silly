@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.observability.status.types;
 import src.runtime.execution.execution_types;
 import src.runtime.lifecycle.timeout_types;
 import src.server.connection.server_errors;
@@ -103,6 +104,7 @@ const EMPTY_ACCESS_HEADER_FIELDS: HeaderField[0] = [];
 let EMPTY_ACCESS_RENDER_STORAGE: u8[0] = [];
 
 struct HookState {
+    status_source: StatusSource? = null,
     logger: quill::Logger = DISABLED_LOGGER,
     error_logger: quill::Logger = DISABLED_LOGGER,
     log_owner: i64 = -1,

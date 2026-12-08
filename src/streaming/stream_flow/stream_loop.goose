@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.observability.status.snapshot;
 import src.server.io.server_buffers;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
@@ -62,7 +63,7 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
             timeout = 0;
         }
     }
-    return min(timeout, h2_stream_poll(storage, options, driver, now))as i32;
+    return status_wait(storage, now, min(timeout, h2_stream_poll(storage, options, driver, now)))as i32;
 }
 
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
@@ -117,6 +118,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
                 }
             }
             begin_direct_drain(storage, driver, clock.count, O);
+            status_tick(storage, options, clock.count, true);
             continue;
         }
         if !draining {
@@ -125,6 +127,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
                 return accepted;
             }
         }
+        status_tick(storage, options, clock.count, draining);
         service_stream_slots(storage, options, driver, clock.count, H, F, O);
         service_h2_stream_producers(storage, options, driver, clock.count, F, O);
     }
@@ -252,7 +255,7 @@ fn stream_accept_ready(storage: ServerStorage&, options: ServerOptions,
         };
     }
     if (storage.events[0] & silly_transport::READ) != 0 {
-        let accepted = accept_connections(storage.connections, listener, options, now);
+        let accepted = accept_connections(storage.connections, listener, options, now, storage.hooks.status_source);
         if accepted.status != silly_transport::IoStatus.Ready
             && accepted.status != silly_transport::IoStatus.WouldBlock
             && accepted.status != silly_transport::IoStatus.Interrupted {

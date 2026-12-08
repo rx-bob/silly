@@ -1,6 +1,13 @@
 namespace silly;
 
+import src.observability.status.options;
+import src.observability.status.snapshot;
+
 struct Context<A, S> {
+    status_source: StatusSource? = null,
+    status_view: StatusView = StatusView.None,
+    status_modules: i64 = 0,
+    status_path: const u8[:] = "",
     request: const Request&,
     response: Response&,
     app: A&,

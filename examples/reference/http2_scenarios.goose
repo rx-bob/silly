@@ -149,6 +149,7 @@ fn hint_route(ctx: Context&) {
 
 fn http2_routes(router: silly::Router<Route>&) {
     routes(router);
+    test_status_mount(router);
     router.get("/trailers", Route.Trailers);
     router.get("/empty-trailers", Route.EmptyTrailers);
     router.get("/large", Route.Stream);
@@ -192,7 +193,9 @@ fn large_hint_route(ctx: Context&) {
 }
 
 fn http2_handle(ctx: Context&, route: Route) {
-    if ctx.request.target == "/hint-large" {
+    if ctx.status_view != silly::StatusView.None {
+        test_status_handler(ctx);
+    } else if ctx.request.target == "/hint-large" {
         large_hint_route(ctx);
     } else if ctx.request.target == "/hint" || ctx.request.target == "/hint-held"
         || ctx.request.target == "/hint-serialized" || ctx.request.target == "/hint-expect"
@@ -229,6 +232,7 @@ thread_fn http2_worker(start: silly::WorkerStart, seed: i64) {
 }
 
 fn http2_stream_routes(router: silly::Router<Route>&, app: silly::NoState&) {
+    test_status_mount(router);
     router.get("/healthz", Route.Health);
     router.get("/stream/:id", Route.Stream);
     router.get("/deferred", Route.Service);
@@ -245,7 +249,9 @@ fn http2_stream_routes(router: silly::Router<Route>&, app: silly::NoState&) {
 }
 
 fn http2_stream_handle(ctx: silly::Context<silly::NoState, StreamState> & , route: Route) {
-    if route == Route.CreateWorkspace {
+    if ctx.status_view != silly::StatusView.None {
+        test_status_handler(ctx);
+    } else if route == Route.CreateWorkspace {
         ctx.stream_input(200, StreamState {
                 echo: true,
                 ..
@@ -365,4 +371,24 @@ thread_fn http2_executor_worker(start: silly::WorkerStart, seed: i64) {
 
 thread_fn http2_lane(start: silly::LaneStart, seed: i64) {
     silly::run_executor_lane<Route>(start, seed, initialize_http2, executor_routes, http2_handle, lifecycle_tls);
+}
+
+// This reference fixture binds only to loopback. Status is explicitly opt-in.
+fn test_status_mount(router: silly::Router<Route>&) {
+    var value: u8[>..] = [];
+    if env("SILLY_STATUS_TEST", value) {
+        router.status("/server-status", Route.Service, silly::StatusOptions {
+                duration_stats: value == "timed",
+                ..
+            });
+    }
+}
+
+fn test_status_handler<A, S>(ctx: silly::Context<A, S> & ) {
+    let auth = ctx.header("X-Test-Admin");
+    if !auth.present || auth.value != "status-fixture" {
+        ctx.respond_text(403, "denied");
+        return;
+    }
+    ctx.serve_status();
 }

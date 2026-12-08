@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.observability.access_log.types;
+import src.observability.status.publication;
 import src.routing.types.access_log_plan;
 import src.routing.types.route_plan;
 import src.runtime.execution.execution_types;
@@ -52,19 +53,12 @@ fn runtime_local_routes<Tag, R, A, D, H, L, E>(options: ServerOptions,
     D(router, app);
     var plan = prepare(router);
     var settings = options;
-    let prepared = validate_runtime_plan(plan, settings, start);
+    var prepared = validate_runtime_plan(plan, settings, start);
+    if prepared.ok {
+        prepared = prepare_runtime_status<Tag>(settings, plan, start);
+    }
     if !prepared.ok {
-        var control = silly_transport::Descriptor {
-            fd: start.wake
-        };
-        var result = prepared;
-        result.hook_failure = L(app, Lifecycle<R>.Stop {
-                owner: Owner {
-                    id: start.owner
-                },
-            });
-        silly_transport::close(control);
-        return result;
+        return runtime_plan_stop<R>(start, app, prepared, L);
     }
     var driver = LifecycleDriver<R, A> {
         plan: plan,
@@ -100,6 +94,49 @@ fn runtime_local_routes<Tag, R, A, D, H, L, E>(options: ServerOptions,
     return run_worker_state<Tag>(settings, silly_transport::Descriptor {
             fd: start.wake
         }, driver, E, dispatch, observe);
+}
+
+fn runtime_plan_stop<R, A, L>(start: WorkerStart, app: A&, prepared: ServerResult) -> ServerResult {
+    var control = silly_transport::Descriptor {
+        fd: start.wake
+    };
+    var result = prepared;
+    result.hook_failure = L(app, Lifecycle<R>.Stop {
+            owner: Owner {
+                id: start.owner
+            }
+        });
+    silly_transport::close(control);
+    return result;
+}
+
+fn prepare_runtime_status<Tag, R>(settings: ServerOptions&, plan: RoutePlan<R>&, start: WorkerStart) -> ServerResult {
+    settings.status_owner = start.owner;
+    settings.status_expected = start.owner_count;
+    settings.status_listener_count = start.listener_count;
+    settings.status_epoch = start.control_epoch;
+    publish_worker_report(start.report_wake, WorkerReport {
+            owner: start.owner,
+            status_prepared: true,
+            ok: true,
+            status_modules: plan.status_modules,
+            status_duration_stats: plan.status_duration_stats,
+            ..
+        });
+    if !status_policy_wait<Tag>(settings, start.control_epoch) || !valid_server_options(settings)
+        || !access_owner_storage_valid(settings, plan.access_log) {
+        return ServerResult {
+            ok: false,
+            stage: ServerStage.Startup,
+            error: ServerError.InvalidOptions,
+            message: "status storage budget or startup interrupted",
+            ..
+        };
+    }
+    return ServerResult {
+        ok: true,
+        ..
+    };
 }
 
 fn validate_runtime_plan<R>(plan: RoutePlan<R>&, options: ServerOptions&, start: WorkerStart) -> ServerResult {

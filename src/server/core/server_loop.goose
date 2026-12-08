@@ -6,6 +6,8 @@ import src.http2.session.connection;
 import src.http2.session.drain.lifecycle;
 import src.http2.session.driver;
 import src.http2.session.upgrade.upgrade;
+import src.observability.status.counters;
+import src.observability.status.snapshot;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_executor;
@@ -74,6 +76,7 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
             active_listener.fd = -1;
             active_wake.fd = -1;
             begin_direct_drain(storage, driver, clock.count, O);
+            status_tick(storage, options, clock.count, true);
             continue;
         }
         if !draining && (storage.events[0] & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
@@ -85,7 +88,8 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
             };
         }
         if !draining && (storage.events[0] & silly_transport::READ) != 0 {
-            let accepted = accept_connections(storage.connections, listener, options, clock.count);
+            let accepted = accept_connections(storage.connections, listener, options, clock.count,
+                storage.hooks.status_source);
             if accepted.status != silly_transport::IoStatus.Ready
                 && accepted.status != silly_transport::IoStatus.WouldBlock
                 && accepted.status != silly_transport::IoStatus.Interrupted {
@@ -97,6 +101,7 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
                 };
             }
         }
+        status_tick(storage, options, clock.count, draining);
         service_connections(storage, options, clock.count, driver, H, E, O);
     }
     return ServerResult {
@@ -143,7 +148,7 @@ fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
 }
 
 fn accept_connections(connections: Connection[:], listener: silly_transport::Descriptor,
-    options: ServerOptions, now: i64) -> silly_transport::IoResult {
+    options: ServerOptions, now: i64, status: StatusSource? = null) -> silly_transport::IoResult {
     let provider = server_tls_provider(options);
     for attempt in options.accepts_per_turn {
         let index = available_connection(connections);
@@ -162,6 +167,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             };
         }
         if provider != 0 && !handshake_slot_available(connections, options.handshakes_max) {
+            status_failed_handshake(status);
             handshake_failure(error_destination(options), "capacity", 0);
             var excess = result.descriptor;
             silly_transport::close(excess);
@@ -173,6 +179,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             session = silly_transport::silly_native_tls_create(provider, options.tls_context,
                 result.descriptor.fd);
             if session == 0 {
+                status_failed_handshake(status);
                 handshake_failure(error_destination(options), "session_create", 0);
                 var failed = result.descriptor;
                 silly_transport::close(failed);
@@ -197,6 +204,9 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             active_ms: now,
             ..
         };
+        if session == 0 {
+            status_plain_setup(status, now);
+        }
     }
     return silly_transport::IoResult {
         status: silly_transport::IoStatus.Ready,
@@ -276,6 +286,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     }
     if connection.phase == ConnectionPhase.Handshake {
         service_tls_handshake(connection, now, error_destination(options));
+        status_tls(storage.hooks, connection, now);
         return;
     }
     if service_protocol_connection(storage, options, now, driver, index, buffers, H, E, O) {
@@ -352,6 +363,12 @@ fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerO
     if connection.phase == ConnectionPhase.Closing {
         release_connection(connection);
         return;
+    }
+    if connection.phase == ConnectionPhase.Handshake {
+        let source = storage.hooks.status_source;
+        if source && (source.modules & STATUS_SSL) != 0 {
+            source.counters.failed = status_add(source.counters.failed, 1);
+        }
     }
     connection.completion.timeout = connection_timeout(connection, options, now);
     request_timeout(connection, connection_buffers(storage, options, index), options, E);

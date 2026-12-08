@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.observability.status.counters;
 import src.runtime.core.runtime_control;
 import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_driver;
@@ -111,6 +112,9 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
                 ..
             }, E);
         return true;
+    }
+    if rendered_error {
+        status_generated(storage.hooks.status_source, execution_status(outcome));
     }
     stage_executor_reply(connection, buffers, reply, now);
     return true;

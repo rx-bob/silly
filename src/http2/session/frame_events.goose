@@ -7,10 +7,15 @@ import src.http2.session.requests;
 import src.http2.session.responses;
 import src.http2.wire.frames;
 import src.http2.wire.settings;
+import src.observability.status.counters;
 
 fn h2_reset_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, id: i64,
     error: i64, driver: D&, hooks: HookState&) {
     let key = h2_stream_find(owner.streams, session.streams.slot, session.generation, id);
+    if error != 0 && error != 7 && error != 8
+        && (key.slot < 0 || !owner.requests[key.slot].cancelled) {
+        status_h2_reset(hooks.status_source);
+    }
     if key.slot >= 0 {
         h2_complete_request(owner, session, key, driver, hooks, TransferOutcome.Cancelled, O);
     }
@@ -21,6 +26,7 @@ fn h2_reset_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, i
 
 fn h2_deliver_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     turn: H2Turn&, driver: D&) {
+    status_timing_phase(turn.hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, 2);
     let stream .= owner.streams.slots[key.slot];
     let request .= owner.requests[key.slot];
     let head = h2_request_head(request.headers);
@@ -102,16 +108,19 @@ fn h2_open_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
     }
     if h2_drain_refuses(session, id) {
         session.streams.highest = id;
+        status_refuse(turn.hooks);
         h2_control_code(session, 3, id, 7);
         return;
     }
     if h2_delay_active(session) && owner.streams.free_slots.len <= 1 {
         session.streams.highest = id;
+        status_refuse(turn.hooks);
         h2_control_code(session, 3, id, 7);
         return;
     }
     let key = h2_stream_open(owner.streams, session.streams, connection.slot, connection.generation, id);
     if key.slot < 0 {
+        status_refuse(turn.hooks);
         h2_control_code(session, 3, id, 7);
         return;
     }
@@ -123,6 +132,8 @@ fn h2_open_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
     let request .= owner.requests[key.slot];
     request = H2RequestSlot {
     };
+    status_h2_from_header(turn.hooks.status_source, connection, key);
+    status_timing_phase(turn.hooks.status_source, key.slot, true, key.slot_generation, id as u64, 1);
     request.headers = decoded.fields;
     h2_observe_lease(owner, session, connection, key, turn.hooks);
     if !h2_prepare_request(request, connection, turn.options, driver) {
@@ -156,6 +167,10 @@ fn h2_handle_headers<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionSt
         if (header.stream_id & 1) == 0 {
             h2_fail(session, 1);
             return;
+        }
+        if header.stream_id > session.streams.highest {
+            status_timing_begin(turn.hooks.status_source, connection.slot, false,
+                connection.generation, header.stream_id as u64);
         }
         session.block_stream = header.stream_id;
         session.block_end = (header.flags & 1) != 0;
@@ -408,6 +423,9 @@ fn h2_handle_frame<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
             } else {
                 let key = h2_stream_find(owner.streams, session.streams.slot, session.generation, header.stream_id);
                 if key.slot >= 0 {
+                    if !owner.requests[key.slot].cancelled {
+                        status_peer_cancel(turn.hooks.status_source);
+                    }
                     h2_delay_peer_cancel(session, owner.requests[key.slot], turn.now);
                     h2_complete_request(owner, session, key, driver, turn.hooks, TransferOutcome.Cancelled, O);
                 }

@@ -1,5 +1,6 @@
 import src.routing.router.early_hints;
 import src.routing.router.router;
+import src.routing.router.status;
 import src.routing.types.route_types;
 
 fn get<R>(router: silly::Router<R>&, path: u8[:], action: R,
@@ -92,4 +93,10 @@ fn execution<R>(router: silly::Router<R>&, policy: silly::ExecutionClass) {
 
 fn configure_early_hints<R>(router: silly::Router<R>&, fields: silly::HeaderView[:]) {
     silly::configure_early_hints(router, fields);
+}
+
+fn status<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::StatusOptions = silly::StatusOptions {
+    }) {
+    silly::status(router, path, action, options);
 }

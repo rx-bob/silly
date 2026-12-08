@@ -1,0 +1,103 @@
+require "LAWS"
+implement StatusSnapshot
+  def init() : StepResult(StatusSnapshot)
+    StepResult.accepted(StatusSnapshot.new(sequence: 0, peer_total: 0, pending: false, delivered: 0, cancelled: 0, timed: 0, rows: 0, omitted: 0, fresh: false, owners: 1, missing_peer: true, stale_peer: false, main_visible: true, events_visible: true, saturated: 0, draining: 0, listed: 0, clipped: 0))
+  end
+  on publish(epoch: Nat, sequence: Nat) do
+    if epoch == 1 and sequence > self.sequence
+      self.with(sequence: sequence, peer_total: sequence, fresh: true)
+    else
+      self
+    end
+  end
+  on expire() do
+    self.with(fresh: false)
+  end
+  on view(main: Bool, allow_events: Bool) do
+    self.with(owners: if self.fresh then 2 else 1 end, missing_peer: self.sequence == 0, stale_peer: self.sequence > 0 and not self.fresh, main_visible: main, events_visible: allow_events, saturated: if main and self.fresh then 1 else 0 end, draining: if main and self.fresh then 2 else 0 end, listed: if status_population(self.rows, self.omitted, self.fresh) <= 32 then status_population(self.rows, self.omitted, self.fresh) else 32 end, clipped: if status_population(self.rows, self.omitted, self.fresh) <= 32 then 0 else status_population(self.rows, self.omitted, self.fresh) - 32 end)
+  end
+  on start() do
+    self.with(pending: true)
+  end
+  on stale_timing() do
+    self
+  end
+  on finish(delivered: Bool) do
+    if self.pending
+      if delivered
+        self.with(pending: false, delivered: self.delivered + 1, timed: self.timed + 1)
+      else
+        self.with(pending: false, cancelled: self.cancelled + 1)
+      end
+    else
+      self
+    end
+  end
+  on sample(rows: Nat) do
+    guard rows <= 33, :unsupported
+    if rows <= 32
+      self.with(rows: rows, omitted: 0)
+    else
+      self.with(rows: 32, omitted: 1)
+    end
+  end
+end
+proof :bounded_rows do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when StatusSnapshotAction.publish(epoch, sequence) then qed
+    when StatusSnapshotAction.expire then qed
+    when StatusSnapshotAction.view(main, allow_events) then qed
+    when StatusSnapshotAction.start then qed
+    when StatusSnapshotAction.finish(delivered) then qed
+    when StatusSnapshotAction.stale_timing then qed
+    when StatusSnapshotAction.sample(rows) then qed
+    end
+  end
+end
+proof :completed_samples do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when StatusSnapshotAction.publish(epoch, sequence) then qed
+    when StatusSnapshotAction.expire then qed
+    when StatusSnapshotAction.view(main, allow_events) then qed
+    when StatusSnapshotAction.start then qed
+    when StatusSnapshotAction.finish(delivered) then qed
+    when StatusSnapshotAction.stale_timing then qed
+    when StatusSnapshotAction.sample(rows) then qed
+    end
+  end
+end
+proof :newer_same_epoch do |s, epoch, sequence| qed end
+proof :h1_stale_time_inert do |s| qed end
+proof :terminal_once do |s, delivered| qed end
+proof :clipping_keeps_total do |s, rows| qed end
+
+proof :expiration do |s| qed end
+proof :public_coverage_and_disclosure do |s, main, allow_events| qed end
+proof :clipped_merge_preserves_all_rows do |s, main, allow_events| qed end
+
+implement StatusLease
+  def init(enabled: Bool) : StepResult(StatusLease)
+    StepResult.accepted(StatusLease.new(generation: 0, live: false, enabled: enabled, delivered: 0, cancelled: 0, timed: 0))
+  end
+  on acquire() do
+    guard not self.live and self.generation < 2, :busy
+    self.with(generation: self.generation + 1, live: true)
+  end
+  on terminal(generation: Nat, delivered: Bool) do
+    if self.live and self.generation == generation
+      if delivered
+        self.with(live: false, delivered: self.delivered + 1, timed: self.timed + (if self.enabled then 1 else 0 end))
+      else
+        self.with(live: false, cancelled: self.cancelled + 1)
+      end
+    else
+      self
+    end
+  end
+end
+proof :lease_terminal_generation do |s, generation, delivered| qed end
+proof :lease_reuse_advances_generation do |s| qed end
