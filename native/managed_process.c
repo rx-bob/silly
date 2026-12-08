@@ -1,4 +1,6 @@
+#ifdef __linux__
 #define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -49,8 +51,37 @@ static int copy_text(ManagedBytes input, char out[4096]) {
     return 0;
 }
 
+static int find_entry_on_path(const char *name, const char *cwd, char *entry, size_t capacity) {
+    int n = -1;
+    const char *path = getenv("PATH");
+    if (!path) {
+        return -1;
+    }
+    char *copy = strdup(path);
+    char *part = copy;
+    if (!copy) {
+        return -1;
+    }
+    while (part) {
+        char *dir = strsep(&part, ":");
+        if (dir[0] == '/') {
+            n = snprintf(entry, capacity, "%s/%s", dir, name);
+        } else {
+            n = snprintf(entry, capacity, "%s/%s/%s", cwd, dir, name);
+        }
+        if (n > 0 && n < (int)capacity && access(entry, X_OK) == 0) {
+            break;
+        }
+        n = -1;
+    }
+    free(copy);
+    return n;
+}
+
 int64_t silly_managed_entry(ManagedBytes input, ManagedBuffer output) {
-    char name[4096], cwd[4096], entry[4096];
+    char name[4096];
+    char cwd[4096];
+    char entry[4096];
     int error = copy_text(input, name);
     if (error || !getcwd(cwd, sizeof cwd)) {
         return -1;
@@ -61,27 +92,7 @@ int64_t silly_managed_entry(ManagedBytes input, ManagedBuffer output) {
     } else if (strchr(name, '/')) {
         n = snprintf(entry, sizeof entry, "%s/%s", cwd, name);
     } else {
-        const char *path = getenv("PATH");
-        if (!path) {
-            return -1;
-        }
-        char *copy = strdup(path), *part = copy;
-        if (!copy) {
-            return -1;
-        }
-        while (part) {
-            char *dir = strsep(&part, ":");
-            if (dir[0] == '/') {
-                n = snprintf(entry, sizeof entry, "%s/%s", dir, name);
-            } else {
-                n = snprintf(entry, sizeof entry, "%s/%s/%s", cwd, dir, name);
-            }
-            if (n > 0 && n < (int)sizeof entry && access(entry, X_OK) == 0) {
-                break;
-            }
-            n = -1;
-        }
-        free(copy);
+        n = find_entry_on_path(name, cwd, entry, sizeof entry);
     }
     if (n <= 0 || n >= (int)sizeof entry || n > output.len) {
         return -1;
@@ -109,7 +120,8 @@ int64_t silly_managed_log(ManagedBytes input) {
     return error;
 }
 
-static volatile sig_atomic_t reload_pending, stop_pending;
+static volatile sig_atomic_t reload_pending;
+static volatile sig_atomic_t stop_pending;
 
 static void notify(int sig) {
     if (sig == SIGHUP) {
@@ -146,9 +158,39 @@ int64_t silly_managed_notice(void) {
     return 0;
 }
 
+static int set_spawn_attributes(posix_spawnattr_t *attrs) {
+    int err = 0;
+    sigset_t mask;
+    sigset_t defaults;
+    sigemptyset(&mask);
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGTERM);
+    sigaddset(&defaults, SIGINT);
+    sigaddset(&defaults, SIGHUP);
+    sigaddset(&defaults, SIGPIPE);
+    if (!err) {
+        err = posix_spawnattr_setsigmask(attrs, &mask);
+    }
+    if (!err) {
+        err = posix_spawnattr_setsigdefault(attrs, &defaults);
+    }
+    unsigned short flags =
+        (unsigned short)POSIX_SPAWN_SETSIGMASK | (unsigned short)POSIX_SPAWN_SETSIGDEF;
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
+    flags |= (unsigned short)POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+    if (!err) {
+        err = posix_spawnattr_setflags(attrs, (short)flags);
+    }
+    return err;
+}
+
 int64_t silly_managed_spawn(
     ManagedBytes executable, ManagedBytes config, ManagedFds originals, ManagedBytes mode) {
-    char path[4096], conf[4096], flag[4096], count[4];
+    char path[4096];
+    char conf[4096];
+    char flag[4096];
+    char count[4];
     if (copy_text(executable, path) || copy_text(config, conf) || copy_text(mode, flag) ||
         originals.len < 1 || originals.len > 5) {
         return -EINVAL;
@@ -188,25 +230,8 @@ int64_t silly_managed_spawn(
         err = posix_spawn_file_actions_addclosefrom_np(&actions, (int)originals.len + 3);
     }
 #endif
-    sigset_t mask, defaults;
-    sigemptyset(&mask);
-    sigemptyset(&defaults);
-    sigaddset(&defaults, SIGTERM);
-    sigaddset(&defaults, SIGINT);
-    sigaddset(&defaults, SIGHUP);
-    sigaddset(&defaults, SIGPIPE);
     if (!err) {
-        err = posix_spawnattr_setsigmask(&attrs, &mask);
-    }
-    if (!err) {
-        err = posix_spawnattr_setsigdefault(&attrs, &defaults);
-    }
-    short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
-#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
-    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
-#endif
-    if (!err) {
-        err = posix_spawnattr_setflags(&attrs, flags);
+        err = set_spawn_attributes(&attrs);
     }
     pid_t pid = 0;
     if (!err) {
@@ -219,31 +244,49 @@ int64_t silly_managed_spawn(
             close(copies[i]);
         }
     }
-    return err ? -err : pid;
+    if (err) {
+        return -err;
+    }
+    return pid;
 }
 
 int64_t silly_managed_reap(int32_t pid) {
     int status;
     pid_t result = waitpid(pid, &status, WNOHANG);
     if (result < 0) {
-        return errno == EINTR ? 0 : -errno;
+        if (errno == EINTR) {
+            return 0;
+        }
+        return -errno;
     }
     if (result == 0) {
         return 0;
     }
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 1 : 2;
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        return 1;
+    }
+    return 2;
 }
 
 int64_t silly_managed_kill(int32_t pid) {
-    return pid > 0 && kill(pid, SIGKILL) ? errno : 0;
+    if (pid > 0 && kill(pid, SIGKILL)) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_managed_terminate(int32_t pid) {
-    return pid > 0 && kill(pid, SIGTERM) ? errno : 0;
+    if (pid > 0 && kill(pid, SIGTERM)) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_managed_cloexec(int32_t fd) {
-    return fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ? errno : 0;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_managed_socket(int32_t fd, ManagedFields fields, ManagedBuffer bytes) {
@@ -253,7 +296,7 @@ int64_t silly_managed_socket(int32_t fd, ManagedFields fields, ManagedBuffer byt
 #ifdef __APPLE__
     struct socket_fdinfo info = { 0 };
     if (proc_pidfdinfo(getpid(), fd, PROC_PIDFDSOCKETINFO, &info, sizeof info) != sizeof info ||
-        !(info.psi.soi_options & SO_ACCEPTCONN)) {
+        !((unsigned int)info.psi.soi_options & (unsigned int)SO_ACCEPTCONN)) {
         return -1;
     }
 #else

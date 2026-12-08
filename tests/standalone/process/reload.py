@@ -3,6 +3,7 @@ import hashlib
 import http.client
 import os
 import pathlib
+import re
 import resource
 import shutil
 import signal
@@ -312,11 +313,23 @@ def descriptor_roles(binary):
         conf = cwd / "silly.conf"
         text = configure(port, "old") + "max-connections: 8\n"
         conf.write_text(text)
-        # Two inherited descriptors plus stdio; two roots, 8 clients, 16
-        # executor slots + 2 worker FDs, and 3 reporter descriptors.
-        def limits():
-            resource.setrlimit(resource.RLIMIT_NOFILE, (16, 36))
-        proc = subprocess.Popen([binary, "-m", "master"], cwd=cwd, preexec_fn=limits)
+        log = cwd / "error.log"
+        def limits(hard):
+            def apply_limits():
+                resource.setrlimit(resource.RLIMIT_NOFILE, (16, hard))
+            return apply_limits
+
+        probe = subprocess.run([binary, "-m", "master"], cwd=cwd,
+                               preexec_fn=limits(20), capture_output=True, timeout=25)
+        assert probe.returncode != 0
+        assert not (cwd / "silly.pid").exists()
+        diagnostic = log.read_text()
+        match = re.search(r"insufficient hard limit.*required/minimum target (\d+)", diagnostic)
+        assert match, diagnostic
+        target = int(match.group(1))
+        assert target > 20
+        log.unlink()
+        proc = subprocess.Popen([binary, "-m", "master"], cwd=cwd, preexec_fn=limits(target))
         try:
             wait_for(lambda: get(port) == b"old")
             conf.write_text(text.replace("max-connections: 8", "max-connections: 9")
@@ -324,10 +337,11 @@ def descriptor_roles(binary):
             proc.send_signal(signal.SIGHUP)
             wait_for(lambda: "candidate preparation or handoff failed" in (cwd / "error.log").read_text())
             assert get(port) == b"old"
+            assert re.search(rf"insufficient hard limit.*required/minimum target {target + 1}\b", log.read_text())
             conf.write_text(text.replace("file.dir: old", "file.dir: new"))
             proc.send_signal(signal.SIGHUP)
             wait_for(lambda: get(port) == b"new")
-            print("managed worker hard nofile=36 permits exact target, rejects one-below replacement")
+            print(f"managed worker hard nofile={target} permits exact target, rejects one-below replacement")
         finally:
             if proc.poll() is None:
                 proc.terminate()
