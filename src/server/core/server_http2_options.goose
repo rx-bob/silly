@@ -20,12 +20,20 @@ fn protocol_http2_limits(protocols: ListenerProtocols) -> Http2Limits {
     };
 }
 
+fn protocol_allow_h2c_upgrade(protocols: ListenerProtocols) -> bool {
+    return match protocols {
+        Http1 => false,
+        Http1AndHttp2 selected => selected.allow_h2c_upgrade,
+    };
+}
+
 fn valid_http2_limits(limits: Http2Limits) -> bool {
     return limits.max_streams > 0 && limits.max_streams <= H2_MAX_STREAMS
         && limits.max_running_requests >= 1 && limits.max_running_requests <= 256
         && limits.max_streaming_requests >= 1 && limits.max_streaming_requests <= 256
         && limits.input_window_bytes >= 1 && limits.input_window_bytes <= H2_MAX_CREDIT
-        && limits.idle_timeout_ms > 0;
+        && limits.idle_timeout_ms > 0 && limits.graceful_shutdown_timeout_ms >= 0
+        && limits.dos_delay_ms >= 0;
 }
 
 fn server_http2_stream_capacity(options: ServerOptions) -> i64 {
@@ -91,7 +99,7 @@ fn checked_h2_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
             ..
         };
     }
-    let per_connection = 131072 + H2_MAX_STREAMS * 128;
+    let per_connection = 131200 + H2_MAX_STREAMS * 128;
     let stream_base = checked_buffer_add(262144, server_http2_request_bytes(options));
     if !stream_base.ok {
         return BufferSizeResult {

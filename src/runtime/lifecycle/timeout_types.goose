@@ -8,4 +8,5 @@ enum TimeoutKind {
     Write,
     Execution,
     Handshake,
+    Drain,
 }

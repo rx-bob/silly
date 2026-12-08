@@ -34,6 +34,8 @@ fn::main() {
 
     h2_streams_test::default_limits();
     h2_streams_test::custom_limits();
+    h2_streams_test::listener_policy();
+    h2_streams_test::clock_boundary();
 }
 
 fn default_limits() {
@@ -45,6 +47,12 @@ fn default_limits() {
     assert(silly::valid_server_options(options));
     assert(silly::server_http2_stream_capacity(options) == 2);
     assert(silly::server_http2_input_window_capacity(options) == silly::H2_INITIAL_CREDIT);
+    let defaults = silly::protocol_http2_limits(options.protocols);
+    assert(defaults.graceful_shutdown_timeout_ms == 0);
+    assert(defaults.dos_delay_ms == 100);
+    assert(silly::protocol_allow_h2c_upgrade(options.protocols));
+    assert(silly::protocol_http2_limits(silly::ListenerProtocols.Http1).graceful_shutdown_timeout_ms == 0);
+    assert(!silly::protocol_allow_h2c_upgrade(silly::ListenerProtocols.Http1));
     options.buffer_bytes_max = 280 * 1024 * 1024;
     assert(!silly::valid_server_options(options));
     options.protocols = silly::ListenerProtocols.Http1;
@@ -65,11 +73,14 @@ fn custom_limits() {
         ..
     };
     sizing.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        allow_h2c_upgrade: false,
         limits: silly::Http2Limits {
             max_streams: 4,
             max_running_requests: 4,
             max_streaming_requests: 3,
             input_window_bytes: 131072,
+            graceful_shutdown_timeout_ms: 5000,
+            dos_delay_ms: 0,
             ..
         },
     };
@@ -91,8 +102,43 @@ fn custom_limits() {
     assert(silly::valid_server_options(sizing));
     sizing.buffer_bytes_max = exact - 1;
     assert(!silly::valid_server_options(sizing));
+    h2_streams_test::invalid_intervals(sizing, exact);
+    h2_streams_test::large_reservation(sizing);
+}
+
+fn listener_policy() {
+    var options = silly::ServerOptions {
+        protocols: silly::ListenerProtocols.Http1,
+        ..
+    };
+    options.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        allow_h2c_upgrade: false,
+        limits: silly::Http2Limits {
+            max_running_requests: 4,
+            graceful_shutdown_timeout_ms: 5000,
+            dos_delay_ms: 0,
+            ..
+        },
+    };
+    options.listener_protocols[1] = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            ..
+        },
+    };
+    assert(silly::protocol_http2_limits(options.listener_protocols[0]).graceful_shutdown_timeout_ms == 5000);
+    assert(silly::protocol_http2_limits(options.listener_protocols[1]).graceful_shutdown_timeout_ms == 0);
+    assert(!silly::protocol_allow_h2c_upgrade(options.listener_protocols[0]));
+    assert(silly::protocol_allow_h2c_upgrade(options.listener_protocols[1]));
+}
+
+fn clock_boundary() {
     assert(!silly::checked_buffer_add(0x7fffffffffffffff, 1).ok);
     assert(!silly::checked_buffer_mul(0x7fffffffffffffff, 2).ok);
+    assert(silly::timeout_remaining(0x7fffffffffffffff, 0x7ffffffffffffffa, 10) == 5);
+    assert(silly::timeout_elapsed(0x7fffffffffffffff, 0, 10));
+}
+
+fn invalid_intervals(sizing: silly::ServerOptions, exact: i64) {
     var invalid = sizing;
     invalid.buffer_bytes_max = exact;
     invalid.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
@@ -103,6 +149,25 @@ fn custom_limits() {
     };
     assert(!silly::valid_server_options(invalid));
 
+    var invalid_interval = sizing;
+    invalid_interval.buffer_bytes_max = exact;
+    invalid_interval.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            graceful_shutdown_timeout_ms: -1,
+            ..
+        },
+    };
+    assert(!silly::valid_server_options(invalid_interval));
+    invalid_interval.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            dos_delay_ms: -1,
+            ..
+        },
+    };
+    assert(!silly::valid_server_options(invalid_interval));
+}
+
+fn large_reservation(sizing: silly::ServerOptions) {
     var large = sizing;
     large.listener_protocols[0] = silly::ListenerProtocols.Http1AndHttp2 {
         limits: silly::Http2Limits {

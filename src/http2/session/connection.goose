@@ -5,6 +5,8 @@ import quill from "../../../vendors/quill";
 import std;
 
 import src.http2.hpack.hpack;
+import src.http2.session.admission.delay;
+import src.http2.session.drain.types;
 import src.http2.session.observations.observations;
 import src.http2.session.output;
 import src.http2.session.streams;
@@ -13,7 +15,6 @@ import src.http2.wire.settings;
 
 const H2_HEADER_BLOCK_MAX = 32768;
 const H2_CONTROL_CAP = 64;
-
 struct H2ControlFrame {
     kind: u8,
     flags: u8,
@@ -24,6 +25,8 @@ struct H2ControlFrame {
 }
 
 struct H2ConnectionState {
+    admission_delay: H2AdmissionDelay = H2AdmissionDelay {
+    },
     generation: u64 = 0,
     limits: Http2Limits = Http2Limits {
     },
@@ -64,6 +67,14 @@ struct H2ConnectionState {
     streaming_requests: i64 = 0,
     server_work_blocked: bool = false,
     write_progress_ms: i64 = -1,
+    drain_phase: H2DrainPhase = H2DrainPhase.Open,
+    drain_requested_ms: i64 = -1,
+    drain_announcement_ms: i64 = -1,
+    drain_half_close_ms: i64 = -1,
+    drain_cutoff: i64 = 0,
+    drain_cutoff_frozen: bool = false,
+    acted_stream_id: i64 = 0,
+    last_goaway_stream_id: i64 = 0,
     peer_last_stream_id: i64 = H2_MAX_CREDIT,
     failed: bool = false,
 }
@@ -187,7 +198,12 @@ fn h2_fail(session: H2ConnectionState&, code: i64) {
         return;
     }
     session.failed = true;
-    let last = h2_u32(session.streams.highest);
+    let last_id = if session.drain_cutoff_frozen {
+        session.drain_cutoff
+    } else {
+        session.acted_stream_id
+    };
+    let last = h2_u32(last_id);
     let error = h2_u32(code);
     var payload: u8[..8] = [];
     payload.append(last);
@@ -324,7 +340,7 @@ fn h2_peer_waiting(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool 
 }
 
 fn h2_next_pending(owner: H2OwnerStorage&, session: H2ConnectionState&) -> H2StreamKey {
-    if !session.failed && session.running_requests < session.limits.max_running_requests {
+    if !session.failed && !h2_delay_active(session) && session.running_requests < session.limits.max_running_requests {
         for key in session.pending_keys {
             if !h2_stream_current(owner.streams, key) {
                 continue;
@@ -373,7 +389,10 @@ fn h2_next_credit(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
 
 fn h2_output_ready(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
     return session.failed || !h2_offer_empty(session.offer) || session.control_count > 0
-        || session.output_continuation.slot >= 0 || session.ready_keys.len > 0 || h2_credit_ready(owner, session);
+        || session.drain_phase == H2DrainPhase.AnnouncementPending
+        || session.drain_phase == H2DrainPhase.FinalPending
+        || session.output_continuation.slot >= 0 || session.ready_keys.len > 0
+        || h2_credit_ready(owner, session);
 }
 
 fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: i64) -> bool {

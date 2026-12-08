@@ -3,7 +3,9 @@ namespace silly;
 import std;
 
 import src.http2.session.connection;
+import src.http2.session.drain.lifecycle;
 import src.http2.session.driver;
+import src.http2.session.upgrade.upgrade;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_executor;
@@ -35,12 +37,14 @@ struct ServerStorage {
 
 fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
     listener: silly_transport::Descriptor, wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
-    var running = true;
-    while running {
+    var draining = false;
+    var active_listener = listener;
+    var active_wake = wake;
+    while !draining || direct_h2_remaining(storage.connections) {
         if storage.hooks.failure != HookResult.Ok {
             return hook_server_result(storage.hooks);
         }
-        prepare_poll(storage, listener, wake);
+        prepare_poll(storage, active_listener, active_wake);
         let timeout = server_poll_timeout(storage, options);
         let ready = silly_transport::poll(storage.fds, storage.interests, storage.events, timeout);
         if ready.status == silly_transport::IoStatus.Interrupted {
@@ -63,11 +67,14 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
                 system_error: clock.error,
             };
         }
-        if storage.events[1] != 0 {
-            running = false;
+        if !draining && storage.events[1] != 0 {
+            draining = true;
+            active_listener.fd = -1;
+            active_wake.fd = -1;
+            begin_direct_drain(storage, driver, clock.count, O);
             continue;
         }
-        if (storage.events[0] & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
+        if !draining && (storage.events[0] & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
             return ServerResult {
                 ok: false,
                 error: ServerError.Listen,
@@ -75,7 +82,7 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
                 ..
             };
         }
-        if (storage.events[0] & silly_transport::READ) != 0 {
+        if !draining && (storage.events[0] & silly_transport::READ) != 0 {
             let accepted = accept_connections(storage.connections, listener, options, clock.count);
             if accepted.status != silly_transport::IoStatus.Ready
                 && accepted.status != silly_transport::IoStatus.WouldBlock
@@ -94,6 +101,33 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
         ok: true,
         ..
     };
+}
+
+fn direct_h2_remaining(connections: Connection[:]) -> bool {
+    for &connection in connections {
+        if connection.h2_active && connection.phase != ConnectionPhase.Free {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn begin_direct_drain<D, O>(storage: ServerStorage&, driver: D&, now: i64) {
+    for index in storage.connections.len {
+        let connection .= storage.connections[index];
+        if connection.phase == ConnectionPhase.Free {
+            continue;
+        }
+        connection.draining = true;
+        if connection.h2_active {
+            h2_begin_drain(storage.http2, storage.http2.connections[index], now);
+        } else if connection.h2_upgrading {
+            h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+        } else {
+            finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+            release_connection(connection);
+        }
+    }
 }
 
 fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
@@ -146,6 +180,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
         connections[index] = Connection {
             accepted_ms: now,
             h2_allowed: h2_listener(options.protocols),
+            allow_h2c_upgrade: protocol_allow_h2c_upgrade(options.protocols),
             h2_detecting: h2_listener(options.protocols) && session == 0,
             http2_limits: protocol_http2_limits(options.protocols),
             tls_provider: provider,
@@ -241,19 +276,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         service_tls_handshake(connection, now, error_destination(options));
         return;
     }
-    if connection.h2_detecting {
-        h2_detect_preface(storage.http2, connection, buffers.staging, driver, storage.hooks, now, O);
-        return;
-    }
-    if connection.h2_active {
-        var turn = H2Turn {
-            options: options,
-            hooks: storage.hooks,
-            staging: buffers.staging,
-            events: events,
-            now: now,
-        };
-        service_h2_connection(storage.http2, connection, turn, driver, H, E, O);
+    if service_protocol_connection(storage, options, now, driver, index, buffers, H, E, O) {
         return;
     }
     if connection.phase == ConnectionPhase.Executing {
@@ -273,25 +296,44 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     service_connection_http(storage, options, now, driver, index, buffers, H, E, O);
 }
 
+fn service_protocol_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
+    now: i64, driver: D&, index: i64, buffers: ConnectionBuffers) -> bool {
+    let connection .= storage.connections[index];
+    let events = storage.events[index + 2];
+    if connection.h2_upgrading {
+        var turn = H2Turn {
+            options: options,
+            hooks: storage.hooks,
+            staging: buffers.staging,
+            events: events,
+            now: now,
+        };
+        h2c_progress(storage.http2, connection, turn, driver, H, E, O);
+        return true;
+    }
+    if connection.h2_detecting {
+        h2_detect_preface(storage.http2, connection, buffers.staging, driver, storage.hooks, now, O);
+        return true;
+    }
+    if connection.h2_active {
+        var turn = H2Turn {
+            options: options,
+            hooks: storage.hooks,
+            staging: buffers.staging,
+            events: events,
+            now: now,
+        };
+        service_h2_connection(storage.http2, connection, turn, driver, H, E, O);
+        return true;
+    }
+    return false;
+}
+
 fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerOptions, now: i64,
     driver: D&, index: i64) {
     let connection .= storage.connections[index];
-    if connection.h2_active || connection.h2_detecting {
-        if connection.h2_active && server_connection_timeout(storage, options, index, now) == TimeoutKind.Idle {
-            let session .= storage.http2.connections[index];
-            if !session.failed && h2_offer_empty(session.offer) && session.control_count == 0
-                && session.output_continuation.slot < 0 && connection.tls_operation == 0 {
-                h2_fail(session, 0);
-                var turn = H2Turn {
-                    options: options,
-                    hooks: storage.hooks,
-                    now: now,
-                    ..
-                };
-                h2_write_ready(storage.http2, session, connection, turn, driver, O);
-            }
-        }
-        h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+    if connection.h2_active || connection.h2_detecting || connection.h2_upgrading {
+        service_h2_timeout(storage, options, now, driver, index, O);
         return;
     }
     if connection.phase == ConnectionPhase.Closing {
@@ -308,6 +350,26 @@ fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerO
     return;
 }
 
+fn service_h2_timeout<D, O>(storage: ServerStorage&, options: ServerOptions, now: i64,
+    driver: D&, index: i64) {
+    let connection .= storage.connections[index];
+    if connection.h2_active && server_connection_timeout(storage, options, index, now) == TimeoutKind.Idle {
+        let session .= storage.http2.connections[index];
+        if !session.failed && h2_offer_empty(session.offer) && session.control_count == 0
+            && session.output_continuation.slot < 0 && connection.tls_operation == 0 {
+            h2_fail(session, 0);
+            var turn = H2Turn {
+                options: options,
+                hooks: storage.hooks,
+                now: now,
+                ..
+            };
+            h2_write_ready(storage.http2, session, connection, turn, driver, O);
+        }
+    }
+    h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+}
+
 fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
     now: i64, driver: D&, index: i64, buffers: ConnectionBuffers) {
     let connection .= storage.connections[index];
@@ -317,7 +379,7 @@ fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerO
     let output_before = connection.head_sent + connection.body_sent;
     let phase_before = connection.phase;
     if connection.phase == ConnectionPhase.Reading || connection.phase == ConnectionPhase.ReadingBody {
-        read_connection(connection, buffers, options, driver, H, E, O);
+        read_connection(connection, buffers, options, driver, storage.http2, H, E, O);
     } else {
         write_connection_observed(connection, buffers.head, buffers.body, options.work_bytes_per_turn,
             driver, storage.hooks, O);

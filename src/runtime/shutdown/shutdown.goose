@@ -42,6 +42,9 @@ fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
     let deadline = clock.count + timeout_ms;
     while true {
         collect_shutdown_reports(owned);
+        if runtime_owners_exited(owned.workers[..owned.worker_count]) {
+            stop_shutdown_lanes(owned);
+        }
         if shutdown_owners_exited(owned) {
             return complete_shutdown(owned);
         }
@@ -68,10 +71,22 @@ fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
 
 fn begin_runtime_drain(handle: ShutdownHandle&) {
     runtime_control_close(handle.epoch);
-    for lane in handle.lane_count {
-        route_executor_stop(lane, handle.lanes[lane].writer);
+    if runtime_owners_exited(handle.workers[..handle.worker_count]) {
+        stop_shutdown_lanes(handle);
     }
     notify_shutdown_owners(handle);
+}
+
+fn stop_shutdown_lanes(handle: ShutdownHandle&) {
+    if handle.lanes_stopping {
+        return;
+    }
+    handle.lanes_stopping = true;
+    for lane in handle.lane_count {
+        if !handle.lanes[lane].exited {
+            route_executor_stop(lane, handle.lanes[lane].writer);
+        }
+    }
 }
 
 fn notify_shutdown_owners(handle: ShutdownHandle&) {
@@ -85,6 +100,7 @@ fn notify_shutdown_owners(handle: ShutdownHandle&) {
 
 fn retain_shutdown(handle: ShutdownHandle&) -> ServerResult {
     runtime_control_cancel(handle.epoch);
+    stop_shutdown_lanes(handle);
     notify_shutdown_owners(handle);
     handle.ticket = runtime_control_release(handle.epoch);
     assert(handle.ticket >= 0);

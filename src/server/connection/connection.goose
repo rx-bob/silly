@@ -17,6 +17,8 @@ struct Connection {
     listener_id: i64 = 0,
     accepted_ms: i64 = 0,
     h2_allowed: bool = false,
+    allow_h2c_upgrade: bool = false,
+    h2_upgrading: bool = false,
     h2_detecting: bool = false,
     h2_active: bool = false,
     http2_limits: Http2Limits = Http2Limits {
@@ -98,6 +100,7 @@ fn release_connection(connection: Connection&) {
     connection.h2_active = false;
     connection.h2_detecting = false;
     connection.h2_allowed = false;
+    connection.h2_upgrading = false;
     silly_transport::close(connection.socket);
     connection.phase = ConnectionPhase.Free;
 }
@@ -119,6 +122,9 @@ fn reset_connection(connection: Connection&) {
     let next = Connection {
         listener_id: connection.listener_id,
         accepted_ms: connection.accepted_ms,
+        h2_allowed: connection.h2_allowed,
+        allow_h2c_upgrade: connection.allow_h2c_upgrade,
+        http2_limits: connection.http2_limits,
         tls_provider: connection.tls_provider,
         tls_session: connection.tls_session,
         tls_protocol: connection.tls_protocol,

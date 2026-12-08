@@ -52,3 +52,49 @@ proof :trace_open_increases_high_water do qed end
 proof :trace_capacity_refusal_preserves_slots do qed end
 proof :trace_stale_generation_cannot_release_reuse do qed end
 proof :trace_terminal_event_completes_once do qed end
+
+implement Http2UpgradeLease
+  def init() : StepResult(Http2UpgradeLease)
+    StepResult.accepted(Http2UpgradeLease.new(generation: 1, lease: false, phase: 0, dispatches: 0, completions: 0))
+  end
+  on reserve() do
+    if self.lease
+      self
+    else
+      self.with(lease: true, phase: 1)
+    end
+  end
+  on handoff() do
+    if self.lease and self.phase == 1
+      self.with(phase: 2, dispatches: self.dispatches + 1)
+    else
+      self
+    end
+  end
+  on complete() do
+    if self.lease
+      self.with(lease: false, phase: 0, completions: self.completions + 1)
+    else
+      self
+    end
+  end
+  on reuse() do
+    guard not self.lease, :lease
+    self.with(generation: self.generation + 1, phase: 0)
+  end
+  on stale_release(generation: Nat) do
+    if self.lease and self.generation == generation
+      self.with(lease: false, phase: 0, completions: self.completions + 1)
+    else
+      self
+    end
+  end
+end
+
+proof :upgrade_reservation_no_dispatch do qed end
+proof :upgrade_duplicate_handoff_idempotent do qed end
+proof :upgrade_abort_no_dispatch do qed end
+proof :upgrade_stale_generation_identity do qed end
+
+proof :upgrade_stale_key_cannot_release do |count| qed end
+proof :upgrade_no_lease_no_completion do |s| qed end

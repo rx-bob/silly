@@ -1,6 +1,9 @@
 namespace silly;
 
+import src.http2.session.admission.delay;
 import src.http2.session.connection;
+import src.http2.session.drain.lifecycle;
+import src.http2.session.drain.types;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_loop;
@@ -141,11 +144,27 @@ fn server_connection_timeout_with_work(storage: ServerStorage&, options: ServerO
         return ordinary;
     }
     let session .= storage.http2.connections[index];
+    h2_drain_tick(session, now);
+    h2_delay_tick(session, now);
+    if session.drain_phase == H2DrainPhase.Expired {
+        return TimeoutKind.Drain;
+    }
     if session.write_progress_ms >= 0 && h2_output_ready(storage.http2, session)
         && timeout_elapsed(now, session.write_progress_ms, options.write_timeout_ms) {
         return TimeoutKind.Write;
     }
-    if !h2_peer_waiting(storage.http2, session) && (server_work || h2_pending_ready(storage.http2, session)
+    if session.drain_phase == H2DrainPhase.AnnouncementPending
+        || session.drain_phase == H2DrainPhase.AnnouncementQueued
+        || session.drain_phase == H2DrainPhase.FinalPending
+        || session.drain_phase == H2DrainPhase.FinalQueued {
+        return TimeoutKind.None;
+    }
+    let peer_waiting = h2_peer_waiting(storage.http2, session);
+    if session.drain_phase != H2DrainPhase.Open && !peer_waiting {
+        return TimeoutKind.None;
+    }
+    if !peer_waiting && (server_work || session.server_work_blocked
+        || h2_pending_ready(storage.http2, session) || (h2_delay_active(session) && session.pending_keys.len > 0)
         || h2_executor_deadline(storage.http2, session) >= 0) {
         return TimeoutKind.None;
     }
@@ -172,6 +191,17 @@ fn server_connection_wait_ms_with_work(storage: ServerStorage&, options: ServerO
         return 0;
     }
     var wait: i64 = options.poll_timeout_ms;
+    let delay_wait = h2_delay_wait(session, now);
+    if delay_wait >= 0 {
+        wait = min(wait, delay_wait);
+    }
+    if session.drain_phase == H2DrainPhase.AnnouncementWait {
+        wait = min(wait, timeout_remaining(now, session.drain_announcement_ms, H2_DRAIN_ANNOUNCEMENT_MS));
+    }
+    if session.drain_phase == H2DrainPhase.HalfClosed && session.limits.graceful_shutdown_timeout_ms > 0 {
+        wait = min(wait, timeout_remaining(now, session.drain_half_close_ms,
+            session.limits.graceful_shutdown_timeout_ms));
+    }
     let execution_deadline = h2_executor_deadline(storage.http2, session);
     if execution_deadline >= 0 {
         wait = min(wait, if now >= execution_deadline {
@@ -180,7 +210,10 @@ fn server_connection_wait_ms_with_work(storage: ServerStorage&, options: ServerO
                 execution_deadline - now
             });
     }
-    if h2_peer_waiting(storage.http2, session) || (!server_work && execution_deadline < 0) {
+    let peer_waiting = h2_peer_waiting(storage.http2, session);
+    if (session.drain_phase == H2DrainPhase.Open || peer_waiting)
+        && (peer_waiting || (!server_work && !session.server_work_blocked
+        && execution_deadline < 0 && !(h2_delay_active(session) && session.pending_keys.len > 0))) {
         wait = min(wait, timeout_remaining(now, connection.active_ms, connection.http2_limits.idle_timeout_ms));
     }
     if session.write_progress_ms >= 0 && h2_output_ready(storage.http2, session) {

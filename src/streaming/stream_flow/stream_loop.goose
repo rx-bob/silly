@@ -67,7 +67,10 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
     listener: silly_transport::Descriptor, wake: silly_transport::Descriptor,
     driver: StreamDriver<R, A, S> & ) -> ServerResult {
-    while true {
+    var draining = false;
+    var active_listener = listener;
+    var active_wake = wake;
+    while !draining || direct_h2_remaining(storage.connections) {
         if storage.hooks.failure != HookResult.Ok {
             return hook_server_result(storage.hooks);
         }
@@ -80,7 +83,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
                 ..
             };
         }
-        prepare_poll(storage, listener, wake);
+        prepare_poll(storage, active_listener, active_wake);
         let timeout = stream_poll(storage, options, driver, before.count);
         let result = silly_transport::poll(storage.fds, storage.interests, storage.events, timeout);
         if result.status == silly_transport::IoStatus.Interrupted {
@@ -94,12 +97,6 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
                 ..
             };
         }
-        if storage.events[1] != 0 {
-            return ServerResult {
-                ok: true,
-                ..
-            };
-        }
         let clock = silly_transport::monotonic_ms();
         if clock.status != silly_transport::IoStatus.Ready {
             return ServerResult {
@@ -109,9 +106,23 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
                 ..
             };
         }
-        let accepted = stream_accept_ready(storage, options, listener, clock.count);
-        if !accepted.ok {
-            return accepted;
+        if !draining && storage.events[1] != 0 {
+            draining = true;
+            active_listener.fd = -1;
+            active_wake.fd = -1;
+            for index in storage.connections.len {
+                if !storage.connections[index].h2_active {
+                    cancel_stream_slot(driver.slots[index], F);
+                }
+            }
+            begin_direct_drain(storage, driver, clock.count, O);
+            continue;
+        }
+        if !draining {
+            let accepted = stream_accept_ready(storage, options, listener, clock.count);
+            if !accepted.ok {
+                return accepted;
+            }
         }
         service_stream_slots(storage, options, driver, clock.count, H, F, O);
         service_h2_stream_producers(storage, options, driver, clock.count, F, O);

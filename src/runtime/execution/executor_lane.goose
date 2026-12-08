@@ -153,7 +153,7 @@ fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDri
                         completion: task.work.completion,
                         ..
                     });
-            } else if !runtime_control_admit(start.control_epoch) {
+            } else if !lane_work_allowed(start.control_epoch, task.work) {
                 deliver_lane_reply(start, LaneReply {
                         key: task.work.key,
                         outcome: ExecutionOutcome.Abandoned,
@@ -206,4 +206,9 @@ fn serialized_owner_name(start: LaneStart) -> u8[..64] {
     } else {
         []
     };
+}
+
+fn lane_work_allowed(epoch: i64, work: ExecWork) -> bool {
+    let stage = runtime_control_stage(epoch);
+    return stage == 0 || (stage == 1 && work.accepted_h2 && work.key.stream_id > 0 && valid_transfer_key(work.key));
 }

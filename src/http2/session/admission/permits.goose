@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.http2.session.admission.delay;
 import src.http2.session.connection;
 import src.http2.session.frame_events;
 import src.http2.session.observations.observations;
@@ -71,6 +72,10 @@ fn h2_dequeue_pending(session: H2ConnectionState&, request: H2RequestSlot&, key:
 fn h2_reserve_dispatch(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     turn: H2Turn&, streaming_input: bool) -> bool {
     let request .= owner.requests[key.slot];
+    if h2_delay_active(session) {
+        h2_enqueue_pending(session, request, key, streaming_input);
+        return false;
+    }
     if !request.pending && h2_pending_ready(owner, session) {
         h2_enqueue_pending(session, request, key, streaming_input);
         return false;

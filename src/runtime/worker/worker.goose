@@ -44,7 +44,11 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
         if storage.hooks.failure != HookResult.Ok {
             return hook_server_result(storage.hooks);
         }
-        let stage = worker_control_stage(storage, driver, O);
+        let clock = silly_transport::monotonic_ms();
+        if clock.status != silly_transport::IoStatus.Ready {
+            return worker_io_failure(ServerError.Clock, clock);
+        }
+        let stage = worker_control_stage(storage, driver, clock.count, O);
         let stop, stopping = qpoll<WorkerStop<Tag>>();
         if stage >= 2 || stage < 0 || (stage == 1 && worker_connections_empty(storage.connections))
             || (stopping && stage == 0) {
@@ -65,10 +69,6 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
             && notification.status != silly_transport::IoStatus.WouldBlock
             && notification.status != silly_transport::IoStatus.Interrupted {
             return worker_io_failure(ServerError.Wake, notification);
-        }
-        let clock = silly_transport::monotonic_ms();
-        if clock.status != silly_transport::IoStatus.Ready {
-            return worker_io_failure(ServerError.Clock, clock);
         }
         let completed = drain_executor_results<Tag>(storage, options, driver, clock.count, E);
         expire_h2_executions(storage, options, clock.count, E);
@@ -93,7 +93,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
             return worker_io_failure(ServerError.Clock, now);
         }
 
-        let current = worker_control_stage(storage, driver, O);
+        let current = worker_control_stage(storage, driver, now.count, O);
         if current >= 2 || current < 0 {
             continue;
         }
@@ -157,6 +157,7 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             listener_id: message.listener_id,
             accepted_ms: accepted,
             h2_allowed: h2_listener(options.listener_protocols[message.listener_id]),
+            allow_h2c_upgrade: protocol_allow_h2c_upgrade(options.listener_protocols[message.listener_id]),
             h2_detecting: h2_listener(options.listener_protocols[message.listener_id]) && session == 0,
             http2_limits: protocol_http2_limits(options.listener_protocols[message.listener_id]),
             tls_provider: provider,

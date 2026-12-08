@@ -51,6 +51,7 @@ struct ShutdownHandle {
         }; 4],
     worker_count: i64 = 0,
     lane_count: i64 = 0,
+    lanes_stopping: bool = false,
     accept_capacity: i64 = 0,
     task_capacity: i64 = 0,
     reply_capacity: i64 = 0,

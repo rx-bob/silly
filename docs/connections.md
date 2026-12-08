@@ -734,9 +734,35 @@ selects `http/1.1` or retains HTTP/1 when ALPN is absent.
 request, 65,535 input-window bytes and a 10,000 ms idle timeout. `max_streams`
 accepts 1 through 256. Each processing limit accepts 1 through 256 independently;
 it may exceed `max_streams`. `input_window_bytes` accepts 1 through 2,147,483,647
-bytes, and `idle_timeout_ms` must be positive. These limits apply only to HTTP/2;
-HTTP/1 remains the default. The former opt-in literal with only `tls_provider`
-uses the defaults.
+bytes, and `idle_timeout_ms` must be positive. The graceful shutdown timeout
+defaults to zero, which waits for the peer after the final GOAWAY; positive values
+bound that half-close period. The defensive admission delay defaults to 100 ms.
+Both intervals accept zero and reject negative values. `allow_h2c_upgrade`
+defaults to true on the HTTP/1 plus HTTP/2 listener variant. These settings apply
+only to HTTP/2; HTTP/1 remains the implicit protocol. Existing literals use the
+documented defaults.
+
+HTTP/2 shutdown sends an initial NO_ERROR GOAWAY, allows ordinary in-flight
+request creation for one second after the complete write, then sends a final
+GOAWAY with the greatest request stream ID accepted by the owner. Its half-close
+timer starts when that final frame is fully committed to the transport. Existing
+streams can continue sending bodies and receiving responses during this period.
+
+The rank-10 default-on decision is provisional through the rank-14 phase gate.
+The checked reservation adds 128 bytes per HTTP/2 owner connection, or 2,048
+bytes at the default 16-connection profile. The generated C layout on arm64
+shows the session growing from 110,757 to 110,839 bytes (82 bytes); the generic
+connection grows from 14,785 to 14,803 bytes (18 bytes). Request slot size stays
+59,451 bytes. At the default profile, two shared leases reserve 16 MiB of
+request payload plus 16 MiB of response payload, unchanged. HTTP/1-only owners
+still allocate no HTTP/2 sessions or payload bytes; their pre-existing checked
+buffer budget remains unchanged (generic metadata grows by 18 bytes per
+connection). The exact-budget regression accepts the
+computed boundary and rejects one byte less. TLS provider selection remains in
+the optional TLS module and the existing per-listener `tls_provider` field; the
+rank-14 review will decide whether a broader provider migration is needed. It
+will also recheck measured storage, constrained-budget behavior and compatibility
+after trailers, interim responses and Server-Timing land.
 
 Runtime listeners use the existing four-entry mapping:
 `RuntimeOptions.listener_protocols` selects the mode for each listener, while
@@ -813,6 +839,7 @@ sh tests/http2/interop/verify.sh
 sh tests/saul/http2/streams/verify.sh
 sh tests/saul/http2/windows/verify.sh
 sh tests/saul/http2/admission/verify.sh
+sh tests/saul/http2/drain/verify.sh
 sh tests/saul/http2/hpack/verify.sh
 ```
 
@@ -822,11 +849,28 @@ selection, and persistent HTTP/1 on the same addresses. The reference app also
 accepts `http2 PORT`, `http2-runtime PORT`, and the optional certificate/key
 arguments for TLS.
 
-Legacy HTTP/1 `Upgrade: h2c` remains an ordinary HTTP/1 request here; the
-compatibility decision and coordinated shutdown/default change are later
-checkpoints. Rank 10 owns coordinated GOAWAY drain, backoff, h2c upgrade and the default-
-enablement decision. Rerun the complete Phase 2 gate after rank 14, including
+Rank 10 implements coordinated GOAWAY drain, defensive admission delay and
+legacy bodyless h2c upgrade. HTTP/2 remains an opt-in protocol until the
+rank-14 default-enablement review. Rerun the complete Phase 2 gate after rank 14, including
 independent TLS H2 clients, bounded concurrent requests and cancellation,
 exhausted/restored credit, graceful drain, persistent HTTP/1, interim headers
 and eligible trailers. Dashboard integration and Server-Timing remain in their
 respective planned slices.
+
+The admission delay is connection-local and does not block response or credit
+progress. A normal isolated cancellation is tolerated, and successful transfers
+restore allowance. The delay window does not extend on additional classified
+signals. Legacy bodyless cleartext upgrades reserve stream 1 before the 101
+and carry that lease into the HTTP/2 session after the complete client preface.
+Disable `allow_h2c_upgrade` independently of prior-knowledge HTTP/2.
+
+The rank-10 Saul projections separate the single-owner monotonic drain model,
+bounded admission-delay model and one-slot upgrade handoff model. They do not
+prove OS socket readiness, TLS record progress, scheduler fairness, runtime
+thread delivery or native executor termination. Independent socket interop and
+the held-native-lane shutdown test exercise those boundaries. The delay replay
+uses a seeded abstract allowance and virtual time, not a cancellation load
+fixture. Drain has eight rows and the named `http2_drain_mutated_cutoff`
+negative control against the committed GOAWAY bytes. Admission's added delay trace has nine rows and the named
+`http2_delay_early_wake` negative control; Streams' added handoff trace has ten
+rows and the named `http2_upgrade_duplicate_completion` negative control.
