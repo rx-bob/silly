@@ -71,7 +71,7 @@ fn proxy_prepare<F, I>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly
     }
     state.published = true;
     return silly::StreamStep.Wait {
-        wake: silly::Wake.Ready
+        wake: silly::Wake.Ready,
     };
 }
 
@@ -84,6 +84,27 @@ fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError
     if forwarded.error != ClientError.None {
         return forwarded.error;
     }
+    var announced = ForwardHeaders {
+    };
+    if state.head.trailer_announced {
+        announced = forward_response_trailer_names(state.upstream, state.head);
+    }
+    if announced.error != ClientError.None {
+        return announced.error;
+    }
+    if state.inspection_bytes_max > 0 {
+        let tail = trailers(state.upstream);
+        if !tail.ok {
+            return tail.error;
+        }
+        if !tail.ready {
+            return ClientError.Protocol;
+        }
+        let added = append_available_trailer_names(announced, tail, state.head);
+        if added != ClientError.None {
+            return added;
+        }
+    }
     metadata.status = state.head.status_code;
     metadata.header_fields = forwarded.fields;
     metadata.header_bytes = forwarded.bytes;
@@ -95,7 +116,176 @@ fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError
     } else if state.inspection_bytes_max > 0 && state.head.status_code != 204 && state.head.status_code != 205 {
         metadata.representation_length = state.body.len;
     }
+    for index in announced.fields.len {
+        let name = forward_header(announced, index).name;
+        if !silly::declare_trailer(out, name) {
+            return ClientError.Limit;
+        }
+    }
     metadata.ready = true;
+    return ClientError.None;
+}
+
+fn decoded_trailer_allowed(name: u8[:]) -> bool {
+    return request_name_equal(name, "Server-Timing");
+}
+
+fn forward_contains_name(headers: ForwardHeaders&, name: u8[:]) -> bool {
+    for index in headers.fields.len {
+        if request_name_equal(forward_header(headers, index).name, name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn proxy_trailer_allowed(head: ClientResponse&, connections: ConnectionTokens, name: u8[:]) -> bool {
+    return silly::response_trailer_allowed(name) && !hop_header(name)
+        && !connection_token(connections, name)
+        && (!head.decoded || decoded_trailer_allowed(name));
+}
+
+fn append_available_trailer_names(names: ForwardHeaders&, tail: ClientTrailers,
+    head: ClientResponse&) -> ClientError {
+    if tail.fields.len == 0 {
+        return ClientError.None;
+    }
+    var incoming: RequestHeader[..128] = [];
+    for index in head.fields.len {
+        let field = response_header(head, index);
+        incoming.push(RequestHeader {
+                name: field.name,
+                value: field.value,
+            });
+    }
+    let connections = connection_tokens(incoming);
+    if connections.error != ClientError.None {
+        return connections.error;
+    }
+    for index in tail.fields.len {
+        let field = trailer_header(tail, index);
+        if proxy_trailer_allowed(head, connections, field.name)
+            && !forward_contains_name(names, field.name)
+            && !append_forward_header(names, field.name, "") {
+            return names.error;
+        }
+    }
+    return ClientError.None;
+}
+
+fn forward_response_trailer_names(request: ClientRequest, head: ClientResponse&) -> ForwardHeaders {
+    var out = ForwardHeaders {
+    };
+    var incoming: RequestHeader[..128] = [];
+    for index in head.fields.len {
+        let field = response_header(head, index);
+        incoming.push(RequestHeader {
+                name: field.name,
+                value: field.value,
+            });
+    }
+    let connections = connection_tokens(incoming);
+    if connections.error != ClientError.None {
+        out.error = connections.error;
+        return out;
+    }
+    var raw: u8[16384] = [0; 16384];
+    let copied = headers(request, raw);
+    if !copied.ok {
+        out.error = copied.error;
+        return out;
+    }
+    let bytes = raw[..copied.count];
+    let first = find(bytes, "\r\n");
+    if first < 0 {
+        out.error = ClientError.Protocol;
+        return out;
+    }
+    var at = first + 2;
+    while at < bytes.len {
+        let relative = find(bytes[at..], "\r\n");
+        if relative < 0 {
+            out.error = ClientError.Protocol;
+            return out;
+        }
+        if relative == 0 {
+            return out;
+        }
+        let line = bytes[at..at + relative];
+        let colon = find(line, ":");
+        if colon > 0 && response_name_equal(line[..colon], "Trailer") {
+            append_announced_trailer_names(out, line[colon + 1..], head, connections);
+            if out.error != ClientError.None {
+                return out;
+            }
+        }
+        at += relative + 2;
+    }
+    return out;
+}
+
+fn append_announced_trailer_names(out: ForwardHeaders&, value: u8[:], head: ClientResponse&,
+    connections: ConnectionTokens) {
+    var item: i64 = 0;
+    while item < value.len {
+        var separator = item;
+        while separator < value.len && value[separator] != ',' {
+            separator += 1;
+        }
+        var start = item;
+        var end = separator;
+        while start < end && (value[start] == ' ' || value[start] == '\t') {
+            start += 1;
+        }
+        while end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') {
+            end -= 1;
+        }
+        let name = value[start..end];
+        if request_token(name) && proxy_trailer_allowed(head, connections, name)
+            && !forward_contains_name(out, name) && !append_forward_header(out, name, "") {
+            return;
+        }
+        item = separator;
+        if separator < value.len {
+            item += 1;
+        }
+    }
+}
+
+fn proxy_finish_trailers(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError {
+    let tail = trailers(state.upstream);
+    if !tail.ok {
+        return tail.error;
+    }
+    if !tail.ready {
+        return ClientError.Protocol;
+    }
+    if tail.fields.len == 0 {
+        state.trailers_done = true;
+        return ClientError.None;
+    }
+    var incoming: RequestHeader[..128] = [];
+    for index in state.head.fields.len {
+        let field = response_header(state.head, index);
+        incoming.push(RequestHeader {
+                name: field.name,
+                value: field.value,
+            });
+    }
+    let connections = connection_tokens(incoming);
+    if connections.error != ClientError.None {
+        return connections.error;
+    }
+    for index in tail.fields.len {
+        let field = trailer_header(tail, index);
+        if !proxy_trailer_allowed(state.head, connections, field.name) {
+            continue;
+        }
+        if !silly::add_trailer(out, field.name, field.value) {
+            return ClientError.Limit;
+        }
+    }
+    state.trailers_done = true;
     return ClientError.None;
 }
 
@@ -106,7 +296,7 @@ fn proxy_representation_length(head: ClientResponse&) -> i64 {
         let field = response_header(head, index);
         headers.push(RequestHeader {
                 name: field.name,
-                value: field.value
+                value: field.value,
             });
         if request_name_equal(field.name, "Content-Length") {
             lengths += 1;
@@ -151,7 +341,7 @@ fn proxy_failure<F>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::S
             fallback.content_type = mapped.content_type;
         }
         return silly::StreamStep.Failed {
-            reason: silly::StreamError.Transport
+            reason: silly::StreamError.Transport,
         };
     }
     state.failure.tag = state.tag;
@@ -173,7 +363,7 @@ fn proxy_error_step(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::S
         let metadata = out.metadata;
         guard metadata else {
             return silly::StreamStep.Failed {
-                reason: silly::StreamError.InvalidStep
+                reason: silly::StreamError.InvalidStep,
             };
         }
         metadata.status = state.error_response.status;
@@ -191,7 +381,7 @@ fn proxy_error_step(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::S
         state.body.append(state.error_response.body);
         state.body_sent = 0;
         return silly::StreamStep.Wait {
-            wake: silly::Wake.Ready
+            wake: silly::Wake.Ready,
         };
     }
     if state.body_sent < state.body.len {

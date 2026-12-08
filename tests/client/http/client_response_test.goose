@@ -70,9 +70,33 @@ fn classifications() {
     assert(silly_client::get_header(cached, "Content-Length").value == "99");
 }
 
+fn trailer_sections() {
+    let parsed = silly_client::parse_client_trailers(
+        "X-Repeat: one\r\nx-repeat: two\r\nEmpty:\r\nContent-Type: ignored\r\n\r\n");
+    assert(parsed.ok);
+    assert(parsed.ready);
+    assert(parsed.fields.len == 3);
+    assert(silly_client::trailer_header(parsed, 0).value == "one");
+    assert(silly_client::trailer_header(parsed, 1).value == "two");
+    assert(silly_client::get_trailer(parsed, "X-REPEAT").value == "one");
+    assert(silly_client::get_trailer(parsed, "Empty").present);
+    let empty = silly_client::parse_client_trailers("");
+    assert(empty.ok);
+    assert(empty.ready);
+    assert(empty.fields.len == 0);
+    let invalid = silly_client::parse_client_trailers("X-Good: value\r\nBad Name: value\r\n");
+    assert(!invalid.ok);
+    assert(invalid.error == silly_client::ClientError.Protocol);
+    let prohibited = silly_client::parse_client_trailers("Content-Length: 1\r\n");
+    assert(prohibited.ok);
+    assert(prohibited.ready);
+    assert(prohibited.fields.len == 0);
+}
+
 fn::main() {
     client_response_test::normalized();
     client_response_test::failures();
     client_response_test::classifications();
+    client_response_test::trailer_sections();
     print("client final-header ownership and normalization passed");
 }

@@ -57,6 +57,8 @@ struct StreamFailureResponse {
 struct ChunkWriter {
     bytes: u8[:],
     used: i64 = 0,
+    trailer_added: bool = false,
+    trailer_failed: bool = false,
     metadata: StreamMetadata? = null,
     failure: StreamFailureResponse? = null,
 }
@@ -107,4 +109,75 @@ fn input_wake(wake: Wake) -> bool {
             return false;
         },
     }
+}
+
+fn add_trailer(out: ChunkWriter&, name: u8[:], value: u8[:]) -> bool {
+    let metadata = out.metadata;
+    guard metadata else {
+        out.trailer_failed = true;
+        return false;
+    }
+    if !store_stream_trailer(metadata, name, value, false) {
+        out.trailer_failed = true;
+        return false;
+    }
+    out.trailer_added = true;
+    return true;
+}
+
+fn declare_trailer(out: ChunkWriter&, name: u8[:]) -> bool {
+    let metadata = out.metadata;
+    guard metadata else {
+        out.trailer_failed = true;
+        return false;
+    }
+    if !store_stream_trailer(metadata, name, "", true) {
+        out.trailer_failed = true;
+        return false;
+    }
+    return true;
+}
+
+fn store_stream_trailer(metadata: StreamMetadata&, name: u8[:], value: u8[:], declared: bool) -> bool {
+    if !response_trailer_allowed(name) || !valid_header_value(value) {
+        return false;
+    }
+    let start = metadata.header_fields.len - metadata.trailer_count;
+    let index = response_trailer_index(metadata.header_fields[start..], metadata.header_bytes, name);
+    if declared && index >= 0 {
+        return true;
+    }
+    let remaining = min(metadata.header_bytes.cap, metadata.trailer_limit_bytes) - metadata.header_bytes.len;
+    if index >= 0 && metadata.header_fields[start + index].value_bytes == -1 {
+        if value.len > remaining {
+            return false;
+        }
+        var field = metadata.header_fields[start + index];
+        field.value_start = metadata.header_bytes.len;
+        field.value_bytes = value.len;
+        metadata.header_bytes.append(value);
+        for next in start + index + 1..metadata.header_fields.len {
+            metadata.header_fields[next - 1] = metadata.header_fields[next];
+        }
+        metadata.header_fields[metadata.header_fields.len - 1] = field;
+        return true;
+    }
+    if metadata.header_fields.len >= min(metadata.header_fields.cap, metadata.trailer_limit_count)
+        || remaining < name.len || value.len > remaining - name.len {
+        return false;
+    }
+    metadata.header_fields.push(HeaderField {
+            name_start: metadata.header_bytes.len,
+            name_bytes: name.len,
+            value_start: metadata.header_bytes.len + name.len,
+            value_bytes: if declared {
+                -1
+            } else {
+                value.len
+            },
+        });
+    metadata.header_bytes.append(name);
+    metadata.header_bytes.append(value);
+    metadata.trailer_count += 1;
+    return true;
 }

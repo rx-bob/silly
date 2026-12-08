@@ -169,6 +169,7 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
             reply.outcome = ExecutionOutcome.OutputLimit;
         }
         fields.clear();
+        response.trailer_count = 0;
         headers.clear();
         output.clear();
         response.phase = ResponsePhase.Empty;
@@ -194,6 +195,8 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
     }
     reply.head.append(encoded);
     reply.header_list_bytes = plan.header_list_bytes;
+    reply.terminal_bytes = plan.terminal_bytes;
+    reply.terminal_header_list = plan.terminal_header_list;
     reply.body.append(output[..plan.body_bytes]);
     reply.completion.status = response.status;
     return reply;
@@ -251,7 +254,8 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     var outcome = reply.outcome;
     let target = h2_response_payload(storage.http2, key.slot);
     let fits = reply.head.len <= request.header_block.cap && reply.body.len <= target.len
-        && reply.header_list_bytes <= session.settings.max_header_list_size;
+        && reply.header_list_bytes <= session.settings.max_header_list_size
+        && reply.terminal_header_list <= session.settings.max_header_list_size;
     if now >= request.execution_deadline {
         outcome = ExecutionOutcome.Deadline;
     } else if !fits {
@@ -274,6 +278,8 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     copy_server_bytes(target, reply.body);
     request.response_count = reply.body.len;
     request.response_header_list = reply.header_list_bytes;
+    request.terminal_bytes = reply.terminal_bytes;
+    request.terminal_header_list = reply.terminal_header_list;
     request.response_ready = true;
     h2_mark_ready(storage.http2, session, key);
     return true;

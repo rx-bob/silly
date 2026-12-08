@@ -77,6 +77,7 @@ enum Route {
     LegacyJson,
     Download,
     Guarded,
+    Finished,
 }
 
 fn routes(router: silly::Router<Route>&) {
@@ -87,6 +88,7 @@ fn routes(router: silly::Router<Route>&) {
     router.get("/legacy", Route.LegacyJson);
     router.get("/download", Route.Download);
     router.get("/guarded", Route.Guarded);
+    router.get("/finished", Route.Finished);
 }
 
 fn handle<C>(ctx: C&, route: Route) {
@@ -97,6 +99,10 @@ fn handle<C>(ctx: C&, route: Route) {
         Unauthorized => unauthorized(ctx),
         LegacyJson => legacy_json(ctx, 200, "{\"fixture\":true}"),
         Download => download(ctx, "PK\x00\xff"),
+        Finished => {
+            ctx.text(200, "ok");
+            ctx.trailer("X-Job-Result", "ready");
+        },
         Guarded => {
             reject_missing_token(ctx);
             ctx.text(200, "Header present; application authentication remains required");

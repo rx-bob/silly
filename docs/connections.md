@@ -778,7 +778,7 @@ owner reserves one shared stream pool sized to the largest opted-in listener's
 `max_streams`, independent of its connection count. Each selected listener also
 enforces its own stream cap. Startup rejects a budget that cannot contain the
 owner state and stream pool. The conservative reservation is
-`connections_max * (131072 + 256 * 128) + owner_streams * (262144 + max(body_bytes_max, 65535, largest input_window_bytes) + max(output_bytes_max, CONTINUATION_CHUNK_BYTES))`;
+`connections_max * (131072 + 256 * 128) + owner_streams * (262144 + 64 + max(body_bytes_max, 65535, largest input_window_bytes) + max(output_bytes_max, CONTINUATION_CHUNK_BYTES))`;
 the per-connection term includes session state and the bounded live/ready/pending
 key indexes. The per-stream term covers server-owned HTTP/2 request metadata,
 fixed producer/continuation bookkeeping and the separate body and response slabs.
@@ -874,3 +874,41 @@ fixture. Drain has eight rows and the named `http2_drain_mutated_cutoff`
 negative control against the committed GOAWAY bytes. Admission's added delay trace has nine rows and the named
 `http2_delay_early_wake` negative control; Streams' added handoff trace has ten
 rows and the named `http2_upgrade_duplicate_completion` negative control.
+
+
+## Rank 11 trailer storage and verification
+
+Generated Goose C record layouts on arm64, compared with base 084ba67 using
+the same reference-app instantiation and Clang record layout dump:
+
+| Record | Base bytes | Candidate bytes | Delta |
+| --- | ---: | ---: | ---: |
+| Response | 127 | 135 | 8 |
+| Connection | 14803 | 14819 | 16 |
+| H2RequestSlot | 59451 | 59467 | 16 |
+| StreamSlot<StreamState> | 59018 | 59061 | 43 |
+| Continuation<StreamState> | 38190 | 38215 | 25 |
+| LaneReply / ExecReply | 83479 | 83495 | 16 |
+| ChunkWriter | 40 | 42 | 2 |
+
+The checked owner reservation adds 64 bytes per generic connection and per
+reserved HTTP/2 stream, covering the fixed descriptor delta even when both a
+request slot and producer slot exist. The reference fixture also gained one
+boolean producer-state field; this accounts for two bytes of the measured
+StreamSlot delta and one byte of the Continuation delta. The fixed generic
+deltas are therefore 41 and 24 bytes respectively. Executor queue reservation adds 16 bytes
+per existing queue payload entry. No fixed header-field or body arena grows.
+The response's existing metadata limits apply together, and retained stream
+metadata cannot exceed its existing 128 fields and 16384 raw bytes. H1 terminal
+serialization is bounded by head storage; H2 combined header blocks use
+existing storage and peer field-list limits. The optional native client shares
+its original 16384-byte header callback arena. These measurements use the documented reference producer state and do not
+include compiler-generated stack temporaries.
+
+The ResponseTrailers Saul model and 31-observation actual socket replay
+exercise H1 partial suffix acknowledgements and final CRLF, cancellation,
+H2 continuation fragments with zero DATA credit and peer field-list limit
+reduction, H1.0/HEAD/no-trailer controls, and a named negative control for
+premature completion. Upstream
+HTTP/2 is unchanged and belongs to rank 38. The Phase 2 release checks and
+Server-Timing integration remain rank 14.

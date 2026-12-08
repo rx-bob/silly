@@ -11,106 +11,6 @@ import src.request.headers.headers;
 import src.response.response;
 import src.runtime.core.runtime_control;
 
-fn h2_add_response_field(fields: hpack::HpackFields&, name: u8[:], value: u8[:]) -> bool {
-    if fields.fields.len >= fields.fields.cap || name.len + value.len > fields.bytes.cap - fields.bytes.len {
-        return false;
-    }
-    fields.fields.push(hpack::HpackField {
-            name_offset: fields.bytes.len,
-            name_length: name.len,
-            value_offset: fields.bytes.len + name.len,
-            value_length: value.len,
-        });
-    for byte in name {
-        fields.bytes.push(header_lower(byte));
-    }
-    fields.bytes.append(value);
-    return true;
-}
-
-struct H2ResponsePlan {
-    error: ResponseError = ResponseError.None,
-    body_bytes: i64 = 0,
-    header_list_bytes: i64 = 0,
-}
-
-fn h2_encode_response(response: Response&, wire_options: ResponseWireOptions, peer_header_limit: i64,
-    output: u8[..H2_HEADER_BLOCK_MAX]&) -> H2ResponsePlan {
-    let wire = plan_response_wire(response, wire_options);
-    var plan = H2ResponsePlan {
-        error: wire.error,
-        body_bytes: wire.body_bytes,
-        ..
-    };
-    if plan.error != ResponseError.None {
-        return plan;
-    }
-    var fields = hpack::HpackFields {
-    };
-    if !h2_add_response_field(fields, ":status", str(response.status)) {
-        plan.error = ResponseError.HeaderBytesLimit;
-        return plan;
-    }
-    if wire.content_length >= 0 && !h2_add_response_field(fields, "content-length", str(wire.content_length)) {
-        plan.error = ResponseError.HeaderBytesLimit;
-        return plan;
-    }
-    for field in response.header_fields {
-        if !valid_response_offsets(field, response.header_bytes.len) {
-            plan.error = ResponseError.InvalidHeader;
-            return plan;
-        }
-    }
-    for index in response.header_fields.len {
-        let view = header_view(response.header_fields, response.header_bytes, index);
-        var lowered: u8[..16384] = [];
-        if view.name.len > lowered.cap {
-            plan.error = ResponseError.HeaderBytesLimit;
-            return plan;
-        }
-        for byte in view.name {
-            lowered.push(header_lower(byte));
-        }
-        if !valid_header_name(view.name) || !valid_header_value(view.value) {
-            plan.error = ResponseError.InvalidHeader;
-            return plan;
-        }
-        if h2_forbidden_field(lowered) || lowered == "content-length" || lowered == "te"
-            || h2_connection_named_field(response, lowered) {
-            continue;
-        }
-        if !h2_add_response_field(fields, lowered, trim_http_space(view.value)) {
-            plan.error = ResponseError.HeaderBytesLimit;
-            return plan;
-        }
-    }
-    plan.header_list_bytes = fields.bytes.len + fields.fields.len * 32;
-    if hpack::encode(fields, output, peer_header_limit) != hpack::HpackResult.Ok {
-        plan.error = ResponseError.HeaderBytesLimit;
-    }
-    return plan;
-}
-
-fn h2_connection_named_field(response: Response&, name: u8[:]) -> bool {
-    for index in response.header_fields.len {
-        let field = header_view(response.header_fields, response.header_bytes, index);
-        if !header_name_equal(field.name, "Connection") {
-            continue;
-        }
-        var start = 0;
-        for end in field.value.len + 1 {
-            if end < field.value.len && field.value[end] != ',' {
-                continue;
-            }
-            if header_name_equal(name, trim_http_space(field.value[start..end])) {
-                return true;
-            }
-            start = end + 1;
-        }
-    }
-    return false;
-}
-
 fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, options: ServerOptions, driver: D&) -> bool {
     let head = h2_request_head(request.headers);
     if head.parsed.result != HeadResult.Complete {
@@ -252,6 +152,11 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
     h2_untrack(session, key);
     h2_stream_release(owner.streams, session.streams, key);
     request.response_ready = false;
+    if request.terminal_bytes > 0 {
+        request.terminal_bytes = 0;
+        request.terminal_header_list = 0;
+        request.header_block.clear();
+    }
 }
 
 struct H2ApplicationRequest {
@@ -347,6 +252,7 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         response.phase = ResponsePhase.Empty;
         response.error = ResponseError.None;
         fields.clear();
+        response.trailer_count = 0;
         headers.clear();
         output.clear();
         failure.method = request.completion.method;
@@ -366,7 +272,8 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
                 input: app.streaming_input,
             });
     }
-    return h2_stage_buffered_response(owner, session, app.key, response, app.request.method);
+    return h2_stage_buffered_response(owner, session, app.key, response, app.request.method,
+        turn.options.response_head_bytes_max);
 }
 
 fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, turn: H2Turn&, driver: D&,
@@ -421,7 +328,7 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
 }
 
 fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
-    response: Response&, method: u8[:]) -> bool {
+    response: Response&, method: u8[:], cap: i64 = H2_HEADER_BLOCK_MAX) -> bool {
     let request .= owner.requests[key.slot];
     request.stream_dispatched = true;
     let plan = h2_encode_response(response, ResponseWireOptions {
@@ -429,7 +336,8 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
             ..
         },
         session.settings.max_header_list_size, request.header_block);
-    if plan.error != ResponseError.None || plan.body_bytes < 0 {
+    if plan.error != ResponseError.None || plan.body_bytes < 0
+        || (response.trailer_count > 0 && request.header_block.len > cap) {
         return false;
     }
     let target = h2_response_payload(owner, key.slot);
@@ -439,6 +347,8 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
     copy_server_bytes(target, response.output[..plan.body_bytes]);
     request.response_count = plan.body_bytes;
     request.response_header_list = plan.header_list_bytes;
+    request.terminal_bytes = plan.terminal_bytes;
+    request.terminal_header_list = plan.terminal_header_list;
     request.completion.status = response.status;
     request.response_ready = true;
     h2_mark_ready(owner, session, key);

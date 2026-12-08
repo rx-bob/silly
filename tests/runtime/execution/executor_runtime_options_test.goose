@@ -12,7 +12,7 @@ fn budgets() {
     options.executor.lanes = 1;
     assert(silly::valid_runtime_options(options));
     let payload = silly::runtime_executor_payload_bytes(options);
-    assert(payload == (1 * (8 + 6) + 1 * (8 + 3)) * 81920);
+    assert(payload == (1 * (8 + 6) + 1 * (8 + 3)) * (81920 + 16));
     options.buffer_bytes_max = silly::worker_buffer_bytes(options.worker) + payload;
     assert(silly::valid_runtime_options(options));
     options.buffer_bytes_max -= 1;

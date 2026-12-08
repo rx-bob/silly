@@ -19,13 +19,13 @@ struct App {
 enum Route {
     Proxy,
     Buffered,
-    Stats
+    Stats,
 }
 struct Started {
-    ok: bool = true
+    ok: bool = true,
 }
 struct Stopped {
-    ok: bool
+    ok: bool,
 }
 type Context = silly::Context<App, silly_client::ProxyTransfer>;
 
@@ -33,7 +33,6 @@ fn target(ctx: Context&, options: silly_client::ProxyOptions&) -> u8[>..] {
     let value = ctx.request.target;
     if value == "/reset" || value == "/connect-stall" || value == "/stall-upload"
         || value == "/stall-header" || value == "/stall-body" {
-
         assert(ctx.app.cancellation_cases < 13);
         options.tag = (3 + ctx.app.cancellation_cases)as u64;
         ctx.app.cancellation_cases += 1;
@@ -56,6 +55,12 @@ fn target(ctx: Context&, options: silly_client::ProxyOptions&) -> u8[>..] {
         options.inspection_bytes_max = 128;
         options.tag = 1;
         path.append("/audit");
+    } else if value == "/inspect-trailers" {
+        options.inspection_bytes_max = 128;
+        path.append("/trailers");
+    } else if value == "/inspect-unannounced-trailers" {
+        options.inspection_bytes_max = 128;
+        path.append("/unannounced-inspect-trailers");
     } else if value == "/cap" {
         options.inspection_bytes_max = 8;
         path.append("/large");
@@ -87,7 +92,7 @@ fn handle(ctx: Context&, route: Route) {
     }
     const overrides = [silly_client::RequestHeader {
             name: "X-Override",
-            value: "configured"
+            value: "configured",
         }];
     var options = silly_client::ProxyOptions {
         client: ctx.app.client,
@@ -146,7 +151,7 @@ fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
                 }));
         },
         _ => {
-        }
+        },
     }
     return silly::HookResult.Ok;
 }
@@ -187,9 +192,16 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
                 level: level,
                 format: quill::Format.Json,
                 output: quill::Output.File {
-                    path: log_path
+                    path: log_path,
                 },
                 time: quill::Time.Off,
+                ..
+            },
+            protocols: silly::ListenerProtocols.Http1AndHttp2 {
+                limits: silly::Http2Limits {
+                    max_streams: 4,
+                    ..
+                },
                 ..
             },
             limits: silly::Limits {
@@ -209,12 +221,12 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
             body_read_bytes_max: 257,
             ..
         }, silly_transport::Descriptor {
-            fd: listener
+            fd: listener,
         }, silly_transport::Descriptor {
-            fd: wake
+            fd: wake,
         },
         silly::prepare(router), app, handle, step, lifecycle);
     assert(qput(Stopped {
-            ok: result.ok
+            ok: result.ok,
         }));
 }

@@ -102,7 +102,9 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
     }
     copy_server_bytes(buffers.head, reply.head);
     copy_server_bytes(buffers.body, reply.body);
-    connection.head_bytes = reply.head.len;
+    connection.head_bytes = reply.head.len - reply.terminal_bytes;
+    connection.terminal_bytes = reply.terminal_bytes;
+    connection.terminal_sent = 0;
     connection.body_bytes = reply.body.len;
     connection.head_sent = 0;
     connection.body_sent = 0;

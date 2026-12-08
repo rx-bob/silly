@@ -22,6 +22,7 @@ fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,
     slot.retained_fields.append(response.header_fields);
     slot.retained_headers.append(response.header_bytes);
     slot.request_method.append(options.request_method);
+    slot.retained_trailer_count = response.trailer_count;
     slot.retained_limits = response.limits;
     slot.retained_cap = cap;
     return ResponseError.None;
@@ -66,26 +67,40 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
     if plan.error != ResponseError.None {
         return plan.error;
     }
+    if !retain_completion_metadata(slot, response) {
+        return ResponseError.HeaderBytesLimit;
+    }
     copy_server_bytes(buffers.head, wire);
     connection.head_bytes = wire.len;
     connection.completion.status = metadata.status;
     connection.close_after_reply = plan.close;
     slot.framing = plan.framing;
-    slot.fixed_remaining = if plan.framing == ResponseFraming.Fixed {
-        plan.body_bytes
-    } else {
-        -1
-    };
+    slot.fixed_remaining = plan.body_bytes;
     slot.deferred = false;
     return ResponseError.None;
 }
 
 fn restore_stream_headers<S>(slot: StreamSlot<S>&, response: Response&) -> ResponseError {
+    let error = restore_stream_head_fields(slot, response);
+    if error != ResponseError.None {
+        return error;
+    }
+    let metadata = slot.producer.continuation.metadata;
+    let retained = copy_response_trailers(response,
+        slot.retained_fields[slot.retained_fields.len - slot.retained_trailer_count..], slot.retained_headers);
+    if retained != ResponseError.None {
+        return retained;
+    }
+    return copy_response_trailers(response,
+        metadata.header_fields[metadata.header_fields.len - metadata.trailer_count..], metadata.header_bytes);
+}
+
+fn restore_stream_head_fields<S>(slot: StreamSlot<S>&, response: Response&) -> ResponseError {
     let metadata = slot.producer.continuation.metadata;
     for index in if metadata.replace_headers {
         0
     } else {
-        slot.retained_fields.len
+        slot.retained_fields.len - slot.retained_trailer_count
     }
     {
         if !valid_response_offsets(slot.retained_fields[index], slot.retained_headers.len) {
@@ -105,7 +120,7 @@ fn restore_stream_headers<S>(slot: StreamSlot<S>&, response: Response&) -> Respo
             return response.error;
         }
     }
-    for index in metadata.header_fields.len {
+    for index in metadata.header_fields.len - metadata.trailer_count {
         if !valid_response_offsets(metadata.header_fields[index], metadata.header_bytes.len) {
             return ResponseError.InvalidHeader;
         }
@@ -142,5 +157,53 @@ fn restore_stream_headers<S>(slot: StreamSlot<S>&, response: Response&) -> Respo
     if metadata.vary_accept_encoding && add_header(response, "Vary", "Accept-Encoding") != ResponseError.None {
         return response.error;
     }
+
     return ResponseError.None;
+}
+
+fn completion_metadata_fits(response: Response&) -> bool {
+    if response.trailer_count == 0 {
+        return true;
+    }
+    if response.trailer_count > 128 {
+        return false;
+    }
+    var bytes: i64 = 0;
+    for index in response_head_count(response)..response.header_fields.len {
+        let field = response.header_fields[index];
+        bytes += field.name_bytes + max(0, field.value_bytes);
+    }
+    return bytes <= 16384;
+}
+
+fn retain_completion_metadata<S>(slot: StreamSlot<S>&, response: Response&) -> bool {
+    let metadata .= slot.producer.continuation.metadata;
+    metadata.header_fields.clear();
+    metadata.header_bytes.clear();
+    metadata.trailer_count = 0;
+    let head_count = response_head_count(response);
+    var head_bytes: i64 = 0;
+    if response.trailer_count != 0 {
+        for index in head_count {
+            let field = response.header_fields[index];
+            head_bytes += field.name_bytes + field.value_bytes;
+        }
+    } else {
+        head_bytes = response.header_bytes.len;
+    }
+    metadata.trailer_limit_count = response.limits.header_count_max - head_count;
+    metadata.trailer_limit_bytes = response.limits.header_bytes_max - head_bytes;
+    for index in head_count..response.header_fields.len {
+        let field = response.header_fields[index];
+        let name = response_trailer_name(response.header_bytes, field);
+        let value = if field.value_bytes == -1 {
+            ""
+        } else {
+            response.header_bytes[field.value_start..field.value_start + field.value_bytes]
+        };
+        if !store_stream_trailer(metadata, name, value, field.value_bytes == -1) {
+            return false;
+        }
+    }
+    return true;
 }

@@ -51,6 +51,7 @@ import src.http2.session.executor;
 import src.http2.session.frame_events;
 import src.http2.session.output;
 import src.http2.session.requests;
+import src.http2.session.response_encoding;
 import src.http2.session.responses;
 import src.http2.session.streaming;
 import src.http2.session.streams;

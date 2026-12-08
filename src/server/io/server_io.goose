@@ -216,11 +216,13 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
     var cursor = WireCursor {
         prefix_sent: connection.head_sent,
         payload_sent: connection.body_sent,
+        suffix_sent: connection.terminal_sent,
         ..
     };
     let parts = WireParts {
         prefix: head[..connection.head_bytes],
         payload: body[..connection.body_bytes],
+        suffix: head[connection.head_bytes..connection.head_bytes + connection.terminal_bytes],
         ..
     };
     let result = if connection.tls_session == 0 {
@@ -239,6 +241,7 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
         }, cursor);
     connection.head_sent = cursor.prefix_sent;
     connection.body_sent = cursor.payload_sent;
+    connection.terminal_sent = cursor.suffix_sent;
     if result.status == WireStatus.Complete {
         if connection.phase == ConnectionPhase.Continue {
             connection.phase = ConnectionPhase.ReadingBody;

@@ -14,6 +14,8 @@ fn publish_lane_reply<Tag>(wake: i32, reply: LaneReply) {
             completion: reply.completion,
             close_after_reply: reply.close_after_reply,
             header_list_bytes: reply.header_list_bytes,
+            terminal_bytes: reply.terminal_bytes,
+            terminal_header_list: reply.terminal_header_list,
         }));
     silly_transport::notify(silly_transport::Descriptor {
             fd: wake

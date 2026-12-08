@@ -31,11 +31,23 @@ fn prepare_response_head(out: u8[>..]&, response: Response&,
     }
     let reason = response_reason(response.status);
     let prefix = str("HTTP/1.", options.http_minor, " ", response.status, " ", reason, "\r\n");
-    let framing = response_framing_lines(plan, options.http_minor);
+    var framing = response_framing_lines(plan, options.http_minor);
+    if plan.trailers {
+        let names = response_trailer_names(response.header_fields[response_head_count(response)..],
+            response.header_bytes);
+        framing.append("Trailer: ");
+        framing.append(names);
+        framing.append("\r\n");
+    }
     if prefix.len > cap || framing.len > cap - prefix.len || 2 > cap - prefix.len - framing.len {
         plan.error = ResponseError.HeaderBytesLimit;
     } else {
         plan.error = response_field_size(response, cap - prefix.len - framing.len - 2);
+    }
+    if plan.error == ResponseError.None && plan.trailers {
+        var ending: u8[>..] = [];
+        plan.error = write_response_trailer_end(ending,
+            response.header_fields[response_head_count(response)..], response.header_bytes, cap);
     }
     if plan.error == ResponseError.None {
         out.append(prefix);
@@ -62,7 +74,7 @@ fn response_framing_lines(plan: ResponseWirePlan, http_minor: i32) -> u8[>..] {
 }
 
 fn append_response_fields(out: u8[>..]&, response: Response&) {
-    for index in response.header_fields.len {
+    for index in response_head_count(response) {
         let field = header_view(response.header_fields, response.header_bytes, index);
         append_wire_field(out, field);
     }
@@ -83,7 +95,7 @@ fn response_field_size(response: Response&, capacity: i64) -> ResponseError {
         return ResponseError.HeaderBytesLimit;
     }
     var remaining = capacity;
-    for index in response.header_fields.len {
+    for index in response_head_count(response) {
         if !valid_response_offsets(response.header_fields[index], response.header_bytes.len) {
             return ResponseError.InvalidHeader;
         }

@@ -16,6 +16,12 @@ import src.streaming.metadata.stream_metadata;
 fn cancel_stream_slot<S, F>(slot: StreamSlot<S>&) {
     if slot.active {
         stream_cancel(slot.producer, slot.producer.continuation.key, F);
+        clear_completion_trailers(slot.producer.continuation.metadata);
+        if slot.retained_trailer_count > 0 {
+            slot.retained_trailer_count = 0;
+            slot.retained_headers.clear();
+            slot.retained_fields.clear();
+        }
         slot.active = false;
     }
     if slot.start.selected {
@@ -84,7 +90,11 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
     let state .= slot.producer.continuation;
     if slot.ending {
         return connection_wire_write(connection, slot.cursor, WireParts {
-                prefix: "0\r\n\r\n",
+                prefix: if slot.terminal_bytes > 0 {
+                    head[..slot.terminal_bytes]
+                } else {
+                    "0\r\n\r\n"
+                },
                 ..
             }, budget);
     }
@@ -118,7 +128,7 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
 
     account_access_payload(connection, payload_before, slot.cursor);
     if result.status == WireStatus.Complete {
-        if slot.framing == ResponseFraming.Fixed {
+        if slot.fixed_remaining >= 0 {
             slot.fixed_remaining -= state.produced;
         }
         stream_acknowledge(slot.producer, state.key, state.produced);
@@ -169,7 +179,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
         return;
     }
-    if service_stream_commit(driver, connection, buffers.hooks, F, O) {
+    if service_stream_commit(driver, connection, buffers, F, O) {
         return;
     }
     if !was_writable && stream_wants_write(slot, connection) {
@@ -213,7 +223,7 @@ fn service_stream_report_timeout(connection: Connection&, options: ServerOptions
 }
 
 fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: Connection&,
-    hooks: HookState&) -> bool {
+    buffers: ConnectionBuffers) -> bool {
     let slot .= driver.slots[driver.current];
     let producer .= slot.producer;
     if terminal(producer.continuation) && stream_pending_bytes(producer) == 0 {
@@ -221,10 +231,23 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
         if connection.head_sent == connection.head_bytes {
             if slot.framing != ResponseFraming.Chunked || slot.ending {
                 if !slot.ending || slot.cursor.status == WireStatus.Complete {
-                    finish_stream_connection(driver, connection, hooks, TransferOutcome.Delivered, F, O);
+                    finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Delivered, F, O);
                     return true;
                 }
             } else {
+                let metadata .= producer.continuation.metadata;
+                if metadata.trailer_count > 0 {
+                    var ending: u8[>..] = [];
+                    let error = write_response_trailer_end(ending,
+                        metadata.header_fields[metadata.header_fields.len - metadata.trailer_count..],
+                        metadata.header_bytes, buffers.head.len);
+                    if error != ResponseError.None {
+                        finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
+                        return true;
+                    }
+                    copy_server_bytes(buffers.head, ending);
+                    slot.terminal_bytes = ending.len;
+                }
                 slot.ending = true;
                 slot.cursor = WireCursor {
                 };
@@ -258,7 +281,7 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             advance_stream_producer(slot, now, F);
         }
     }
-    if slot.framing == ResponseFraming.Fixed && (stream_pending_bytes(producer) > slot.fixed_remaining
+    if slot.fixed_remaining >= 0 && (stream_pending_bytes(producer) > slot.fixed_remaining
         || (terminal(producer.continuation) && slot.fixed_remaining > 0)) {
         stream_failure_policy(producer);
     }

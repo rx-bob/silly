@@ -1,0 +1,77 @@
+# One serialized response owner. Bytes count actual acknowledgements, not offers.
+# Terminal refers to H1 suffix bytes or H2 trailer frame bytes including frame headers.
+machine ResponseTrailers
+  field generation: Nat
+  field eligible: Bool
+  field body: Nat
+  field terminal: Nat
+  field acknowledged: Nat
+  field delivered: Bool
+  field cancelled: Bool
+
+  init()
+  action start(generation: Nat, eligible: Bool, body: Nat, terminal: Nat)
+  action payload(generation: Nat, count: Nat)
+  action advance(generation: Nat, count: Nat)
+  action cancel(generation: Nat)
+  action plain_complete(generation: Nat, payload_count: Nat)
+
+  law :progress_is_monotone do |s: ResponseTrailers, generation: Nat, count: Nat|
+    case s.advance(generation, count)
+    when StepResult.accepted(n) then n.acknowledged >= s.acknowledged and n.acknowledged <= s.acknowledged + count
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :terminal_requires_eligible_drained_body do |s: ResponseTrailers, generation: Nat, count: Nat|
+    case s.advance(generation, count)
+    when StepResult.accepted(n) then
+      s.eligible and s.body == 0 and not s.cancelled and not s.delivered and n.acknowledged <= s.terminal
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :delivery_only_after_last_ack do |s: ResponseTrailers, generation: Nat, count: Nat|
+    case s.advance(generation, count)
+    when StepResult.accepted(n) then
+      n.delivered == (n.acknowledged == n.terminal and count > 0) and n.body == 0 and not n.cancelled and n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :retry_is_idempotent do |s: ResponseTrailers, generation: Nat|
+    case s.advance(generation,0)
+    when StepResult.accepted(n) then n.acknowledged == s.acknowledged and not n.delivered
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stale_generation_cannot_publish do |s: ResponseTrailers, generation: Nat, count: Nat|
+    case s.advance(generation,count)
+    when StepResult.accepted(n) then
+      generation == s.generation
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :cancel_preserves_accepted_suffix do |s: ResponseTrailers, generation: Nat|
+    case s.cancel(generation)
+    when StepResult.accepted(n) then n.acknowledged == s.acknowledged and n.delivered == s.delivered
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :plain_completion_never_publishes_trailers do |s: ResponseTrailers, generation: Nat, payload_count: Nat|
+    case s.plain_complete(generation,payload_count)
+    when StepResult.accepted(n) then n.terminal == 0 and n.acknowledged == 0 and n.body == 0 and n.delivered
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :positive_last_ack do
+    case ResponseTrailers.new(generation: 1, eligible: true, body: 0, terminal: 5, acknowledged: 4, delivered: false, cancelled: false).advance(1,1)
+    when StepResult.accepted(n) then n.delivered and n.acknowledged == 5
+    when StepResult.rejected(_) then false
+    end
+  end
+end

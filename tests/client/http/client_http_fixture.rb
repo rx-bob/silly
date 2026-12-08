@@ -20,6 +20,20 @@ module ClientHTTPFixture
         duplex(exchange)
         return
       end
+      if path == "/trailers" || path == "/zero-trailers"
+        exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </early>\r\n\r\n")
+        exchange.send_response(200)
+        exchange.send_header("Connection", "X-Hop, close")
+        exchange.send_header("Transfer-Encoding", "chunked")
+        exchange.end_headers
+        sleep 0.08
+        unless path == "/zero-trailers"
+          exchange.write("2\r\nok\r\n")
+        end
+        exchange.write("0\r\nX-Repeat: one\r\nx-repeat: two\r\nEmpty:\r\nX-Hop: secret\r\n\r\n")
+        exchange.flush
+        return
+      end
       sleep 0.15 if path == "/slow-upload"
       incoming = exchange.request_body
       status = 200

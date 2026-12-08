@@ -181,11 +181,42 @@ fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Re
     if plan.error != ResponseError.None {
         return plan.error;
     }
+    var terminal: u8[>..] = [];
+    if plan.trailers {
+        if plan.body_bytes > 0 {
+            var prefix: u8[>..] = [];
+            let prefix_error = write_chunk_prefix(prefix, plan.body_bytes, 18);
+            if prefix_error != ResponseError.None {
+                return prefix_error;
+            }
+            wire.append(prefix);
+        }
+        let terminal_error = write_response_trailer_end(terminal,
+            response.header_fields[response_head_count(response)..], response.header_bytes,
+            min(cap, buffers.head.len) - wire.len - (if plan.body_bytes > 0 {
+                2
+            } else {
+                0
+            }));
+        if terminal_error != ResponseError.None {
+            return terminal_error;
+        }
+    }
     let error = commit_response(response);
     if error != ResponseError.None {
         return error;
     }
     copy_server_bytes(buffers.head, wire);
+    connection.terminal_bytes = 0;
+    connection.terminal_sent = 0;
+    if plan.trailers {
+        if plan.body_bytes > 0 {
+            copy_server_bytes(buffers.head[wire.len..], "\r\n");
+            connection.terminal_bytes = 2;
+        }
+        copy_server_bytes(buffers.head[wire.len + connection.terminal_bytes..], terminal);
+        connection.terminal_bytes += terminal.len;
+    }
     copy_server_bytes(buffers.body, response.output[..plan.body_bytes]);
     connection.completion.status = response.status;
     connection.close_after_reply = plan.close;
@@ -209,6 +240,8 @@ fn build_status_error(connection: Connection&, head: u8[:], status: i32) {
         "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     copy_server_bytes(head, bytes);
     connection.head_bytes = bytes.len;
+    connection.terminal_bytes = 0;
+    connection.terminal_sent = 0;
     connection.body_bytes = 0;
     connection.head_sent = 0;
     connection.body_sent = 0;
@@ -222,6 +255,8 @@ fn build_failure(connection: Connection&, head: u8[:], http_minor: i32 = 1) {
         " 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     copy_server_bytes(head, bytes);
     connection.head_bytes = bytes.len;
+    connection.terminal_bytes = 0;
+    connection.terminal_sent = 0;
     connection.body_bytes = 0;
     connection.head_sent = 0;
     connection.body_sent = 0;

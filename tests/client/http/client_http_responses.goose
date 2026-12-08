@@ -33,6 +33,47 @@ fn final_headers() {
     client_test::finish(client);
 }
 
+fn trailers() {
+    var client = client_http::start();
+    var request = client_http::submit(client, "/trailers");
+    let before = silly_client::trailers(request);
+    assert(before.ok);
+    assert(!before.ready);
+    assert(client_http::body(client, request) == "ok");
+    let head = silly_client::response(request);
+    assert(head.ok);
+    assert(head.ready);
+    assert(head.interim_count == 1);
+    assert(!silly_client::get_header(head, "X-Repeat").present);
+    let result = silly_client::trailers(request);
+    assert(result.ok);
+    assert(result.ready);
+    assert(result.fields.len == 3);
+    let first = silly_client::trailer_header(result, 0);
+    let second = silly_client::trailer_header(result, 1);
+    assert(first.name == "X-Repeat");
+    assert(first.value == "one");
+    assert(second.name == "x-repeat");
+    assert(second.value == "two");
+    assert(silly_client::get_trailer(result, "X-REPEAT").value == "one");
+    assert(silly_client::get_trailer(result, "Empty").present);
+    assert(silly_client::get_trailer(result, "Empty").value.len == 0);
+    assert(!silly_client::get_trailer(result, "X-Hop").present);
+    assert(silly_client::trailers(request).fields.len == 3);
+    var stale = request;
+    assert(silly_client::release(request).ok);
+    assert(silly_client::trailers(stale).error == silly_client::ClientError.Stale);
+
+    var empty = client_http::submit(client, "/zero-trailers");
+    assert(client_http::body(client, empty).len == 0);
+    let no_body = silly_client::trailers(empty);
+    assert(no_body.ok);
+    assert(no_body.ready);
+    assert(no_body.fields.len == 3);
+    assert(silly_client::release(empty).ok);
+    client_test::finish(client);
+}
+
 fn bodyless_and_errors() {
     var client = client_http::start();
     for path in["/head", "/204", "/304"] {
@@ -68,7 +109,7 @@ fn redirects() {
     var client = client_http::start();
     let headers = [silly_client::RequestHeader {
             name: "Authorization",
-            value: "Bearer secret"
+            value: "Bearer secret",
         }];
     var request = client_http::submit(client, "/redirect", silly_client::RequestOptions {
             headers: headers,

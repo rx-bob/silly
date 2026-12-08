@@ -22,7 +22,7 @@ fn outbound_logging() {
             level: quill::DEBUG,
             format: quill::Format.Json,
             output: quill::Output.File {
-                path: path
+                path: path,
             },
             time: quill::Time.Off,
             ..
@@ -104,7 +104,7 @@ fn quiet_logging(path: u8[:]) {
             level: quill::INFO,
             format: quill::Format.Json,
             output: quill::Output.File {
-                path: path
+                path: path,
             },
             time: quill::Time.Off,
             ..
@@ -132,6 +132,7 @@ fn::main() {
     client_http_methods::upload_bounds();
     client_http_methods::native_header_cap();
     client_http_responses::final_headers();
+    client_http_responses::trailers();
     client_http_responses::interim_limit();
     client_http_responses::bodyless_and_errors();
     client_http_responses::redirects();
