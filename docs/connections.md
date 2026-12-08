@@ -748,21 +748,54 @@ GOAWAY with the greatest request stream ID accepted by the owner. Its half-close
 timer starts when that final frame is fully committed to the transport. Existing
 streams can continue sending bodies and receiving responses during this period.
 
-The rank-10 default-on decision is provisional through the rank-14 phase gate.
-The checked reservation adds 128 bytes per HTTP/2 owner connection, or 2,048
-bytes at the default 16-connection profile. The generated C layout on arm64
-shows the session growing from 110,757 to 110,839 bytes (82 bytes); the generic
-connection grows from 14,785 to 14,803 bytes (18 bytes). Request slot size stays
-59,451 bytes. At the default profile, two shared leases reserve 16 MiB of
-request payload plus 16 MiB of response payload, unchanged. HTTP/1-only owners
-still allocate no HTTP/2 sessions or payload bytes; their pre-existing checked
-buffer budget remains unchanged (generic metadata grows by 18 bytes per
-connection). The exact-budget regression accepts the
-computed boundary and rejects one byte less. TLS provider selection remains in
-the optional TLS module and the existing per-listener `tls_provider` field; the
-rank-14 review will decide whether a broader provider migration is needed. It
-will also recheck measured storage, constrained-budget behavior and compatibility
-after trailers, interim responses and Server-Timing land.
+**Phase 2 protocol decision (rank 14): retain HTTP/1 as the implicit default.**
+Applications opt in to HTTP/2 through `ListenerProtocols.Http1AndHttp2`.
+For TLS, use the HTTP/2-capable dispatch provider from the optional TLS
+package; ALPN prefers H2 when the client offers it. Existing opaque legacy
+TLS providers remain HTTP/1 compatibility paths and are not silently
+reinterpreted.
+
+The default 16-connection owner still reserves two shared HTTP/2 leases:
+16 MiB of request payload and 16 MiB of response payload in total. HTTP/1-only
+owners reserve zero H2 sessions and slabs. Rank 14 charges 160 additional conservative bytes per H1 connection and shared
+H2 lease for descriptor and proxy snapshot metadata, and sixteen bytes per H2
+connection for frame and initial HEADERS timestamps. Timing-enabled owner plans add
+a 96-byte reservation per allocated timing sidecar. Disabled plans allocate
+zero timing sidecars. The owner budget is conservative, not measured RSS,
+and does not account for arbitrary application-owned generic stream state.
+
+With default limits, plain transport and the default informational selector,
+the checked bytes are:
+
+| Profile | Rank 13 | Rank 14 Off | Rank 14 enabled |
+| --- | ---: | ---: | ---: |
+| HTTP/1 only, 16 connections | 270,276,608 | 270,279,168 | 270,280,704 |
+| Mixed, 16 connections, two leases | 307,045,120 | 307,048,256 | 307,049,984 |
+| Mixed, 16 connections, four leases | 341,190,144 | 341,193,600 | 341,195,520 |
+| Mixed, four connections, four leases, 16 KiB head/read and 64 KiB body/output | 3,018,240 | 3,019,584 | 3,020,352 |
+
+The arm64 compiler layout probe measures a request timing fact at 88 bytes.
+The rank-13 to rank-14 H2 session layout is 110,840 to 110,856 bytes;
+the H2 request slot is 59,743 to 59,778 bytes; the generic connection
+is 15,111 to 15,161 bytes (slice and turn/staging timestamps).
+Stream metadata grows 29,668 to 29,748 bytes for the two proxy snapshots.
+Executor work and reply fit in the existing 86,016-byte reserved payload slot.
+
+The independent Phase 2 script includes exact-budget accept/one-byte-short
+startup rejection for default and small owner profiles, TLS with a verified disposable
+CA and ALPN, H1 persistence and H2 multiplexing on the same small-budget listener, actual
+zero DATA credit and restoration, cancellation and capacity reuse, GOAWAY
+drain, informational responses, and application/timing trailers. The H2
+timing fixture proves the delayed final body boundary independently from
+application execution. The production Saul replay checks bounded logical
+timing transitions; it does not establish physical clock precision.
+
+Changing the default requires a future owner-storage slice to lower the
+default request/response slab reservation and a TLS capability migration
+slice to identify compatible opaque providers and retain legacy behavior.
+Assign these prerequisites to the HTTP/2 owner/storage and TLS dispatch
+maintenance owners before reconsidering default-on. No budget/provider
+semantic change is implicit in this release.
 
 Runtime listeners use the existing four-entry mapping:
 `RuntimeOptions.listener_protocols` selects the mode for each listener, while
@@ -778,7 +811,7 @@ owner reserves one shared stream pool sized to the largest opted-in listener's
 `max_streams`, independent of its connection count. Each selected listener also
 enforces its own stream cap. Startup rejects a budget that cannot contain the
 owner state and stream pool. The conservative reservation is
-`connections_max * (131072 + 256 * 128) + owner_streams * (262144 + 64 + 320 + h2_informational_capacity + max(body_bytes_max, 65535, largest input_window_bytes) + max(output_bytes_max, CONTINUATION_CHUNK_BYTES))`;
+`connections_max * (131200 + 16 + 256 * 128) + owner_streams * (262144 + 64 + 320 + timing_owner_bytes + h2_informational_capacity + max(body_bytes_max, 65535, largest input_window_bytes) + max(output_bytes_max, CONTINUATION_CHUNK_BYTES))`;
 the per-connection term includes session state and the bounded live/ready/pending
 key indexes. The per-stream term covers server-owned HTTP/2 request metadata,
 fixed producer/continuation bookkeeping and the separate body and response slabs.
@@ -850,12 +883,9 @@ accepts `http2 PORT`, `http2-runtime PORT`, and the optional certificate/key
 arguments for TLS.
 
 Rank 10 implements coordinated GOAWAY drain, defensive admission delay and
-legacy bodyless h2c upgrade. HTTP/2 remains an opt-in protocol until the
-rank-14 default-enablement review. Rerun the complete Phase 2 gate after rank 14, including
-independent TLS H2 clients, bounded concurrent requests and cancellation,
-exhausted/restored credit, graceful drain, persistent HTTP/1, interim headers
-and eligible trailers. Dashboard integration and Server-Timing remain in their
-respective planned slices.
+legacy bodyless h2c upgrade. HTTP/2 remains explicitly opt-in after rank 14. The independent Phase 2 gate
+exercises TLS H2, bounded overlap and cancellation, exhausted/restored credit,
+graceful drain, persistent HTTP/1, interim headers and eligible trailers.
 
 The admission delay is connection-local and does not block response or credit
 progress. A normal isolated cancellation is tolerated, and successful transfers
@@ -1030,8 +1060,8 @@ backpressure with queued cancellation and restored DATA credit, and an
 admitted H2 status stream observing unfinished GOAWAY while another
 accepted stream remains outstanding. The StatusSnapshot/StatusLease Saul
 pair binds publication, selection, clipping and terminal accounting to
-production objects. The combined Phase 2 release gate remains rank 14:
-repeat independent H2 and H1 concurrency, low-budget streams, cancellation,
-DATA credit exhaustion/restoration, GOAWAY, interim responses and trailers
-on the combined Server-Timing head. Preserve the earlier
-protocol/provider/budget decision at that gate.
+production objects. The rank-14 combined Phase 2 gate runs these status fixtures alongside the
+independent timing clients and transport gates. HTTP/1 stays implicit;
+HTTP/2 remains explicit. Downstream H3 (rank 41), upstream H2 (rank 38),
+upstream H3 (rank 46), extension-specific configuration (ranks 17/60),
+and richer access-log format parity (rank 47) remain separate slices.

@@ -98,7 +98,7 @@ fn run_http2_mode(mode: u8[:], port: i32, protocols: silly::ListenerProtocols,
     } else if mode == "http2-runtime-executor" {
         run_http2_executor(port, protocols, context, signal_token)
     } else if mode == "http2-runtime" {
-        silly::serve_runtime("127.0.0.1", port, silly::RuntimeOptions {
+        var runtime = silly::RuntimeOptions {
                 signal_token: signal_token,
                 listener_protocols: [protocols, silly::ListenerProtocols.Http1, silly::ListenerProtocols.Http1,
                 silly::ListenerProtocols.Http1],
@@ -110,7 +110,19 @@ fn run_http2_mode(mode: u8[:], port: i32, protocols: silly::ListenerProtocols,
                     ..
                 },
                 ..
-            }, 0, http2_worker)
+            };
+        var budget_mode: u8[>..] = [];
+        env("SILLY_H2_TEST_LIMITS", budget_mode);
+        if budget_mode == "6" || budget_mode == "7" {
+            var options = silly::worker_server_options(runtime.worker);
+            options.listener_protocols = runtime.listener_protocols;
+            options.server_timing_enabled = test_server_timing_enabled();
+            let required = silly::server_required_buffer_bytes(options);
+            assert(required.ok);
+            runtime.worker.buffer_bytes_max = required.bytes;
+            runtime.buffer_bytes_max = required.bytes - (if budget_mode == "6" { 1 } else { 0 });
+        }
+        silly::serve_runtime("127.0.0.1", port, runtime, 0, http2_worker)
     } else {
         run_http2_direct(port, protocols, context, signal_token)
     };
@@ -131,9 +143,20 @@ fn run_http2_direct(port: i32, protocols: silly::ListenerProtocols,
     if h2_test_short_upgrade() {
         options.work_bytes_per_turn = 24;
     }
+    var small: u8[>..] = [];
+    if env("SILLY_TEST_TIMING_SMALL", small) && small == "1" {
+        options.connections_max = 4;
+        options.accepts_per_turn = 4;
+
+        options.response_head_bytes_max = 16 * 1024;
+        options.limits.head_bytes_max = 16 * 1024;
+        options.limits.body_bytes_max = 64 * 1024;
+        options.limits.output_bytes_max = 64 * 1024;
+    }
     var budget_mode: u8[>..] = [];
     env("SILLY_H2_TEST_LIMITS", budget_mode);
     if budget_mode == "6" || budget_mode == "7" {
+        options.server_timing_enabled = test_server_timing_enabled();
         let required = silly::server_required_buffer_bytes(options);
         assert(required.ok);
         options.buffer_bytes_max = required.bytes;

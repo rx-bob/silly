@@ -1,0 +1,106 @@
+require "LAWS"
+
+implement ServerTiming
+  def init() : StepResult(ServerTiming)
+    StepResult.accepted(ServerTiming.new(generation: 0, mode: 0, h2: false, chunked: false, early: false, pending: false, head: false, remaining: 0, producer: false, early_time: 0, frozen: false, duration: 0, cancelled: false))
+  end
+  on reserve(generation: Nat, mode: Nat, h2: Bool, h11: Bool, chunked: Bool, eligible: Bool, body: Nat, producer: Bool, time: Nat) do
+    self.with(generation: generation, mode: mode, h2: h2, chunked: not h2 and (chunked or (mode == 2 and h11 and eligible)), early: mode > 0, pending: timing_pending(mode,h2,h11,chunked,eligible), head: false, remaining: body, producer: producer, early_time: time, frozen: false, duration: 0, cancelled: false)
+  end
+  on advance(generation: Nat, head: Bool, count: Nat, producer: Bool, time: Nat) do
+    if generation != self.generation
+      self
+    else if self.cancelled
+      self
+    else if self.frozen
+      self
+    else if count > self.remaining
+      self
+    else if self.pending
+      if (head or self.head) and count == self.remaining and (producer or self.producer) and time >= self.early_time
+        self.with(head: true, remaining: 0, producer: true, pending: false, frozen: true, duration: time-self.early_time)
+      else
+        self.with(head: head or self.head, remaining: self.remaining-count, producer: producer or self.producer)
+      end
+    else
+      self.with(head: head or self.head, remaining: self.remaining-count, producer: producer or self.producer)
+    end end end end end
+  end
+  on cancel(generation: Nat) do
+    if generation == self.generation
+      self.with(cancelled: true, pending: false)
+    else
+      self
+    end
+  end
+end
+
+proof :off_emits_no_automatic_metrics do |s,generation,h2,h11,chunked,eligible,body,producer,time| qed end
+proof :on_preserves_fixed_h1 do |s,generation,h11,eligible,body,producer,time| qed end
+proof :enforce_eligible_h1_only do |s,generation,h11,eligible,body,producer,time|
+  if h11
+    if eligible then qed else qed end
+  else
+    qed
+  end
+end
+proof :h2_terminal_independent_of_credit do |s,generation,body,producer,time| qed end
+proof :late_requires_head_body_producer do |s,generation,head,count,producer,time|
+  if generation == s.generation
+    if s.cancelled
+      qed
+    else
+      if s.frozen
+        qed
+      else
+        if s.pending
+          qed
+        else
+          qed
+        end
+      end
+    end
+  else
+    qed
+  end
+end
+proof :frozen_is_immutable do |s,generation,head,count,producer,time|
+  if generation == s.generation
+    if s.cancelled
+      qed
+    else
+      if s.frozen
+        qed
+      else
+        if s.pending
+          qed
+        else
+          qed
+        end
+      end
+    end
+  else
+    qed
+  end
+end
+proof :stale_generation_inert do |s,generation,head,count,producer,time|
+  if generation == s.generation
+    if s.cancelled
+      qed
+    else
+      if s.frozen
+        qed
+      else
+        if s.pending
+          qed
+        else
+          qed
+        end
+      end
+    end
+  else
+    qed
+  end
+end
+proof :cancel_suppresses_pending_suffix do |s,generation| qed end
+proof :positive_unequal_snapshot do qed end

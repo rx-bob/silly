@@ -22,6 +22,7 @@ struct StreamState {
     hint_sent: bool = false,
     metadata_sent: bool = false,
     trailers: bool = false,
+    status: i32 = 200,
 }
 
 enum Route {

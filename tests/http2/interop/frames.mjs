@@ -517,3 +517,103 @@ export async function hintFragmented(port, secure) {
     assert.equal((await peer.body(1)).toString(), 'hint-final');
   } finally { peer.socket.destroy(); }
 }
+
+export async function timingCredit(port) {
+  const peer = await connect(port, 0);
+  try {
+    peer.headers(1, request(port, '/healthz'));
+    const head = await peer.until(item => item.stream === 1 && item.type === 1);
+    assert.equal(head.flags & 1, 0);
+    assert(head.payload.includes(Buffer.from('server-timing')));
+    // An empty body is not DATA-window limited.
+    peer.headers(3, request(port, '/timing-enforce/empty'));
+    const empty = [];
+    await peer.until(item => item.stream === 3 && item.type === 1 && (item.flags & 1) !== 0,
+      item => empty.push(item));
+    assert(empty.some(item => item.stream === 3 && item.payload.includes(Buffer.from('response;dur='))));
+    assert(!empty.some(item => item.stream === 1 && (item.type === 0 || item.type === 1)));
+    // While stream 1 still has zero credit its body and terminal block must not advance.
+    await delay(150);
+    const held = [];
+    await peer.ping(item => held.push(item));
+    assert(!held.some(item => item.stream === 1 && (item.type === 0 || item.type === 1)));
+    peer.send(8, 0, 1, u32(2));
+    const body = [];
+    const terminal = await peer.until(item => item.stream === 1 && item.type === 1 && (item.flags & 1) !== 0,
+      item => { if (item.type === 0 && item.stream === 1) body.push(item.payload); });
+    assert.equal(Buffer.concat(body).toString(), 'ok');
+    const sample = /response;dur=(\d+)/.exec(terminal.payload.toString('ascii'));
+    assert(sample && Number(sample[1]) >= 100, 'late response must include the held window duration');
+    // Cancel a held request while another finishes, then reuse its capacity.
+    peer.headers(5, request(port, '/healthz'));
+    await peer.until(item => item.type === 1 && item.stream === 5);
+    peer.headers(7, request(port, '/timing-enforce/empty'));
+    peer.send(3, 0, 5, u32(8));
+    assert.equal((await peer.body(7)).length, 0);
+    peer.headers(9, request(port, '/healthz'));
+    peer.send(8, 0, 9, u32(2));
+    assert.equal((await peer.body(9)).toString(), 'ok');
+    console.log('Server-Timing actual zero DATA credit, delayed terminal duration, empty completion and cancellation/reuse passed');
+  } finally { peer.socket.destroy(); }
+}
+
+export async function timingFragmented(port) {
+  const peer = await connect(port);
+  try {
+    const block = frame(1,5,1,request(port,'/healthz'));
+    peer.socket.write(block.subarray(0,5));
+    await delay(150);
+    peer.socket.write(block.subarray(5));
+    const head = await peer.until(item => item.type === 1 && item.stream === 1);
+    const duration = /request-header;dur=(\d+)/.exec(head.payload.toString('ascii'));
+    assert(duration && Number(duration[1]) >= 100, 'initial frame ingress must survive a split TCP read');
+    assert.equal((await peer.body(1)).toString(),'ok');
+    console.log('Server-Timing initial HEADERS frame timestamp retained across partial reads');
+  } finally { peer.socket.destroy(); }
+}
+
+export async function timingUpgrade(port) {
+  const socket = net.connect(port,'127.0.0.1');
+  await once(socket,'connect');
+  try {
+    const peer = new Peer(socket,true);
+    const settings = setting(4,32768).toString('base64url');
+    socket.write('GET /healthz HTTP/1.1\r\nHost: localhost\r\n');
+    await delay(150);
+    socket.write(Buffer.concat([
+      Buffer.from('Connection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: ' + settings + '\r\n\r\n'),
+      Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n'),frame(4,0,0),
+    ]));
+    await peer.until(item => item.type === 4 && item.flags === 0);
+    assert.match(peer.switchReply,/^HTTP\/1\.1 101 /);
+    peer.send(4,1,0);
+    const head = await peer.until(item => item.type === 1 && item.stream === 1);
+    const duration = /request-header;dur=(\d+)/.exec(head.payload.toString('ascii'));
+    assert(duration && Number(duration[1]) >= 100, 'h2c stream 1 must inherit the H1 request ingress');
+    const parts = [];
+    const suffix = await peer.until(item => item.type === 1 && item.stream === 1 && (item.flags & 1) !== 0,
+      item => { if (item.type === 0 && item.stream === 1) parts.push(item.payload); });
+    assert.equal(Buffer.concat(parts).toString(),'ok');
+    assert(suffix.payload.includes(Buffer.from('response;dur=')));
+    console.log('Server-Timing h2c stream 1 migration retained both snapshots');
+  } finally { socket.destroy(); }
+}
+
+export async function timingPeerLimit(port) {
+  const peer = await connect(port,0);
+  try {
+    peer.headers(1,request(port,'/healthz'));
+    await peer.until(item => item.stream === 1 && item.type === 1);
+    peer.send(4,0,0,setting(6,0));
+    await peer.until(item => item.type === 4 && (item.flags & 1) !== 0);
+    peer.send(8,0,1,u32(2));
+    const chunks = [];
+    const ending = await peer.until(item => item.stream === 1 && (item.flags & 1) !== 0
+      && (item.type === 0 || item.type === 1), item => {
+        if (item.stream === 1 && item.type === 0) chunks.push(item.payload);
+      });
+    assert.equal(Buffer.concat(chunks).toString(),'ok');
+    assert.equal(ending.payload.length,0);
+    console.log('Server-Timing optional H2 late field omitted on a reduced peer field budget without stranding stream');
+  } finally { peer.socket.destroy(); }
+}

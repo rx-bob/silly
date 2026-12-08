@@ -1,0 +1,269 @@
+namespace server_timing_test;
+
+import quill from "../../../vendors/quill";
+
+import silly from "../../..";
+
+import std;
+
+enum Route {
+    Health,
+}
+
+fn policy_selection() {
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    router.get("/before", Route.Health);
+    router.server_timing(silly::ServerTiming.On);
+    router.scope("/export") {
+        group =>
+        group.get("", Route.Health);
+        group.server_timing(silly::ServerTiming.Enforce);
+        group.scope("/private") {
+            nested =>
+            nested.server_timing(silly::ServerTiming.Off);
+            nested.get("", Route.Health);
+        };
+        group.get("/sibling", Route.Health);
+    };
+    router.get("/exported", Route.Health);
+    router.host("api") {
+        api =>
+        api.alias("api.silly.test");
+        api.error_policy(7);
+        api.server_timing(silly::ServerTiming.Enforce);
+        api.request_errors(silly::RequestErrorLog.Off);
+        api.policy = silly::RoutePolicy {
+            method_not_allowed: true,
+            ..
+        };
+        api.get("/ok", Route.Health);
+        api.scope("/quiet") {
+            quiet =>
+            quiet.server_timing(silly::ServerTiming.Off);
+            quiet.get("", Route.Health);
+        };
+    };
+    let plan = silly::prepare(router);
+    assert(plan.issue.error == silly::RouteError.None);
+    assert(plan.server_timing_enabled);
+    let fields: silly::HeaderView[0] = [];
+    assert(silly::response_policy(plan, "GET", "/before", fields).server_timing == silly::ServerTiming.On);
+    assert(silly::response_policy(plan, "GET", "/export", fields).server_timing == silly::ServerTiming.Enforce);
+    assert(silly::response_policy(plan, "GET", "/export/private", fields).server_timing == silly::ServerTiming.Off);
+    assert(silly::response_policy(plan, "GET", "/export/sibling", fields).server_timing == silly::ServerTiming.Enforce);
+    assert(silly::response_policy(plan, "GET", "/export/private/missing", fields).server_timing == silly::ServerTiming.Off);
+    assert(silly::response_policy(plan, "GET", "/exported", fields).server_timing == silly::ServerTiming.On);
+    let api = silly::HostContext {
+        authority: "api.silly.test",
+        port: 80,
+        ..
+    };
+    let matched = silly::match_host_route(plan, api, "GET", "/ok");
+    let policy = silly::response_policy_for_match(plan, matched, "GET", "/ok", fields);
+    assert(policy.server_timing == silly::ServerTiming.Enforce && policy.error_policy == 7 && !policy.emit_request_errors);
+    let missing = silly::match_host_route(plan, api, "GET", "/quiet/missing");
+    assert(silly::response_policy_for_match(plan, missing, "GET", "/quiet/missing", fields).server_timing == silly::ServerTiming.Off);
+    let wrong = silly::match_host_route(plan, api, "POST", "/ok");
+    let rejected = silly::response_policy_for_match(plan, wrong, "POST", "/ok", fields);
+    assert(rejected.server_timing == silly::ServerTiming.Enforce && rejected.method_not_allowed);
+}
+
+fn arithmetic() {
+    var facts = silly::TimingFacts {
+        accepted_ms: 5,
+        request_ms: 10,
+        head_ms: 12,
+        body_ms: 19,
+        final_ms: 40,
+        terminal_ms: 71,
+        proxy: silly::ProxyTimingFacts {
+            start_ms: 21,
+            ready_ms: 24,
+            sent_ms: 28,
+            response_ms: 32,
+            complete_ms: 50,
+        },
+    };
+    assert(silly::timing_early(facts) == "connect;dur=5, request-header;dur=2, request-body;dur=7, request-total;dur=9, process;dur=21, proxy.idle;dur=11, proxy.connect;dur=3, proxy.request;dur=4, proxy.process;dur=4");
+    assert(silly::timing_late(facts) == "response;dur=31, total;dur=61, proxy.response;dur=18, proxy.total;dur=26");
+    facts.body_ms = -1;
+    facts.proxy.sent_ms = 33;
+    assert(find(silly::timing_early(facts), "request-body") < 0);
+    assert(find(silly::timing_early(facts), "process") < 0);
+    facts.body_ms = facts.head_ms;
+    assert(find(silly::timing_early(facts), "request-body;dur=0") >= 0);
+}
+
+fn work_counts() {
+    var clocks: i64 = 0;
+    var renders: i64 = 0;
+    fn clock() -> i64 {
+        clocks += 1;
+        return 10;
+    }
+    fn render(facts: silly::TimingFacts) -> u8[>..] {
+        renders += 1;
+        return silly::timing_early(facts);
+    }
+    var fields: silly::HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = silly::Response {
+        limits: silly::Limits {},
+        header_fields: fields,
+        header_bytes: headers,
+        output: output,
+        ..
+    };
+    assert(silly::begin_response(response, 200) == silly::ResponseError.None);
+    assert(silly::append_body(response, "ok") == silly::ResponseError.None);
+    assert(silly::prepare_response(response) == silly::ResponseError.None);
+    let options = silly::ResponseWireOptions {};
+    var connection = silly::Connection {};
+    var timing: silly::TimingFacts[1] = [silly::TimingFacts {
+        accepted_ms: 1, request_ms: 2, head_ms: 3, body_ms: 4, ..
+    }];
+    connection.timing = timing;
+    var h1: u8[>..] = [];
+    assert(silly::prepare_timed_h1_head_with(h1, response, options, 1024, connection,-1,clock,render).error == silly::ResponseError.None);
+    var h2: u8[..silly::H2_HEADER_BLOCK_MAX] = [];
+    assert(silly::h2_encode_timed_response_with(response, options, 1024, h2, silly::ServerTiming.Off, connection.timing[0],1024,-1,clock,render).error == silly::ResponseError.None);
+    assert(clocks == 0 && renders == 0);
+    connection.response_policy.server_timing = silly::ServerTiming.On;
+    h1.clear();
+    h2.clear();
+    assert(silly::prepare_timed_h1_head_with(h1, response, options,1024,connection,-1,clock,render).error == silly::ResponseError.None);
+    assert(silly::h2_encode_timed_response_with(response,options,1024,h2,silly::ServerTiming.On,connection.timing[0],1024,-1,clock,render).error == silly::ResponseError.None);
+    assert(clocks == 2 && renders == 2);
+    connection.response_policy.server_timing = silly::ServerTiming.Enforce;
+    h1.clear();
+    let small = silly::prepare_timed_h1_head_with(h1, response,options,100,connection,-1,clock,render);
+    assert(small.error == silly::ResponseError.None);
+    assert(small.framing == silly::ResponseFraming.Fixed);
+    assert(!connection.timing_pending);
+    response.limits.header_count_max = 1;
+    h1.clear();
+    h2.clear();
+    let h1_limited = silly::prepare_timed_h1_head_with(h1,response,options,1024,connection,-1,clock,render);
+    assert(h1_limited.error == silly::ResponseError.None && !connection.timing_pending);
+    assert(h1_limited.framing == silly::ResponseFraming.Fixed && find(h1,"Server-Timing:") >= 0);
+    let h2_limited = silly::h2_encode_timed_response_with(response,options,1024,h2,silly::ServerTiming.Enforce,connection.timing[0],1024,-1,clock,render);
+    assert(h2_limited.error == silly::ResponseError.None && !h2_limited.timing_pending && h2_limited.timing_head_bytes > 0);
+    print("disabled H1/H2 head pipeline clock and formatter count=0");
+}
+
+fn shared_clocks() {
+    var entries: silly::RouteEntry<Route>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<Route> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    router.server_timing(silly::ServerTiming.On);
+    router.access_log(silly::AccessLog {
+        path: "unused",
+        format: "%{duration}x",
+        ..
+    });
+    router.get("/", Route.Health);
+    var plan = silly::prepare(router);
+    var calls: i64 = 0;
+    fn access_clock() -> i64 {
+        calls += 1;
+        return 12000;
+    }
+    fn unused_timestamp(output: u8[:]) -> i64 {
+        assert(false);
+        return 0;
+    }
+    fn unused_peer(descriptor: i32, output: u8[:]) -> i64 {
+        assert(false);
+        return 0;
+    }
+    var timing: silly::TimingFacts[1] = [silly::TimingFacts {
+        request_ms: 11,
+        ..
+    }];
+    var connection = silly::Connection {
+        turn_ms: 11,
+        timing: timing,
+        ..
+    };
+    silly::start_access_capture_with(connection,plan,access_clock,unused_timestamp,unused_peer);
+    silly::share_access_timing(connection);
+    assert(calls == 1 && timing[0].request_ms == 12);
+    var ages: silly::StatusTiming[1] = [silly::StatusTiming {}];
+    var phases: silly::StatusPhaseTimes[1] = [silly::StatusPhaseTimes {}];
+    var source = silly::StatusSource {
+        duration_stats: true,
+        h1_timing: ages,
+        h1_phases: phases,
+        ..
+    };
+    silly::status_timing_begin(source,0,false,1,1,timing[0].request_ms);
+    silly::status_timing_phase(source,0,false,1,1,1,15);
+    silly::status_timing_phase(source,0,false,1,1,2,18);
+    assert(source.work.duration_clocks == 0 && ages[0].start == 12 && phases[0].head == 15 && phases[0].body == 18);
+    silly::status_timing_phase(source,0,false,1,1,3);
+    assert(source.work.duration_clocks == 1);
+    print("access/status shared ingress clock and independent processing clock verified");
+}
+
+fn checked_budget() {
+    var options = silly::ServerOptions {};
+    let h1 = silly::server_required_buffer_bytes(options);
+    assert(h1.ok && h1.bytes == 270279168);
+    options.server_timing_enabled = true;
+    let timed_h1 = silly::server_required_buffer_bytes(options);
+    assert(timed_h1.ok && timed_h1.bytes == 270280704);
+    options.protocols = silly::ListenerProtocols.Http1AndHttp2 {};
+    let h2 = silly::server_required_buffer_bytes(options);
+    assert(h2.ok && h2.bytes == 307049984);
+    options.server_timing_enabled = false;
+    assert(silly::server_required_buffer_bytes(options).bytes == 307048256);
+    options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
+        limits: silly::Http2Limits {
+            max_streams: 4,
+            ..
+        },
+        ..
+    };
+    assert(silly::server_required_buffer_bytes(options).bytes == 341193600);
+    options.server_timing_enabled = true;
+    let timed = silly::server_required_buffer_bytes(options);
+    assert(timed.ok && timed.bytes == 341195520);
+    options.buffer_bytes_max = timed.bytes;
+    assert(silly::valid_server_options(options));
+    options.buffer_bytes_max -= 1;
+    assert(!silly::valid_server_options(options));
+    options.connections_max = 4;
+    options.response_head_bytes_max = 16 * 1024;
+    options.limits.head_bytes_max = 16 * 1024;
+    options.limits.body_bytes_max = 64 * 1024;
+    options.limits.output_bytes_max = 64 * 1024;
+    let small = silly::server_required_buffer_bytes(options);
+    assert(small.ok && small.bytes == 3020352);
+    options.server_timing_enabled = false;
+    assert(silly::server_required_buffer_bytes(options).bytes == 3019584);
+    print("timing checked owner budgets verified");
+}
+
+fn::main() {
+    server_timing_test::policy_selection();
+    server_timing_test::arithmetic();
+    server_timing_test::work_counts();
+    server_timing_test::checked_budget();
+    server_timing_test::shared_clocks();
+    print("server timing policy selection and unequal phase arithmetic passed");
+}
