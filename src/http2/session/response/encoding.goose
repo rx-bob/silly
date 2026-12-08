@@ -28,10 +28,12 @@ struct H2ResponsePlan {
     terminal_bytes: i64 = 0,
     terminal_header_list: i64 = 0,
     trailers_eligible: bool = false,
+    timing_pending: bool = false,
+    timing_head_bytes: i64 = 0,
 }
 
 fn h2_encode_response(response: Response&, wire_options: ResponseWireOptions, peer_header_limit: i64,
-    output: u8[..H2_HEADER_BLOCK_MAX]&) -> H2ResponsePlan {
+    output: u8[..H2_HEADER_BLOCK_MAX]&, timing_value: u8[:] = "") -> H2ResponsePlan {
     let wire = plan_response_wire(response, wire_options);
     var plan = H2ResponsePlan {
         error: wire.error,
@@ -72,6 +74,17 @@ fn h2_encode_response(response: Response&, wire_options: ResponseWireOptions, pe
         if !h2_add_response_field(fields, "trailer", names) {
             plan.error = ResponseError.HeaderBytesLimit;
             return plan;
+        }
+    }
+    if timing_value.len > 0 && response.header_fields.len < response.limits.header_count_max
+        && timing_value.len + 13 <= response.limits.header_bytes_max - response.header_bytes.len
+        && timing_value.len + 15 <= response.limits.header_line_bytes_max {
+        let extra = timing_value.len + 45;
+        let current = fields.bytes.len + fields.fields.len * 32;
+        if peer_header_limit < 0 || extra <= peer_header_limit - current {
+            if h2_add_response_field(fields, "server-timing", timing_value) {
+                plan.timing_head_bytes = 13 + timing_value.len;
+            }
         }
     }
     plan.header_list_bytes = fields.bytes.len + fields.fields.len * 32;
@@ -183,4 +196,68 @@ fn h2_encode_response_fields(response: Response&, fields: hpack::HpackFields&, p
         }
     }
     return true;
+}
+
+fn h2_encode_timed_response(response: Response&, options: ResponseWireOptions, peer_limit: i64,
+    output: u8[..H2_HEADER_BLOCK_MAX]&, mode: ServerTiming, storage: TimingFacts[:], cap: i64, stamp: i64 = -1) -> H2ResponsePlan {
+    if storage.len == 0 {
+        return h2_encode_response(response, options, peer_limit, output);
+    }
+    return h2_encode_timed_response_with(response, options, peer_limit, output, mode, storage[0], cap,
+        stamp, timing_clock, timing_early);
+}
+
+fn h2_encode_timed_response_with<Clock, Render>(response: Response&, options: ResponseWireOptions, peer_limit: i64,
+    output: u8[..H2_HEADER_BLOCK_MAX]&, mode: ServerTiming, facts: TimingFacts&, cap: i64, stamp: i64) -> H2ResponsePlan {
+    if mode == ServerTiming.Off {
+        return h2_encode_response(response, options, peer_limit, output);
+    }
+    facts.final_ms = if stamp >= 0 { stamp } else { Clock() };
+    let early = Render(facts);
+    var result = h2_encode_response(response, options, peer_limit, output, early);
+    if result.error != ResponseError.None || output.len > cap {
+        output.clear();
+        result = h2_encode_response(response, options, peer_limit, output);
+    }
+    result.timing_pending = result.error == ResponseError.None && result.trailers_eligible
+        && output.len + TIMING_TRAILER_RESERVE <= min(cap, output.cap)
+        && (peer_limit < 0 || result.terminal_header_list + TIMING_TRAILER_RESERVE + 32 <= peer_limit)
+        && response.header_fields.len + (if result.timing_head_bytes > 0 { 1 } else { 0 }) < response.limits.header_count_max
+        && TIMING_TRAILER_RESERVE <= response.limits.header_bytes_max - response.header_bytes.len - result.timing_head_bytes
+        && TIMING_TRAILER_RESERVE <= response.limits.header_line_bytes_max;
+    return result;
+}
+
+fn h2_freeze_timing(request: H2RequestSlot&, peer_limit: i64, stamp: i64 = -1) {
+    if !request.timing_pending || request.timing.len == 0 || request.cancelled || !request.output_finished
+        || request.response_sent != request.response_count || !request.header_started
+        || request.header_sent < request.header_block.len - request.terminal_bytes {
+        return;
+    }
+    request.timing_pending = false;
+    if request.timing_suppressed {
+        return;
+    }
+    if request.timing[0].terminal_ms < 0 {
+        request.timing[0].terminal_ms = if stamp >= 0 { stamp } else { timing_clock() };
+    }
+    let late = timing_late(request.timing[0]);
+    if late.len == 0 || (peer_limit >= 0 && late.len + 45 > peer_limit - request.terminal_header_list) {
+        return;
+    }
+    var fields = hpack::HpackFields {};
+    if !h2_add_response_field(fields, "server-timing", late) {
+        return;
+    }
+    var encoded: u8[..H2_HEADER_BLOCK_MAX] = [];
+    if hpack::encode(fields, encoded, peer_limit) != hpack::HpackResult.Ok
+        || encoded.len > min(request.timing_cap, request.header_block.cap) - request.header_block.len {
+        return;
+    }
+    let start = if request.terminal_bytes > 0 { 1 } else { 0 };
+    // The standalone encoder begins with a dynamic table size update.
+    // The existing application trailer block has already begun with it.
+    request.header_block.append(encoded[start..]);
+    request.terminal_bytes += encoded.len - start;
+    request.terminal_header_list += late.len + 45;
 }

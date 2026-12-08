@@ -12,3 +12,7 @@ fn error_policy<R>(router: silly::Router<R>&, tag: i64) {
 fn request_errors<R>(router: silly::Router<R>&, setting: silly::RequestErrorLog) {
     silly::request_errors(router, setting);
 }
+
+fn server_timing<R>(router: silly::Router<R>&, mode: silly::ServerTiming) {
+    silly::server_timing(router, mode);
+}

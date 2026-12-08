@@ -87,6 +87,7 @@ fn run_prepared_resolved_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     var resolved = options;
     resolved.status_modules = plan.status_modules;
     resolved.status_duration_stats = plan.status_duration_stats;
+    resolved.server_timing_enabled = plan.server_timing_enabled;
     let ready = validate_stream_entry(resolved, owned_listener, owned_wake, plan.issue);
     if !ready.ok {
         return ready;

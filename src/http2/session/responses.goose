@@ -39,6 +39,7 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
     request.policy = if auth_denied {
         ResponsePolicyState {
             emit_request_errors: global_request_errors(driver),
+            server_timing: global_server_timing(driver),
             ..
         }
     } else {
@@ -190,6 +191,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     let index = h2_request_index(views);
     let body = h2_request_payload(owner, key.slot);
     let app_request = Request {
+        server_timing: request.policy.server_timing,
         listener_id: request.completion.listener_id,
         host: driver_selected_host(driver, request.admission.host),
         host_selection: request.admission.host,
@@ -345,14 +347,14 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
 }
 
 fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
-    response: Response&, method: u8[:], cap: i64 = H2_HEADER_BLOCK_MAX) -> bool {
+    response: Response&, method: u8[:], cap: i64 = H2_HEADER_BLOCK_MAX, stamp: i64 = -1) -> bool {
     let request .= owner.requests[key.slot];
     request.stream_dispatched = true;
-    let plan = h2_encode_response(response, ResponseWireOptions {
+    let plan = h2_encode_timed_response(response, ResponseWireOptions {
             request_method: method,
             ..
         },
-        session.settings.max_header_list_size, request.header_block);
+        session.settings.max_header_list_size, request.header_block, request.policy.server_timing, request.timing, cap, stamp);
     if plan.error != ResponseError.None || plan.body_bytes < 0
         || (response.trailer_count > 0 && request.header_block.len > cap) {
         return false;
@@ -364,6 +366,8 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
     copy_server_bytes(target, response.output[..plan.body_bytes]);
     request.response_count = plan.body_bytes;
     request.response_header_list = plan.header_list_bytes;
+    request.timing_pending = plan.timing_pending;
+    request.timing_cap = cap;
     request.terminal_bytes = plan.terminal_bytes;
     request.terminal_header_list = plan.terminal_header_list;
     request.completion.status = response.status;

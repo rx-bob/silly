@@ -50,6 +50,7 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
     if auth_denied {
         connection.response_policy = ResponsePolicyState {
             emit_request_errors: global_request_errors(driver),
+            server_timing: global_server_timing(driver),
             ..
         };
         request_error(connection, buffers, options, ResponseFailure {
@@ -63,10 +64,14 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
         let policy = resolve_response_policy(driver, parsed, fields, admission);
         connection.response_policy = ResponsePolicyState {
             emit_request_errors: policy.emit_request_errors,
+            server_timing: global_server_timing(driver),
             ..
         };
     } else {
         connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
+        if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off && parsed.framing != BodyFraming.Chunked && parsed.content_length <= 0 {
+            connection.timing[0].body_ms = connection.timing[0].head_ms;
+        }
         if finish_policy_request(connection, buffers, options, parsed, E) {
             return;
         }

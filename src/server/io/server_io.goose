@@ -41,6 +41,7 @@ fn read_staging<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     if result.status == silly_transport::IoStatus.Ready {
         connection.staged_read = 0;
         connection.staged_bytes = result.count;
+        connection.staged_ms = connection.turn_ms;
         connection.received_bytes += result.count;
         return true;
     }
@@ -70,9 +71,15 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     if count > 0 {
         if connection.input_bytes == 0 {
             connection.response_policy.emit_request_errors = global_request_errors(driver);
+            connection.response_policy.server_timing = global_server_timing(driver);
+            if connection.timing.len > 0 {
+                connection.timing[0].accepted_ms = connection.accepted_ms;
+                connection.timing[0].request_ms = if connection.staged_ms >= 0 { connection.staged_ms } else { connection.turn_ms };
+            }
             start_access_capture(connection, driver);
+            share_access_timing(connection);
             status_timing_begin(buffers.hooks.status_source, connection.slot, false, connection.generation,
-                connection.request_generation);
+                connection.request_generation, if connection.timing.len > 0 { connection.timing[0].request_ms } else { -1 });
         }
         connection.completion_pending = true;
     }
@@ -82,8 +89,11 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     snapshot_request(connection, buffers.input[..connection.input_bytes]);
     snapshot_access_line(connection, buffers.input[..connection.input_bytes]);
     if scanned == HeadResult.Complete {
+        if connection.timing.len > 0 {
+            connection.timing[0].head_ms = max(connection.turn_ms, connection.timing[0].request_ms);
+        }
         status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
-            connection.request_generation, 1);
+            connection.request_generation, 1, if connection.timing.len > 0 { connection.timing[0].head_ms } else { -1 });
         connection.staged_read -= connection.input_bytes - connection.scan.head_bytes;
         connection.input_bytes = connection.scan.head_bytes;
         begin_request_body(connection, buffers, options, driver, owner, H, E, O);
@@ -202,6 +212,9 @@ fn consume_request_body<D, H, E, O>(connection: Connection&, buffers: Connection
     connection.staged_read += result.consumed;
     connection.request_bytes += result.produced;
     if result.status == BodyStatus.Complete {
+        if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off {
+            connection.timing[0].body_ms = max(connection.turn_ms, connection.timing[0].head_ms);
+        }
         build_reply(connection, buffers, options, driver, H, E, O);
     } else if result.status != BodyStatus.NeedInput && result.status != BodyStatus.Progress {
         request_body_error(connection, buffers, options, result.status, E);
@@ -236,7 +249,7 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
     let parts = WireParts {
         prefix: head[..connection.head_bytes],
         payload: body[..connection.body_bytes],
-        suffix: head[connection.head_bytes..connection.head_bytes + connection.terminal_bytes],
+        suffix: head[connection.head_bytes..connection.head_bytes + (if connection.timing_pending { 0 } else { connection.terminal_bytes })],
         ..
     };
     let result = if connection.tls_session == 0 {
@@ -260,6 +273,9 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
     connection.head_sent = cursor.prefix_sent;
     connection.body_sent = cursor.payload_sent;
     connection.terminal_sent = cursor.suffix_sent;
+    if freeze_h1_timing(connection, head, result.status) {
+        return;
+    }
     finish_connection_write(connection, result, driver, hooks, O);
 }
 
@@ -464,4 +480,25 @@ fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
         && connection.tls_want != 0 && (events & connection.tls_want) != 0 {
         connection.tls_ready = true;
     }
+}
+
+fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, stamp: i64 = -1) -> bool {
+    if !connection.timing_pending || connection.timing.len == 0 || status != WireStatus.Complete {
+        return false;
+    }
+    if connection.head_sent != connection.head_bytes || connection.body_sent != connection.body_bytes {
+        return false;
+    }
+    connection.timing_pending = false;
+    connection.timing[0].terminal_ms = if stamp >= 0 { stamp } else { timing_clock() };
+    let late = timing_late(connection.timing[0]);
+    let offset = connection.head_bytes + connection.terminal_bytes - 2;
+    if late.len > 0 && offset >= connection.head_bytes && late.len + 19 <= connection.timing_cap - offset {
+        var suffix: u8[>..] = [];
+        append_wire_field(suffix, HeaderView {name: "Server-Timing", value: late});
+        suffix.append("\r\n");
+        copy_server_bytes(head[offset..], suffix);
+        connection.terminal_bytes += suffix.len - 2;
+    }
+    return true;
 }

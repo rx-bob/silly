@@ -121,6 +121,13 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
     var h2_requests: H2RequestSlot[..] = [..h2_stream_count];
     h2_requests.resize(h2_stream_count, H2RequestSlot {
         });
+    let timing_count = if options.server_timing_enabled { h2_stream_count } else { 0 };
+    var timing: TimingFacts[..] = [..timing_count];
+    timing.resize(timing_count, TimingFacts {});
+    observe_timing_storage(options, true, timing.len);
+    for index in timing_count {
+        h2_requests[index].timing = timing[index..index + 1];
+    }
     let h2_request_count = h2_stream_count * server_http2_request_bytes(options);
     var h2_request: u8[..] = [..h2_request_count];
     h2_request.resize(h2_request_count, 0);
@@ -175,6 +182,13 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
     var connections: Connection[..] = [..connection_count];
     connections.resize(connection_count, Connection {
         });
+    let timing_count = if options.server_timing_enabled { connection_count } else { 0 };
+    var timing: TimingFacts[..] = [..timing_count];
+    timing.resize(timing_count, TimingFacts {});
+    observe_timing_storage(options, false, timing.len);
+    for index in timing_count {
+        connections[index].timing = timing[index..index + 1];
+    }
     let input_count = connection_count * options.limits.head_bytes_max;
     var input: u8[..] = [..input_count];
     input.resize(input_count, 0);

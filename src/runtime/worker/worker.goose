@@ -161,6 +161,8 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             }
         }
         let generation = connections[index].generation + 1;
+        let timing = connections[index].timing;
+        reset_timing(timing);
         connections[index] = Connection {
             listener_id: message.listener_id,
             accepted_ms: accepted,
@@ -181,6 +183,7 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             phase_started_ms: now,
             ..
         };
+        connections[index].timing = timing;
         if session == 0 {
             status_plain_setup(status, accepted);
         }

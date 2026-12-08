@@ -44,6 +44,9 @@ fn h2_detect_preface<D, O>(owner: H2OwnerStorage&, connection: Connection&, stag
     if connection.staged_bytes < http2_wire::HTTP2_PREFACE.len {
         let result = connection_read(connection, staging[connection.staged_bytes..]);
         if result.status == silly_transport::IoStatus.Ready {
+            if connection.staged_bytes == 0 {
+                connection.staged_ms = now;
+            }
             connection.staged_bytes += result.count;
             if result.count > 0 {
                 connection.active_ms = now;
@@ -150,6 +153,12 @@ fn h2_finish_offer<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&,
     offer: H2WriteOffer&, driver: D&, turn: H2Turn&) {
     if h2_offer_empty(offer) && h2_stream_current(owner.streams, offer.stream) {
         let request .= owner.requests[offer.stream.slot];
+        if request.timing_pending && !request.timing_suppressed && request.timing.len > 0 && !request.cancelled && request.output_finished
+            && request.response_sent == request.response_count && request.header_started
+            && request.header_sent >= request.header_block.len - request.terminal_bytes
+            && request.timing[0].terminal_ms < 0 {
+            request.timing[0].terminal_ms = if turn.timing_stamp >= 0 { turn.timing_stamp } else { timing_clock() };
+        }
         if request.cancelled && !h2_stream_key_equal(session.output_continuation, offer.stream) {
             h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Cancelled, O);
         } else if offer.end_stream {
@@ -214,6 +223,7 @@ fn h2_read_ready<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&
         if result.status == silly_transport::IoStatus.Ready {
             connection.staged_bytes = result.count;
             connection.staged_read = 0;
+            connection.staged_ms = turn.now;
             if result.count > 0 {
                 connection.active_ms = turn.now;
             }
@@ -228,6 +238,9 @@ fn h2_read_ready<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&
         && bytes < turn.options.work_bytes_per_turn && session.control_count < H2_CONTROL_CAP - 4
         && !session.failed {
         let last = min(connection.staged_bytes, connection.staged_read + turn.options.work_bytes_per_turn - bytes);
+        if session.decoder.header_used == 0 && session.decoder.payload_used == 0 && server_timing_any(driver) {
+            session.frame_started_ms = if connection.staged_ms >= 0 { connection.staged_ms } else { turn.now };
+        }
         let result = http2_wire::read_frame(session.decoder, turn.staging[connection.staged_read..last]);
         connection.staged_read += result.consumed_bytes;
         bytes += result.consumed_bytes;

@@ -71,6 +71,7 @@ fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStor
         response_policy: request.policy,
         peer_header_list_limit: session.settings.max_header_list_size,
         close_after_reply: false,
+        timing: timing_snapshot(request.timing),
     };
     return submit_executor(executor, work);
 }
@@ -91,6 +92,7 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         key: work.key,
         completion: work.completion,
         close_after_reply: false,
+        timing: work.timing,
         ..
     };
     var decoder = hpack::HpackDecoder {
@@ -111,6 +113,7 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
     h2_request_views(decoded, parsed, cookie, views);
     let index = h2_request_index(views);
     let request = Request {
+        server_timing: work.response_policy.server_timing,
         listener_id: work.listener_id,
         host: driver_selected_host(driver, work.host_selection),
         host_selection: work.host_selection,
@@ -213,10 +216,12 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
 fn encode_h2_lane_response(response: Response&, method: u8[:], initial: LaneReply, lane: H2LaneResponse) -> LaneReply {
     var reply = initial;
     var encoded: u8[..H2_HEADER_BLOCK_MAX] = [];
-    let plan = h2_encode_response(response, ResponseWireOptions {
+    var timing: TimingFacts[1] = [reply.timing];
+    let plan = h2_encode_timed_response(response, ResponseWireOptions {
             request_method: method,
             ..
-        }, lane.peer_limit, encoded);
+        }, lane.peer_limit, encoded, lane.policy.server_timing, timing, lane.head_limit);
+    reply.timing = timing[0];
     if plan.error != ResponseError.None || encoded.len > lane.head_limit
         || plan.body_bytes > lane.body_limit || plan.body_bytes < 0 {
         reply.outcome = ExecutionOutcome.OutputLimit;
@@ -226,6 +231,8 @@ fn encode_h2_lane_response(response: Response&, method: u8[:], initial: LaneRepl
     reply.header_list_bytes = plan.header_list_bytes;
     reply.terminal_bytes = plan.terminal_bytes;
     reply.terminal_header_list = plan.terminal_header_list;
+    reply.timing_pending = plan.timing_pending;
+    reply.timing_cap = lane.head_limit;
     reply.body.append(response.output[..plan.body_bytes]);
     reply.completion.status = response.status;
     return reply;
@@ -330,6 +337,11 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     request.response_header_list = reply.header_list_bytes;
     request.terminal_bytes = reply.terminal_bytes;
     request.terminal_header_list = reply.terminal_header_list;
+    if request.timing.len > 0 {
+        request.timing[0] = reply.timing;
+    }
+    request.timing_pending = reply.timing_pending;
+    request.timing_cap = reply.timing_cap;
     request.response_ready = true;
     h2_mark_ready(storage.http2, session, key);
     return true;

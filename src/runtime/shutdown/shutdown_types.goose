@@ -23,6 +23,7 @@ struct RuntimeWorker {
     status_prepared: bool = false,
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
+    server_timing_enabled: bool = false,
     exited: bool = false,
     terminal_reported: bool = false,
     aborted: bool = false,

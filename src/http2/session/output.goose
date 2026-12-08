@@ -97,7 +97,7 @@ fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: 
         } else {
             0
         };
-        if first && request.output_finished && request.response_count == 0 && request.terminal_bytes == 0 {
+        if first && request.output_finished && request.response_count == 0 && request.terminal_bytes == 0 && !request.timing_pending {
             flags |= 1;
         }
         if !h2_offer_start(session.offer, if first {
@@ -110,7 +110,7 @@ fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: 
         }
         session.offer.stream = stream.key;
         session.offer.end_stream = end && request.output_finished
-            && request.response_count == 0 && request.terminal_bytes == 0;
+            && request.response_count == 0 && request.terminal_bytes == 0 && !request.timing_pending;
         request.header_started = true;
         request.header_sent += amount;
         session.output_continuation = if end {
@@ -120,6 +120,16 @@ fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: 
             stream.key
         };
         return true;
+    }
+    if request.timing_pending && request.output_finished && request.response_sent == request.response_count {
+        h2_freeze_timing(request, session.settings.max_header_list_size);
+        if request.terminal_bytes == 0 {
+            let started = h2_offer_start(session.offer, 1, 5, stream.key.stream_id, "");
+            if started {
+                session.offer.stream = stream.key;
+            }
+            return started;
+        }
     }
     if request.terminal_bytes > 0 && request.output_finished && request.response_sent == request.response_count {
         return h2_schedule_trailer_block(session, request, stream.key, head_end);
@@ -136,7 +146,7 @@ fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: 
     let start = request.response_sent - request.response_base;
     return h2_offer_data(session.offer, session.window, stream,
         payload[start..start + amount],
-        request.output_finished && request.terminal_bytes == 0
+        request.output_finished && request.terminal_bytes == 0 && !request.timing_pending
         && request.response_sent + amount == request.response_count);
 }
 

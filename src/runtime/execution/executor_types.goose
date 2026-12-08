@@ -33,6 +33,7 @@ struct ExecWork {
     },
     peer_header_list_limit: i64 = -1,
     close_after_reply: bool = true,
+    timing: TimingFacts = TimingFacts {},
 }
 struct ExecReply<Tag> {
     key: TransferKey,
@@ -46,6 +47,9 @@ struct ExecReply<Tag> {
     header_list_bytes: i64 = 0,
     terminal_bytes: i64 = 0,
     terminal_header_list: i64 = 0,
+    timing: TimingFacts = TimingFacts {},
+    timing_pending: bool = false,
+    timing_cap: i64 = 0,
 }
 struct ExecutorLane0 {
 }

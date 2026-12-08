@@ -116,6 +116,7 @@ fn run_prepared_resolved_server_with_lifecycle_and_errors<R, A, H, L, E>(options
     var settings = options;
     settings.status_modules = plan.status_modules;
     settings.status_duration_stats = plan.status_duration_stats;
+    settings.server_timing_enabled = plan.server_timing_enabled;
     return run_server_state_with_observer(settings, listener, wake, driver, E, dispatch, observe);
 }
 

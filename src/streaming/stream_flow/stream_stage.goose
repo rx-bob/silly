@@ -58,7 +58,7 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
     if slot.deferred {
         plan.error = retain_stream_head(slot, response, stream_wire, min(cap, buffers.head.len));
     } else {
-        plan = prepare_response_head(wire, response, stream_wire, min(cap, buffers.head.len));
+        plan = prepare_timed_h1_head(wire, response, stream_wire, min(cap, buffers.head.len), connection);
     }
     if plan.error != ResponseError.None {
         return plan.error;

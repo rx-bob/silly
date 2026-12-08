@@ -186,6 +186,8 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
                 continue;
             }
         }
+        let timing = connections[index].timing;
+        reset_timing(timing);
         connections[index] = Connection {
             accepted_ms: now,
             h2_allowed: h2_listener(options.protocols),
@@ -204,6 +206,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             active_ms: now,
             ..
         };
+        connections[index].timing = timing;
         if session == 0 {
             status_plain_setup(status, now);
         }
@@ -259,6 +262,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     now: i64, driver: D&, index: i64, server_work: bool = false) {
     let connection .= storage.connections[index];
     connection.slot = index;
+    connection.turn_ms = now;
     if server_connection_timeout_with_work(storage, options, index, now, server_work) != TimeoutKind.None {
         service_connection_timeout(storage, options, now, driver, index, E, O);
         return;

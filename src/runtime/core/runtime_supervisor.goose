@@ -174,6 +174,7 @@ fn runtime_report_health(workers: RuntimeWorker[:], lanes: RuntimeWorker[:]) -> 
             worker.status_prepared = true;
             worker.status_modules = report.status_modules;
             worker.status_duration_stats = report.status_duration_stats;
+            worker.server_timing_enabled = report.server_timing_enabled;
             return RuntimeHealth {
                 updated: true,
                 ..
@@ -347,9 +348,11 @@ fn runtime_status_prepared(workers: RuntimeWorker[:]) -> bool {
 fn runtime_status_distribute(options: RuntimeOptions, handle: ShutdownHandle&) -> ServerResult {
     var modules = 0;
     var duration_stats = false;
+    var timing_enabled = false;
     for worker in handle.workers[..handle.worker_count] {
         modules |= worker.status_modules;
         duration_stats = duration_stats || worker.status_duration_stats;
+        timing_enabled = timing_enabled || worker.server_timing_enabled;
     }
     var worker = options.worker;
     worker.listener_protocols = options.listener_protocols;
@@ -361,6 +364,7 @@ fn runtime_status_distribute(options: RuntimeOptions, handle: ShutdownHandle&) -
     let settings = worker_server_options(worker);
     settings.status_modules = modules;
     settings.status_duration_stats = duration_stats;
+    settings.server_timing_enabled = timing_enabled;
     settings.status_expected = handle.worker_count;
     let capacity = server_required_buffer_bytes(settings);
     let executor_bytes = runtime_executor_payload_bytes(options);

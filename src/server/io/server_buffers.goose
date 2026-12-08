@@ -23,7 +23,7 @@ checkfree fn copy_server_bytes(target: u8[:], source: u8[:]) {
 fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions, driver: D&) {
     if !connection.streamed_input {
         status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
-            connection.request_generation, 2);
+            connection.request_generation, 2, if connection.timing.len > 0 { connection.timing[0].body_ms } else { -1 });
     }
     status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
         connection.request_generation, 3);
@@ -53,6 +53,7 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
         return;
     }
     let request = Request {
+        server_timing: connection.response_policy.server_timing,
         listener_id: connection.listener_id,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
@@ -203,7 +204,7 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
 }
 
 fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Response&,
-    wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
+    wire_options: ResponseWireOptions, cap: i64, stamp: i64 = -1) -> ResponseError {
     var wire: u8[>..] = [];
     if response.mode != ResponseBodyMode.Buffered {
         return ResponseError.InvalidState;
@@ -211,7 +212,7 @@ fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Re
     if response.output.len > buffers.body.len {
         return ResponseError.OutputLimit;
     }
-    let plan = prepare_response_head(wire, response, wire_options, min(cap, buffers.head.len));
+    let plan = prepare_timed_h1_head(wire, response, wire_options, min(cap, buffers.head.len), connection, stamp);
     if plan.error != ResponseError.None {
         return plan.error;
     }
@@ -276,6 +277,7 @@ fn build_status_error(connection: Connection&, head: u8[:], status: i32) {
     connection.head_bytes = bytes.len;
     connection.terminal_bytes = 0;
     connection.terminal_sent = 0;
+    connection.timing_pending = false;
     connection.body_bytes = 0;
     connection.head_sent = 0;
     connection.body_sent = 0;
@@ -291,6 +293,7 @@ fn build_failure(connection: Connection&, head: u8[:], http_minor: i32 = 1) {
     connection.head_bytes = bytes.len;
     connection.terminal_bytes = 0;
     connection.terminal_sent = 0;
+    connection.timing_pending = false;
     connection.body_bytes = 0;
     connection.head_sent = 0;
     connection.body_sent = 0;

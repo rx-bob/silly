@@ -46,6 +46,7 @@ struct WorkerReport {
     status_prepared: bool = false,
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
+    server_timing_enabled: bool = false,
     ok: bool,
     error: ServerError = ServerError.None,
     stage: ServerStage = ServerStage.Service,

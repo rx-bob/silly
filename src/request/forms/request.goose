@@ -28,6 +28,7 @@ enum RequestBody {
 }
 
 struct Request {
+    server_timing: ServerTiming = ServerTiming.Off,
     listener_id: i64 = 0,
     host: const u8[:] = "",
     host_selection: HostSelection = HostSelection {

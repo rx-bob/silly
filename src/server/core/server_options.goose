@@ -254,6 +254,7 @@ enum ListenerProtocols {
 struct ServerOptions {
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
+    server_timing_enabled: bool = false,
     status_owner: i64 = 0,
     status_expected: i64 = 1,
     status_listener_count: i64 = 1,
