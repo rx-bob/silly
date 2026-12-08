@@ -49,14 +49,16 @@ The equivalent JSON flow document is also accepted:
 
 ```json
 {
-  "listen": {"host": "127.0.0.1", "port": 8080},
+  "listen": {"port": 8080},
   "hosts": {"localhost": {"paths": {"/": {"file.dir": "public"}}}}
 }
 ```
 
 `-c FILE`, `--conf FILE`, and `--conf=FILE` select the configuration.
 `-m worker` (default) serves; `-m test`, `--mode=test` and `-t/--test`
-validate without binding. `-h/--help`, `-v/--version` and
+validate without resolving names, probing families or binding. Add `--check-bind`
+to explicit test mode to check current availability after offline preparation;
+all sockets are released before success is reported. This reserves no port. `-h/--help`, `-v/--version` and
 `--list-directives` report capabilities without reading a configuration.
 The binary uses the source-tree identifier until a release is packaged.
 
@@ -115,6 +117,8 @@ The preparation ceilings are:
 | Effective extension selectors per scope | 128 |
 | Retained extension entries | 4096 |
 | Extension entries materialized across actions | 65,536 |
+| Listener host | 255 bytes |
+| Unique listener endpoints | 4 |
 | Resource path / prefix | 4096 / 8192 bytes |
 
 Route registration also applies the existing route segment, host and storage
@@ -134,11 +138,20 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | `silly.file` | extension | media type |
 | `stash` | all | inert YAML value |
 
-There is one numeric listener endpoint, shared by every host. Host-local
+There is one logical TCP listener, shared by every host. Host-local
 listener declarations must agree with the global listener or with one
-another if no global listener is supplied. A scalar port uses 127.0.0.1.
-The port is 1–65535. Numeric IPv4 and IPv6 addresses are supported; no
-hostname lookup or multi-address binding occurs here.
+another if no global listener is supplied. A scalar port or a map omitting
+`host` binds all available IPv4 and IPv6 wildcard interfaces, not just
+loopback. **To retain previous loopback-only exposure**, specify
+`listen: {host: 127.0.0.1, port: 8080}`. For IPv6 loopback use
+`listen: {host: "::1", port: 8080}`. A hostname such as
+`listen: {host: localhost, port: 8080}` resolves through the system
+once at startup using configured families. Numeric literals are independent
+of that hostname family filter. Host values are bounded to 255 bytes.
+The numeric port must be 1–65535 (named services are rejected).
+Startup rejects resolver errors, an empty endpoint set, more than four
+distinct endpoints or any socket setup/bind failure. A partial activation
+is rolled back; all endpoints must succeed before serving begins.
 
 Host selection uses Silly's exact/wildcard binding rules, with the first
 configured host as fallback. Paths use the existing normalized ordered
@@ -236,18 +249,19 @@ does not read configuration, resolve directives or reopen roots.
 
 SIGINT and SIGTERM request shutdown; active transfers may be cancelled rather
 than gracefully drained. Pending file work finishes before closing roots.
-Test mode does not start the executor, bind a listener or install signal
-hooks.
+Test mode does not start the executor or install signal hooks. Only the
+explicit `--check-bind` modifier temporarily binds sockets.
 
 ## Verification
 
-Run the focused LayeredConfig and aggregate Saul checks and both-mode
+Run the focused LayeredConfig and ListenerActivation and aggregate Saul checks and both-mode
 executable suite:
 
 ```sh
 export SAUL_DIR=/path/to/libsaul
 export SAUL_GOOSE_DIR=/path/to/saul.goose
 sh tests/saul/config/layered/verify.sh
+sh tests/saul/transport/listener-activation/verify.sh
 sh tests/saul/verify.sh
 goose build tests/support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group all --mode both
@@ -259,6 +273,12 @@ work and publication eligibility. Lexing, filesystem acquisition and
 socket semantics are not part of the proof; the production replay projects
 the configuration compiler's actual results. OrderedPrefix and VirtualHost
 remain the canonical runtime route-selection contracts.
+
+ListenerActivation models bounded unique endpoint collection, sequential
+acquisition, rollback and ownership handoff. Its production replay calls the
+actual Goose endpoint planner and transaction with deterministic I/O outcomes.
+A test-only libc call observer checks that no resolver or bind work recurs
+after startup.
 
 The layered executable fixture replaces the root and included YAML and
 renames the mounted directories after readiness, then exercises 32
@@ -272,7 +292,7 @@ throughput measurements.
 
 ## Pending Phase 3 release check
 
-Rank 18: listener hostname/dual-family improvements. Rank 19: Unix sockets.
+Rank 19: Unix sockets (not part of the TCP listener expansion).
 Rank 23: master and daemon modes, daemon error-log requirements, SIGHUP
 reload, failed-reload preservation and zero-loss generation handoff.
 Rank 24: certificate renewal. Rank 50: ordered index file lookup.

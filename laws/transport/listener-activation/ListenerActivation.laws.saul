@@ -1,0 +1,70 @@
+# A finite stream of OS resolver records maps to positive equality-class IDs.
+# Correct canonicalization and distinct successful OS descriptor acquisitions
+# are assumptions. Zero denotes an unoccupied slot, not a resolver key.
+# Ownership counts refer to successful descriptors, not failed partial sockets.
+machine ListenerActivation
+  field count: Nat
+  field first: Nat
+  field second: Nat
+  field third: Nat
+  field fourth: Nat
+  field failed: Bool
+  field ready: Bool
+  field pending: Nat
+  field published: Nat
+  field released: Nat
+  init()
+  action observe(key: Nat)
+  action finish()
+  action acquire(success: Bool)
+  action handoff(check_only: Bool)
+
+  law :duplicates_preserve_order do |s: ListenerActivation, key: Nat|
+    case s.observe(key)
+    when StepResult.accepted(n) then implies key == s.first or key == s.second or key == s.third or key == s.fourth, n.count == s.count and n.first == s.first and n.second == s.second and n.third == s.third and n.fourth == s.fourth
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :bounded_selection do |s: ListenerActivation, key: Nat|
+    case s.observe(key)
+    when StepResult.accepted(n) then implies s.count <= 4, n.count <= 4
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :new_keys_append_stably do |s: ListenerActivation, key: Nat|
+    case s.observe(key)
+    when StepResult.accepted(n) then
+      if key == s.first or key == s.second or key == s.third or key == s.fourth then true
+      elsif s.count == 0 then n.count == 1 and n.first == key
+      elsif s.count == 1 then n.count == 2 and n.first == s.first and n.second == key
+      elsif s.count == 2 then n.count == 3 and n.first == s.first and n.second == s.second and n.third == key
+      elsif s.count == 3 then n.count == 4 and n.first == s.first and n.second == s.second and n.third == s.third and n.fourth == key
+      else n.failed and n.count == s.count end
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :empty_resolution_fails do |s: ListenerActivation|
+    case s.finish()
+    when StepResult.accepted(n) then if s.failed or s.count == 0 then n.failed else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :acquisition_not_published do |s: ListenerActivation, success: Bool|
+    case s.acquire(success)
+    when StepResult.accepted(n) then n.published == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :failed_acquisition_releases_pending do |s: ListenerActivation, success: Bool|
+    case s.acquire(success)
+    when StepResult.accepted(n) then implies not success, n.failed and n.pending == 0 and n.published == 0 and n.released == s.released + s.pending
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :complete_handoff_single_owner do |s: ListenerActivation, check_only: Bool|
+    case s.handoff(check_only)
+    when StepResult.accepted(n) then n.pending == 0 and if check_only then n.published == 0 and n.released == s.released + s.pending else n.published == s.count and n.released == s.released end
+    when StepResult.rejected(_) then true
+    end
+  end
+end

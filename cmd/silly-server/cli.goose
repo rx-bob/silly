@@ -5,17 +5,18 @@ import std;
 
 enum Mode {
     Worker,
-    Test
+    Test,
 }
 
 enum Report {
     None,
     Help,
     Version,
-    Directives
+    Directives,
 }
 
 struct Invocation {
+    check_bind: bool = false,
     mode: Mode = Mode.Worker,
     report: Report = Report.None,
     path: const u8[:] = "silly.conf",
@@ -65,6 +66,8 @@ fn parse_invocation<A>(arguments: A) -> Invocation {
             choose_report(invocation, Report.Version);
         } else if arg == "--list-directives" {
             choose_report(invocation, Report.Directives);
+        } else if arg == "--check-bind" {
+            invocation.check_bind = true;
         } else if arg == "-t" || arg == "--test" {
             choose_mode(invocation, explicit, "test");
         } else {
@@ -99,6 +102,9 @@ fn parse_invocation<A>(arguments: A) -> Invocation {
             break;
         }
     }
+    if invocation.check_bind && (!explicit || invocation.mode != Mode.Test || invocation.report != Report.None) {
+        invocation.error = "--check-bind requires explicit test mode without a report";
+    }
     return invocation;
 }
 
@@ -106,9 +112,9 @@ fn help() {
     write_stdout("silly-server: foreground configured web server\n");
     write_stdout("Usage: silly-server [-c|--conf FILE] [-m|--mode worker|test] [-t|--test]\n");
     write_stdout("  -h, --help              show help\n  -v, --version           report linked build capabilities\n");
-    write_stdout("  --list-directives      list supported directives\n");
+    write_stdout("  --list-directives      list supported directive names (listen supports port or host/port map)\n");
     write_stdout("Default: worker mode, ./silly.conf. Config syntax: bounded block or flow YAML (including JSON).\n");
-    write_stdout("One numeric listen endpoint with multiple hosts and ordered file.dir paths.\n");
-    write_stdout("Integer listen defaults to 127.0.0.1; optional listen.ssl has certificate-file and key-file.\n");
+    write_stdout("One shared TCP listener with multiple hosts and ordered file.dir paths.\n");
+    write_stdout("Integer listen binds supported wildcard interfaces; specify host: 127.0.0.1 for loopback.\n  --check-bind           check live port availability in test mode (default test is offline).\nOptional listen.ssl has certificate-file and key-file.\n");
     write_stdout("Master and daemon are not yet supported.\n");
 }

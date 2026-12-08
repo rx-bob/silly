@@ -6,6 +6,7 @@ import silly from "../..";
 import os;
 import std;
 
+import activation;
 import prepare;
 import shutdown;
 import silly.src.files.static.static_extensions;
@@ -93,9 +94,8 @@ fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
 fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     wake: silly_transport::Descriptor) -> bool {
     let options = site_options(prepared);
-    var listener = silly_transport::listen(options.address, options.port, 128);
-    if listener.status != silly_transport::IoStatus.Ready {
-        worker_error(path, "listen: bind failed", listener.error);
+    var activation = activate_site(path, prepared, false);
+    if activation.error != silly_transport::ActivationError.None {
         var owned_wake = wake;
         let closed = silly_transport::close(owned_wake);
         if closed.status != silly_transport::IoStatus.Ready {
@@ -118,8 +118,8 @@ fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<
         return silly::static_file_step_with_media(state, event, out,
             silly::default_file_validator, silly::default_static_policy, site_media);
     }
-    let result = silly::run_prepared_stream_server<Route, SiteApp, silly::StaticTransfer>(
-        options, listener.descriptor, wake, plan, prepared.app,
+    let result = silly::run_prepared_stream_server_set<Route, SiteApp, silly::StaticTransfer>(
+        options, activation.listeners, wake, plan, prepared.app,
         handle_site, site_file_step, site_lifecycle);
     if !result.ok {
         worker_error(path, result.message, result.system_error);

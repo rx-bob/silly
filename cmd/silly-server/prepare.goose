@@ -11,7 +11,12 @@ import site;
 import tls.tls;
 
 root struct PreparedSite {
-    address: u8[..46] = [],
+    address: u8[..255] = [],
+    has_address: bool = false,
+    tls_chain_path: u8[..4096] = [],
+    tls_key_path: u8[..4096] = [],
+    listen_origin: PrepareResult = PrepareResult {
+    },
     port: i32 = 0,
     tls_context: silly_tls::Context = silly_tls::Context {
     },
@@ -146,6 +151,10 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
     };
     if loaded.ok {
         prepared.address = config.address;
+        prepared.has_address = config.has_address;
+        prepared.tls_chain_path = config.tls_chain_path;
+        prepared.tls_key_path = config.tls_key_path;
+        prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
         prepared.port = config.port;
         mark = configure_routes(router, config);
     } else {

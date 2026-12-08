@@ -4,6 +4,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <netdb.h>
+#include <stdio.h>
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -390,6 +392,131 @@ int64_t silly_native_access_peer(int32_t fd, silly_bytes output) {
         return 0;
     }
     if (!inet_ntop(addr.ss_family, source, (char *)output.data, (socklen_t)output.len)) {
+        return 0;
+    }
+    return (int64_t)strlen((char *)output.data);
+}
+
+/* Resolver ownership remains with the caller; only libc ABI is handled here. */
+
+int64_t silly_native_resolve(silly_bytes host, int32_t port, silly_ints errors) {
+    char name[256];
+    char service[6];
+    if (host.len < 0 || host.len > 255 || port < 1 || port > 65535 || errors.len != 2) {
+        return 0;
+    }
+    memcpy(name, host.data, (size_t)host.len);
+    name[host.len] = 0;
+    (void)snprintf(service, sizeof service, "%d", port);
+    struct addrinfo hints = { 0 };
+    struct addrinfo *results = NULL;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    hints.ai_flags = AI_PASSIVE | AI_NUMERICSERV;
+    if (host.len) {
+        hints.ai_flags =
+            (int)((unsigned)hints.ai_flags |
+                  (unsigned)(silly_native_valid_numeric_address(host) ? AI_NUMERICHOST
+                                                                      : AI_ADDRCONFIG));
+    }
+    int rc = getaddrinfo(host.len ? name : NULL, service, &hints, &results);
+    errors.data[0] = rc;
+    errors.data[1] = rc == EAI_SYSTEM ? errno : 0;
+    return rc ? 0 : (int64_t)(intptr_t)results;
+}
+
+void silly_native_resolve_free(int64_t handle) {
+    if (handle) {
+        freeaddrinfo((struct addrinfo *)(intptr_t)handle);
+    }
+}
+
+int64_t silly_native_resolve_next(int64_t handle, silly_ints fields, silly_bytes bytes) {
+    struct addrinfo *row = (struct addrinfo *)(intptr_t)handle;
+    if (!row || fields.len != 3 || bytes.len != 16) {
+        return 0;
+    }
+    fields.data[0] = 0;
+    memset(bytes.data, 0, 16);
+    if (row->ai_family == AF_INET && row->ai_addrlen >= sizeof(struct sockaddr_in)) {
+        struct sockaddr_in *a = (struct sockaddr_in *)row->ai_addr;
+        fields.data[0] = 4;
+        fields.data[1] = ntohs(a->sin_port);
+        fields.data[2] = 0;
+        memcpy(bytes.data, &a->sin_addr, 4);
+    } else if (row->ai_family == AF_INET6 && row->ai_addrlen >= sizeof(struct sockaddr_in6)) {
+        struct sockaddr_in6 *a = (struct sockaddr_in6 *)row->ai_addr;
+        fields.data[0] = 6;
+        fields.data[1] = ntohs(a->sin6_port);
+        fields.data[2] = (int32_t)a->sin6_scope_id;
+        memcpy(bytes.data, &a->sin6_addr, 16);
+    }
+    return (int64_t)(intptr_t)row->ai_next;
+}
+
+int64_t silly_native_family_probe(int32_t family) {
+    int fd = socket(family == 4 ? AF_INET : AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    if (fd >= 0) {
+        if (close(fd)) {
+            return silly_failure(errno);
+        }
+        return 1;
+    }
+    if (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT) {
+        return 0;
+    }
+    return silly_failure(errno);
+}
+
+int64_t silly_native_endpoint_open(
+    silly_ints fields, silly_bytes bytes, int32_t backlog, silly_ints stage) {
+    if (fields.len != 3 || bytes.len != 16 || stage.len != 1 || backlog <= 0 ||
+        fields.data[1] < 1 || fields.data[1] > 65535) {
+        return silly_failure(EINVAL);
+    }
+    struct sockaddr_storage storage = { 0 };
+    socklen_t len;
+    int family;
+    if (fields.data[0] == 4) {
+        struct sockaddr_in *a = (struct sockaddr_in *)&storage;
+        family = a->sin_family = AF_INET;
+        a->sin_port = htons((uint16_t)fields.data[1]);
+        memcpy(&a->sin_addr, bytes.data, 4);
+        len = sizeof *a;
+    } else if (fields.data[0] == 6) {
+        struct sockaddr_in6 *a = (struct sockaddr_in6 *)&storage;
+        family = a->sin6_family = AF_INET6;
+        a->sin6_port = htons((uint16_t)fields.data[1]);
+        a->sin6_scope_id = (uint32_t)fields.data[2];
+        memcpy(&a->sin6_addr, bytes.data, 16);
+        len = sizeof *a;
+    } else {
+        return silly_failure(EINVAL);
+    }
+    stage.data[0] = 1;
+    int fd = socket(family, SOCK_STREAM, IPPROTO_TCP);
+    if (fd < 0) {
+        return silly_failure(errno);
+    }
+    int one = 1;
+    if (silly_configure(fd) || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) ||
+        (family == AF_INET6 && setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof one))) {
+        return silly_discard(fd, errno);
+    }
+    stage.data[0] = 2;
+    if (bind(fd, (struct sockaddr *)&storage, len) || listen(fd, backlog)) {
+        return silly_discard(fd, errno);
+    }
+    return fd;
+}
+
+int64_t silly_native_endpoint_text(int32_t family, silly_bytes bytes, silly_bytes output) {
+    if (bytes.len != 16 || output.len < INET6_ADDRSTRLEN) {
+        return 0;
+    }
+    if (!inet_ntop(family == 4 ? AF_INET : AF_INET6, bytes.data, (char *)output.data,
+            (socklen_t)output.len)) {
         return 0;
     }
     return (int64_t)strlen((char *)output.data);

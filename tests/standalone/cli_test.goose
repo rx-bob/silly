@@ -20,6 +20,11 @@ fn::main() {
         assert(case.path == "other");
         assert(case.mode == standalone::Mode.Test);
     }
+    assert(standalone::parse_invocation(["--check-bind", "-t"]).check_bind);
+    assert(standalone::parse_invocation(["-t", "--check-bind"]).error.len == 0);
+    assert(standalone::parse_invocation(["--check-bind", "--mode=test"]).error.len == 0);
+    assert(standalone::parse_invocation(["--check-bind"]).error.len > 0);
+    assert(standalone::parse_invocation(["-t", "--check-bind", "--help"]).error.len > 0);
     for arg in["-c", "--conf=", "--bad", "foo", "--mode=master"] {
         assert(standalone::parse_invocation([arg]).error.len > 0);
     }

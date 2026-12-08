@@ -34,6 +34,7 @@ struct ServerStorage {
     access_headers: HeaderField[:] = EMPTY_ACCESS_HEADER_STORAGE,
     access_header_slots: i64 = 0,
     service_cursor: i64 = 0,
+    listener_cursor: i64 = 0,
     service_pending: bool = false,
     http2: H2OwnerStorage = H2OwnerStorage {
     },
@@ -135,86 +136,6 @@ fn begin_direct_drain<D, O>(storage: ServerStorage&, driver: D&, now: i64) {
             release_connection(connection);
         }
     }
-}
-
-fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
-    var used: i64 = 0;
-    for &connection in connections {
-        if connection.phase == ConnectionPhase.Handshake {
-            used += 1;
-        }
-    }
-    return used < limit;
-}
-
-fn accept_connections(connections: Connection[:], listener: silly_transport::Descriptor,
-    options: ServerOptions, now: i64, status: StatusSource? = null) -> silly_transport::IoResult {
-    let provider = server_tls_provider(options);
-    for attempt in options.accepts_per_turn {
-        let index = available_connection(connections);
-        if index < 0 {
-            return silly_transport::IoResult {
-                status: silly_transport::IoStatus.Ready,
-                ..
-            };
-        }
-        let result = silly_transport::accept(listener);
-        if result.status != silly_transport::IoStatus.Ready {
-            return silly_transport::IoResult {
-                status: result.status,
-                error: result.error,
-                ..
-            };
-        }
-        if provider != 0 && !handshake_slot_available(connections, options.handshakes_max) {
-            status_failed_handshake(status);
-            handshake_failure(error_destination(options), "capacity", 0);
-            var excess = result.descriptor;
-            silly_transport::close(excess);
-            continue;
-        }
-        let generation = connections[index].generation + 1;
-        var session: i64 = 0;
-        if provider != 0 {
-            session = silly_transport::silly_native_tls_create(provider, options.tls_context,
-                result.descriptor.fd);
-            if session == 0 {
-                status_failed_handshake(status);
-                handshake_failure(error_destination(options), "session_create", 0);
-                var failed = result.descriptor;
-                silly_transport::close(failed);
-                continue;
-            }
-        }
-        let timing = connections[index].timing;
-        reset_timing(timing);
-        connections[index] = Connection {
-            accepted_ms: now,
-            h2_allowed: h2_listener(options.protocols),
-            allow_h2c_upgrade: protocol_allow_h2c_upgrade(options.protocols),
-            h2_detecting: h2_listener(options.protocols) && session == 0,
-            http2_limits: protocol_http2_limits(options.protocols),
-            tls_provider: provider,
-            tls_session: session,
-            socket: result.descriptor,
-            generation: generation,
-            phase: if session == 0 {
-                ConnectionPhase.Reading
-            } else {
-                ConnectionPhase.Handshake
-            },
-            active_ms: now,
-            ..
-        };
-        connections[index].timing = timing;
-        if session == 0 {
-            status_plain_setup(status, now);
-        }
-    }
-    return silly_transport::IoResult {
-        status: silly_transport::IoStatus.Ready,
-        ..
-    };
 }
 
 fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptions, now: i64, driver: D&) {
@@ -431,7 +352,7 @@ fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerO
 
 fn service_tls_handshake(connection: Connection&, now: i64, logger: const quill::Logger&) {
     service_tls_handshake(connection, now, DiagnosticDestination {
-            logger: logger
+            logger: logger,
         });
 }
 
@@ -465,7 +386,7 @@ fn service_tls_handshake(connection: Connection&, now: i64, destination: Diagnos
 
 fn handshake_failure(logger: const quill::Logger&, cause: const u8[:], code: i64) {
     handshake_failure(DiagnosticDestination {
-            logger: logger
+            logger: logger,
         }, cause, code);
 }
 
