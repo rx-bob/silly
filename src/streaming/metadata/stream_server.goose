@@ -11,6 +11,7 @@ import src.streaming.core.stream_contract;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_loop;
 import src.streaming.stream_flow.stream_transport;
+import src.transport.listen_endpoints;
 
 fn serve<R, A, S, D, H, F, L>(options: ServerOptions, app: A&) -> ServerResult {
     var resolved = options;
@@ -169,7 +170,7 @@ fn validate_stream_entry_set(options: ServerOptions, listeners: silly_transport:
     wake: silly_transport::Descriptor, issue: RouteIssue) -> ServerResult {
     var owned_listeners = listeners;
     var owned_wake = wake;
-    var invalid = listeners.len <= 0 || listeners.len > 4
+    var invalid = listeners.len <= 0 || listeners.len > silly_transport::ENDPOINT_MAX
         || !stream_poll_capacity_valid(options.connections_max, listeners.len);
     for index in listeners.len {
         if listeners[index].fd < 0 || listeners[index].fd == wake.fd {
@@ -218,8 +219,8 @@ fn validate_stream_entry_set(options: ServerOptions, listeners: silly_transport:
 }
 
 fn stream_poll_capacity_valid(connection_count: i64, listener_count: i64) -> bool {
-    return connection_count > 0 && listener_count > 0 && listener_count <= 4
-        && connection_count + listener_count + 1 <= silly_transport::POLL_MAX;
+    return connection_count > 0 && listener_count > 0 && listener_count <= silly_transport::ENDPOINT_MAX
+        && connection_count <= silly_transport::POLL_MAX - listener_count - 1;
 }
 
 fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: BufferedContext&) {

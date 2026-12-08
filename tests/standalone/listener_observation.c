@@ -1,8 +1,9 @@
-/* Test-only process interposition: count actual libc calls, not HTTP requests. */
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #ifndef __APPLE__
@@ -10,15 +11,19 @@
 #endif
 
 static void event(char byte) {
+    int saved_error = errno;
     const char *path = getenv("SILLY_LISTENER_OBSERVATIONS");
-    if (!path) {
-        return;
+    if (path) {
+        int fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0600);
+        if (fd < 0) {
+            abort();
+        }
+        ssize_t written = write(fd, &byte, 1);
+        if (close(fd) || written != 1) {
+            abort();
+        }
     }
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0600);
-    if (fd >= 0) {
-        (void)write(fd, &byte, 1);
-        (void)close(fd);
-    }
+    errno = saved_error;
 }
 
 #ifdef __APPLE__
@@ -43,14 +48,25 @@ INTERPOSE(observed_bind, bind);
 #else
 int getaddrinfo(
     const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
-    int (*real)(const char *, const char *, const struct addrinfo *, struct addrinfo **) =
-        dlsym(RTLD_NEXT, "getaddrinfo");
+    int (*real)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+    void *symbol = dlsym(RTLD_NEXT, "getaddrinfo");
+    _Static_assert(sizeof real == sizeof symbol, "Function pointer ABI");
+    if (!symbol) {
+        abort();
+    }
+    memcpy(&real, &symbol, sizeof real);
     event('r');
     return real(node, service, hints, res);
 }
 
 int bind(int fd, const struct sockaddr *addr, socklen_t len) {
-    int (*real)(int, const struct sockaddr *, socklen_t) = dlsym(RTLD_NEXT, "bind");
+    int (*real)(int, const struct sockaddr *, socklen_t);
+    void *symbol = dlsym(RTLD_NEXT, "bind");
+    _Static_assert(sizeof real == sizeof symbol, "Function pointer ABI");
+    if (!symbol) {
+        abort();
+    }
+    memcpy(&real, &symbol, sizeof real);
     event('b');
     return real(fd, addr, len);
 }

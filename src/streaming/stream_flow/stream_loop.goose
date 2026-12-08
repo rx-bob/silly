@@ -10,6 +10,7 @@ import src.streaming.core.stream_deadlines;
 import src.streaming.core.stream_driver;
 import src.streaming.core.stream_input;
 import src.streaming.stream_flow.stream_transport;
+import src.transport.listen_endpoints;
 
 fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) -> i32 {
@@ -89,7 +90,7 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
             };
         }
         prepare_poll(storage, active_listeners[0], active_wake);
-        prepare_stream_listener_set(storage, active_listeners, options, draining);
+        prepare_stream_listener_set(storage, active_listeners, draining);
         let timeout = stream_poll(storage, options, driver, before.count);
         let result = silly_transport::poll(storage.fds, storage.interests, storage.events, timeout);
         if result.status == silly_transport::IoStatus.Interrupted {
@@ -149,16 +150,12 @@ fn copy_stream_listener_set(listeners: silly_transport::Descriptor[:]) -> silly_
     return active;
 }
 
-fn prepare_stream_listener_set(storage: ServerStorage&, active: silly_transport::Descriptor[:],
-    options: ServerOptions, draining: bool) {
+fn prepare_stream_listener_set(storage: ServerStorage&, active: silly_transport::Descriptor[:], draining: bool) {
+    let can_accept = !draining && available_connection(storage.connections) >= 0;
     for index in active.len {
-        let poll_index = if index == 0 {
-            0
-        } else {
-            storage.connections.len + 1 + index
-        };
+        let poll_index = stream_listener_poll_index(storage.connections.len, index);
         storage.fds[poll_index] = active[index].fd;
-        storage.interests[poll_index] = if !draining && available_connection(storage.connections) >= 0 {
+        storage.interests[poll_index] = if can_accept {
             silly_transport::READ
         } else {
             0
@@ -183,17 +180,19 @@ fn stream_accept_ready_set(storage: ServerStorage&, options: ServerOptions,
             ..
         };
     }
-    let attempts = accept_stream_listener_set(storage, options, listeners, now);
-    return attempts;
+    return accept_stream_listener_set(storage, options, listeners, now);
+}
+
+fn stream_listener_poll_index(connection_count: i64, listener_index: i64) -> i64 {
+    if listener_index == 0 {
+        return 0;
+    }
+    return connection_count + 1 + listener_index;
 }
 
 fn stream_listener_set_failed(storage: ServerStorage&, listeners: silly_transport::Descriptor[:]) -> bool {
     for index in listeners.len {
-        let poll_index = if index == 0 {
-            0
-        } else {
-            storage.connections.len + 1 + index
-        };
+        let poll_index = stream_listener_poll_index(storage.connections.len, index);
         if (storage.events[poll_index] & (silly_transport::ERROR | silly_transport::CLOSED)) != 0 {
             return true;
         }
@@ -203,26 +202,20 @@ fn stream_listener_set_failed(storage: ServerStorage&, listeners: silly_transpor
 
 fn accept_stream_listener_set(storage: ServerStorage&, options: ServerOptions,
     listeners: silly_transport::Descriptor[:], now: i64) -> ServerResult {
+    assert(listeners.len > 0);
+    assert(listeners.len <= silly_transport::ENDPOINT_MAX);
     var attempt_count: i64 = 0;
     var scanned: i64 = 0;
     var cursor = storage.listener_cursor % listeners.len;
-    var made_attempt = false;
-    var blocked: bool[..] = [..listeners.len];
-    blocked.resize(listeners.len, false);
+    var blocked: bool[silly_transport::ENDPOINT_MAX] = [false; silly_transport::ENDPOINT_MAX];
     while attempt_count < options.accepts_per_turn && available_connection(storage.connections) >= 0 {
         if scanned == listeners.len {
-            if !made_attempt {
-                break;
-            }
-            scanned = 0;
-            made_attempt = false;
+            break;
         }
-        let index = (cursor + scanned) % listeners.len;
-        let poll_index = if index == 0 {
-            0
-        } else {
-            storage.connections.len + 1 + index
-        };
+        let index = cursor;
+        cursor = (cursor + 1) % listeners.len;
+        scanned += 1;
+        let poll_index = stream_listener_poll_index(storage.connections.len, index);
         if !blocked[index] && (storage.events[poll_index] & silly_transport::READ) != 0 {
             var one = options;
             one.accepts_per_turn = 1;
@@ -241,14 +234,12 @@ fn accept_stream_listener_set(storage: ServerStorage&, options: ServerOptions,
             }
             if result.count > 0 {
                 attempt_count += result.count;
-                made_attempt = true;
-                cursor = (index + 1) % listeners.len;
+                scanned = 0;
                 storage.listener_cursor = cursor;
             } else {
                 blocked[index] = true;
             }
         }
-        scanned += 1;
     }
     return ServerResult {
         ok: true,

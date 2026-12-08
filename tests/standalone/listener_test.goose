@@ -28,6 +28,10 @@ fn failed_resolve(host: const u8[:], port: i32, errors: i32[:]) -> i64 {
 fn::main() {
     duplicate_fixture(false);
     duplicate_fixture(true);
+    let invalid_host = silly_transport::resolve_endpoints("local\x00host", 8080, true);
+    assert(invalid_host.error == silly_transport::ActivationError.Resolution);
+    let invalid_port = silly_transport::resolve_endpoints("localhost", 0, true);
+    assert(invalid_port.error == silly_transport::ActivationError.Resolution);
     let one = silly_transport::resolve_endpoints_with("", 8080, false, only_v4,
         silly_transport::silly_native_resolve, silly_transport::silly_native_resolve_next,
         silly_transport::silly_native_resolve_free);
