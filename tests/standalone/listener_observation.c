@@ -13,7 +13,7 @@
 #include <grp.h>
 #include <pwd.h>
 #include <time.h>
-#include "observation_support.h"
+#include "privilege/observation_support.h"
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +52,9 @@ static int pause_binding(int result) {
     if (result == 0 && getenv("SILLY_PRIVILEGE_PAUSE_AFTER_BIND")) {
         silly_test_listener_event('B');
         struct timespec pause = { .tv_sec = 2 };
-        nanosleep(&pause, NULL);
+        if (nanosleep(&pause, NULL) != 0 && errno != EINTR) {
+            abort();
+        }
     }
     return result;
 }

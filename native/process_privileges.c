@@ -21,8 +21,17 @@ typedef struct {
     int64_t len;
 } PrivilegeValues;
 
+_Static_assert(sizeof(uid_t) <= sizeof(uint64_t), "UID fits the credential ABI");
+_Static_assert(sizeof(gid_t) <= sizeof(uint64_t), "GID fits the credential ABI");
+
+enum {
+    PRIVILEGE_ID_FIELDS = 6,
+    PRIVILEGE_CAP_FIELDS = 6,
+    PRIVILEGE_CAP_BITS = 64,
+};
+
 int64_t silly_privilege_ids(PrivilegeValues out) {
-    if (out.len != 6) {
+    if (out.len != PRIVILEGE_ID_FIELDS) {
         return EINVAL;
     }
 #ifdef __linux__
@@ -44,7 +53,10 @@ int64_t silly_privilege_ids(PrivilegeValues out) {
 #elif defined(__APPLE__)
     struct proc_bsdinfo info;
     if (proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &info, sizeof info) != sizeof info) {
-        return errno ? errno : EIO;
+        if (errno != 0) {
+            return errno;
+        }
+        return EIO;
     }
     out.data[0] = info.pbi_ruid;
     out.data[1] = info.pbi_uid;
@@ -70,20 +82,32 @@ int64_t silly_privilege_exclusive(void) {
     while ((entry = readdir(tasks)) != NULL) {
         if (entry->d_name[0] != '.') {
             ++count;
+            if (count > 1) {
+                break;
+            }
         }
     }
     int error = errno;
     if (closedir(tasks) != 0 && error == 0) {
         error = errno;
     }
-    return error ? error : count == 1 ? 0 : EBUSY;
+    if (error != 0) {
+        return error;
+    }
+    if (count != 1) {
+        return EBUSY;
+    }
+    return 0;
 #elif defined(__APPLE__)
     thread_act_array_t threads;
     mach_msg_type_number_t count;
     if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) {
         return EIO;
     }
-    int error = count == 1 ? 0 : EBUSY;
+    int error = 0;
+    if (count != 1) {
+        error = EBUSY;
+    }
     for (mach_msg_type_number_t i = 0; i < count; ++i) {
         if (mach_port_deallocate(mach_task_self(), threads[i]) != KERN_SUCCESS) {
             error = EIO;
@@ -100,7 +124,10 @@ int64_t silly_privilege_exclusive(void) {
 }
 
 int64_t silly_privilege_clear_groups(void) {
-    return setgroups(0, NULL) == 0 ? 0 : errno;
+    if (setgroups(0, NULL) != 0) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_privilege_gid(uint64_t id) {
@@ -109,10 +136,14 @@ int64_t silly_privilege_gid(uint64_t id) {
         return EINVAL;
     }
 #ifdef __linux__
-    return setresgid(target, target, target) == 0 ? 0 : errno;
+    const int result = setresgid(target, target, target);
 #else
-    return setgid(target) == 0 ? 0 : errno;
+    const int result = setgid(target);
 #endif
+    if (result != 0) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_privilege_uid(uint64_t id) {
@@ -121,10 +152,14 @@ int64_t silly_privilege_uid(uint64_t id) {
         return EINVAL;
     }
 #ifdef __linux__
-    return setresuid(target, target, target) == 0 ? 0 : errno;
+    const int result = setresuid(target, target, target);
 #else
-    return setuid(target) == 0 ? 0 : errno;
+    const int result = setuid(target);
 #endif
+    if (result != 0) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_privilege_primary_group_only(uint64_t id) {
@@ -141,10 +176,16 @@ int64_t silly_privilege_primary_group_only(uint64_t id) {
     }
     gid_t group;
     int found = getgroups(1, &group);
-    if (found != 1) {
-        return found < 0 ? errno : EIO;
+    if (found < 0) {
+        return errno;
     }
-    return group == target ? 0 : EACCES;
+    if (found != 1) {
+        return EIO;
+    }
+    if (group != target) {
+        return EACCES;
+    }
+    return 0;
 }
 
 #ifdef __linux__
@@ -157,14 +198,18 @@ extern int capset(
 static int read_caps(struct __user_cap_data_struct data[2]) {
     struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0 };
 #ifdef __GLIBC__
-    return capget(&header, data) == 0 ? 0 : errno;
+    const int result = capget(&header, data);
 #else
-    return syscall(SYS_capget, &header, data) == 0 ? 0 : errno;
+    const long result = syscall(SYS_capget, &header, data);
 #endif
+    if (result != 0) {
+        return errno;
+    }
+    return 0;
 }
 
 int64_t silly_privilege_capabilities(PrivilegeValues out) {
-    if (out.len != 6) {
+    if (out.len != PRIVILEGE_CAP_FIELDS) {
         return EINVAL;
     }
     struct __user_cap_data_struct data[2];
@@ -176,7 +221,7 @@ int64_t silly_privilege_capabilities(PrivilegeValues out) {
     out.data[1] = ((uint64_t)data[1].permitted << 32) | data[0].permitted;
     out.data[2] = ((uint64_t)data[1].inheritable << 32) | data[0].inheritable;
     int ambient = 0;
-    for (int cap = 0; cap < 64; ++cap) {
+    for (int cap = 0; cap < PRIVILEGE_CAP_BITS; ++cap) {
         int result = prctl(
             PR_CAP_AMBIENT, (unsigned long)PR_CAP_AMBIENT_IS_SET, (unsigned long)cap, 0UL, 0UL);
         if (result < 0) {
@@ -215,7 +260,8 @@ int64_t silly_privilege_cap_reduce(int32_t retain) {
     struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0 };
     struct __user_cap_data_struct data[2] = { 0 };
     if (retain) {
-        data[0].effective = data[0].permitted = 1U << CAP_NET_BIND_SERVICE;
+        data[0].effective = 1U << CAP_NET_BIND_SERVICE;
+        data[0].permitted = data[0].effective;
     }
     if (prctl(PR_SET_KEEPCAPS, 0UL, 0UL, 0UL, 0UL) != 0) {
         return errno;
@@ -227,7 +273,10 @@ int64_t silly_privilege_cap_reduce(int32_t retain) {
 #endif
         return errno;
     }
-    return prctl(PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL) == 0 ? 0 : errno;
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL) != 0) {
+        return errno;
+    }
+    return 0;
 }
 #else
 int64_t silly_privilege_capabilities(PrivilegeValues out) {
@@ -236,11 +285,17 @@ int64_t silly_privilege_capabilities(PrivilegeValues out) {
 }
 
 int64_t silly_privilege_cap_prepare(int32_t retain) {
-    return retain ? ENOTSUP : 0;
+    if (retain) {
+        return ENOTSUP;
+    }
+    return 0;
 }
 
 int64_t silly_privilege_cap_reduce(int32_t retain) {
-    return retain ? ENOTSUP : 0;
+    if (retain) {
+        return ENOTSUP;
+    }
+    return 0;
 }
 #endif
 

@@ -3,6 +3,7 @@
 #endif
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -34,6 +35,49 @@ static void privilege_event(char token) {
     }
 }
 
+static int second_event(char token) {
+    const char *path = getenv("SILLY_LISTENER_OBSERVATIONS");
+    if (!path) {
+        abort();
+    }
+    const int saved_error = errno;
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        abort();
+    }
+    int count = 0;
+    char buffer[256];
+    while (count <= 2) {
+        const ssize_t length = read(fd, buffer, sizeof buffer);
+        if (length < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            abort();
+        }
+        if (length == 0) {
+            break;
+        }
+        for (ssize_t index = 0; index < length; ++index) {
+            if (buffer[index] == token) {
+                ++count;
+            }
+        }
+    }
+    if (close(fd) != 0) {
+        abort();
+    }
+    errno = saved_error;
+    return count == 2;
+}
+
+static uid_t inconsistent_uid(uid_t uid) {
+    if (uid == 0) {
+        return 1;
+    }
+    return 0;
+}
+
 #ifdef __APPLE__
 
 static int observed_proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size) {
@@ -41,11 +85,10 @@ static int observed_proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer
         privilege_event('I');
     }
     int result = proc_pidinfo(pid, flavor, arg, buffer, size);
-    static int identity_reads;
     if (flavor == PROC_PIDTBSDINFO && result == sizeof(struct proc_bsdinfo) &&
-        privilege_fault("verify") && ++identity_reads == 2) {
+        privilege_fault("verify") && second_event('I')) {
         struct proc_bsdinfo *identity = buffer;
-        identity->pbi_svuid = identity->pbi_uid == 0 ? 1 : 0;
+        identity->pbi_svuid = inconsistent_uid(identity->pbi_uid);
     }
     return result;
 }
@@ -54,14 +97,20 @@ REGISTER(proc_pidinfo);
 
 static int observed_setuid(uid_t uid) {
     privilege_event('U');
-    return privilege_fault("uid") ? -1 : setuid(uid);
+    if (privilege_fault("uid")) {
+        return -1;
+    }
+    return setuid(uid);
 }
 
 REGISTER(setuid);
 
 static int observed_setgid(gid_t gid) {
     privilege_event('G');
-    return privilege_fault("gid") ? -1 : setgid(gid);
+    if (privilege_fault("gid")) {
+        return -1;
+    }
+    return setgid(gid);
 }
 
 REGISTER(setgid);
@@ -71,9 +120,8 @@ int getresuid(uid_t *real, uid_t *effective, uid_t *saved) {
     LOOKUP(getresuid);
     privilege_event('I');
     int result = REAL(getresuid)(real, effective, saved);
-    static int identity_reads;
-    if (result == 0 && privilege_fault("verify") && ++identity_reads == 2) {
-        *saved = *real == 0 ? 1 : 0;
+    if (result == 0 && privilege_fault("verify") && second_event('I')) {
+        *saved = inconsistent_uid(*real);
     }
     return result;
 }
@@ -89,14 +137,20 @@ int setresuid(uid_t real, uid_t effective, uid_t saved) {
     int (*real_setresuid)(uid_t, uid_t, uid_t);
     LOOKUP(setresuid);
     privilege_event('U');
-    return privilege_fault("uid") ? -1 : REAL(setresuid)(real, effective, saved);
+    if (privilege_fault("uid")) {
+        return -1;
+    }
+    return REAL(setresuid)(real, effective, saved);
 }
 
 int setresgid(gid_t real, gid_t effective, gid_t saved) {
     int (*real_setresgid)(gid_t, gid_t, gid_t);
     LOOKUP(setresgid);
     privilege_event('G');
-    return privilege_fault("gid") ? -1 : REAL(setresgid)(real, effective, saved);
+    if (privilege_fault("gid")) {
+        return -1;
+    }
+    return REAL(setresgid)(real, effective, saved);
 }
 #endif
 
@@ -108,7 +162,10 @@ int setgroups(size_t count, const gid_t *groups) {
     LOOKUP(setgroups);
 #endif
     privilege_event('S');
-    return privilege_fault("groups") ? -1 : REAL(setgroups)(count, groups);
+    if (privilege_fault("groups")) {
+        return -1;
+    }
+    return REAL(setgroups)(count, groups);
 }
 REGISTER(setgroups);
 
@@ -140,7 +197,11 @@ int prctl(int option, ...) {
     va_end(args);
     switch (option) {
     case PR_CAP_AMBIENT:
-        privilege_event(a == PR_CAP_AMBIENT_IS_SET ? 'A' : 'C');
+        if (a == PR_CAP_AMBIENT_IS_SET) {
+            privilege_event('A');
+        } else {
+            privilege_event('C');
+        }
         break;
     case PR_GET_NO_NEW_PRIVS:
         privilege_event('N');
@@ -168,8 +229,7 @@ int capget(struct __user_cap_header_struct *header, struct __user_cap_data_struc
     LOOKUP(capget);
     privilege_event('H');
     int result = REAL(capget)(header, data);
-    static int reads;
-    if (result == 0 && privilege_fault("capverify") && ++reads == 2) {
+    if (result == 0 && privilege_fault("capverify") && second_event('H')) {
         data[0].effective ^= 1U << CAP_NET_BIND_SERVICE;
     }
     return result;
@@ -179,7 +239,10 @@ int capset(struct __user_cap_header_struct *header, const struct __user_cap_data
     int (*real_capset)(struct __user_cap_header_struct *, const struct __user_cap_data_struct *);
     LOOKUP(capset);
     privilege_event('T');
-    return privilege_fault("capset") ? -1 : REAL(capset)(header, data);
+    if (privilege_fault("capset")) {
+        return -1;
+    }
+    return REAL(capset)(header, data);
 }
 #endif
 

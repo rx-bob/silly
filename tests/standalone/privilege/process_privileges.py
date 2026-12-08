@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from worker import configuration, invoke, launch, request, stop, write_config
 
 
@@ -45,8 +46,10 @@ def verify_threads(process, account, retained, primary_only, expected_groups=Non
 
 
 def persistent_requests(port, context=None):
-    connection = (http.client.HTTPSConnection("localhost", port, context=context, timeout=3)
-                  if context else http.client.HTTPConnection("127.0.0.1", port, timeout=3))
+    if context:
+        connection = http.client.HTTPSConnection("localhost", port, context=context, timeout=3)
+    else:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
         active_socket = None
         for _ in range(32):
@@ -74,7 +77,10 @@ def run(binary, credentials):
     credentials = Path(credentials).resolve()
     linux = sys.platform.startswith("linux")
     root = os.geteuid() == 0
-    account = pwd.getpwnam("nobody") if root else pwd.getpwuid(os.getuid())
+    if root:
+        account = pwd.getpwnam("nobody")
+    else:
+        account = pwd.getpwuid(os.getuid())
     with tempfile.TemporaryDirectory(prefix="silly-privileges-") as directory:
         site = Path(directory)
         site.chmod(0o755)
@@ -123,17 +129,22 @@ def run(binary, credentials):
         else:
             write_config(path, configuration(port) | {"capabilities": []})
             invoke(binary, site, "-t", "-c", str(path), ok=False, contains="capabilities")
-        source = Path(__file__).with_name("listener_observation.c").resolve()
-        library = site / ("privilege_observation.so" if linux else "privilege_observation.dylib")
-        flags = ["-shared", "-fPIC", "-ldl"] if linux else ["-dynamiclib"]
-        privilege_source = source.with_name("privilege_observation.c")
+        source = Path(__file__).resolve().parents[1] / "listener_observation.c"
+        if linux:
+            library = site / "privilege_observation.so"
+            flags = ["-shared", "-fPIC", "-ldl"]
+            preload = "LD_PRELOAD"
+        else:
+            library = site / "privilege_observation.dylib"
+            flags = ["-dynamiclib"]
+            preload = "DYLD_INSERT_LIBRARIES"
+        privilege_source = Path(__file__).with_name("privilege_observation.c").resolve()
         subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", *flags,
                         str(source), str(privilege_source), "-o", str(library)], check=True)
         events = site / "privilege-events"
         events.touch()
         if root:
             os.chown(events, account.pw_uid, account.pw_gid)
-        preload = "LD_PRELOAD" if linux else "DYLD_INSERT_LIBRARIES"
         env = dict(os.environ, **{preload: str(library), "SILLY_LISTENER_OBSERVATIONS": str(events),
                                  "SILLY_PRIVILEGE_OBSERVATIONS": "1"})
         write_config(path, configuration(port) | {"user": account.pw_name})
@@ -192,11 +203,15 @@ def run(binary, credentials):
             write_config(path, configuration(port) | policy)
             process = launch(binary, site, path, port, env=env)
             try:
-                retained = 1024 if policy.get("capabilities") else 0
+                retained = 0
+                if policy.get("capabilities"):
+                    retained = 1024
                 if linux:
                     print(f"privileges {policy}: verified {verify_threads(process, account, retained, root)} worker tasks")
                 startup = events.read_bytes()
-                expected_lookup = 1 if root or "user" in policy else 0
+                expected_lookup = 0
+                if root or "user" in policy:
+                    expected_lookup = 1
                 assert startup.count(b"u") == expected_lookup and startup.count(b"b") == 1, startup
                 assert startup.count(b"I") == 2, startup
                 assert startup.rindex(b"I") < startup.index(b"W"), startup
@@ -204,7 +219,10 @@ def run(binary, credentials):
                     assert startup.count(b"J") == 2, startup
                     assert startup.count(b"N") == startup.count(b"K") == 2, startup
                     assert startup.count(b"C") == startup.count(b"P") == 1, startup
-                    assert startup.count(b"M") == (2 if root and retained else 1), startup
+                    expected_retention_calls = 1
+                    if root and retained:
+                        expected_retention_calls = 2
+                    assert startup.count(b"M") == expected_retention_calls, startup
                     assert 2 <= startup.count(b"A") <= 128, startup
                     if platform.libc_ver()[0] == "glibc":
                         assert startup.count(b"H") == 2 and startup.count(b"T") == 1, startup
@@ -241,7 +259,10 @@ def run(binary, credentials):
             for name in ("server.pem", "server.key", "ca.pem"):
                 fixture = site / name
                 fixture.write_bytes((credentials / name).read_bytes())
-                fixture.chmod(0o600 if name == "server.key" else 0o644)
+                if name == "server.key":
+                    fixture.chmod(0o600)
+                else:
+                    fixture.chmod(0o644)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.load_verify_locations(cafile=str(site / "ca.pem"))
             write_config(path, configuration(port, tls=True))
@@ -255,7 +276,10 @@ def run(binary, credentials):
                     process.kill()
                     process.communicate()
             for allow in (True, False):
-                run_dir = site / ("service" if allow else "admin")
+                if allow:
+                    run_dir = site / "service"
+                else:
+                    run_dir = site / "admin"
                 run_dir.mkdir(mode=0o755)
                 if allow:
                     os.chown(run_dir, account.pw_uid, account.pw_gid)
@@ -283,7 +307,10 @@ def run(binary, credentials):
                         assert response.status == 200 and response.read() == b"hello\n"
                     finally:
                         conn.close()
-                    errors = termination(process, 0 if allow else 1)
+                    expected_exit = 1
+                    if allow:
+                        expected_exit = 0
+                    errors = termination(process, expected_exit)
                     assert socket_path.exists() != allow
                     if not allow:
                         assert b"retained Unix socket" in errors

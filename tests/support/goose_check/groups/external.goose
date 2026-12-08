@@ -253,7 +253,7 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
         command(config, str("run-process-privileges-", mode), [argument(python[..]),
-            "tests/standalone/process_privileges.py", binary(config, source, mode), directory]);
+            "tests/standalone/privilege/process_privileges.py", binary(config, source, mode), directory]);
         if command(config, str("run-standalone-", mode), [argument(python[..]),
             "tests/standalone/worker.py", binary(config, source, mode), directory, helper,
             binary(config, consumer, mode)]) {

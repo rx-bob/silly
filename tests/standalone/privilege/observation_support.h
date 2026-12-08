@@ -1,6 +1,10 @@
 #ifndef SILLY_OBSERVATION_SUPPORT_H
 #define SILLY_OBSERVATION_SUPPORT_H
 
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <string.h>
+
 #ifdef __APPLE__
 #define INTERPOSE(replacement, original)                                                           \
     __attribute__((used, section("__DATA,__interpose"))) static const struct {                     \
@@ -16,7 +20,7 @@
 #else
 #define OBSERVED(name) name
 #define REAL(name) real_##name
-#define REGISTER(name)
+#define REGISTER(name) _Static_assert(sizeof(&name) > 0, "interposed symbol")
 #define LOOKUP(name)                                                                               \
     void *symbol = dlsym(RTLD_NEXT, #name);                                                        \
     _Static_assert(sizeof real_##name == sizeof symbol, "Function pointer ABI");                   \
