@@ -209,7 +209,11 @@ fn run_loader_command(service: LoaderService&, command: LoaderCommand&, timeout:
         if publish {
             update_loader_tokens(service.tokens.fd, false);
         }
-        wait_loader(service, 50, custom);
+        wait_loader(service, if custom {
+                1000
+            } else {
+                50
+            }, custom);
     }
     stop_loader_child(child);
     return false;

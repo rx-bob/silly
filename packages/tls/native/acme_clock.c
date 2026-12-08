@@ -38,7 +38,7 @@ int64_t silly_tls_acme_clock(tls_bytes chain, AcmeTimes times, tls_bytes digest)
         status.st_size <= 1024 * 1024) {
         bio = BIO_new_fd(fd, BIO_NOCLOSE);
         if (bio) {
-            leaf = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+            leaf = PEM_read_bio_X509(bio, NULL, NULL, "");
         }
     }
     if (leaf) {
