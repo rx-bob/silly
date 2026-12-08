@@ -123,13 +123,16 @@ fn prepare_runtime_status<Tag, R>(settings: ServerOptions&, plan: RoutePlan<R>&,
             status_duration_stats: plan.status_duration_stats,
             ..
         });
-    if !status_policy_wait<Tag>(settings, start.control_epoch) || !valid_server_options(settings)
-        || !access_owner_storage_valid(settings, plan.access_log) {
+    if !status_policy_wait<Tag>(settings, start.control_epoch) {
+        settings.status_modules = 0;
+        settings.status_duration_stats = false;
+    }
+    if !valid_server_options(settings) || !access_owner_storage_valid(settings, plan.access_log) {
         return ServerResult {
             ok: false,
             stage: ServerStage.Startup,
             error: ServerError.InvalidOptions,
-            message: "status storage budget or startup interrupted",
+            message: "status storage budget exceeded",
             ..
         };
     }
