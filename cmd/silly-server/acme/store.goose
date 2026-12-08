@@ -9,8 +9,6 @@ import std;
 import configuration.types;
 import tls.acme_clock;
 
-extern fn silly_acme_namespace(url: const u8[:], email: const u8[:], output: u8[:]) -> i64;
-
 extern fn silly_acme_private_directory(path: const u8[:], create: i32) -> i64;
 
 extern fn silly_acme_lock(path: const u8[:]) -> i64;
@@ -27,7 +25,7 @@ extern fn silly_acme_sync_directory(path: const u8[:]) -> i64;
 
 fn acme_namespace(config: AcmeConfig&) -> u8[] {
     var name: u8[64] = [0; 64];
-    let length = silly_acme_namespace(config.directory_url, config.email, name);
+    let length = silly_tls::acme_namespace(config.directory_url, config.email, name);
     if length != 64 {
         return str("");
     }
@@ -90,10 +88,10 @@ fn acme_stage_set(directory: const u8[:], hosts: const HostConfig[:], previous: 
     }
     let set = acme_version_path(directory, version);
     var from_dir = silly_transport::Descriptor {
-        fd: silly_acme_open_private(source)as i32
+        fd: silly_acme_open_private(source) as i32,
     };
     var to_dir = silly_transport::Descriptor {
-        fd: silly_acme_open_private(set)as i32
+        fd: silly_acme_open_private(set) as i32,
     };
     defer silly_transport::close(from_dir);
     defer silly_transport::close(to_dir);
@@ -191,7 +189,7 @@ fn acme_selected_expired(directory: const u8[:], hosts: const HostConfig[:], ver
         if host.acme_name.len == 0 {
             continue;
         }
-        var times: i64[2] = [0; 2];
+        var times:  i64[2] = [0; 2];
         var digest: u8[32] = [0; 32];
         if silly_tls::acme_clock(str(set, "/", host.acme_name, ".crt"), times, digest) != 1
             || times[1] <= 0 {

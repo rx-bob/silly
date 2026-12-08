@@ -6,12 +6,15 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#define SHA256_DIGEST_LENGTH 32U
 
 typedef struct {
     int64_t *data;
@@ -59,4 +62,32 @@ int64_t silly_tls_acme_clock(tls_bytes chain, AcmeTimes times, tls_bytes digest)
     close(fd);
     ERR_clear_error();
     return result;
+}
+
+extern int64_t silly_tls_managed_initialize(void);
+
+int64_t silly_tls_acme_namespace(tls_bytes url, tls_bytes email, tls_bytes output) {
+    if (output.len < 64 || url.len <= 0 || email.len <= 0) {
+        return -1;
+    }
+    if (!silly_tls_managed_initialize()) {
+        return -1;
+    }
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    unsigned char hash[SHA256_DIGEST_LENGTH];
+    unsigned int hash_len = 0;
+    int ok = ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) &&
+             EVP_DigestUpdate(ctx, url.data, url.len) && EVP_DigestUpdate(ctx, "\0", 1) &&
+             EVP_DigestUpdate(ctx, email.data, email.len) &&
+             EVP_DigestFinal_ex(ctx, hash, &hash_len);
+    EVP_MD_CTX_free(ctx);
+    if (!ok || hash_len != SHA256_DIGEST_LENGTH) {
+        return -1;
+    }
+    const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < SHA256_DIGEST_LENGTH; i++) {
+        output.data[2 * i] = hex[(unsigned int)hash[i] >> 4U];
+        output.data[2 * i + 1] = hex[(unsigned int)hash[i] & 15U];
+    }
+    return 64;
 }

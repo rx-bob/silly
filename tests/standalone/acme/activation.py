@@ -16,6 +16,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).parent.parent / "descriptor"))
+import descriptor_worker
+
 OPENSSL = os.environ.get("OPENSSL", "openssl")
 NAMES = ("alpha.acme.test", "beta.acme.test")
 TOKEN = "fixture_token"
@@ -179,9 +182,35 @@ def descriptor_limit(limit):
     return apply
 
 
+def launcher_occupancy(binary, config):
+    with tempfile.TemporaryDirectory(dir=config.parent) as directory:
+        base = Path(directory)
+        path = base / "descriptor-events"
+        listener_path = base / "listener-events"
+        library, ranges = descriptor_worker.build_observer(Path(binary).resolve(), base)
+        event_fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            env = descriptor_worker.observer_env(Path(binary).resolve(), library, event_fd,
+                                                listener_path, ranges)
+            hard = 22
+            result = descriptor_worker.run_limited(binary, ["-m", "master", "-c", str(config)],
+                                                   config.parent, hard, hard, env, (event_fd,))
+            assert result.returncode and "master descriptor budget unavailable" in result.stderr
+            probes = [row for row in descriptor_worker.rows(path) if row[-1] == "p"]
+            assert [row[1] for row in probes] == list(range(hard)), probes
+            occupied = [row[1] for row in probes if row[0] >= 0]
+            assert event_fd in occupied, occupied
+            occupied.remove(event_fd)
+            print(f"ACME real launcher occupied FD slots: {occupied}")
+            return len(occupied)
+        finally:
+            os.close(event_fd)
+
+
 def bootstrap_boundary(binary, config, challenge_port):
     args = [binary, "-m", "master", "-c", str(config)]
-    target = 3 + 1 + 1 + 1 + 16 + 1
+    occupied = launcher_occupancy(binary, config)
+    target = occupied + 1 + 1 + 1 + 16 + 1
     failed = subprocess.run(args, preexec_fn=descriptor_limit(target - 1),
                             capture_output=True, text=True, timeout=10)
     assert failed.returncode and "master descriptor budget unavailable" in failed.stderr
@@ -206,6 +235,7 @@ def bootstrap_boundary(binary, config, challenge_port):
             output.seek(0)
             assert result == 0, output.read().decode()
     print(f"ACME real master hard limit {target - 1} rejected; exact {target} served HTTP-01 at 16 simultaneous connections")
+    return occupied
 
 
 def worker_boundary(binary, config, challenge_port, target):
@@ -273,8 +303,8 @@ hosts:
         assert not (root / "state").exists()
         worker = subprocess.run([binary, "-m", "worker", "-c", str(config)], capture_output=True, text=True)
         assert worker.returncode and "-m master" in worker.stderr
-        bootstrap_boundary(binary, config, challenge_port)
-        worker_target = 3 + 2 + 2 + 8 + 4 + 16 + 2 - 1
+        occupied = bootstrap_boundary(binary, config, challenge_port)
+        worker_target = occupied + 2 + 2 + 8 + 4 + 16 + 2 - 1
         worker_boundary(binary, config, challenge_port, worker_target)
         env, events = observe_setup(root)
         log_path = root / "server.log"
