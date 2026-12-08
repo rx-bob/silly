@@ -53,7 +53,7 @@ fn cors_vary_merge(output: u8[>..]&, value: u8[:], cap: i64) -> ResponseError {
 }
 
 fn cors_copy_fields(source: Response&, target: Response&, vary: u8[>..]&) -> ResponseError {
-    for index in source.header_fields.len {
+    for index in response_head_count(source) {
         let field = header_view(source.header_fields, source.header_bytes, index);
         if cors_owned_header(field.name) {
             continue;
@@ -120,6 +120,10 @@ fn cors_rebuild(source: Response&, decision: CorsDecision, fields: HeaderField[>
     }
     if error == ResponseError.None {
         error = cors_emit_fields(response, decision);
+    }
+    if error == ResponseError.None {
+        error = copy_response_trailers(response,
+            source.header_fields[response_head_count(source)..], source.header_bytes);
     }
     return error;
 }

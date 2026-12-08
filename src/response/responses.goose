@@ -99,3 +99,15 @@ fn redirect<A, S>(ctx: Context<A, S> & , status: i32, location: u8[:]) {
         reject(ctx);
     }
 }
+
+fn trailer<A, S>(ctx: Context<A, S> & , name: u8[:], value: u8[:]) {
+    if add_trailer(ctx.response, name, value) != ResponseError.None {
+        reject(ctx);
+    }
+}
+
+fn declare_trailer<A, S>(ctx: Context<A, S> & , name: u8[:]) {
+    if declare_trailer(ctx.response, name) != ResponseError.None {
+        reject(ctx);
+    }
+}

@@ -54,6 +54,24 @@ module ProxyFixture
         exchange.write(body.bytesize.to_s(16) + "\r\n" + body + "\r\n0\r\n\r\n")
         exchange.flush
         return
+      when "/trailers", "/unannounced-trailers", "/unannounced-inspect-trailers", "/empty-trailers", "/connection-trailers"
+        exchange.send_response(200)
+        if path != "/unannounced-trailers" && path != "/unannounced-inspect-trailers"
+          exchange.send_header("Trailer", path == "/connection-trailers" ? "X-Backend-Trailer, X-Hop" : "X-Backend-Trailer")
+        end
+        exchange.send_header("Connection", "X-Hop, close") if path == "/connection-trailers"
+        exchange.send_header("Transfer-Encoding", "chunked")
+        exchange.end_headers
+        body = path == "/empty-trailers" ? "".b : "ok".b
+        exchange.write(body.bytesize.to_s(16) + "\r\n" + body + "\r\n") unless body.empty?
+        exchange.flush
+        sleep 0.05
+        exchange.write("0\r\nX-Backend-Trailer: bar\r\n")
+        exchange.write("X-Backend-Trailer: baz\r\n") if path == "/trailers"
+        exchange.write("X-Hop: secret\r\n") if path == "/connection-trailers"
+        exchange.write("\r\n")
+        exchange.flush
+        return
       end
       exchange.request_body
       case path
@@ -229,6 +247,58 @@ module ProxyFixture
     end
   end
 
+  def self.read_chunked_trailers(socket)
+    body = "".b
+    trailers = []
+    loop do
+      size = socket.gets("\r\n")
+      raise "missing downstream chunk size" unless size
+      count = Integer(size.split(";", 2)[0].strip, 16)
+      if count == 0
+        loop do
+          line = socket.gets("\r\n")
+          raise "truncated downstream trailer section" unless line
+          break if line == "\r\n"
+          name, value = line.chomp("\r\n").split(":", 2)
+          raise "malformed downstream trailer #{line.inspect}" unless value
+          trailers << [name, value.sub(/\A[ \t]*/, "")]
+        end
+        break
+      end
+      body << socket.read(count)
+      raise "truncated downstream chunk" unless socket.read(2) == "\r\n"
+    end
+    [body, trailers]
+  end
+
+  def self.trailer_cases(port)
+    {
+      "/unannounced-trailers" => ["ok".b, [["X-Backend-Trailer", "bar"]]],
+      "/inspect-unannounced-trailers" => ["ok".b, [["X-Backend-Trailer", "bar"]]],
+      "/inspect-trailers" => ["ok".b, [["X-Backend-Trailer", "bar"], ["X-Backend-Trailer", "baz"]]],
+      "/trailers" => ["ok".b, [["X-Backend-Trailer", "bar"], ["X-Backend-Trailer", "baz"]]],
+      "/empty-trailers" => ["".b, [["X-Backend-Trailer", "bar"]]],
+      "/connection-trailers" => ["ok".b, [["X-Backend-Trailer", "bar"]]]
+    }.each do |path, (expected_body, expected_trailers)|
+      socket = TCPSocket.new("127.0.0.1", port)
+      socket.write("GET #{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+      code, headers = FixtureHTTP.read_head(socket)
+      unless fields(headers)["transfer-encoding"] == "chunked"
+        body = FixtureHTTP.read_body(socket, code, headers, "GET")
+        raise "#{path} missing chunked framing: status=#{code}, headers=#{headers.inspect}, body=#{body.inspect}"
+      end
+      body, trailers = read_chunked_trailers(socket)
+      raise "#{path} status #{code}" unless code == 200
+      raise "#{path} body #{body.inspect}" unless body == expected_body
+      raise "#{path} trailers #{trailers.inspect}" unless trailers == expected_trailers
+      if path == "/connection-trailers"
+        raise "forwarded nominated trailer announcement" if fields(headers).fetch("trailer", "").include?("X-Hop")
+      end
+    ensure
+      socket.close if socket
+    end
+  end
+
   def self.duplex(port)
     body = (0..255).to_a.pack("C*") * 4096
     socket = TCPSocket.new("127.0.0.1", port)
@@ -350,6 +420,8 @@ module ProxyFixture
       healthy(port)
       echo_cases(port, server.port)
       response_cases(port)
+      trailer_cases(port)
+      raise "HTTP/2 proxy trailer fixture failed" unless system("node", File.join(__dir__, "trailers", "proxy_trailers.mjs"), port.to_s)
       duplex(port)
       reset_and_cancel(port)
 

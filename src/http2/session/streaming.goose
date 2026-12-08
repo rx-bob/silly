@@ -59,10 +59,12 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
     response: Response&, stage: H2StreamStage) -> bool {
     let slot .= driver.slots[stage.slot];
     let request .= owner.requests[stage.key.slot];
-    if !slot.start.selected {
+    if !slot.start.selected || !completion_metadata_fits(response) {
         return false;
     }
     slot.deferred = slot.start.defer_headers;
+    slot.retained_cap = stage.header_limit;
+    slot.trailers_eligible = response_trailer_eligible(response.status, stage.method);
     let wire = ResponseWireOptions {
         request_method: stage.method,
         ..
@@ -73,12 +75,14 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
         }
     } else {
         let plan = h2_encode_response(response, wire, session.settings.max_header_list_size, request.header_block);
-        if plan.error != ResponseError.None {
+        if plan.error != ResponseError.None
+            || (response.trailer_count > 0 && request.header_block.len > stage.header_limit) {
             return false;
         }
+        slot.trailers_eligible = plan.trailers_eligible;
         request.response_ready = true;
         request.response_header_list = plan.header_list_bytes;
-        request.output_finished = plan.body_bytes == 0;
+        request.output_finished = plan.body_bytes == 0 && !slot.trailers_eligible;
         slot.fixed_remaining = plan.body_bytes;
     }
     var identity = Connection {
@@ -88,6 +92,11 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
         ..
     };
     initialize_stream_slot(slot, identity);
+    slot.producer.continuation.metadata.trailer_limit_count = response.limits.header_count_max;
+    slot.producer.continuation.metadata.trailer_limit_bytes = response.limits.header_bytes_max;
+    if !slot.deferred && !retain_completion_metadata(slot, response) {
+        return false;
+    }
     owner.streams.producer_active.push(stage.key.slot);
     request.stream_output = true;
     request.stream_input = stage.input && slot.input_enabled && !request.output_finished;
@@ -126,14 +135,19 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
         options.representation_length = metadata.representation_length;
     }
     let plan = h2_encode_response(response, options, session.settings.max_header_list_size, request.header_block);
-    if plan.error != ResponseError.None {
+    if plan.error != ResponseError.None
+        || (response.trailer_count > 0 && request.header_block.len > slot.retained_cap) {
         return false;
     }
     slot.fixed_remaining = plan.body_bytes;
+    slot.trailers_eligible = plan.trailers_eligible;
+    if !retain_completion_metadata(slot, response) {
+        return false;
+    }
     slot.deferred = false;
     request.response_ready = true;
     request.response_header_list = plan.header_list_bytes;
-    request.output_finished = plan.body_bytes == 0;
+    request.output_finished = plan.body_bytes == 0 && !slot.trailers_eligible;
     request.completion.status = metadata.status;
     return true;
 }
@@ -263,7 +277,7 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
             slot.fixed_remaining -= delta;
         }
     }
-    if request.output_finished || (!slot.deferred && slot.fixed_remaining == 0
+    if request.output_finished || (!slot.deferred && slot.fixed_remaining == 0 && !slot.trailers_eligible
         && request.response_sent == request.response_count) {
         return h2_finish_stream_producer(slot, request, session, key, F);
     }
@@ -312,6 +326,18 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
     if request.stream_input {
         request.discard_body = true;
         h2_release_streaming_permit(session, request);
+    }
+    let metadata .= producer.continuation.metadata;
+    if slot.trailers_eligible && metadata.trailer_count > 0 {
+        let before = request.header_block.len;
+        let size = h2_append_trailer_block(request.header_block,
+            metadata.header_fields[metadata.header_fields.len - metadata.trailer_count..],
+            metadata.header_bytes, session.settings.max_header_list_size);
+        if size < 0 || request.header_block.len > slot.retained_cap {
+            return false;
+        }
+        request.terminal_bytes = request.header_block.len - before;
+        request.terminal_header_list = size;
     }
     request.output_finished = true;
     request.stream_input = false;

@@ -338,8 +338,11 @@ fn h2_enforce_peer_headers<D, O>(owner: H2OwnerStorage&, session: H2ConnectionSt
     let keys = session.live_keys;
     for key in keys {
         let request .= owner.requests[key.slot];
-        if request.response_ready && !request.header_started
-            && request.response_header_list > session.settings.max_header_list_size {
+        if request.response_ready && ((!request.header_started
+            && request.response_header_list > session.settings.max_header_list_size)
+            || (request.terminal_bytes > 0
+            && request.header_sent <= request.header_block.len - request.terminal_bytes
+            && request.terminal_header_list > session.settings.max_header_list_size)) {
             h2_reset_request(owner, session, key.stream_id, 11, driver, hooks, O);
         }
     }

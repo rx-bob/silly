@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 check_dir=$(mktemp -d "${TMPDIR:-/tmp}/silly-proxy-check.XXXXXX")
 trap 'rm -rf "$check_dir"' EXIT HUP INT TERM
 cd "$repo_dir"

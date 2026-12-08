@@ -360,3 +360,18 @@ owners remain with the worker until curl/decoder cleanup finishes. The slot beco
 reusable only after that cleanup; epoch/token identity rejects old handles. This allows
 the server's exactly-once cancellation callback to release request ownership without
 keeping a dead connection around to poll cancellation completion.
+
+
+## Rank 11: response trailer ownership
+
+The Response header arena owns both ordinary fields and a trailer suffix of
+field descriptors. The suffix's count distinguishes it without a second field
+or payload arena. A declaration stores its name once and no value; a filled
+declaration reuses the same name offset. Once stream metadata has selected the
+head, its existing field/byte arena owns completion fields and remaining
+header budget. Buffered H1 and H2 reuse existing head storage; lane replies
+carry terminal offsets and counts with their original bounded head arrays.
+No-trailer responses allocate no trailer-specific field storage and perform
+no trailer name traversal or additional HPACK encode. H1 completion runs
+only after suffix acknowledgement; H2 completion runs only after the final
+trailing HEADERS/CONTINUATION frame is acknowledged.

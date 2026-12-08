@@ -2,6 +2,9 @@ namespace silly;
 
 struct StreamMetadata {
     ready: bool = false,
+    trailer_count: i64 = 0,
+    trailer_limit_count: i64 = 0,
+    trailer_limit_bytes: i64 = 0,
     close: bool = false,
     replace_headers: bool = false,
     header_fields: HeaderField[..128] = [],

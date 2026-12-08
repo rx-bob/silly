@@ -6,6 +6,7 @@ import std;
 
 import.decoding;
 import.errors;
+import.forward_tokens;
 import.native;
 import.request;
 import.transport;
@@ -14,7 +15,7 @@ import.types;
 enum ResponseKind {
     Final,
     Redirect,
-    Bodyless
+    Bodyless,
 }
 struct ResponseHeaderField {
     name_start: i64,
@@ -28,7 +29,7 @@ struct ResponseHeaderView {
 }
 struct HeaderValue {
     present: bool = false,
-    value: const u8[:] = ""
+    value: const u8[:] = "",
 }
 struct ClientResponse {
     ok: bool = true,
@@ -38,9 +39,21 @@ struct ClientResponse {
     interim_count: i64 = 0,
     decoded: bool = false,
     bodyless: bool = false,
+    trailer_announced: bool = false,
     kind: ResponseKind = ResponseKind.Final,
     fields: ResponseHeaderField[..128] = [],
     bytes: u8[..16384] = [],
+}
+struct ClientTrailers {
+    ok: bool = true,
+    ready: bool = false,
+    error: ClientError = ClientError.None,
+    fields: ResponseHeaderField[..128] = [],
+    bytes: u8[..16384] = [],
+}
+struct ResponseRawFacts {
+    transfer_coded: bool = false,
+    trailer_announced: bool = false,
 }
 
 fn redirect_status(status: i32) -> bool {
@@ -158,21 +171,27 @@ fn response_status_line(line: u8[:], status: i32) -> bool {
     return code == status && (line.len == 12 || line[12] == ' ') && response_header_value(line);
 }
 
-fn response_transfer_coded(raw: u8[:]) -> bool {
+fn response_raw_facts(raw: u8[:]) -> ResponseRawFacts {
+    var facts = ResponseRawFacts {
+    };
     var at: i64 = 0;
     while at < raw.len {
         let relative = find(raw[at..], "\r\n");
         if relative <= 0 {
-            return false;
+            return facts;
         }
         let line = raw[at..at + relative];
         let colon = find(line, ":");
-        if colon > 0 && response_name_equal(line[..colon], "Transfer-Encoding") {
-            return true;
+        if colon > 0 {
+            if response_name_equal(line[..colon], "Transfer-Encoding") {
+                facts.transfer_coded = true;
+            } else if response_name_equal(line[..colon], "Trailer") {
+                facts.trailer_announced = true;
+            }
         }
         at += relative + 2;
     }
-    return false;
+    return facts;
 }
 
 fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
@@ -198,7 +217,8 @@ fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
         },
         ..
     };
-    let transfer_coded = response_transfer_coded(raw);
+    let raw_facts = response_raw_facts(raw);
+    head.trailer_announced = raw_facts.trailer_announced;
     var at = first + 2;
     var count: i64 = 0;
     while at < raw.len {
@@ -218,7 +238,7 @@ fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
         if count > 128 {
             return response_error(ClientError.Limit);
         }
-        let error = append_response_field(head, raw[at..end], transfer_coded);
+        let error = append_response_field(head, raw[at..end], raw_facts.transfer_coded);
         if error != ClientError.None {
             return response_error(error);
         }
@@ -243,7 +263,196 @@ fn get_header(head: ClientResponse&, name: u8[:]) -> HeaderValue {
         if response_name_equal(field.name, name) {
             return HeaderValue {
                 present: true,
-                value: field.value
+                value: field.value,
+            };
+        }
+    }
+    return HeaderValue {
+    };
+}
+
+fn parse_client_trailers(raw: u8[:]) -> ClientTrailers {
+    if raw.len > 16384 {
+        return ClientTrailers {
+            ok: false,
+            error: ClientError.Limit,
+            ..
+        };
+    }
+    var result = ClientTrailers {
+        ready: true,
+        ..
+    };
+    var at: i64 = 0;
+    var count: i64 = 0;
+    while at < raw.len {
+        let relative = find(raw[at..], "\r\n");
+        if relative < 0 {
+            return ClientTrailers {
+                ok: false,
+                error: ClientError.Protocol,
+                ..
+            };
+        }
+        if relative == 0 {
+            return if at + 2 == raw.len {
+                result
+            } else {
+                ClientTrailers {
+                    ok: false,
+                    error: ClientError.Protocol,
+                    ..
+                }
+            };
+        }
+        let end = at + relative;
+        let error = append_client_trailer_line(result, raw[at..end], count);
+        if error != ClientError.None {
+            return ClientTrailers {
+                ok: false,
+                error: error,
+                ..
+            };
+        }
+        count += 1;
+        if count > 128 {
+            return ClientTrailers {
+                ok: false,
+                error: ClientError.Limit,
+                ..
+            };
+        }
+        at = end + 2;
+    }
+    return result;
+}
+
+fn append_client_trailer_line(result: ClientTrailers&, line: u8[:], count: i64) -> ClientError {
+    let colon = find(line, ":");
+    if colon <= 0 || !request_token(line[..colon]) {
+        return ClientError.Protocol;
+    }
+    var start = colon + 1;
+    var value_end = line.len;
+    while start < value_end && (line[start] == ' ' || line[start] == '\t') {
+        start += 1;
+    }
+    while value_end > start && (line[value_end - 1] == ' ' || line[value_end - 1] == '\t') {
+        value_end -= 1;
+    }
+    let value = line[start..value_end];
+    if !response_header_value(value) {
+        return ClientError.Protocol;
+    }
+    if silly::response_trailer_allowed(line[..colon]) {
+        if count >= result.fields.cap || colon > result.bytes.cap - result.bytes.len
+            || value.len > result.bytes.cap - result.bytes.len - colon {
+            return ClientError.Limit;
+        }
+        result.fields.push(ResponseHeaderField {
+                name_start: result.bytes.len,
+                name_bytes: colon,
+                value_start: result.bytes.len + colon,
+                value_bytes: value.len,
+            });
+        result.bytes.append(line[..colon]);
+        result.bytes.append(value);
+    }
+    return ClientError.None;
+}
+
+fn filter_client_trailers(parsed: ClientTrailers, request: ClientRequest) -> ClientTrailers {
+    if parsed.fields.len == 0 {
+        return parsed;
+    }
+    let head = response(request);
+    if !head.ok {
+        return ClientTrailers {
+            ok: false,
+            error: head.error,
+            ..
+        };
+    }
+    var fields: RequestHeader[..128] = [];
+    for index in head.fields.len {
+        let field = response_header(head, index);
+        fields.push(RequestHeader {
+                name: field.name,
+                value: field.value,
+            });
+    }
+    let nominated = connection_tokens(fields);
+    if nominated.error != ClientError.None {
+        return ClientTrailers {
+            ok: false,
+            error: nominated.error,
+            ..
+        };
+    }
+    var filtered = ClientTrailers {
+        ready: true,
+        ..
+    };
+    for index in parsed.fields.len {
+        let field = trailer_header(parsed, index);
+        if connection_token(nominated, field.name) {
+            continue;
+        }
+        filtered.fields.push(ResponseHeaderField {
+                name_start: filtered.bytes.len,
+                name_bytes: field.name.len,
+                value_start: filtered.bytes.len + field.name.len,
+                value_bytes: field.value.len,
+            });
+        filtered.bytes.append(field.name);
+        filtered.bytes.append(field.value);
+    }
+    return filtered;
+}
+
+fn trailers(request: ClientRequest) -> ClientTrailers {
+    let status = silly_client_trailer_status(request.epoch, request.token);
+    if status < 0 {
+        return ClientTrailers {
+            ok: false,
+            error: client_error(-status),
+            ..
+        };
+    }
+    if status == 0 {
+        return ClientTrailers {
+            ..
+        };
+    }
+    var raw: u8[16384] = [0; 16384];
+    let copied = silly_client_trailers(request.epoch, request.token, raw);
+    if copied < 0 {
+        return ClientTrailers {
+            ok: false,
+            error: client_error(-copied),
+            ..
+        };
+    }
+    return filter_client_trailers(parse_client_trailers(raw[..copied]), request);
+}
+
+fn trailer_header(head: ClientTrailers&, index: i64) -> ResponseHeaderView {
+    assert(index >= 0);
+    assert(index < head.fields.len);
+    let field = head.fields[index];
+    return ResponseHeaderView {
+        name: head.bytes[field.name_start..field.name_start + field.name_bytes],
+        value: head.bytes[field.value_start..field.value_start + field.value_bytes],
+    };
+}
+
+fn get_trailer(head: ClientTrailers&, name: u8[:]) -> HeaderValue {
+    for index in head.fields.len {
+        let field = trailer_header(head, index);
+        if response_name_equal(field.name, name) {
+            return HeaderValue {
+                present: true,
+                value: field.value,
             };
         }
     }

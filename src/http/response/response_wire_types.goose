@@ -20,6 +20,7 @@ struct ResponseWirePlan {
     framing: ResponseFraming = ResponseFraming.None,
     content_length: i64 = -1,
     body_bytes: i64 = 0,
+    trailers: bool = false,
     informational: bool = false,
     close: bool = true,
 }

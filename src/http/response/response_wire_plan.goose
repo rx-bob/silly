@@ -45,6 +45,12 @@ fn plan_response_wire(response: Response&, options: ResponseWireOptions) -> Resp
             plan.close = true;
         }
     }
+    if options.http_minor == 1 && response.trailer_count > 0
+        && response_trailer_eligible(response.status, options.request_method) {
+        plan.framing = ResponseFraming.Chunked;
+        plan.content_length = -1;
+        plan.trailers = true;
+    }
     return plan;
 }
 

@@ -25,7 +25,7 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
     if !proxy_input(state, event) {
         abandon(state.upstream);
         return silly::StreamStep.Failed {
-            reason: silly::StreamError.Input
+            reason: silly::StreamError.Input,
         };
     }
     if state.failed {
@@ -71,10 +71,15 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
         out.used = copied.count;
         return silly::StreamStep.Chunk {
             flush: false,
-            next: proxy_wake(state)
+            next: proxy_wake(state),
         };
     }
     if status.status == ClientStatus.Complete {
+        let terminal = proxy_finish_trailers(state, out);
+        if terminal != ClientError.None {
+            state.failure.error = terminal;
+            return proxy_failure(state, out, F);
+        }
         abandon(state.upstream);
         state.done = true;
         return silly::StreamStep.Done;
@@ -142,17 +147,17 @@ fn proxy_upload(state: ProxyTransfer&) -> ClientError {
 fn proxy_wake(state: ProxyTransfer&) -> silly::Wake {
     if state.input_enabled && !state.input_ended && !state.upload_finished && state.input.len == 0 {
         return silly::Wake.InputAfter {
-            delay_ms: state.poll_interval_ms
+            delay_ms: state.poll_interval_ms,
         };
     }
     return silly::Wake.After {
-        delay_ms: state.poll_interval_ms
+        delay_ms: state.poll_interval_ms,
     };
 }
 
 fn proxy_wait(state: ProxyTransfer&) -> silly::StreamStep {
     return silly::StreamStep.Wait {
-        wake: proxy_wake(state)
+        wake: proxy_wake(state),
     };
 }
 
@@ -163,12 +168,12 @@ fn proxy_emit_owned(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::S
     }
     if !silly::append(out, state.body[state.body_sent..state.body_sent + count]) {
         return silly::StreamStep.Failed {
-            reason: silly::StreamError.OutputLimit
+            reason: silly::StreamError.OutputLimit,
         };
     }
     state.body_sent += count;
     return silly::StreamStep.Chunk {
         flush: false,
-        next: proxy_wake(state)
+        next: proxy_wake(state),
     };
 }

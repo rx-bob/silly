@@ -18,6 +18,7 @@ struct StreamState {
     echo: bool = false,
     deferred: bool = false,
     metadata_sent: bool = false,
+    trailers: bool = false,
 }
 
 enum Route {
@@ -25,6 +26,9 @@ enum Route {
     CreateWorkspace,
     Service,
     Stream,
+    Trailers,
+    EmptyTrailers,
+    StreamTrailers,
 }
 
 struct WorkspaceInput {
@@ -67,6 +71,17 @@ fn handle(ctx: Context&, route: Route) {
         Stream => {
             ctx.respond_text(404, "not found");
         },
+        Trailers => {
+            ctx.text(200, "ok");
+            ctx.trailer("X-Job-Result", "ready");
+        },
+        EmptyTrailers => {
+            ctx.empty(200);
+            ctx.trailer("X-Job-Result", "ready");
+        },
+        StreamTrailers => {
+            ctx.empty(404);
+        },
     }
 }
 
@@ -108,6 +123,22 @@ fn handle_tls(ctx: silly::Context<silly::NoState, StreamState> & , route: Route)
         Service => {
             ctx.respond_text(200, "authenticated-service");
         },
+        Trailers => {
+            ctx.text(200, "ok");
+            ctx.trailer("X-Job-Result", "ready");
+        },
+        EmptyTrailers => {
+            ctx.empty(200);
+            ctx.trailer("X-Job-Result", "ready");
+        },
+        StreamTrailers => {
+            assert(ctx.stream(200, StreamState {
+                    payload: "ok",
+                    trailers: true,
+                    ..
+                }) == silly::ResponseError.None);
+            ctx.declare_trailer("X-Job-Result");
+        },
         Stream => {
             let id = ctx.param("id");
             let prefix = "web-stream|id=";
@@ -147,6 +178,11 @@ fn step_tls(state: StreamState&, event: silly::StreamEvent, out: silly::ChunkWri
         };
     }
     if state.sent {
+        if state.trailers && !silly::add_trailer(out, "X-Job-Result", "ready") {
+            return silly::StreamStep.Failed {
+                reason: silly::StreamError.InvalidStep
+            };
+        }
         return silly::StreamStep.Done;
     }
     return silly::StreamStep.Wait {

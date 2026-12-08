@@ -115,6 +115,7 @@ struct client_slot {
     size_t pending;
     size_t taken;
     size_t header_count;
+    size_t trailer_count;
     char url[CLIENT_URL + 1];
     uint8_t body[CURL_MAX_WRITE_SIZE];
     uint8_t headers[CLIENT_HEADERS];
@@ -476,6 +477,7 @@ static void client_header_status(struct client_slot *slot, const char *bytes, si
         bytes[11] <= '9') {
         slot->http_status = (bytes[9] - '0') * 100 + (bytes[10] - '0') * 10 + bytes[11] - '0';
         slot->header_count = 0;
+        slot->trailer_count = 0;
         slot->final_ready = 0;
         slot->head_open = 1;
         slot->decoded = 0;
@@ -540,6 +542,39 @@ static void client_header_location(struct client_slot *slot, const char *bytes, 
     }
 }
 
+static void client_header_record(struct client_slot *slot, const char *bytes, size_t length) {
+    if (slot->head_open) {
+        if (length > sizeof slot->headers - slot->header_count) {
+            slot->error = C_LIMIT;
+            return;
+        }
+        memcpy(slot->headers + slot->header_count, bytes, length);
+        slot->header_count += length;
+        client_header_encoding(slot, bytes, length);
+        client_header_location(slot, bytes, length);
+        if ((length == 2 && bytes[0] == '\r' && bytes[1] == '\n') ||
+            (length == 1 && bytes[0] == '\n')) {
+            slot->head_open = 0;
+            if (slot->http_status >= 200) {
+                slot->final_ready = 1;
+                slot->trailer_count = 0;
+            } else {
+                slot->header_count = 0;
+            }
+        }
+        return;
+    }
+    if (slot->final_ready && !slot->bodyless && slot->http_status >= 200) {
+        size_t used = slot->header_count + slot->trailer_count;
+        if (length > sizeof slot->headers - used) {
+            slot->error = C_LIMIT;
+            return;
+        }
+        memcpy(slot->headers + used, bytes, length);
+        slot->trailer_count += length;
+    }
+}
+
 static size_t client_header(char *bytes, size_t size, size_t count, void *opaque) {
     struct client_slot *slot = opaque;
     if (size && count > SIZE_MAX / size) {
@@ -558,21 +593,7 @@ static size_t client_header(char *bytes, size_t size, size_t count, void *opaque
     }
     slot->header_total += length;
     client_header_status(slot, bytes, length);
-    if (slot->head_open) {
-        memcpy(slot->headers + slot->header_count, bytes, length);
-        slot->header_count += length;
-        client_header_encoding(slot, bytes, length);
-        client_header_location(slot, bytes, length);
-        if ((length == 2 && bytes[0] == '\r' && bytes[1] == '\n') ||
-            (length == 1 && bytes[0] == '\n')) {
-            slot->head_open = 0;
-            if (slot->http_status >= 200) {
-                slot->final_ready = 1;
-            } else {
-                slot->header_count = 0;
-            }
-        }
-    }
+    client_header_record(slot, bytes, length);
     if (slot->final_ready) {
         slot->phase = P_BODY;
     }
@@ -1669,6 +1690,67 @@ int64_t silly_client_headers(int64_t epoch, int64_t token, client_bytes output) 
     }
     if (count) {
         memcpy(output.data, slot->headers, count);
+    }
+    pthread_mutex_unlock(&client_lock);
+    return (int64_t)count;
+}
+
+int64_t silly_client_trailer_status(int64_t epoch, int64_t token) {
+    pthread_mutex_lock(&client_lock);
+    struct client_slot *slot = client_find(epoch, token);
+    if (!slot) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_STALE;
+    }
+    if (slot->status == C_FAILED) {
+        int error = slot->error;
+        if (!error) {
+            error = C_INTERNAL;
+        }
+        pthread_mutex_unlock(&client_lock);
+        return -error;
+    }
+    if (slot->status != C_COMPLETED) {
+        pthread_mutex_unlock(&client_lock);
+        return 0;
+    }
+    int ready = slot->final_ready;
+    pthread_mutex_unlock(&client_lock);
+    if (!ready) {
+        return -C_PROTOCOL;
+    }
+    return 1;
+}
+
+int64_t silly_client_trailers(int64_t epoch, int64_t token, client_bytes output) {
+    if (output.len < 0 || (!output.data && output.len)) {
+        return -C_INVALID;
+    }
+    pthread_mutex_lock(&client_lock);
+    struct client_slot *slot = client_find(epoch, token);
+    if (!slot) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_STALE;
+    }
+    if (slot->status == C_FAILED) {
+        int error = slot->error;
+        if (!error) {
+            error = C_INTERNAL;
+        }
+        pthread_mutex_unlock(&client_lock);
+        return -error;
+    }
+    if (slot->status != C_COMPLETED || !slot->final_ready) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_BUSY;
+    }
+    size_t count = slot->trailer_count;
+    if ((uint64_t)output.len < count) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_LIMIT;
+    }
+    if (count) {
+        memcpy(output.data, slot->headers + slot->header_count, count);
     }
     pthread_mutex_unlock(&client_lock);
     return (int64_t)count;

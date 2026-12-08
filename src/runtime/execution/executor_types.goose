@@ -43,6 +43,8 @@ struct ExecReply<Tag> {
     },
     close_after_reply: bool = true,
     header_list_bytes: i64 = 0,
+    terminal_bytes: i64 = 0,
+    terminal_header_list: i64 = 0,
 }
 struct ExecutorLane0 {
 }

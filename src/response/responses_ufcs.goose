@@ -38,3 +38,11 @@ fn respond_attachment<A, S>(ctx: silly::Context<A, S> & , status: i32, payload: 
 fn respond_redirect<A, S>(ctx: silly::Context<A, S> & , status: i32, location: u8[:]) -> silly::ResponseError {
     return silly::respond_redirect(ctx, status, location);
 }
+
+fn trailer<A, S>(ctx: silly::Context<A, S> & , name: u8[:], value: u8[:]) {
+    silly::trailer(ctx, name, value);
+}
+
+fn declare_trailer<A, S>(ctx: silly::Context<A, S> & , name: u8[:]) {
+    silly::declare_trailer(ctx, name);
+}

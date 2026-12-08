@@ -85,9 +85,11 @@ async function awaitListener(port, child) {
 function collect(stream) {
   return new Promise((resolve, reject) => {
     let headers;
+    let trailers;
     const chunks = [];
     let bytes = 0;
     stream.on('response', value => { headers = value; });
+    stream.on('trailers', value => { trailers = value; });
     stream.on('data', value => {
       bytes += value.length;
       if (bytes > RESPONSE_BYTES_MAX) {
@@ -97,7 +99,7 @@ function collect(stream) {
       chunks.push(value);
     });
     stream.once('error', reject);
-    stream.once('end', () => resolve({ headers, body: Buffer.concat(chunks) }));
+    stream.once('end', () => resolve({ headers, trailers, body: Buffer.concat(chunks) }));
   });
 }
 
@@ -454,6 +456,70 @@ async function scopedClientAuth() {
   }
 }
 
+async function responseTrailersH1(url, streamed) {
+  const secure = url.startsWith('https:');
+  const transport = secure ? https : http;
+  const agent = new transport.Agent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false });
+  let socket;
+  try {
+    for (const [path, te] of [['/trailers', false], ['/trailers', true], ['/empty-trailers', false],
+      ...(streamed ? [['/stream-trailers', true]] : [])]) {
+      await new Promise((resolve, reject) => {
+        const request = transport.get(url + path, { agent,
+          headers: te ? { TE: 'trailers', Connection: 'TE, keep-alive' } : {} }, response => {
+          if (socket) assert.equal(response.socket, socket);
+          else socket = response.socket;
+          const chunks = [];
+          let bytes = 0;
+          response.on('data', chunk => {
+            bytes += chunk.length;
+            if (bytes > RESPONSE_BYTES_MAX) {
+              response.destroy(new Error('response trailer body cap'));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          response.on('error', reject);
+          response.on('end', () => {
+            assert.equal(response.statusCode, 200);
+            assert.equal(response.headers['transfer-encoding'], 'chunked');
+            assert.equal(response.headers['content-length'], undefined);
+            assert.equal(response.headers.trailer, 'X-Job-Result');
+            assert.equal(Buffer.concat(chunks).toString(), path === '/empty-trailers' ? '' : 'ok');
+            assert.equal(response.trailers['x-job-result'], 'ready');
+            resolve();
+          });
+        });
+        request.on('error', reject);
+      });
+    }
+  } finally {
+    agent.destroy();
+  }
+}
+
+async function responseTrailers(url, streamed) {
+  const session = http2.connect(url, { rejectUnauthorized: false });
+  session.setTimeout(5000, () => session.destroy(new Error('response trailer deadline')));
+  try {
+    for (const path of ['/trailers', '/empty-trailers', ...(streamed ? ['/stream-trailers'] : [])]) {
+      const request = session.request({ ':path': path });
+      const result = collect(request);
+      request.end();
+      const reply = await result;
+      assert.equal(reply.headers[':status'], 200);
+      assert.equal(reply.body.toString(), path === '/empty-trailers' ? '' : 'ok');
+      assert.equal(reply.headers.trailer, 'X-Job-Result');
+      assert.equal(reply.trailers['x-job-result'], 'ready');
+    }
+    const reused = await get(session);
+    assertHealth(reused);
+    assert.equal(reused.trailers, undefined);
+  } finally {
+    session.destroy();
+  }
+}
+
 async function check(mode, secure) {
   const port = await reservePort();
   const child = spawn(binary, [mode, String(port), ...(secure ? [certificate, key] : [])], {
@@ -466,6 +532,8 @@ async function check(mode, secure) {
     const url = `${secure ? 'https' : 'http'}://127.0.0.1:${port}`;
     if (mode === 'http2-stream') await streaming(url);
     else await multiplex(url);
+    await responseTrailers(url, mode === "http2-stream");
+    await responseTrailersH1(url, mode === "http2-stream");
     await persistentHttp1(url);
     if (mode === 'http2' && !secure) {
       await continuationAndRefusal(port);

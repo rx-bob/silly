@@ -180,5 +180,5 @@ fn runtime_executor_payload_bytes(options: RuntimeOptions) -> i64 {
         return 0;
     }
     return (options.executor.lanes * (options.executor.queue_max + 6)
-        + options.workers * (options.executor.outstanding_per_owner + 3)) * (16384 + 65536);
+        + options.workers * (options.executor.outstanding_per_owner + 3)) * (16384 + 65536 + 16);
 }

@@ -83,6 +83,8 @@ fn initialize_http2(seed: i64, owner: silly::Owner) -> silly::NoState {
 
 fn http2_routes(router: silly::Router<Route>&) {
     routes(router);
+    router.get("/trailers", Route.Trailers);
+    router.get("/empty-trailers", Route.EmptyTrailers);
     router.get("/large", Route.Stream);
     router.get("/pressure", Route.Stream);
     http2_headers_routes(router);
@@ -133,6 +135,9 @@ fn http2_stream_routes(router: silly::Router<Route>&, app: silly::NoState&) {
     router.get("/healthz", Route.Health);
     router.get("/stream/:id", Route.Stream);
     router.get("/deferred", Route.Service);
+    router.get("/trailers", Route.Trailers);
+    router.get("/empty-trailers", Route.EmptyTrailers);
+    router.get("/stream-trailers", Route.StreamTrailers);
     router.post("/echo", Route.CreateWorkspace, silly::RouteOptions {
             body: silly::BodyMode.Streamed,
             body_bytes_max: 8 * 1024 * 1024,
@@ -213,6 +218,14 @@ fn http2_stream_step(state: StreamState&, event: silly::StreamEvent, out: silly:
 }
 
 fn executor_routes(router: silly::Router<Route>&, app: silly::NoState&) {
+    let options = silly::RouteOptions {
+        execution: silly::Execution.Lane {
+            index: 0
+        },
+        ..
+    };
+    router.get("/trailers", Route.Trailers, options);
+    router.get("/empty-trailers", Route.EmptyTrailers, options);
     router.get("/healthz", Route.Health);
     router.get("/large", Route.Stream);
     router.get("/pressure", Route.Stream);

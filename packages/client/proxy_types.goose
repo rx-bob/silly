@@ -59,6 +59,7 @@ struct ProxyTransfer {
     head_ready: bool = false,
     published: bool = false,
     inspected: bool = false,
+    trailers_done: bool = false,
     failed: bool = false,
     done: bool = false,
     body: u8[..32768] = [],

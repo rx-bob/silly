@@ -66,8 +66,8 @@ closes on transfer failure without attempting a second response after commitment
 `write_chunk_prefix(out, positive_length, cap)` creates bounded hexadecimal size/CRLF
 bytes in a separate owner. Pass them as prefix, the stable chunk as payload, and CRLF as
 suffix. Empty data does not terminate a stream: `write_chunk_end(out, cap)` explicitly
-creates the final `0\r\n\r\n` segment. Response trailers are not supported yet; the
-reserved Trailer header cannot promise them. HTTP/1.0 streaming sends payload segments
+creates the final `0\r\n\r\n` segment. The transport generates a Trailer announcement and terminal section for eligible
+HTTP/1.1 responses. HTTP/1.0 streaming sends payload segments
 without chunk markers and ends by closing. `http_wire_test.goose` exercises both paths
 through actual socket pairs, including binary zeros and forced backpressure.
 
@@ -113,3 +113,29 @@ eliminate 15/16 index checks and 4/11 slice checks. No new unchecked annotations
 native dependencies were introduced. Formatting and whitespace checks pass.
 
 Next in the plan: **E3.S2 — Implement exact matching, captures, mounts, and method policy**.
+
+
+## Terminal field sections
+
+An eligible HTTP/1.1 response with known trailer names uses chunked framing
+even when the payload length is known, including an empty 200. The generated
+Trailer field announces names; the last chunk consists of `0\r\n`, the
+ordered concrete field lines, and the final CRLF. For buffered responses the
+head arena retains both the initial framing and terminal suffix; body bytes
+remain in their original slab. Streaming reuses the head arena once the
+initial head is fully accepted. Known payload length is checked separately.
+HEAD, 1xx, 204, 205, 304, HTTP/1.0 and tunnel/upgrade paths do not announce or
+send trailers. TE: trailers indicates willingness to preserve the fields but
+does not ensure end-to-end delivery.
+
+HTTP/2 retains Content-Length where appropriate. It announces known names in
+initial HEADERS and transmits lower-case, regular fields in trailing HEADERS.
+END_STREAM belongs to the first trailing HEADERS frame, END_HEADERS to the
+last fragment; completion is reported only after the entire block is
+acknowledged. Trailer frames spend no DATA credit. The existing output
+continuation lock prevents other frames from interleaving. A peer header-list
+limit change is checked before beginning a trailer block.
+
+The writer preserves the original byte spans and cursor across partial writes
+and TLS retries. A response without trailers retains ordinary framing and
+completion, including the five-byte last chunk of an ordinary H1 stream.

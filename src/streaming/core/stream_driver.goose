@@ -11,6 +11,9 @@ struct StreamSlot<S> {
     retained_limits: Limits = Limits {
     },
     retained_cap: i64 = 0,
+    retained_trailer_count: i64 = 0,
+    terminal_bytes: i64 = 0,
+    trailers_eligible: bool = false,
     retained_fields: HeaderField[..128] = [],
     retained_headers: u8[..16384] = [],
     request_method: u8[..32] = [],

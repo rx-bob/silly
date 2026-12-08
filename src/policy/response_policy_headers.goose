@@ -22,7 +22,7 @@ fn apply_response_policy(response: Response&, policy: ResponsePolicyState) -> Re
 
 fn policy_allow_fields(response: Response&, value: u8[:]) -> i64 {
     var count: i64 = 0;
-    for index in response.header_fields.len {
+    for index in response_head_count(response) {
         let field = header_view(response.header_fields, response.header_bytes, index);
         if header_name_equal(field.name, "Allow") {
             if field.value != value || count > 0 {

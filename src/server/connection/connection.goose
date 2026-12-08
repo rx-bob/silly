@@ -60,6 +60,8 @@ struct Connection {
     head_bytes: i64 = 0,
     body_bytes: i64 = 0,
     head_sent: i64 = 0,
+    terminal_bytes: i64 = 0,
+    terminal_sent: i64 = 0,
     body_sent: i64 = 0,
     active_ms: i64 = 0,
     phase_started_ms: i64 = 0,

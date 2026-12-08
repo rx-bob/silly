@@ -1,0 +1,55 @@
+require "LAWS"
+
+implement ResponseTrailers
+  def init() : StepResult(ResponseTrailers)
+    StepResult.accepted(ResponseTrailers.new(generation: 0, eligible: false, body: 0, terminal: 0, acknowledged: 0, delivered: false, cancelled: false))
+  end
+
+  on start(generation: Nat, eligible: Bool, body: Nat, terminal: Nat) do
+    guard generation > self.generation and (self.generation == 0 or self.delivered or self.cancelled), :generation
+    self.with(generation: generation, eligible: eligible, body: body, terminal: terminal, acknowledged: 0, delivered: false, cancelled: false)
+  end
+
+  on payload(generation: Nat, count: Nat) do
+    if generation == self.generation and not self.cancelled and not self.delivered and count <= self.body
+      self.with(body: self.body - count)
+    else
+      self
+    end
+  end
+
+  on advance(generation: Nat, count: Nat) do
+    guard generation == self.generation, :stale
+    guard self.eligible, :ineligible
+    guard not self.cancelled, :cancelled
+    guard not self.delivered, :delivered
+    guard self.body == 0, :body
+    guard self.acknowledged + count <= self.terminal, :range
+    self.with(acknowledged: self.acknowledged + count, delivered: self.acknowledged + count == self.terminal and count > 0)
+  end
+
+  on cancel(generation: Nat) do
+    if generation == self.generation and not self.delivered
+      self.with(cancelled: true)
+    else
+      self
+    end
+  end
+  on plain_complete(generation: Nat, payload_count: Nat) do
+    guard generation == self.generation, :stale
+    guard not self.cancelled, :cancelled
+    guard not self.delivered, :delivered
+    guard self.terminal == 0, :terminal
+    guard payload_count == self.body, :body
+    self.with(body: 0, acknowledged: 0, delivered: true)
+  end
+end
+
+proof :progress_is_monotone do |s,generation,count| qed end
+proof :terminal_requires_eligible_drained_body do |s,generation,count| qed end
+proof :delivery_only_after_last_ack do |s,generation,count| qed end
+proof :retry_is_idempotent do |s,generation| qed end
+proof :stale_generation_cannot_publish do |s,generation,count| qed end
+proof :cancel_preserves_accepted_suffix do |s,generation| qed end
+proof :positive_last_ack do qed end
+proof :plain_completion_never_publishes_trailers do |s,generation,payload_count| qed end

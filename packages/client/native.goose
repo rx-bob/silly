@@ -16,6 +16,10 @@ extern fn silly_client_read(epoch: i64, token: i64, output: u8[:]) -> i64;
 
 extern fn silly_client_headers(epoch: i64, token: i64, output: u8[:]) -> i64;
 
+extern fn silly_client_trailer_status(epoch: i64, token: i64) -> i64;
+
+extern fn silly_client_trailers(epoch: i64, token: i64, output: u8[:]) -> i64;
+
 extern fn silly_client_cancel(epoch: i64, token: i64) -> i64;
 
 extern fn silly_client_release(epoch: i64, token: i64) -> i64;

@@ -114,6 +114,8 @@ struct H2RequestSlot {
     cancelled: bool = false,
     header_block: u8[..H2_HEADER_BLOCK_MAX] = [],
     header_sent: i64 = 0,
+    terminal_bytes: i64 = 0,
+    terminal_header_list: i64 = 0,
     header_started: bool = false,
     response_ready: bool = false,
     response_header_list: i64 = 0,
@@ -245,7 +247,10 @@ fn h2_slot_ready(owner: H2OwnerStorage&, session: H2ConnectionState&, index: i64
         || stream.phase == H2StreamPhase.HalfClosedLocal {
         return false;
     }
-    return request.header_sent < request.header_block.len || !request.header_started
+    let head_end = request.header_block.len - request.terminal_bytes;
+    return request.header_sent < head_end || !request.header_started
+        || (request.terminal_bytes > 0 && request.output_finished
+        && request.response_sent == request.response_count && request.header_sent < request.header_block.len)
         || (request.stream_output && request.output_finished && request.response_sent == request.response_count)
         || h2_data_credit(session.window, stream.window, request.response_count - request.response_sent,
         session.settings.max_frame_size) > 0;
@@ -393,57 +398,6 @@ fn h2_output_ready(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool 
         || session.drain_phase == H2DrainPhase.FinalPending
         || session.output_continuation.slot >= 0 || session.ready_keys.len > 0
         || h2_credit_ready(owner, session);
-}
-
-fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: i64) -> bool {
-    let stream .= owner.streams.slots[index];
-    let request .= owner.requests[index];
-    if !request.header_started || request.header_sent < request.header_block.len {
-        let first = !request.header_started;
-        let amount = min(min(session.settings.max_frame_size, H2_FRAME_PAYLOAD),
-            request.header_block.len - request.header_sent);
-        let end = request.header_sent + amount == request.header_block.len;
-        var flags: u8 = if end {
-            4
-        } else {
-            0
-        };
-        if first && request.output_finished && request.response_count == 0 {
-            flags |= 1;
-        }
-        if !h2_offer_start(session.offer, if first {
-                1
-            } else {
-                9
-            }, flags, stream.key.stream_id,
-            request.header_block[request.header_sent..request.header_sent + amount]) {
-            return false;
-        }
-        session.offer.stream = stream.key;
-        session.offer.end_stream = end && request.output_finished && request.response_count == 0;
-        request.header_started = true;
-        request.header_sent += amount;
-        session.output_continuation = if end {
-            H2StreamKey {
-            }
-        } else {
-            stream.key
-        };
-        return true;
-    }
-    let amount = h2_data_credit(session.window, stream.window, request.response_count - request.response_sent,
-        min(session.settings.max_frame_size, H2_FRAME_PAYLOAD));
-    if amount <= 0 {
-        if request.stream_output && request.output_finished && request.response_sent == request.response_count {
-            return h2_offer_data(session.offer, session.window, stream, "", true);
-        }
-        return false;
-    }
-    let payload = h2_response_payload(owner, index);
-    let start = request.response_sent - request.response_base;
-    return h2_offer_data(session.offer, session.window, stream,
-        payload[start..start + amount],
-        request.output_finished && request.response_sent + amount == request.response_count);
 }
 
 fn h2_schedule_output(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {

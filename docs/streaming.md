@@ -112,3 +112,29 @@ C globals, choose finite file/client/input/output limits, keep resources alive t
 cooperative shutdown, and interpret completion facts in application code. The
 [migration matrix](migration_notes.md) records every deliberate protocol/resource
 change; these examples perform no business port or production deployment.
+
+## Stream completion fields
+
+After a successful `ctx.stream(...)`, call `ctx.declare_trailer("X-Job-Result")`
+to advertise known completion field names. A producer may write their values
+on its zero-body Done turn:
+
+```goose
+if !silly::add_trailer(out, "X-Job-Result", "ready") {
+    return silly::StreamStep.Failed { reason: silly::StreamError.InvalidStep };
+}
+return silly::StreamStep.Done;
+```
+
+A trailer addition copies the bytes into the request's bounded metadata arena.
+The callback must return Done without appending payload in that turn. A failed
+or cancelled turn does not publish its staged fields. The declaration is
+optional on already chunked HTTP/1.1 and HTTP/2. Without a declaration, an
+already fixed HTTP/1.1 response cannot change its framing and may omit late
+completion metadata. A deferred producer can declare names in its metadata
+before publishing the head, with `silly::declare_trailer(out, name)`.
+
+Bodyless responses and HTTP/1.0 suppress trailers. The ordinary payload cap
+does not include wire overhead. The existing bounded StreamMetadata arena is
+reused after the head selection; its concrete ceiling remains 128 field offsets
+and 16384 bytes, further limited by the request and transport budgets.

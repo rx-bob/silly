@@ -40,6 +40,9 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
         }
         return stage_reply(connection, buffers, response, buffered_wire, cap);
     }
+    if !completion_metadata_fits(response) {
+        return ResponseError.HeaderBytesLimit;
+    }
     var wire: u8[>..] = [];
     var stream_wire = wire_options;
     if connection.streamed_input && connection.reader.status != BodyStatus.Complete
@@ -62,11 +65,16 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
     }
     copy_server_bytes(buffers.head, wire);
     initialize_stream_slot(slot, connection);
+    slot.producer.continuation.metadata.trailer_limit_count = response.limits.header_count_max;
+    slot.producer.continuation.metadata.trailer_limit_bytes = response.limits.header_bytes_max;
+    if !slot.deferred && !retain_completion_metadata(slot, response) {
+        return ResponseError.HeaderBytesLimit;
+    }
     slot.framing = plan.framing;
-    slot.fixed_remaining = if plan.framing == ResponseFraming.Fixed {
-        plan.body_bytes
-    } else {
+    slot.fixed_remaining = if slot.deferred {
         -1
+    } else {
+        plan.body_bytes
     };
     connection.close_after_reply = plan.close;
     connection.head_bytes = wire.len;
@@ -107,6 +115,7 @@ fn initialize_stream_slot<S>(slot: StreamSlot<S>&, connection: Connection&) {
     slot.prefix.clear();
     slot.chunk_started = false;
     slot.ending = false;
+    slot.terminal_bytes = 0;
 
 }
 

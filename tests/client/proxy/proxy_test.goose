@@ -9,6 +9,7 @@ import std;
 import.proxy_failure_cases;
 import.proxy_fixture;
 import.proxy_server;
+import.trailers.proxy_trailer_metadata_test;
 import client.proxy;
 
 extern fn test_pid() -> i32 = "getpid";
@@ -86,5 +87,6 @@ fn run() {
 
 fn::main() {
     proxy_failures::commitment();
+    proxy_trailer_metadata_test::inspected_unannounced_names();
     proxy_test::run();
 }

@@ -15,6 +15,8 @@ struct LaneReply {
     },
     close_after_reply: bool = true,
     header_list_bytes: i64 = 0,
+    terminal_bytes: i64 = 0,
+    terminal_header_list: i64 = 0,
 }
 
 fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
@@ -76,10 +78,11 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
     return LaneReply {
         key: work.key,
         outcome: outcome,
-        head: head[..connection.head_bytes],
+        head: head[..connection.head_bytes + connection.terminal_bytes],
         body: body[..connection.body_bytes],
         completion: connection.completion,
         close_after_reply: connection.close_after_reply,
+        terminal_bytes: connection.terminal_bytes,
     };
 }
 

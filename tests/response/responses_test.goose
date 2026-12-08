@@ -373,9 +373,120 @@ fn exact_metadata_caps() {
 
 fn::main() {
     responses_test::ordinary();
+    responses_test::trailers();
+    responses_test::trailer_framing_matrix();
     responses_test::duplicates();
     responses_test::invalid_metadata();
     responses_test::limits();
     responses_test::exact_metadata_caps();
     print("response helpers, metadata and duplicate guards passed");
+}
+
+fn trailers() {
+    var fields: silly::HeaderField[>..] = [];
+    var storage: u8[>..] = [];
+    var body: u8[>..] = [];
+    var response = silly::Response {
+        limits: silly::Limits {
+            header_count_max: 4,
+            header_bytes_max: 17,
+            ..
+        },
+        header_fields: fields,
+        header_bytes: storage,
+        output: body,
+        ..
+    };
+    assert(silly::begin_response(response, 200) == silly::ResponseError.None);
+    assert(silly::declare_trailer(response, "X-A") == silly::ResponseError.None);
+    assert(silly::declare_trailer(response, "x-a") == silly::ResponseError.None);
+    assert(silly::add_trailer(response, "X-B", "") == silly::ResponseError.None);
+    var transient: u8[..4] = "ok";
+    assert(silly::add_trailer(response, "X-A", transient) == silly::ResponseError.None);
+    transient[0] = 'n';
+    assert(silly::add_trailer(response, "x-a", "2") == silly::ResponseError.None);
+    assert(silly::add_header(response, "X-H", "v") == silly::ResponseError.None);
+    assert(response.trailer_count == 3);
+    assert(silly::header_view(fields, storage, 0).name == "X-H");
+    assert(silly::header_view(fields, storage, 1).name == "X-B");
+    assert(silly::header_view(fields, storage, 1).value == "");
+    assert(silly::header_view(fields, storage, 2).value == "ok");
+    assert(silly::header_view(fields, storage, 3).name == "x-a");
+    assert(silly::response_trailer_names(fields[1..], storage) == "X-A, X-B");
+    assert(silly::prepare_response(response) == silly::ResponseError.None);
+    var head: u8[>..] = [];
+    let plan = silly::prepare_response_head(head, response, silly::ResponseWireOptions {
+        }, 512);
+    assert(plan.error == silly::ResponseError.None);
+    assert(plan.trailers);
+    assert(find(head, "Trailer: X-A, X-B\r\n") >= 0);
+    assert(find(head, "X-B:") < 0);
+    var ending: u8[>..] = [];
+    assert(silly::write_response_trailer_end(ending, fields[1..], storage, 512) == silly::ResponseError.None);
+    assert(ending == "0\r\nX-B: \r\nX-A: ok\r\nx-a: 2\r\n\r\n");
+    assert(silly::add_trailer(response, "X-C", "v") == silly::ResponseError.HeaderCountLimit);
+    assert(response.phase == silly::ResponsePhase.Failed);
+    assert(fields.len == 4);
+    assert(!silly::response_trailer_allowed("content-length"));
+    assert(silly::response_trailer_allowed("Server-Timing"));
+}
+
+fn trailer_framing_matrix() {
+    var fields: silly::HeaderField[>..] = [];
+    var storage: u8[>..] = [];
+    var body: u8[>..] = [];
+    var response = silly::Response {
+        limits: silly::Limits {
+            output_bytes_max: 2,
+            ..
+        },
+        header_fields: fields,
+        header_bytes: storage,
+        output: body,
+        ..
+    };
+    assert(silly::begin_response(response, 200) == silly::ResponseError.None);
+    assert(silly::append_body(response, "ok") == silly::ResponseError.None);
+    assert(silly::prepare_response(response) == silly::ResponseError.None);
+    assert(silly::declare_trailer(response, "X-Done") == silly::ResponseError.None);
+    assert(silly::add_trailer(response, "X-Done", "yes") == silly::ResponseError.None);
+    let ordinary = silly::plan_response_wire(response, silly::ResponseWireOptions {
+        });
+    assert(ordinary.trailers);
+    assert(ordinary.body_bytes == 2);
+    assert(ordinary.content_length == -1);
+    let head = silly::plan_response_wire(response, silly::ResponseWireOptions {
+            request_method: "HEAD",
+            ..
+        });
+    assert(!head.trailers);
+    assert(head.body_bytes == 0);
+    assert(head.content_length == 2);
+    let old = silly::plan_response_wire(response, silly::ResponseWireOptions {
+            http_minor: 0,
+            ..
+        });
+    assert(!old.trailers);
+    assert(old.body_bytes == 2);
+    assert(old.content_length == 2);
+    let tunnel = silly::plan_response_wire(response, silly::ResponseWireOptions {
+            request_method: "CONNECT",
+            ..
+        });
+    assert(tunnel.error == silly::ResponseError.InvalidState);
+    assert(!tunnel.trailers);
+    body.clear();
+    for status in[204, 205, 304] {
+        assert(silly::set_status(response, status as i32) == silly::ResponseError.None);
+        let plan = silly::plan_response_wire(response, silly::ResponseWireOptions {
+            });
+        assert(plan.error == silly::ResponseError.None);
+        assert(!plan.trailers);
+        assert(plan.body_bytes == 0);
+        var wire: u8[>..] = [];
+        assert(silly::prepare_response_head(wire, response, silly::ResponseWireOptions {
+            }, 512).error == silly::ResponseError.None);
+        assert(find(wire, "Trailer:") < 0);
+        assert(find(wire, "Transfer-Encoding:") < 0);
+    }
 }

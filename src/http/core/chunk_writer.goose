@@ -40,3 +40,35 @@ fn write_chunk_end(out: u8[>..]&, cap: i64) -> ResponseError {
     out.append("0\r\n\r\n");
     return ResponseError.None;
 }
+
+fn write_response_trailer_end(out: u8[>..]&, fields: HeaderField[:], storage: u8[:], cap: i64) -> ResponseError {
+    if cap < 5 || out.len != 0 {
+        return ResponseError.HeaderBytesLimit;
+    }
+    var remaining = cap - 5;
+    for index in fields.len {
+        if fields[index].value_bytes == -1 {
+            continue;
+        }
+        if !valid_response_offsets(fields[index], storage.len) {
+            return ResponseError.InvalidHeader;
+        }
+        let view = header_view(fields, storage, index);
+        if !response_trailer_allowed(view.name) {
+            return ResponseError.InvalidHeader;
+        }
+        let error = wire_field_size(view, remaining);
+        if error != ResponseError.None {
+            return error;
+        }
+        remaining -= view.name.len + view.value.len + 4;
+    }
+    out.append("0\r\n");
+    for index in fields.len {
+        if fields[index].value_bytes >= 0 {
+            append_wire_field(out, header_view(fields, storage, index));
+        }
+    }
+    out.append("\r\n");
+    return ResponseError.None;
+}

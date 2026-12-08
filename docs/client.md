@@ -208,7 +208,7 @@ must drain before more data is accepted. The response body cap applies to decode
 bytes. Unsupported, truncated or malformed compression is a typed `Decoding` error.
 
 Normalized fields always omit `Transfer-Encoding` and `Trailer`, since callers see
-neither chunk framing nor the trailer block. A non-bodyless transfer-coded response
+neither chunk framing nor trailer fields in the initial head. A non-bodyless transfer-coded response
 also drops Content-Length. When content decoding changes the representation, its
 Content-Encoding and compressed Content-Length are omitted. HEAD/304 representation
 Content-Encoding and Content-Length are preserved because no body was transformed.
@@ -336,3 +336,26 @@ for its source behavior. See [Portal/MCP examples](promptnook_outbound.md).
 Set `ClientOptions.logger` to a borrowed Quill logger to receive one DEBUG summary per outbound attempt. A server-backed proxy uses the active request logger when available. `outbound attempt` includes the client status, error and phase codes, HTTP status code when known, and zero-based redirect hop. The optional `RequestOptions.correlation` field accepts up to 128 bytes. Only supply a value suitable for the log destination. URLs, headers, upstream response text and bodies are excluded.
 
 The standalone client observes completion on a terminal snapshot, release, abandon or final client shutdown. Proxy cleanup owns its attempt summary. For DEBUG proxy requests, the client can retain up to 4,096 terminal summaries across early client shutdown until their proxies clean up. When this storage is full or allocation fails, the request proceeds. Its diagnostic can still be emitted while its native slot is live and can be lost if the client finishes first. Keep the standalone logger live until the client has finished and all callers using its handles have returned. INFO keeps ordinary inbound access logging enabled and suppresses outbound summaries.
+
+
+## Upstream completion fields
+
+`silly_client::trailers(request)` returns an independently owned structured
+ClientTrailers result. It is pending until successful native completion, even
+if `response(request)` is already ready. At completion an empty trailer
+section is ready and valid, and unread payload may still remain. Iterate
+ordered values with `trailer_header(result, index)` or perform a
+case-insensitive first-match lookup with `get_trailer(result, name)`.
+Failure, cancellation and stale tokens never expose partial completion fields.
+The request can be read repeatedly until release or abandon.
+
+The worker keeps trailer bytes in the unused suffix of the original 16384-byte
+raw header buffer. Interim, final and trailer callbacks share the configured
+cumulative limit. The Goose view parses terminal fields only after success;
+raw `headers` continues to return only the final initial head.
+
+The reverse proxy relays eligible terminal fields from its HTTP/1.1 upstream,
+including duplicate extension fields, on eligible downstream HTTP/1.1 and
+HTTP/2 responses. Connection-specific and connection-nominated fields are
+omitted. Transformation can invalidate integrity fields, so decoded responses
+conservatively preserve only explicitly understood completion metadata.

@@ -234,5 +234,50 @@ fn::main() {
     continuation_test::input_and_failure();
     continuation_test::invalid_outcome();
     continuation_test::waiting_and_writer_bounds();
+    continuation_test::trailer_lifetime();
     print("continuation contracts passed");
+}
+
+fn trailer_step(state: State&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> silly::StreamStep {
+    if event == silly::StreamEvent.Cancelled {
+        state.cancellations += 1;
+        return silly::StreamStep.Done;
+    }
+    assert(silly::add_trailer(out, "X-Job-Result", "ready"));
+    if state.label == "wait" {
+        return silly::StreamStep.Wait {
+            wake: silly::Wake.Ready
+        };
+    }
+    return silly::StreamStep.Done;
+}
+
+fn trailer_lifetime() {
+    var bad = handler(key(0), "wait");
+    bad.metadata.trailer_limit_count = 1;
+    bad.metadata.trailer_limit_bytes = 17;
+    assert(silly::resume(bad, key(0), silly::StreamEvent.Ready, trailer_step) == silly::ResumeResult.Invalid);
+    assert(bad.phase == silly::ContinuationPhase.Failed);
+    assert(bad.metadata.trailer_count == 0);
+    assert(bad.metadata.header_fields.len == 0);
+    var good = handler(key(0, 2), "done");
+    good.metadata.trailer_limit_count = 1;
+    good.metadata.trailer_limit_bytes = 17;
+    assert(silly::store_stream_trailer(good.metadata, "X-Job-Result", "", true));
+    assert(silly::resume(good, key(0), silly::StreamEvent.Ready, trailer_step) == silly::ResumeResult.Stale);
+    assert(good.metadata.header_fields[0].value_bytes == -1);
+    assert(silly::resume(good, key(0, 2), silly::StreamEvent.Ready, trailer_step) == silly::ResumeResult.Applied);
+    assert(good.phase == silly::ContinuationPhase.Completed);
+    assert(good.metadata.trailer_count == 1);
+    assert(good.metadata.header_bytes.len == 17);
+    let field = silly::header_view(good.metadata.header_fields, good.metadata.header_bytes, 0);
+    assert(field.value == "ready");
+    var cancelled = handler(key(0, 3), "cancel");
+    cancelled.metadata.trailer_limit_count = 1;
+    cancelled.metadata.trailer_limit_bytes = 17;
+    assert(silly::store_stream_trailer(cancelled.metadata, "X-Job-Result", "", true));
+    assert(silly::cancel_continuation(cancelled, key(0, 3), trailer_step) == silly::ResumeResult.Applied);
+    assert(cancelled.metadata.trailer_count == 0);
+    assert(cancelled.metadata.header_bytes.len == 0);
+    assert(cancelled.state.cancellations == 1);
 }

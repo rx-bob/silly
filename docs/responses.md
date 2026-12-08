@@ -81,3 +81,31 @@ quotes, script-shaped input, ampersands, NUL and invalid UTF-8. `tests/response/
 covers contexts, limits and guard exits; its lifetime negative rejects escaped writers.
 `tests/response/responses_test.goose` covers binary bytes, optional metadata, injection, exact
 capacity boundaries and duplicate-response rejection through helpers.
+
+## Optional completion metadata
+
+A prepared handler response may own ordered trailer fields:
+
+```goose
+fn finished(ctx: Context&) {
+    ctx.text(200, "ok");
+    ctx.trailer("X-Job-Result", "ready");
+}
+```
+
+`ctx.trailer(name, value)` uses the same error-propagation convention as the
+ordinary response helpers. The fallible `silly::add_trailer(response, name,
+value)` and `silly::declare_trailer(response, name)` return `ResponseError`.
+A declaration reserves an advertised name, not an empty value. Actual empty
+values are transmitted as empty fields. Names are advertised once,
+case-insensitively, in first-seen order; repeated values retain their order.
+
+The origin application must know that its extension permits trailer use. Only
+optional completion information belongs in trailers. Framing, routing,
+authentication, response-control and representation-interpretation fields
+(such as Content-Length, Connection, Content-Type, Location, Cache-Control and
+Set-Cookie) are rejected. The transport owns the initial Trailer field.
+The request's existing header count and byte limits apply cumulatively.
+Never depend on receipt of a trailer for the response to be usable: intermediaries
+can omit optional completion fields. See [response framing](response_wire.md)
+and [stream completion](streaming.md).

@@ -81,11 +81,16 @@ fn resume<S, F>(slot: Continuation<S>&, key: TransferKey, event: StreamEvent) ->
         ..
     };
     let step = F(slot.state, event, writer);
-    let result = apply_step(slot, step, writer.used);
+    let result = if writer.trailer_failed || (writer.trailer_added && (step != StreamStep.Done || writer.used != 0)) {
+        fail_continuation(slot)
+    } else {
+        apply_step(slot, step, writer.used)
+    };
     if slot.phase != ContinuationPhase.Failed {
         slot.failure.selected = false;
     }
     if slot.phase == ContinuationPhase.Failed {
+        clear_completion_trailers(slot.metadata);
         notify_cancelled(slot, F);
     }
     return result;
@@ -106,7 +111,7 @@ fn resume_pending<S, F>(slot: Continuation<S>&, event: StreamEvent) -> ResumeRes
     let step = F(slot.state, event, writer);
     match step {
         Wait wait => {
-            if writer.used == 0 && valid_wake(wait.wake) {
+            if writer.used == 0 && !writer.trailer_failed && valid_wake(wait.wake) {
                 slot.failure.selected = false;
                 slot.wake = wait.wake;
                 return ResumeResult.Applied;
@@ -116,6 +121,7 @@ fn resume_pending<S, F>(slot: Continuation<S>&, event: StreamEvent) -> ResumeRes
             slot.error = failure.reason;
             slot.phase = ContinuationPhase.Failed;
             slot.terminal_count += 1;
+            clear_completion_trailers(slot.metadata);
             notify_cancelled(slot, F);
             return ResumeResult.Applied;
         },
@@ -187,6 +193,7 @@ fn cancel_continuation<S, F>(slot: Continuation<S>&, key: TransferKey) -> Resume
         return ResumeResult.Terminal;
     }
 
+    clear_completion_trailers(slot.metadata);
     slot.phase = ContinuationPhase.Cancelled;
     slot.error = StreamError.Cancelled;
     slot.terminal_count += 1;
@@ -205,8 +212,17 @@ fn notify_cancelled<S, F>(slot: Continuation<S>&) {
 
 fn fail_continuation<S>(slot: Continuation<S>&) -> ResumeResult {
     slot.failure.selected = false;
+    clear_completion_trailers(slot.metadata);
     slot.error = StreamError.InvalidStep;
     slot.phase = ContinuationPhase.Failed;
     slot.terminal_count += 1;
     return ResumeResult.Invalid;
+}
+
+fn clear_completion_trailers(metadata: StreamMetadata&) {
+    if metadata.trailer_count != 0 {
+        metadata.trailer_count = 0;
+        metadata.header_fields.clear();
+        metadata.header_bytes.clear();
+    }
 }

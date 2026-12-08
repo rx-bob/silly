@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 check_dir=$(mktemp -d "${TMPDIR:-/tmp}/silly-client-http-check.XXXXXX")
 fixture_pid=
 cleanup() {
