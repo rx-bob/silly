@@ -4,6 +4,7 @@ import silly from "../..";
 
 import std;
 
+import.header_forwarding;
 import.proxy_metadata;
 import.proxy_types;
 import.response;
@@ -43,6 +44,9 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
         return proxy_emit_owned(state, out);
     }
     let status = snapshot(state.upstream);
+    if status.ok && status.informational_pending > 0 {
+        return proxy_forward_informational(state, out, F);
+    }
     if !status.ok || status.status == ClientStatus.Failed {
         state.failure.error = status.error;
         state.failure.phase = status.phase;
@@ -50,6 +54,9 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
     }
     if !state.head_ready {
         state.head = response(state.upstream);
+        if state.head.informational_pending > 0 {
+            return proxy_forward_informational(state, out, F);
+        }
         if !state.head.ok {
             state.failure.error = state.head.error;
             return proxy_failure(state, out, F);
@@ -83,6 +90,48 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
         abandon(state.upstream);
         state.done = true;
         return silly::StreamStep.Done;
+    }
+    return proxy_wait(state);
+}
+
+fn proxy_forward_informational<F>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::StreamStep {
+    let head = take_informational(state.upstream);
+    if !head.ok {
+        state.failure.error = head.error;
+        return proxy_failure(state, out, F);
+    }
+    if !head.ready || head.status_code == 100 {
+        return proxy_wait(state);
+    }
+    let forwarded = forward_response_headers(head);
+    if forwarded.error != ClientError.None {
+        state.failure.error = forwarded.error;
+        return proxy_failure(state, out, F);
+    }
+    var fields: silly::HeaderView[..128] = [];
+    for index in forwarded.fields.len {
+        let field = forward_header(forwarded, index);
+        fields.push(silly::HeaderView {
+                name: field.name,
+                value: field.value,
+            });
+    }
+    let result = silly::informational(out, head.status_code, fields);
+    match result {
+        Accepted => {},
+        Suppressed => {},
+        Limit => {
+            state.failure.error = ClientError.Limit;
+        },
+        Invalid => {
+            state.failure.error = ClientError.Protocol;
+        },
+        Inactive => {
+            state.failure.error = ClientError.Invalid;
+        },
+    }
+    if state.failure.error != ClientError.None {
+        return proxy_failure(state, out, F);
     }
     return proxy_wait(state);
 }

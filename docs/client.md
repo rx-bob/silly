@@ -316,6 +316,21 @@ side. The server regenerates response framing. Raw content decoding is the defau
 and length metadata. Duplicate end-to-end headers, redirects and HTTP error response
 bodies remain intact.
 
+The default proxy also relays eligible upstream informational sections before the final
+response. It enables upstream capture at submission only if the actual downstream
+transport and server selector permit informational output and the first matching
+`No-Early-Hints` value does not opt out. Local Expect admission remains independent:
+upstream 100 is consumed, never forwarded; 101 remains unsupported. Each producer
+step consumes at most one completed block and yields. Standard hop-by-hop fields
+and all Connection-nominated fields are filtered using the same forwarding path as
+the final response, before applying the server's 103-only route fields and suppressing
+an empty 103. End-to-end values (including duplicates) retain their order; final
+representation metadata and inspection hooks are not applied to 1xx.
+The existing response/snapshot availability facts keep informational blocks ahead
+of the final even when curl receives both in one worker turn, without an extra
+native poll for an empty FIFO. Informational output is not final commitment:
+a later upstream failure may still select its usual mapped final error.
+
 The default `inspection_bytes_max:0` streams responses with bounded staging and gives
 the inspection callback metadata plus an empty body slice. A positive value explicitly
 requests complete-body inspection, capped at 32768 bytes; overflow becomes a typed
@@ -327,7 +342,7 @@ and failure hooks. Body views must not escape the callback.
 
 The error hook receives `ProxyFailure {error, phase, tag}` and returns a bounded
 `ProxyErrorResponse {status, body, content_type}`. Defaults are 504 for timeout and 502
-for other upstream failures. The mapped failure remains available until the first wire write, including a failure
+for other upstream failures. The mapped failure remains available until the first final-head wire write, including a failure
 after metadata selection while the first output chunk is pending. After that commitment,
 failure terminates the downstream stream; it cannot produce a second status or append
 an error envelope. Incoming body framing failures and downstream transport

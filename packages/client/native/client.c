@@ -1613,6 +1613,9 @@ int64_t silly_client_response(int64_t epoch, int64_t token, client_ints fields) 
     fields.data[1] = slot->interim_count;
     fields.data[2] = slot->decoded;
     fields.data[3] = slot->bodyless;
+    if (fields.len >= 5) {
+        fields.data[4] = slot->informational_pending;
+    }
     pthread_mutex_unlock(&client_lock);
     return 0;
 }

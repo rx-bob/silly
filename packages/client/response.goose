@@ -37,6 +37,7 @@ struct ClientResponse {
     error: ClientError = ClientError.None,
     status_code: i32 = 0,
     interim_count: i64 = 0,
+    informational_pending: i64 = 0,
     decoded: bool = false,
     bodyless: bool = false,
     trailer_announced: bool = false,
@@ -61,7 +62,7 @@ fn redirect_status(status: i32) -> bool {
 }
 
 fn response(request: ClientRequest) -> ClientResponse {
-    var facts: i64[4] = [0; 4];
+    var facts: i64[5] = [0; 5];
     let result = silly_client_response(request.epoch, request.token, facts);
     if result < 0 {
         return response_error(client_error(-result));
@@ -74,6 +75,7 @@ fn response(request: ClientRequest) -> ClientResponse {
         if pending.status == ClientStatus.Queued || pending.status == ClientStatus.Active {
             return ClientResponse {
                 interim_count: facts[1],
+                informational_pending: pending.informational_pending,
                 ..
             };
         }
@@ -86,13 +88,13 @@ fn response(request: ClientRequest) -> ClientResponse {
                     pending.error
                 } else {
                     ClientError.Protocol
-                });
+                }, facts[4]);
         }
     }
     var raw: u8[16384] = [0; 16384];
     let copied = headers(request, raw);
     if !copied.ok {
-        return response_error(copied.error);
+        return response_error(copied.error, facts[4]);
     }
     let state = snapshot(request);
     if !state.ok {
@@ -100,13 +102,15 @@ fn response(request: ClientRequest) -> ClientResponse {
     }
     var head = parse_client_response(raw[..copied.count], state.status_code, facts[2] != 0, facts[3] != 0);
     head.interim_count = facts[1];
+    head.informational_pending = state.informational_pending;
     return head;
 }
 
-fn response_error(error: ClientError) -> ClientResponse {
+fn response_error(error: ClientError, informational_pending: i64 = 0) -> ClientResponse {
     return ClientResponse {
         ok: false,
         error: error,
+        informational_pending: informational_pending,
         ..
     };
 }

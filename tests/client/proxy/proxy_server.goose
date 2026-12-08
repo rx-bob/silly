@@ -102,6 +102,9 @@ fn handle(ctx: Context&, route: Route) {
     };
     let url = target(ctx, options);
     options.target_url = url;
+    if starts_with(ctx.request.target, "/hints") {
+        options.tag = 15;
+    }
     let result = silly_client::proxy_response(ctx, options);
     if result != silly::ResponseError.None {
         silly::fail_response(ctx.response, result);
@@ -140,6 +143,9 @@ fn inspect(info: silly_client::ProxyInspection, head: silly_client::ClientRespon
 fn step(state: silly_client::ProxyTransfer&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> silly::StreamStep {
     if event == silly::StreamEvent.Cancelled {
         proxy_fixture::silly_proxy_cancelled(state.tag as i64);
+    }
+    if state.tag == 15 {
+        return silly_client::proxy_step(state, event, out);
     }
     return silly_client::proxy_step_with_policy(state, event, out, map_error, inspect);
 }
@@ -182,11 +188,27 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
     };
     router.get("/__stats", Route.Stats);
     router.post("/buffered", Route.Buffered);
+    router.any("/hints-configured-gated", Route.Proxy, silly::RouteOptions {
+            body: silly::BodyMode.Streamed,
+            body_bytes_max: 4 * 1024 * 1024,
+            ..
+        });
+    const configured = [silly::HeaderView { name: "Link", value: "</configured>" }];
+    router.configure_early_hints(configured);
     router.any("/*path", Route.Proxy, silly::RouteOptions {
             body: silly::BodyMode.Streamed,
             body_bytes_max: 4 * 1024 * 1024,
             ..
         });
+    var selector: u8[>..] = [];
+    env("SILLY_PROXY_HINT_POLICY", selector);
+    let policy = if selector == "all" {
+        silly::SendInformational.All
+    } else if selector == "none" {
+        silly::SendInformational.None
+    } else {
+        silly::SendInformational.ExceptH1
+    };
     let result = silly::run_prepared_stream_server<Route, App, silly_client::ProxyTransfer>(silly::ServerOptions {
             log_config: quill::Config {
                 level: level,
@@ -197,6 +219,7 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
                 time: quill::Time.Off,
                 ..
             },
+            send_informational: policy,
             protocols: silly::ListenerProtocols.Http1AndHttp2 {
                 limits: silly::Http2Limits {
                     max_streams: 4,
