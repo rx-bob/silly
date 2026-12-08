@@ -5,8 +5,8 @@ implement DescriptorBudget
     StepResult.accepted(DescriptorBudget.new(additional: 0, required: 0, valid: false, eligible: false, requested: 0, soft: 0, hard: 0, pending: false))
   end
 
-  on budget(roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, application: Bool) do
-    total = roots + connections + listeners + parent + 4 + slots + workers + workers
+  on budget(roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, process: Nat, application: Bool) do
+    total = roots + connections + listeners + parent + 4 + slots + workers + workers + process
     base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
     if application and connections > 0 and listeners > 0 and listeners <= 4 and connections + listeners + 1 <= 1024 and parent <= 1 and slots > 0 and workers > 0 and total <= 2147483648
       base.with(valid: true, additional: total)
@@ -46,8 +46,8 @@ implement DescriptorBudget
   end
 end
 
-proof :fresh_budget_not_eligible do |s,roots,connections,listeners,parent,slots,workers,application| qed end
-proof :exact_inventory do |s,roots,connections,listeners,parent,slots,workers,application| qed end
+proof :fresh_budget_not_eligible do |s,roots,connections,listeners,parent,slots,workers,process,application| qed end
+proof :exact_inventory do |s,roots,connections,listeners,parent,slots,workers,process,application| qed end
 proof :inspect_eligible_has_capacity do |s,occupied,soft,hard,queried,inventoried| qed end
 proof :sufficient_soft_unchanged do |s,occupied,soft,hard,queried,inventoried| qed end
 proof :raise_is_monotone do |s,occupied,soft,hard,queried,inventoried| qed end

@@ -66,10 +66,11 @@ fn descriptor_budget(
     connections: i64,
     listeners: i64,
     unix: bool,
-    executor: silly::FileExecutorOptions
+    executor: silly::FileExecutorOptions,
+    process: i64 = 0
 ) -> DescriptorBudget {
     if !silly::stream_poll_capacity_valid(connections, listeners)
-        || roots < 0 || executor.capacity <= 0 || executor.workers <= 0 {
+        || roots < 0 || process < 0 || executor.capacity <= 0 || executor.workers <= 0 {
         return DescriptorBudget {
         };
     }
@@ -78,8 +79,8 @@ fn descriptor_budget(
     if unix {
         parent = 1;
     }
-    let terms: i64[7] = [roots, connections, listeners, parent, 4, executor.capacity,
-        2 * (executor.workers as i64)];
+    let terms: i64[8] = [roots, connections, listeners, parent, 4, executor.capacity,
+        2 * (executor.workers as i64), process];
     for term in terms {
         if term > DESCRIPTOR_DOMAIN - total {
             return DescriptorBudget {
@@ -204,5 +205,17 @@ fn descriptor_stage_text(stage: DescriptorStage) -> const u8[:] {
         Raise => "soft limit raise failed",
         Verify => "limit confirmation failed",
         Ready => "ready",
+    };
+}
+
+// The reporter retains one socket endpoint and a two-descriptor scratch pipe.
+// PID publication retains a directory and one locked inode.
+// Startup-only peer, descriptor inventory and stale inode overlaps fit within the reserved runtime
+// executor, connection and coordinator capacity before those owners exist.
+fn process_descriptor_count(pid: bool) -> i64 {
+    return if pid {
+        5
+    } else {
+        3
     };
 }

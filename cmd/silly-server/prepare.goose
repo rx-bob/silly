@@ -18,6 +18,15 @@ root struct PreparedSite {
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_group: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_permission: i32 = -1,
+    pid_path: u8[..4096] = [],
+    pid_origin: PrepareResult = PrepareResult {
+    },
+    crash_path: u8[..4096] = [],
+    crash_origin: PrepareResult = PrepareResult {
+    },
+    crash_wait: bool = false,
+    crash_wait_origin: PrepareResult = PrepareResult {
+    },
     user_name: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     user_origin: PrepareResult = PrepareResult {
     },
@@ -137,20 +146,21 @@ fn configured_descriptor_budget(
     roots: i64,
     listeners: i64,
     unix: bool,
-    executor: silly::FileExecutorOptions
+    executor: silly::FileExecutorOptions,
+    process: i64 = 0
 ) -> DescriptorBudget {
     if !server_options_valid_for_listeners(options, listeners) {
         return DescriptorBudget {
         };
     }
-    return descriptor_budget(roots, options.connections_max, listeners, unix, executor);
+    return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process);
 }
 
 fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool) -> PrepareResult {
     let unix = config.listen_kind == ListenKind.Unix;
     let listeners = listener_budget(unix, config.has_address, config.address);
     let budget = configured_descriptor_budget(static_site_options(prepared, config), config.actions.len,
-        listeners, unix, prepared.executor_options);
+        listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0));
     if !budget.valid {
         return prepare_failure_at(config, config.max_connections_mark,
             "max-connections exceeds application or poll capacity");
@@ -240,6 +250,39 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
     return failing;
 }
 
+fn prepare_settings(prepared: PreparedSite&, config: Config&) {
+    prepared.listen_kind = config.listen_kind;
+    prepared.unix_path = config.unix_path;
+    prepared.unix_owner = config.unix_owner;
+    prepared.unix_group = config.unix_group;
+    prepared.unix_permission = config.unix_permission;
+    prepared.pid_path = config.pid_path;
+    prepared.pid_origin = prepare_failure_at(config, config.pid_mark, "");
+    prepared.crash_path = config.crash_path;
+    prepared.crash_origin = prepare_failure_at(config, config.crash_mark, "");
+    prepared.crash_wait = config.crash_wait;
+    prepared.crash_wait_origin = prepare_failure_at(config, config.crash_wait_mark, "");
+    prepared.user_name = config.user_name;
+    prepared.user_origin = prepare_failure_at(config, config.user_mark, "");
+    prepared.capabilities_explicit = config.capabilities_explicit;
+    prepared.retain_bind_service = config.retain_bind_service;
+    prepared.capabilities_origin = prepare_failure_at(config, config.capabilities_mark, "");
+    if config.listen_kind == ListenKind.Unix {
+        prepared.unix_path_origin = prepare_failure_at(config, config.unix_path_mark, "");
+        prepared.unix_owner_origin = prepare_failure_at(config, config.unix_owner_mark, "");
+        prepared.unix_group_origin = prepare_failure_at(config, config.unix_group_mark, "");
+        prepared.unix_permission_origin = prepare_failure_at(config, config.unix_permission_mark, "");
+    }
+    prepared.address = config.address;
+    prepared.has_address = config.has_address;
+    prepared.max_connections = config.max_connections;
+    prepared.max_connections_mark = prepare_failure_at(config, config.max_connections_mark, "");
+    prepared.tls_chain_path = config.tls_chain_path;
+    prepared.tls_key_path = config.tls_key_path;
+    prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
+    prepared.port = config.port;
+}
+
 fn prepare_site(path: const u8[:], prepared: PreparedSite&,
     router: silly::Router<Route>&, live: bool = false) -> silly::RoutePlan<Route>, PrepareResult {
     var config = Config {
@@ -250,30 +293,7 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
     var mark = ConfigMark {
     };
     if loaded.ok {
-        prepared.listen_kind = config.listen_kind;
-        prepared.unix_path = config.unix_path;
-        prepared.unix_owner = config.unix_owner;
-        prepared.unix_group = config.unix_group;
-        prepared.unix_permission = config.unix_permission;
-        prepared.user_name = config.user_name;
-        prepared.user_origin = prepare_failure_at(config, config.user_mark, "");
-        prepared.capabilities_explicit = config.capabilities_explicit;
-        prepared.retain_bind_service = config.retain_bind_service;
-        prepared.capabilities_origin = prepare_failure_at(config, config.capabilities_mark, "");
-        if config.listen_kind == ListenKind.Unix {
-            prepared.unix_path_origin = prepare_failure_at(config, config.unix_path_mark, "");
-            prepared.unix_owner_origin = prepare_failure_at(config, config.unix_owner_mark, "");
-            prepared.unix_group_origin = prepare_failure_at(config, config.unix_group_mark, "");
-            prepared.unix_permission_origin = prepare_failure_at(config, config.unix_permission_mark, "");
-        }
-        prepared.address = config.address;
-        prepared.has_address = config.has_address;
-        prepared.max_connections = config.max_connections;
-        prepared.max_connections_mark = prepare_failure_at(config, config.max_connections_mark, "");
-        prepared.tls_chain_path = config.tls_chain_path;
-        prepared.tls_key_path = config.tls_key_path;
-        prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
-        prepared.port = config.port;
+        prepare_settings(prepared, config);
         mark = configure_routes(router, config);
     } else {
         result = PrepareResult {

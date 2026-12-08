@@ -10,6 +10,7 @@ import cli.prepare;
 
 struct Case {
     roots: i64 = 1,
+    process: i64 = 0,
     connections: i64 = 8,
     address: const u8[:] = "127.0.0.1",
     has_address: bool = true,
@@ -52,13 +53,15 @@ fn trace(data: u8[>..]&, spec: Case) {
     let options = standalone::site_options(prepared);
     let executor = prepared.executor_options;
     let application = standalone::server_options_valid_for_listeners(options, listeners);
-    let budget = standalone::configured_descriptor_budget(options, spec.roots, listeners, spec.unix, executor);
+    let budget = standalone::configured_descriptor_budget(options, spec.roots, listeners, spec.unix,
+        executor, spec.process);
     var parent = 0;
     if spec.unix {
         parent = 1;
     }
     row(data, "budget", str("{\"name\":\"budget\",\"args\":[", spec.roots, ",", spec.connections, ",",
-        listeners, ",", parent, ",", executor.capacity, ",", executor.workers, ",", application, "]}"),
+        listeners, ",", parent, ",", executor.capacity, ",", executor.workers, ",",
+        spec.process, ",", application, "]}"),
         budget, Snapshot {
         });
     trace_decision(data, spec, budget);

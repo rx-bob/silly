@@ -224,7 +224,7 @@ def limit_event_checks(binary, cwd, path, port, library, event_fd, event_path, l
     final = gets[-1]
     set_call = sets[0]
     assert initial[:2] == (0, soft) and initial[2] == hard, observed
-    target = descriptor_target(32, {0, 1, 2, event_fd})
+    target = descriptor_target(35, {0, 1, 2, event_fd})
     assert set_call[:2] == (0, target) and set_call[2] == hard, observed
     assert final[:2] == (0, target) and final[2] == hard, observed
     assert [row[1] for row in probes] == list(range(target)), observed
@@ -234,7 +234,7 @@ def limit_event_checks(binary, cwd, path, port, library, event_fd, event_path, l
     default_config = config(port, maximum=16, roots=1)
     del default_config["max-connections"]
     write_config(path, default_config)
-    default_target = descriptor_target(40, {0, 1, 2, event_fd})
+    default_target = descriptor_target(43, {0, 1, 2, event_fd})
     reset_events(event_fd, event_path, listener_path)
     result = run_limited(binary, ["-t", "--check-bind", "-c", str(path)], cwd,
                          default_target, hard, env, (event_fd,))
@@ -262,7 +262,7 @@ def limit_event_checks(binary, cwd, path, port, library, event_fd, event_path, l
     many_root_rows = rows(event_path)
     many_root_sets = [row for row in many_root_rows if row[-1] == "s"]
     many_root_gets = [row for row in many_root_rows if row[-1] == "g"]
-    many_root_target = descriptor_target(51, {0, 1, 2, event_fd})
+    many_root_target = descriptor_target(54, {0, 1, 2, event_fd})
     assert len(many_root_sets) == 1 and many_root_sets[0][1] == many_root_target, many_root_rows
     assert len(many_root_gets) == 2, many_root_rows
     assert listener_path.read_bytes().count(b"b") == 1, listener_path.read_bytes()
@@ -314,7 +314,7 @@ def inherited_descriptor_check(binary, cwd, path, library, event_fd, event_path,
         gets = [row for row in observed if row[-1] == "g"]
         sets = [row for row in observed if row[-1] == "s"]
         probes = [row[1] for row in observed if row[-1] == "p"]
-        target = descriptor_target(32, {0, 1, 2, event_fd, high_fd})
+        target = descriptor_target(35, {0, 1, 2, event_fd, high_fd})
         assert probes == list(range(target)), observed
         assert len(gets) == 2 and len(sets) == 1, observed
         assert sets[0][1:] == (target, hard, "s"), observed
@@ -563,8 +563,8 @@ def run(binary, credentials):
                                         capture_output=True, text=True, timeout=10)
             assert directives.returncode == 0, directives
             expected_directives = [
-                "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
-                "max-connections", "paths", "silly.file", "stash", "user"]
+                "crash-handler", "crash-handler.wait-pipe-close", "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
+                "max-connections", "paths", "pid-file", "silly.file", "stash", "user"]
             if sys.platform.startswith("linux"):
                 expected_directives.insert(0, "capabilities")
             assert directives.stdout.splitlines() == expected_directives
