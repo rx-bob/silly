@@ -8,6 +8,7 @@ import acme.activation;
 import acme.store;
 import activation;
 import config;
+import managed.replacement;
 import managed.supervisor;
 import prepare;
 
@@ -214,8 +215,14 @@ fn acme_refresh_generation(entry: const u8[:], path: const u8[:], prepared: Prep
     }
     let old = state.selected.version;
     prepared.acme_version = version;
-    let result = managed_replace_transaction(entry, path, prepared, activation, state.active,
-        state.draining, state.selected, version, true);
+    let request = ManagedReplacement {
+        entry: entry,
+        path: path,
+        version: version,
+        transaction: true,
+    };
+    let result = managed_replace_transaction(request, prepared, activation, state.active,
+        state.draining, state.selected);
     prepared.acme_version = state.selected.version;
     if result == AcmeActivationResult.Activated {
         state.previous_version = old;

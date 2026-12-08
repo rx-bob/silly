@@ -14,13 +14,13 @@ enum AcmeActivationResult {
 
 struct AcmeSelection {
     revision: i64 = 0,
-    version:  i64 = 0,
+    version: i64 = 0,
 }
 
 struct AcmeSubmission {
-    revision:  i64,
-    version:   i64,
-    complete:  bool,
+    revision: i64,
+    version: i64,
+    complete: bool,
     validated: bool,
 }
 

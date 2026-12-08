@@ -37,14 +37,17 @@ int64_t silly_tls_acme_clock(tls_bytes chain, AcmeTimes times, tls_bytes digest)
     BIO *bio = NULL;
     X509 *leaf = NULL;
     if (fstat(fd, &status) == 0 && S_ISREG(status.st_mode) && status.st_size > 0 &&
-        status.st_size <= 1024 * 1024) {
+        status.st_size <= 1024LL * 1024LL) {
         bio = BIO_new_fd(fd, BIO_NOCLOSE);
         if (bio) {
             leaf = PEM_read_bio_X509(bio, NULL, NULL, "");
         }
     }
     if (leaf) {
-        int lifespan_days, lifespan_seconds, remaining_days, remaining_seconds;
+        int lifespan_days;
+        int lifespan_seconds;
+        int remaining_days;
+        int remaining_seconds;
         unsigned int digest_size = 0;
         const ASN1_TIME *start = X509_get0_notBefore(leaf);
         const ASN1_TIME *end = X509_get0_notAfter(leaf);

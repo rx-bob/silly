@@ -7,9 +7,9 @@ import std;
 import cli.acme.activation;
 
 struct Outcome {
-    trace:           i64 = 0,
-    recovered:       i64 = 0,
-    previous:        i64 = 0,
+    trace: i64 = 0,
+    recovered: i64 = 0,
+    previous: i64 = 0,
     rollback_resume: i64 = 0,
 }
 
@@ -21,17 +21,17 @@ fn row(data: u8[>..]&, label: const u8[:], action: const u8[:],
 }
 
 struct Scenario {
-    previous:  i64,
-    revision:  i64,
-    version:   i64,
-    complete:  bool,
-    valid:     bool,
-    prepared:  bool,
-    paused:    bool,
+    previous: i64,
+    revision: i64,
+    version: i64,
+    complete: bool,
+    valid: bool,
+    prepared: bool,
+    paused: bool,
     persisted: bool,
-    granted:   bool,
-    restored:  bool,
-    resumed:   bool,
+    granted: bool,
+    restored: bool,
+    resumed: bool,
 }
 
 fn observe_activation(data: u8[>..]&, selected: standalone::AcmeSelection&, scenario: Scenario,
@@ -82,25 +82,26 @@ fn observe_activation(data: u8[>..]&, selected: standalone::AcmeSelection&, scen
         outcome.trace = outcome.trace * 10 + 8;
     }
     standalone::activate_acme_set(selected, standalone::AcmeSubmission {
-        revision:  scenario.revision,
-        version:   scenario.version,
-        complete:  scenario.complete,
-        validated: scenario.valid,
-    }, scenario.previous > 0, prepare, pause, persist, grant, abort, restore, resume, retire);
+            revision: scenario.revision,
+            version: scenario.version,
+            complete: scenario.complete,
+            validated: scenario.valid,
+        }, scenario.previous > 0, prepare, pause, persist, grant, abort, restore, resume, retire);
     row(data, if scenario.version == scenario.previous {
-        "duplicate"
-    } else {
-        "activate"
-    },
+            "duplicate"
+        } else {
+            "activate"
+        },
         str("{\"name\":\"activate\",\"args\":[", scenario.revision, ",", scenario.version, ",",
-            scenario.complete, ",", scenario.valid,
-            ",", scenario.prepared, ",", scenario.paused, ",", scenario.persisted, ",", scenario.granted, ",", scenario.restored, ",", scenario.resumed, "]}"), selected, outcome);
+        scenario.complete, ",", scenario.valid,
+        ",", scenario.prepared, ",", scenario.paused, ",", scenario.persisted, ",", scenario.granted,
+        ",", scenario.restored, ",", scenario.resumed, "]}"), selected, outcome);
 }
 
 fn trace(data: u8[>..]&, scenario: Scenario) {
     var selected = standalone::AcmeSelection {
         revision: 2,
-        version:  scenario.previous,
+        version: scenario.previous,
     };
     var outcome = Outcome {
         previous: scenario.previous,
