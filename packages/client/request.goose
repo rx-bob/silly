@@ -32,6 +32,7 @@ struct RequestOptions {
     decoding: ContentDecoding = ContentDecoding.Raw,
     suppress_default_accept: bool = false,
     correlation: const u8[:] = "",
+    capture_informational: bool = false,
 }
 
 fn request_token(value: u8[:]) -> bool {
@@ -148,6 +149,9 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
         } else {
             0
         }];
+    if options.capture_informational {
+        settings[4] += 4;
+    }
     for byte in options.correlation {
         settings.push(byte);
     }

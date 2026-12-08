@@ -44,6 +44,34 @@ counts every received block and trailer. A short destination returns `Limit` wit
 a partial copy. `response(request)` provides the normalized structured view described
 below.
 
+
+### Optional informational response capture
+
+Set `RequestOptions.capture_informational` to true at submission to retain complete
+upstream 100–199 heads, except 101 (which remains unsupported). The default is false.
+Use `snapshot(request).informational_pending` for the count of available blocks,
+then `take_informational(request)` to destructively retrieve the oldest block.
+The result is an owned `ClientResponse`: `ok && ready` indicates a block and
+`status_code`, `fields` and `response_header` provide its contents in arrival order.
+An empty FIFO yields `ok && !ready`; an exhausted failed transfer returns its typed
+error. Header views borrow the returned block rather than the request slot.
+Completed blocks remain available after the final head becomes ready and until
+taken, cancelled or released; they never alter `response(request)` or its
+`interim_count`. No final-response decoding or metadata filtering applies to
+captured blocks.
+
+The FIFO holds at most 16 completed unread blocks. Its raw payload shares the
+cumulative `response_header_bytes_max` budget with final heads and trailers
+(each callback's bytes count once). A burst exceeding the descriptor cap fails
+the transfer with `ClientError.Limit` without overwriting previous blocks.
+On macOS arm64 the native slot grows from 139856 to 139880 bytes (24 bytes);
+retained capture allocations are bounded by 16384 raw bytes and 16 descriptors
+of 16 bytes each per active/retained slot, excluding allocator overhead.
+No capture payload is copied or allocated on the ordinary no-capture path;
+even an enabled request that receives no informational head allocates none.
+The existing notification descriptor signals new complete blocks without an
+extra empty-queue poll.
+
 `cancel(request)` requests worker-owned cancellation. Keep the request handle until
 its snapshot becomes terminal, then call `release(request)`. Release rejects live
 requests with `Busy`, invalidates the caller's handle on success, and explicitly

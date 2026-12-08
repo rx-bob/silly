@@ -44,7 +44,7 @@ enum { C_FREE = -1, C_QUEUED, C_ACTIVE, C_COMPLETED, C_FAILED };
 
 enum { P_QUEUE, P_CONNECT, P_RESPONSE, P_BODY, P_COMPLETE, P_UPLOAD };
 
-enum { CLIENT_SLOTS = 64, CLIENT_URL = 4096, CLIENT_HEADERS = 16384, CLIENT_RECEIPTS = 4096 };
+enum { CLIENT_SLOTS = 64, CLIENT_URL = 4096, CLIENT_HEADERS = 16384, CLIENT_RECEIPTS = 4096, CLIENT_INFORMATIONAL_MAX = 16 };
 
 struct client_receipt {
     struct client_receipt *next;
@@ -58,6 +58,12 @@ struct client_receipt {
     long http_status;
     size_t correlation_len;
     char correlation[128];
+};
+
+struct client_informational {
+    struct client_informational *next;
+    size_t length;
+    uint8_t bytes[];
 };
 
 struct client_slot {
@@ -81,6 +87,10 @@ struct client_slot {
     int upload_done;
     int final_ready;
     int interim_count;
+    int capture_informational;
+    int informational_pending;
+    struct client_informational *informational_first;
+    struct client_informational *informational_last;
     int decoded;
     int bodyless;
     int head_open;
@@ -135,6 +145,8 @@ struct client_pool {
     pthread_t worker;
     struct client_slot slots[CLIENT_SLOTS];
 };
+static void client_clear_informational(struct client_slot *slot);
+
 static struct client_pool client_pool;
 static pthread_mutex_t client_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t client_once = PTHREAD_ONCE_INIT;
@@ -242,6 +254,7 @@ int64_t silly_client_log_claim(
     int live = slot->status == C_QUEUED || slot->status == C_ACTIVE;
     if (live && cancel) {
         slot->cancelled = 1;
+        client_clear_informational(slot);
         client_wakeup();
     }
     fields.data[0] = slot->status;
@@ -275,6 +288,7 @@ int64_t silly_client_log_discard(int64_t epoch, int64_t token, int64_t cancel) {
     }
     if (slot->status < C_COMPLETED && cancel) {
         slot->cancelled = 1;
+        client_clear_informational(slot);
         client_wakeup();
     }
     slot->log_claimed = 1;
@@ -542,16 +556,61 @@ static void client_header_location(struct client_slot *slot, const char *bytes, 
     }
 }
 
+static void client_clear_informational(struct client_slot *slot) {
+    while (slot->informational_first) {
+        struct client_informational *block = slot->informational_first;
+        slot->informational_first = block->next;
+        free(block);
+    }
+    slot->informational_last = NULL;
+    slot->informational_pending = 0;
+}
+
+static void client_capture_informational(struct client_slot *slot) {
+    if (!slot->capture_informational || slot->http_status < 100 || slot->http_status == 101 || slot->error) {
+        return;
+    }
+    if (slot->informational_pending >= CLIENT_INFORMATIONAL_MAX) {
+        slot->error = C_LIMIT;
+        return;
+    }
+    struct client_informational *block = malloc(sizeof *block + slot->header_count);
+    if (!block) {
+        slot->error = C_INTERNAL;
+        client_clear_informational(slot);
+        return;
+    }
+    block->next = NULL;
+    block->length = slot->header_count;
+    memcpy(block->bytes, slot->headers, block->length);
+    if (slot->informational_last) {
+        slot->informational_last->next = block;
+    } else {
+        slot->informational_first = block;
+    }
+    slot->informational_last = block;
+    ++slot->informational_pending;
+}
+
 static void client_header_record(struct client_slot *slot, const char *bytes, size_t length) {
     if (slot->head_open) {
+        if (slot->http_status < 200 && !slot->capture_informational) {
+            if ((length == 2 && bytes[0] == '\r' && bytes[1] == '\n') ||
+                (length == 1 && bytes[0] == '\n')) {
+                slot->head_open = 0;
+            }
+            return;
+        }
         if (length > sizeof slot->headers - slot->header_count) {
             slot->error = C_LIMIT;
             return;
         }
         memcpy(slot->headers + slot->header_count, bytes, length);
         slot->header_count += length;
-        client_header_encoding(slot, bytes, length);
-        client_header_location(slot, bytes, length);
+        if (slot->http_status >= 200) {
+            client_header_encoding(slot, bytes, length);
+            client_header_location(slot, bytes, length);
+        }
         if ((length == 2 && bytes[0] == '\r' && bytes[1] == '\n') ||
             (length == 1 && bytes[0] == '\n')) {
             slot->head_open = 0;
@@ -559,6 +618,7 @@ static void client_header_record(struct client_slot *slot, const char *bytes, si
                 slot->final_ready = 1;
                 slot->trailer_count = 0;
             } else {
+                client_capture_informational(slot);
                 slot->header_count = 0;
             }
         }
@@ -599,7 +659,10 @@ static size_t client_header(char *bytes, size_t size, size_t count, void *opaque
     }
     slot->activity_ms = client_now();
     int error = slot->error;
-    client_notify();
+    if (slot->http_status >= 200 || error ||
+        (slot->capture_informational && !slot->head_open)) {
+        client_notify();
+    }
     pthread_mutex_unlock(&client_lock);
     if (error) {
         return 0;
@@ -905,7 +968,11 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
     if (error) {
         slot->pending = slot->taken = 0;
     }
+    if (error == C_CANCELLED) {
+        client_clear_informational(slot);
+    }
     if (slot->abandoned) {
+        client_clear_informational(slot);
         client_receipt_free(slot->receipt);
         memset(slot, 0, sizeof *slot);
         slot->status = C_FREE;
@@ -1361,7 +1428,7 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     client_bytes headers, client_bytes body, client_ints options) {
     if (!options.data || options.len < 5 || options.len > 133 || options.data[0] < 0 ||
         options.data[0] > 2 || options.data[1] < -1 || options.data[2] < 0 || options.data[2] > 1 ||
-        options.data[4] < 0 || options.data[4] > 2) {
+        options.data[4] < 0 || options.data[4] > 6 || (options.data[4] & 3) == 3) {
         return -C_INVALID;
     }
     for (int64_t i = 5; i < options.len; i++) {
@@ -1414,7 +1481,7 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     }
     struct client_slot *slot = &client_pool.slots[index];
     struct client_receipt *receipt = NULL;
-    if (options.data[4] == 2 && client_receipt_count < CLIENT_RECEIPTS) {
+    if ((options.data[4] & 3) == 2 && client_receipt_count < CLIENT_RECEIPTS) {
         receipt = calloc(1, sizeof *receipt);
     }
     if (receipt) {
@@ -1426,7 +1493,8 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     slot->token = ++client_token_counter;
     slot->log_hops = options.data[3];
     slot->log_correlation_len = (size_t)(options.len - 5);
-    slot->log_proxy_owned = options.data[4] != 0;
+    slot->log_proxy_owned = (options.data[4] & 3) != 0;
+    slot->capture_informational = (options.data[4] & 4) != 0;
     slot->receipt = receipt;
     for (size_t i = 0; i < slot->log_correlation_len; i++) {
         slot->log_correlation[i] = (char)options.data[i + 5];
@@ -1549,6 +1617,39 @@ int64_t silly_client_response(int64_t epoch, int64_t token, client_ints fields) 
     return 0;
 }
 
+int64_t silly_client_take_informational(int64_t epoch, int64_t token, client_bytes output) {
+    if (output.len < 0 || (!output.data && output.len)) {
+        return -C_INVALID;
+    }
+    pthread_mutex_lock(&client_lock);
+    struct client_slot *slot = client_find(epoch, token);
+    if (!slot) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_STALE;
+    }
+    struct client_informational *block = slot->informational_first;
+    if (!block) {
+        int result = slot->cancelled ? -C_CANCELLED :
+            slot->status == C_FAILED ? -slot->error : 0;
+        pthread_mutex_unlock(&client_lock);
+        return result;
+    }
+    if ((uint64_t)output.len < block->length) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_LIMIT;
+    }
+    size_t length = block->length;
+    memcpy(output.data, block->bytes, length);
+    slot->informational_first = block->next;
+    if (!slot->informational_first) {
+        slot->informational_last = NULL;
+    }
+    --slot->informational_pending;
+    free(block);
+    pthread_mutex_unlock(&client_lock);
+    return (int64_t)length;
+}
+
 int64_t silly_client_redirect_url(int64_t epoch, int64_t token, client_bytes output) {
     if (output.len < 0 || (!output.data && output.len)) {
         return -C_INVALID;
@@ -1634,6 +1735,9 @@ int64_t silly_client_poll(int64_t epoch, int64_t token, client_ints fields) {
     fields.data[6] = slot->total;
     fields.data[7] = slot->connects;
     fields.data[8] = slot->pauses;
+    if (fields.len >= 10) {
+        fields.data[9] = slot->informational_pending;
+    }
     pthread_mutex_unlock(&client_lock);
     return 0;
 }
@@ -1765,6 +1869,7 @@ int64_t silly_client_cancel(int64_t epoch, int64_t token) {
     }
     if (slot->status == C_QUEUED || slot->status == C_ACTIVE) {
         slot->cancelled = 1;
+        client_clear_informational(slot);
         client_wakeup();
     }
     pthread_mutex_unlock(&client_lock);
@@ -1790,8 +1895,10 @@ int64_t silly_client_abandon(int64_t epoch, int64_t token) {
     if (slot->status == C_QUEUED || slot->status == C_ACTIVE) {
         slot->abandoned = 1;
         slot->cancelled = 1;
+        client_clear_informational(slot);
         client_wakeup();
     } else {
+        client_clear_informational(slot);
         client_receipt_free(slot->receipt);
         memset(slot, 0, sizeof *slot);
         slot->status = C_FREE;
@@ -1815,6 +1922,7 @@ int64_t silly_client_release(int64_t epoch, int64_t token) {
         pthread_mutex_unlock(&client_lock);
         return -16;
     }
+    client_clear_informational(slot);
     client_receipt_free(slot->receipt);
     memset(slot, 0, sizeof *slot);
     slot->status = C_FREE;
@@ -1873,6 +1981,7 @@ int64_t silly_client_finish(int64_t epoch) {
     pthread_join(client_pool.worker, NULL);
     for (int i = 0; i < client_pool.capacity; i++) {
         struct client_slot *slot = &client_pool.slots[i];
+        client_clear_informational(slot);
         struct client_receipt *receipt = slot->receipt;
         if (!receipt) {
             continue;

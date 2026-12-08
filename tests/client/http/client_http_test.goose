@@ -134,6 +134,8 @@ fn::main() {
     client_http_responses::final_headers();
     client_http_responses::trailers();
     client_http_responses::interim_limit();
+    client_http_responses::capture_informational();
+    client_http_responses::capture_byte_limit();
     client_http_responses::bodyless_and_errors();
     client_http_responses::redirects();
     client_http_decoding::coding("/gzip", "gzip");
