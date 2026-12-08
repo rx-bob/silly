@@ -32,7 +32,7 @@ fn style_checks(config: Config&) {
         report(config, "style-root-discovery", false);
         return;
     }
-    for directory in["src", "packages", "examples", "tests", "scripts"] {
+    for directory in["src", "packages", "examples", "tests", "scripts", "cmd"] {
         if !tree_sources(sources, config.root, directory) {
             report(config, "style-discovery", false);
             return;

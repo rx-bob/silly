@@ -452,3 +452,9 @@ fn dispatch() -> i64 {
 fn dispatch_http2() -> i64 {
     return silly_tls_dispatch_http2();
 }
+
+extern fn silly_tls_linked_version(output: u8[:]) -> i64;
+
+extern fn silly_tls_key_exchanges(output: u8[:]) -> i64;
+
+extern fn silly_tls_key_exchanges_scope() -> i32;

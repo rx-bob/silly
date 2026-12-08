@@ -1,0 +1,110 @@
+namespace standalone;
+
+import quill from "../../vendors/quill";
+import silly from "../..";
+
+import os;
+import std;
+
+import prepare;
+import shutdown;
+import site;
+
+fn worker_error(path: const u8[:], message: const u8[:], code: i32 = 0) {
+    write_stderr(str(path, ": ", message, " (system error ", code, ")\n"));
+}
+
+fn finish_executor(executor: silly::FileExecutor&) -> bool {
+    let stopped = silly::stop_file_executor(executor);
+    if !stopped.ok {
+        return false;
+    }
+    var result = silly::finish_file_executor(executor);
+    while !result.complete && result.error == 0 {
+        sleep_ms(1);
+        result = silly::finish_file_executor(executor);
+    }
+    return result.complete;
+}
+
+fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>) -> bool {
+    var started = silly::start_file_executor();
+    if !started.ok {
+        worker_error(path, "file executor startup failed", started.error);
+        return false;
+    }
+    prepared.mount.executor = started.executor;
+    let served = serve_site(path, prepared, plan);
+    let finished = finish_executor(started.executor);
+    if !finished {
+        worker_error(path, "file executor shutdown failed");
+    }
+    return served && finished;
+}
+
+fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>) -> bool {
+    var signals = silly::install_shutdown_signals();
+    if !signals.ok {
+        worker_error(path, "signal installation failed", signals.error);
+        return false;
+    }
+    let served = with_signals(path, prepared, plan, signals.token);
+    let uninstalled = silly::uninstall_shutdown_signals(signals);
+    if !uninstalled {
+        worker_error(path, "signal uninstall failed", signals.error);
+    }
+    return served && uninstalled;
+}
+
+fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>, token: i64) -> bool {
+    var wake = silly_transport::wake_pair();
+    if wake.status != silly_transport::IoStatus.Ready {
+        worker_error(path, "wake pair failed", wake.error);
+        return false;
+    }
+    var stop = silly_transport::wake_pair();
+    if stop.status != silly_transport::IoStatus.Ready {
+        worker_error(path, "coordinator pair failed", stop.error);
+        let reader_closed = silly_transport::close(wake.reader);
+        let writer_closed = silly_transport::close(wake.writer);
+        if reader_closed.status != silly_transport::IoStatus.Ready
+            || writer_closed.status != silly_transport::IoStatus.Ready {
+            worker_error(path, "wake pair cleanup failed");
+        }
+        return false;
+    }
+    qlimit<WatchResult>(1);
+    let watcher = thread_spawn(watch_shutdown, token, stop.reader.fd, wake.writer.fd);
+    let served = bind_site(path, prepared, plan, wake.reader);
+    let stopped = silly_transport::close(stop.writer);
+    let joined = thread_wait(watcher);
+    let report, received = qpoll<WatchResult>();
+    let closed = stopped.status == silly_transport::IoStatus.Ready;
+    if !closed || !joined || !received || !report.ok {
+        worker_error(path, "shutdown coordinator failed");
+        return false;
+    }
+    return served;
+}
+
+fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    wake: silly_transport::Descriptor) -> bool {
+    let options = site_options(prepared);
+    var listener = silly_transport::listen(options.address, options.port, 128);
+    if listener.status != silly_transport::IoStatus.Ready {
+        worker_error(path, "listen: bind failed", listener.error);
+        var owned_wake = wake;
+        let closed = silly_transport::close(owned_wake);
+        if closed.status != silly_transport::IoStatus.Ready {
+            worker_error(path, "wake reader cleanup failed", closed.error);
+        }
+        return false;
+    }
+    let result = silly::run_prepared_stream_server<Route, silly::FileMount, silly::StaticTransfer>(
+        options, listener.descriptor, wake, plan, prepared.mount,
+        handle_site, silly::static_file_step, site_lifecycle);
+    if !result.ok {
+        worker_error(path, result.message, result.system_error);
+    }
+    return result.ok;
+}

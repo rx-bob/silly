@@ -91,6 +91,12 @@ static int silly_address(
     return -1;
 }
 
+int64_t silly_native_valid_numeric_address(silly_bytes address) {
+    struct sockaddr_storage storage;
+    socklen_t length;
+    return silly_address(address, 0, &storage, &length) >= 0;
+}
+
 int64_t silly_native_listen(silly_bytes address, int32_t port, int32_t backlog) {
     struct sockaddr_storage storage;
     socklen_t length;
