@@ -1,0 +1,103 @@
+require "LAWS"
+
+implement ProcessPrivileges
+  def init() : StepResult(ProcessPrivileges)
+    StepResult.accepted(ProcessPrivileges.new(phase: 0, terminal: false, acquired: false, verified: false,
+      admitted: false, failed: false, check_only: false, requested: false, authorized: false,
+      selected: false, drop_identity: false, listener_count: 0, has_unix: false, handoff_runtime: false,
+      bound: false, binds: 0, mutations: 0, runtime: 0, releases: 0,
+      owned: 0, moved: 0, closed: 0, retired: 0))
+  end
+
+  on configure(check_only: Bool, requested: Bool, authorized: Bool, selected: Bool, drop_identity: Bool, listener_count: Nat, has_unix: Bool, handoff_runtime: Bool) do
+    guard self.phase == 0 and not self.terminal and not self.acquired, :before_startup
+    self.with(check_only: check_only, requested: requested, authorized: authorized,
+      selected: selected, drop_identity: drop_identity, listener_count: listener_count,
+      has_unix: has_unix, handoff_runtime: handoff_runtime)
+  end
+
+  on stage(stage: Nat, success: Bool) do
+    if stage == 0
+      guard self.phase == 0, :selection_order
+      guard not self.terminal and not self.acquired and not self.admitted and not self.verified, :fresh_gate
+      guard not self.check_only or (self.mutations == 0 and self.runtime == 0 and not self.admitted), :check_mode_clean
+      guard success == (self.selected and (not self.requested or self.authorized)), :selection_result
+      self.with(phase: if success then 1 else 11 end, terminal: true, failed: not success,
+        admitted: false, verified: false)
+    elsif stage == 1
+      guard self.phase == 1, :bind_order
+      guard self.terminal, :terminal_gate
+      guard not self.failed and not self.admitted and (not self.requested or self.authorized), :selection_verified
+      guard not self.check_only or (self.mutations == 0 and self.runtime == 0 and not self.admitted), :check_mode_clean
+      if success
+        if self.check_only
+          self.with(phase: 10, terminal: true, bound: true, binds: self.binds + 1)
+        else
+          self.with(phase: 2, terminal: true, acquired: true, bound: true, binds: self.binds + 1,
+            owned: self.listener_count)
+        end
+      else
+        self.with(phase: 11, terminal: true, failed: true, binds: self.binds + 1)
+      end
+    elsif stage >= 2 and stage <= 8
+      guard self.phase == stage, :credential_stage_order
+      guard self.terminal, :terminal_gate
+      guard not self.check_only and not self.failed and not self.admitted, :live_verified_selection
+      if not success
+        self.with(phase: 10, terminal: true, failed: true, acquired: true, admitted: false)
+      elsif stage == 8
+        self.with(phase: 9, terminal: true, acquired: true, verified: true, admitted: true)
+      elsif stage == 3 or stage == 7 or (self.drop_identity and stage >= 4 and stage <= 6)
+        self.with(phase: stage + 1, terminal: true, acquired: true, mutations: self.mutations + 1)
+      else
+        self.with(phase: stage + 1, terminal: true, acquired: true)
+      end
+    elsif stage == 9
+      guard self.phase == 9 and self.verified and self.admitted, :runtime_gate
+      guard self.terminal, :terminal_gate
+      guard not self.check_only, :runtime_not_check_mode
+      if self.handoff_runtime
+        self.with(phase: 10, terminal: true, acquired: true, verified: true, admitted: true,
+          runtime: self.runtime + 1, moved: self.moved + self.owned,
+          closed: self.closed + self.owned, owned: 0, failed: not success)
+      else
+        self.with(phase: 10, terminal: true, acquired: true, verified: true, admitted: true,
+          runtime: self.runtime + 1, failed: not success)
+      end
+    elsif stage == 10
+      guard self.phase == 10, :release_order
+      guard self.terminal, :terminal_gate
+      guard not self.check_only or (self.mutations == 0 and self.runtime == 0 and not self.admitted), :check_mode_clean
+      if self.check_only
+        self.with(phase: 11, terminal: true, acquired: false, releases: self.releases + 1,
+          owned: 0, failed: self.failed or not success)
+      else
+        self.with(phase: 11, terminal: true, acquired: false, releases: self.releases + 1,
+          closed: self.closed + self.owned + (if self.has_unix then 1 else 0 end),
+          retired: self.retired + (if self.has_unix then 1 else 0 end),
+          owned: 0, failed: self.failed or not success)
+      end
+    else
+      guard false, :unknown_stage
+      self
+    end
+  end
+
+  on finish() do
+    guard self.phase == 11, :not_terminal
+    self.with(acquired: false)
+  end
+
+  on retry() do
+    guard self.phase == 11 and self.terminal, :not_terminal
+    self
+  end
+end
+
+proof :callbacks_follow_terminal_gate do |s,stage,success| qed end
+proof :failed_selection_is_terminal do |s| qed end
+proof :verification_failure_stops_before_runtime do |s|
+  qed
+end
+proof :unauthorized_retention_denied do |s| qed end
+proof :runtime_records_verification do |s,success| qed end

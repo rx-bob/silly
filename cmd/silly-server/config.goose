@@ -49,6 +49,13 @@ root struct Config {
     },
     tls_chain_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
     tls_key_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
+    user_name: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
+    user_mark: ConfigMark = ConfigMark {
+    },
+    capabilities_explicit: bool = false,
+    retain_bind_service: bool = false,
+    capabilities_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct ConfigResult {

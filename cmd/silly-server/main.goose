@@ -62,8 +62,7 @@ fn::main() {
     if invocation.mode == standalone::Mode.Worker {
         ok = standalone::worker(invocation.path, prepared, plan);
     } else if invocation.check_bind {
-        var activation = standalone::activate_site(invocation.path, prepared, true);
-        ok = activation.ready;
+        ok = standalone::startup_site(invocation.path, prepared, plan, true, 0);
     }
     let closed = standalone::close_prepared_site(prepared);
     if !closed {
@@ -74,7 +73,11 @@ fn::main() {
         exit(1);
     }
     if invocation.mode == standalone::Mode.Test {
-        write_stdout("configuration OK\n");
+        if invocation.check_bind {
+            write_stdout("configuration OK (bind available)\n");
+        } else {
+            write_stdout("configuration OK\n");
+        }
     }
 }
 

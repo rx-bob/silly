@@ -1,0 +1,61 @@
+machine ProcessPrivileges
+  field phase: Nat
+  field terminal: Bool
+  field acquired: Bool
+  field verified: Bool
+  field admitted: Bool
+  field failed: Bool
+  field check_only: Bool
+  field requested: Bool
+  field authorized: Bool
+  field selected: Bool
+  field drop_identity: Bool
+  field listener_count: Nat
+  field has_unix: Bool
+  field handoff_runtime: Bool
+  field bound: Bool
+  field binds: Nat
+  field mutations: Nat
+  field runtime: Nat
+  field releases: Nat
+  field owned: Nat
+  field moved: Nat
+  field closed: Nat
+  field retired: Nat
+  init()
+  action configure(check_only: Bool, requested: Bool, authorized: Bool, selected: Bool, drop_identity: Bool, listener_count: Nat, has_unix: Bool, handoff_runtime: Bool)
+  action stage(stage: Nat, success: Bool)
+  action finish()
+  action retry()
+
+  law :callbacks_follow_terminal_gate do |s: ProcessPrivileges, stage: Nat, success: Bool|
+    case s.stage(stage, success)
+    when StepResult.accepted(n) then n.terminal
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :failed_selection_is_terminal do |s: ProcessPrivileges|
+    case s.stage(0, false)
+    when StepResult.accepted(n) then n.terminal and n.failed and n.phase == 11
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :verification_failure_stops_before_runtime do |s: ProcessPrivileges|
+    case s.stage(8, false)
+    when StepResult.accepted(n) then n.failed and n.phase == 10 and not n.admitted and n.runtime == s.runtime
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :unauthorized_retention_denied do |s: ProcessPrivileges|
+    case s.stage(0, false)
+    when StepResult.accepted(n) then implies s.requested and not s.authorized, n.failed and n.phase == 11 and not n.admitted
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :runtime_records_verification do |s: ProcessPrivileges, success: Bool|
+    case s.stage(9, success)
+    when StepResult.accepted(n) then n.verified and n.admitted and n.runtime == s.runtime + 1
+    when StepResult.rejected(_) then true
+    end
+  end
+end

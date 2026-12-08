@@ -562,9 +562,12 @@ def run(binary, credentials):
             directives = subprocess.run([str(binary), "--list-directives"], cwd=cwd,
                                         capture_output=True, text=True, timeout=10)
             assert directives.returncode == 0, directives
-            assert directives.stdout.splitlines() == [
+            expected_directives = [
                 "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
-                "max-connections", "paths", "silly.file", "stash"]
+                "max-connections", "paths", "silly.file", "stash", "user"]
+            if sys.platform.startswith("linux"):
+                expected_directives.insert(0, "capabilities")
+            assert directives.stdout.splitlines() == expected_directives
             port = reserve_port()
             config_resolution_checks(str(binary), cwd, path)
             uninstrumented_raise(str(binary), cwd, path, port)

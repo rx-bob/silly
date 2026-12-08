@@ -4,6 +4,12 @@ import os;
 
 import yaml.nodes;
 
+extern fn silly_privilege_capabilities_supported() -> i32;
+
+fn capability_directive_supported() -> bool {
+    return silly_privilege_capabilities_supported() != 0;
+}
+
 enum DirectiveScope {
     Global,
     Host,
@@ -17,7 +23,12 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[10] = [
+const DIRECTIVES: DirectiveEntry[12] = [
+    DirectiveEntry {
+        name: "capabilities",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Sequence]
+    },
     DirectiveEntry {
         name: "extension",
         scopes: [DirectiveScope.Extension],
@@ -68,6 +79,11 @@ const DIRECTIVES: DirectiveEntry[10] = [
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
         shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
     },
+    DirectiveEntry {
+        name: "user",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
 ];
 
 fn directive_allowed(name: const u8[:], scope: DirectiveScope, kind: YamlKind) -> bool {
@@ -81,6 +97,9 @@ fn directive_allowed(name: const u8[:], scope: DirectiveScope, kind: YamlKind) -
 
 fn list_directives() {
     for entry in DIRECTIVES {
+        if entry.name == "capabilities" && !capability_directive_supported() {
+            continue;
+        }
         write_stdout(str(entry.name, "\n"));
     }
 }

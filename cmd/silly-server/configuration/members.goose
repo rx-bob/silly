@@ -11,6 +11,10 @@ fn is_scalar(doc: YamlDocument&, id: i64) -> bool {
     return id >= 0 && doc.nodes[id].kind == YamlKind.Scalar;
 }
 
+fn is_sequence(doc: YamlDocument&, id: i64) -> bool {
+    return id >= 0 && doc.nodes[id].kind == YamlKind.Sequence;
+}
+
 fn is_string(doc: YamlDocument&, id: i64) -> bool {
     return is_scalar(doc, id) && (!doc.sources[doc.nodes[id].source].json_flow || doc.nodes[id].quoted);
 }

@@ -143,6 +143,7 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 
 | Directive | Scope | Value |
 | --- | --- | --- |
+| `capabilities` | global | Linux sequence; currently `CAP_NET_BIND_SERVICE` only |
 | `listen` | global, host | numeric port or TCP/Unix mapping |
 | `max-connections` | global | positive decimal integer, default 16 |
 | `hosts` | global | host map |
@@ -153,6 +154,71 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | `extension` | extension | suffix, list, or `default` |
 | `silly.file` | extension | media type |
 | `stash` | all | inert YAML value |
+| `user` | global | service account login name |
+
+`user` applies to the whole standalone worker. A root launcher selects the
+configured account or defaults to `nobody`; startup fails if that account is
+missing or resolves to UID 0. An unprivileged launcher can omit `user` to
+keep its current identity, or name its matching account. Names are looked up
+once during live startup, after syntax validation and before serving; numeric
+names are still account names and never direct UID assignments. Root drops
+supplementary groups and uses the account's primary group. A matching
+unprivileged launcher keeps its existing supplementary groups.
+
+For example, after preparing a readable `public/hello.txt`, this configuration
+serves it as the named service account:
+
+```yaml
+user: nobody
+listen: 8080
+hosts:
+  localhost:
+    paths:
+      /:
+        file.dir: public
+```
+
+Run `silly-server -c silly.conf` with the prepared site resources. For a
+nonroot test, substitute the launcher login name or omit `user`.
+
+Linux accepts `capabilities` as a list. The supported subset is
+`CAP_NET_BIND_SERVICE` (also accepted as `cap_net_bind_service`); repeated
+names collapse to one bit. `[]` and omission both retain no capabilities.
+Requested capabilities must already be held in the launcher's effective and
+permitted sets. Other names fail explicitly. Darwin rejects any explicit
+`capabilities` setting, including `[]`. This is narrower than H2O's
+`cap_from_name` vocabulary; add another name only for a concrete service need.
+After binding, Linux verifies that effective/permitted capabilities equal the
+requested set; inherited and ambient sets are empty, temporary retention mode
+is clear, and no-new-privileges is set. The kernel bounding set is separate
+from available worker rights and need not be empty. Linux needs a readable
+`/proc/self/task` to verify that startup is single-threaded. Failure to
+establish or verify the promised credential state is fatal.
+
+Plain `-t` validates the syntax and platform support without looking up an
+account or changing process credentials. `-t --check-bind` may resolve the
+target account and checks bind availability while retaining launcher
+credentials; it does not change IDs, groups, capabilities or privilege
+controls. A successful check-bind only confirms bind availability, not that
+a later credential change will succeed. Reporting modes do not perform
+credential setup.
+
+The worker finishes static-root and TLS preparation, acquires every listener,
+and establishes the identity before starting executor or watcher threads.
+Static file reads are still subject to the final service identity. A TLS key
+needed only during preparation can remain readable only to the launcher.
+A Unix parent directory must grant the service identity enough access to
+retire its socket, including the directory and entry ownership rules in a
+sticky directory. Opening a directory before dropping privileges does not
+grant unlink permission afterward. Use service-managed directories; on
+retirement the worker preserves replacement entries and reports a retained
+pathname if it cannot unlink its own socket. It never restores old rights or
+changes administrator directory permissions.
+
+Phase 3 (rank 27) will verify clean release installation, two-host reload
+under traffic (including failed reload), old request draining, generation
+selection, and renewal with a test CA. The privilege and resource ownership
+boundary must remain intact throughout those checks.
 
 There is one logical listener, shared by every host. Host-local
 listener declarations must agree with the global listener or with one
@@ -215,7 +281,9 @@ process umask. `owner` and `group` are account names, at most 255 bytes each.
 An owner alone selects that account's primary group; an explicit group
 requires an owner. With neither, the kernel chooses uid and gid, including
 parent directory group inheritance. The operator needs permission to change
-the requested uid, gid and mode. No process credentials or umask are changed.
+the requested uid, gid and mode. These socket metadata settings do not
+themselves change process credentials or umask; the global worker privilege
+boundary follows complete listener acquisition.
 
 Ordinary `-t` validates syntax and prepares static/TLS resources offline;
 it does not resolve accounts, inspect the socket pathname, or bind.
@@ -346,6 +414,7 @@ sh tests/saul/config/layered/verify.sh
 sh tests/saul/transport/listener-activation/verify.sh
 sh tests/saul/transport/unix-listener/verify.sh
 sh tests/saul/transport/descriptor-budget/verify.sh
+sh tests/saul/standalone/process-privileges/verify.sh
 sh tests/saul/verify.sh
 goose build tests/support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group all --mode both
@@ -373,6 +442,14 @@ in-process fail-then-prepare loop checks descriptor reuse and closure.
 The legacy fixture retains JSON, HTTPS, occupied ports, signals and
 ordinary method coverage. These are behavior/ownership checks, not
 throughput measurements.
+
+The ProcessPrivileges replay exercises the same standalone startup gate as
+the executable and its terminal failure/admission transitions. The ordinary
+process fixture independently inspects live Linux worker tasks in a disposable
+test environment with the `nobody` and `daemon` accounts, tests user-only
+configuration on Darwin, and observes credential/bind calls at startup and
+after 32 persistent requests. It also verifies a queued shutdown after binding,
+post-drop TLS/static access, and Unix path retirement.
 
 The descriptor fixture uses child-only `RLIMIT_NOFILE` settings. It checks a
 real soft-limit raise while preserving the child's hard limit and the test

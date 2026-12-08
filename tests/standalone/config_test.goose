@@ -7,6 +7,7 @@ import std;
 import cli.config;
 import cli.configuration.types;
 import cli.configuration.unix_listener;
+import cli.directives;
 
 fn::main() {
     check_max_connections();
@@ -16,6 +17,8 @@ fn::main() {
     check_layered();
     check_validation();
     check_failed_replacement();
+    check_privilege_policy();
+    check_privilege_origins();
     var basic_config = standalone::Config {
     };
     let basic = standalone::parse_config("/site/silly.conf",
@@ -64,6 +67,115 @@ fn::main() {
         assert(!result.ok);
         assert(result.error.len > 0);
     }
+}
+
+fn check_privilege_policy() {
+    var config = standalone::Config {
+    };
+    let json = "{\"user\":\"service-user\",\"capabilities\":[\"CAP_NET_BIND_SERVICE\",\"cap_net_bind_service\"],\"listen\":8080,\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}";
+    let result = standalone::parse_config("site.json", json, config);
+    if standalone::capability_directive_supported() {
+        assert(result.ok);
+        assert(config.user_name == "service-user");
+        assert(config.user_mark.line == 1);
+        assert(config.capabilities_explicit);
+        assert(config.retain_bind_service);
+        assert(config.capabilities_mark.line == 1);
+    } else {
+        assert(!result.ok);
+        assert(result.line == 1);
+    }
+
+    if standalone::capability_directive_supported() {
+        let empty = str("listen: 8080\nuser: local-service\ncapabilities: []\n",
+            "hosts: {localhost: {paths: {/: {file.dir: public}}}}");
+        assert(standalone::parse_config("site.conf", empty, config).ok);
+        assert(config.user_name == "local-service");
+        assert(config.capabilities_explicit);
+        assert(!config.retain_bind_service);
+    }
+
+    let bad_nul_user = str("{\"listen\":8080,\"user\":\"bad\\u0000name\",\"hosts\":",
+        "{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}");
+    let invalid = [
+        "listen: 8080\nuser: ''\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+        "listen: 8080\nuser: {name: service}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+        "listen: 8080\ncapabilities: CAP_NET_BIND_SERVICE\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+        "listen: 8080\ncapabilities: [unsupported]\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+        "listen: 8080\ncapabilities: [1]\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+        "listen: 8080\nhosts: {localhost: {user: service, paths: {/: {file.dir: public}}}}",
+        "{\"listen\":8080,\"user\":17,\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        bad_nul_user[..],
+    ];
+    for input in invalid {
+        let rejected = standalone::parse_config("site.conf", input, config);
+        assert(!rejected.ok);
+        assert(rejected.line > 0);
+        assert(config.user_name.len == 0);
+        assert(!config.capabilities_explicit);
+        assert(!config.retain_bind_service);
+    }
+
+    let oversized_name = str("listen: 8080\nuser: ",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "\nhosts: {localhost: {paths: {/: {file.dir: public}}}}");
+    let oversized_result = standalone::parse_config("site.conf", oversized_name, config);
+    assert(!oversized_result.ok);
+    assert(oversized_result.line == 2);
+    assert(config.user_name.len == 0);
+
+    let valid = "listen: 8080\nuser: service\nhosts: {localhost: {paths: {/: {file.dir: public}}}}";
+    assert(standalone::parse_config("site.conf", valid, config).ok);
+    assert(config.user_name == "service");
+    assert(!config.capabilities_explicit);
+    assert(!config.retain_bind_service);
+    let failed = standalone::parse_config("site.conf",
+        "listen: 8080\nuser: ''\nhosts: {localhost: {paths: {/: {file.dir: public}}}}", config);
+    assert(!failed.ok);
+    assert(config.user_name.len == 0);
+    assert(!config.capabilities_explicit);
+    assert(!config.retain_bind_service);
+    assert(standalone::parse_config("site.conf", valid, config).ok);
+    assert(config.user_name == "service");
+}
+
+fn check_privilege_origins() {
+    let alias_input = "stash:\n  account: &service daemon-user\n  rights: &rights [CAP_NET_BIND_SERVICE]\nuser: *service\ncapabilities: *rights\nlisten: 8080\nhosts: {localhost: {paths: {/: {file.dir: public}}}}";
+    var config = standalone::Config {
+    };
+    let alias_result = standalone::parse_config("site.conf", alias_input, config);
+    if standalone::capability_directive_supported() {
+        assert(alias_result.ok);
+        assert(config.user_name == "daemon-user");
+        assert(config.user_mark.line == 2);
+        assert(config.capabilities_mark.line == 3);
+        assert(config.sources[config.user_mark.source].path == "site.conf");
+        assert(config.sources[config.capabilities_mark.source].path == "site.conf");
+    } else {
+        assert(!alias_result.ok);
+        assert(alias_result.line == 3);
+    }
+
+    let suffix = str(time_ns());
+    let user_path = str("/tmp/silly-policy-user-", suffix);
+    let caps_path = str("/tmp/silly-policy-caps-", suffix);
+    assert(write_file(user_path, "included-user\n"));
+    assert(write_file(caps_path, "[]\n"));
+    let included = str("user: !file ", user_path, "\ncapabilities: !file ", caps_path,
+        "\nlisten: 8080\nhosts: {localhost: {paths: {/: {file.dir: public}}}}");
+    let included_result = standalone::parse_config("site.conf", included, config);
+    if standalone::capability_directive_supported() {
+        assert(included_result.ok);
+        assert(config.user_name == "included-user");
+        assert(config.sources[config.user_mark.source].path == user_path);
+        assert(config.sources[config.capabilities_mark.source].path == caps_path);
+    } else {
+        assert(!included_result.ok);
+        assert(included_result.source == caps_path);
+        assert(included_result.line == 1);
+    }
+    assert(delete_file(user_path));
+    assert(delete_file(caps_path));
 }
 
 fn check_max_connections() {

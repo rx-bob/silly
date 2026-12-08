@@ -12,6 +12,43 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
+fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
+    let user = member(doc, doc.root, "user");
+    if user >= 0 {
+        config.user_mark = config_mark(doc, user);
+        if !is_string(doc, user) || !copy_bounded(config.user_name, yaml_text(doc, user), ACCOUNT_NAME_BYTES_MAX) {
+            return compile_error(result, doc, user, "user requires a nonempty account name within the 255 byte limit");
+        }
+    }
+    let capabilities = member(doc, doc.root, "capabilities");
+    if capabilities >= 0 {
+        config.capabilities_explicit = true;
+        config.capabilities_mark = config_mark(doc, capabilities);
+        if !capability_directive_supported() {
+            return compile_error(result, doc, capabilities, "capabilities directive is supported only on Linux");
+        }
+        if !is_sequence(doc, capabilities) {
+            return compile_error(result, doc, capabilities, "capabilities requires a sequence of supported names");
+        }
+        var edge = doc.nodes[capabilities].first;
+        while edge >= 0 {
+            let item = doc.edges[edge].value;
+            if !is_string(doc, item) {
+                return compile_error(result, doc, item, "capability names must be strings");
+            }
+            let name = yaml_text(doc, item);
+            if name == "CAP_NET_BIND_SERVICE" || name == "cap_net_bind_service" {
+                config.retain_bind_service = true;
+            } else {
+                return compile_error(result, doc, item,
+                    "unsupported capability name; supported name is CAP_NET_BIND_SERVICE");
+            }
+            edge = doc.edges[edge].next;
+        }
+    }
+    return true;
+}
+
 fn read_settings(
     doc: YamlDocument&,
     id: i64,
@@ -185,6 +222,13 @@ fn clear_config(config: Config&) {
     };
     config.tls_chain_path.clear();
     config.tls_key_path.clear();
+    config.user_name.clear();
+    config.user_mark = ConfigMark {
+    };
+    config.capabilities_explicit = false;
+    config.retain_bind_service = false;
+    config.capabilities_mark = ConfigMark {
+    };
 }
 
 fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
@@ -194,6 +238,9 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     var global = Settings {
     };
     if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
+        return result;
+    }
+    if !read_privilege_policy(doc, config, result) {
         return result;
     }
     let listener = member(doc, doc.root, "listen");

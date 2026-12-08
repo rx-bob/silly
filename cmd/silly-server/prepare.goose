@@ -18,6 +18,13 @@ root struct PreparedSite {
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_group: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_permission: i32 = -1,
+    user_name: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
+    user_origin: PrepareResult = PrepareResult {
+    },
+    capabilities_explicit: bool = false,
+    retain_bind_service: bool = false,
+    capabilities_origin: PrepareResult = PrepareResult {
+    },
     unix_path_origin: PrepareResult = PrepareResult {
     },
     unix_owner_origin: PrepareResult = PrepareResult {
@@ -248,6 +255,11 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
         prepared.unix_owner = config.unix_owner;
         prepared.unix_group = config.unix_group;
         prepared.unix_permission = config.unix_permission;
+        prepared.user_name = config.user_name;
+        prepared.user_origin = prepare_failure_at(config, config.user_mark, "");
+        prepared.capabilities_explicit = config.capabilities_explicit;
+        prepared.retain_bind_service = config.retain_bind_service;
+        prepared.capabilities_origin = prepare_failure_at(config, config.capabilities_mark, "");
         if config.listen_kind == ListenKind.Unix {
             prepared.unix_path_origin = prepare_failure_at(config, config.unix_path_mark, "");
             prepared.unix_owner_origin = prepare_failure_at(config, config.unix_owner_mark, "");

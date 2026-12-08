@@ -76,9 +76,7 @@ fn run_prepared_stream_server<R, A, S, H, F, L>(options: ServerOptions,
     return run_prepared_stream_server_set<R, A, S>(options, listeners, wake, plan, app, H, F, L);
 }
 
-fn run_prepared_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
-    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
-    plan: RoutePlan<R>, app: A&) -> ServerResult {
+fn take_stream_listener_set(listeners: silly_transport::Descriptor[:]) -> silly_transport::Descriptor[..] {
     var owned_listeners: silly_transport::Descriptor[..] = [..listeners.len];
     owned_listeners.resize(listeners.len, silly_transport::Descriptor {
         });
@@ -86,6 +84,13 @@ fn run_prepared_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
         owned_listeners[index] = listeners[index];
         listeners[index].fd = -1;
     }
+    return owned_listeners;
+}
+
+fn run_prepared_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
+    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
+    plan: RoutePlan<R>, app: A&) -> ServerResult {
+    var owned_listeners = take_stream_listener_set(listeners);
     var resolved = options;
     let outer = !resolved.log_resolved;
     let owned = resolve_server_log(resolved);
