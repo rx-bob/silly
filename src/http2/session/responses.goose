@@ -39,6 +39,7 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
     request.policy = if auth_denied {
         ResponsePolicyState {
             emit_request_errors: global_request_errors(driver),
+            server_timing: global_server_timing(driver),
             ..
         }
     } else {
@@ -174,7 +175,10 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     if request.stream_dispatched {
         return true;
     }
-    status_timing_phase(turn.hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, 3);
+    status_h2_phase(turn.hooks.status_source, key, StatusPhaseSample {
+            phase: 3,
+            ..
+        });
     if !h2_reserve_dispatch(owner, session, key, turn, streaming_input) {
         return true;
     }
@@ -190,6 +194,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     let index = h2_request_index(views);
     let body = h2_request_payload(owner, key.slot);
     let app_request = Request {
+        server_timing: request.policy.server_timing,
         listener_id: request.completion.listener_id,
         host: driver_selected_host(driver, request.admission.host),
         host_selection: request.admission.host,
@@ -287,8 +292,10 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
                 input: app.streaming_input,
             });
     }
-    return h2_stage_buffered_response(owner, session, app.key, response, app.request.method,
-        turn.options.response_head_bytes_max);
+    return h2_stage_buffered_response(owner, session, app.key, response, app.request.method, H2StageTiming {
+            cap: turn.options.response_head_bytes_max,
+            ..
+        });
 }
 
 fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, turn: H2Turn&, driver: D&,
@@ -344,15 +351,29 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
     return true, failure;
 }
 
+struct H2StageTiming {
+    cap: i64 = H2_HEADER_BLOCK_MAX,
+    stamp: i64 = -1,
+}
+
 fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
-    response: Response&, method: u8[:], cap: i64 = H2_HEADER_BLOCK_MAX) -> bool {
+    response: Response&, method: u8[:], timing: H2StageTiming = H2StageTiming {
+        ..
+    }) -> bool {
+    let cap = timing.cap;
+    let stamp = timing.stamp;
     let request .= owner.requests[key.slot];
     request.stream_dispatched = true;
-    let plan = h2_encode_response(response, ResponseWireOptions {
+    let plan = h2_encode_timed_response(response, ResponseWireOptions {
             request_method: method,
             ..
-        },
-        session.settings.max_header_list_size, request.header_block);
+        }, request.header_block, request.timing, H2TimingOptions {
+            peer_limit: session.settings.max_header_list_size,
+            mode: request.policy.server_timing,
+            cap: cap,
+            stamp: stamp,
+            ..
+        });
     if plan.error != ResponseError.None || plan.body_bytes < 0
         || (response.trailer_count > 0 && request.header_block.len > cap) {
         return false;
@@ -364,6 +385,8 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
     copy_server_bytes(target, response.output[..plan.body_bytes]);
     request.response_count = plan.body_bytes;
     request.response_header_list = plan.header_list_bytes;
+    request.timing_pending = plan.timing_pending;
+    request.timing_cap = cap;
     request.terminal_bytes = plan.terminal_bytes;
     request.terminal_header_list = plan.terminal_header_list;
     request.completion.status = response.status;

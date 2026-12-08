@@ -5,7 +5,7 @@ import http from 'node:http';
 import https from 'node:https';
 import http2 from 'node:http2';
 import net from 'node:net';
-import { stopChild, captureLogs, reservePort, awaitListener } from './support.mjs';
+import { stopChild, captureLogs, captureBody, reservePort, awaitListener } from './support.mjs';
 import { hintUpgrade, hintZeroCredit, hintFragmented } from './frames.mjs';
 
 const [binary, certificate, key, directory] = process.argv.slice(2);
@@ -13,21 +13,7 @@ const gate = directory + '/hint-release';
 const first = '</a.css>; rel=preload; as=style';
 const second = '</b.js>; rel=preload; as=script';
 const configured = '</configured.css>; rel=preload; as=style';
-const BODY_BYTES_MAX = 65536;
 const HINTS_MAX = 8;
-
-function captureBody(stream, parts, reject) {
-  let bytes = 0;
-  stream.on('data', chunk => {
-    if (chunk.length > BODY_BYTES_MAX - bytes) {
-      reject(new Error('fixture body capture limit exceeded'));
-      stream.destroy();
-      return;
-    }
-    bytes += chunk.length;
-    parts.push(chunk);
-  });
-}
 
 async function withServer(mode, selector, secure, exercise) {
   const port = await reservePort();

@@ -111,6 +111,7 @@ fn runtime_plan_stop<R, A, L>(start: WorkerStart, app: A&, prepared: ServerResul
 }
 
 fn prepare_runtime_status<Tag, R>(settings: ServerOptions&, plan: RoutePlan<R>&, start: WorkerStart) -> ServerResult {
+    settings.server_timing_enabled = plan.server_timing_enabled;
     settings.status_owner = start.owner;
     settings.status_expected = start.owner_count;
     settings.status_listener_count = start.listener_count;
@@ -121,6 +122,7 @@ fn prepare_runtime_status<Tag, R>(settings: ServerOptions&, plan: RoutePlan<R>&,
             ok: true,
             status_modules: plan.status_modules,
             status_duration_stats: plan.status_duration_stats,
+            server_timing_enabled: plan.server_timing_enabled,
             ..
         });
     if !status_policy_wait<Tag>(settings, start.control_epoch) {

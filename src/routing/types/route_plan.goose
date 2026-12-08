@@ -86,7 +86,14 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     host_scope_root(router);
     sort_host_bindings(router);
     let host_listeners = build_host_listeners(router);
-    return RoutePlan<R> {
+    var enabled = false;
+    for entry in router.response_policies {
+        if entry.timing_declared && entry.server_timing != ServerTiming.Off {
+            enabled = true;
+        }
+    }
+    let plan = RoutePlan<R> {
+        server_timing_enabled: enabled,
         entries: router.entries,
         segments: router.segments,
         bytes: router.bytes,
@@ -101,6 +108,11 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         host_bindings: router.host_bindings[..router.host_bindings.len],
         host_listeners: host_listeners,
     };
+    for index in router.entries.len {
+        router.entries[index].server_timing = selected_server_timing(plan,
+            router.entries[index].scope, route_path(plan, index));
+    }
+    return plan;
 }
 
 fn route_path<R>(plan: RoutePlan<R>, route_id: i64) -> const u8[:] {

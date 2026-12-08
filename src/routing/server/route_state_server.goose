@@ -160,6 +160,7 @@ fn run_prepared_resolved_server_with_cleanup_and_errors<R, A, H, C, E>(options: 
     var settings = options;
     settings.status_modules = plan.status_modules;
     settings.status_duration_stats = plan.status_duration_stats;
+    settings.server_timing_enabled = plan.server_timing_enabled;
     return run_server_state_with_errors(settings, listener, wake, driver, E) {
         routes,
         ctx => dispatch_state_route(routes, ctx, H, C)

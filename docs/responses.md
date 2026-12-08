@@ -166,3 +166,63 @@ the callback yields; a buffered executor-lane or serialized handler publishes
 to its owner immediately, even before its final return. Only the owner writes
 to the socket. Applications should still select their normal final response
 when a hint is suppressed or cannot fit.
+
+## Automatic Server-Timing
+
+The routed server can publish monotonic phase durations without changing handlers.
+
+```goose
+fn routes(router: silly::Router<Route>&) {
+    router.server_timing(silly::ServerTiming.On);
+    router.get("/healthz", Route.Health);
+    router.scope("/export") {
+        group =>
+        group.server_timing(silly::ServerTiming.Enforce);
+        group.get("", Route.Export);
+    };
+}
+```
+
+`Off` is the default. The setting inherits through global, named host and nearest
+literal path scopes, including an explicit `Off` override. Declare it once in
+each scope; preparation applies it consistently regardless of registration
+order. Routing fallback errors use the selected eligible host and path. Before
+trusted host/path selection, only the global policy applies. Low-level raw
+response writers do not select routed policy. Application-provided
+`Server-Timing` fields remain ordinary metadata in every mode.
+
+`On` retains fixed HTTP/1 content length and allows timing trailers on already
+chunked responses. `Enforce` also chooses chunk framing for eligible HTTP/1.1
+responses so a late timing trailer can be sent. The HTTP/2 modes retain fixed
+representation lengths and use a trailing HEADERS block without consuming DATA
+credit. Neither mode adds terminal metadata to HEAD, 204, 205, 304 or an
+ineligible upgrade/tunnel; HTTP/1.0 and close-delimited replies have no timing
+trailers. Only final heads are timed, never 1xx. Application headers and
+trailers take priority if optional generated metadata does not fit.
+
+| Field | Measured interval |
+| --- | --- |
+| connect | Connection accept to request start (connection age on persistent/multiplexed connections, not the dashboard TLS handshake statistic) |
+| request-header | First observed request bytes to completed request head |
+| request-body | Completed request head to completed request body |
+| request-total | Request start to completed request body |
+| process | Completed request body to final-head construction |
+| response (trailer) | Final-head construction to accepted final payload and producer completion |
+| total (trailer) | Request start to accepted final payload and producer completion |
+
+Durations use monotonic integer milliseconds; genuinely observed zero values
+are included. Unavailable, failed or unordered endpoint pairs are omitted.
+No-body requests share the header-complete/body-complete boundary. Queue and
+producer wait time before final-head construction is included. The late
+snapshot is frozen before the first terminal write offer and remains immutable
+on partial writes and retries. It excludes trailer transmission, peer
+receipt, and later delivery/access-log completion.
+
+Proxy responses on the optional HTTP/1 libcurl client add six provider-derived
+metrics when applicable; see [HTTP client](client.md). A disabled generator
+does not format fields, query the timing provider, sample additional clocks,
+or hold the terminal write for timing. Enabled owner plans allocate one bounded timing sidecar per possible H1
+connection and H2 shared stream lease. Disabled owner plans allocate none.
+The request ingress stamps
+reuse the ordinary I/O turn clock, and compatible status/access-log stamps
+are shared where available.

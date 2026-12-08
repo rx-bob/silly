@@ -26,9 +26,20 @@ fn h2_reset_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, i
 
 fn h2_deliver_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     turn: H2Turn&, driver: D&) {
-    status_timing_phase(turn.hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, 2);
     let stream .= owner.streams.slots[key.slot];
     let request .= owner.requests[key.slot];
+    if request.timing.len > 0 && request.policy.server_timing != ServerTiming.Off {
+        request.timing[0].body_ms = turn.now;
+    }
+    status_h2_phase(turn.hooks.status_source, key, StatusPhaseSample {
+            phase: 2,
+            stamp: if request.timing.len > 0 {
+                request.timing[0].body_ms
+            } else {
+                -1
+            },
+            ..
+        });
     let head = h2_request_head(request.headers);
     if head.has_length && head.parsed.content_length != request.request_received {
         h2_reset_request(owner, session, key.stream_id, 1, driver, turn.hooks, O);
@@ -130,11 +141,12 @@ fn h2_open_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
         owner.streams.slots[key.slot].window.receive = min(H2_INITIAL_CREDIT, session.limits.input_window_bytes);
     }
     let request .= owner.requests[key.slot];
-    request = H2RequestSlot {
-    };
-    status_h2_from_header(turn.hooks.status_source, connection, key);
-    status_timing_phase(turn.hooks.status_source, key.slot, true, key.slot_generation, id as u64, 1);
+    reset_h2_request_slot(request);
     request.headers = decoded.fields;
+    h2_begin_timing(request, session, connection, key, turn, H2IngressTiming {
+            enabled: server_timing_any(driver),
+            bodyless: ended,
+        });
     h2_observe_lease(owner, session, connection, key, turn.hooks);
     if !h2_prepare_request(request, connection, turn.options, driver) {
         h2_reset_request(owner, session, id, 1, driver, turn.hooks, O);
@@ -158,6 +170,35 @@ fn h2_open_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
     }
 }
 
+struct H2IngressTiming {
+    enabled: bool,
+    bodyless: bool,
+}
+
+fn h2_begin_timing(request: H2RequestSlot&, session: H2ConnectionState&, connection: Connection&,
+    key: H2StreamKey, turn: H2Turn&, timing: H2IngressTiming) {
+    let enabled = timing.enabled;
+    let bodyless = timing.bodyless;
+    status_h2_from_header(turn.hooks.status_source, connection, key);
+    status_h2_phase(turn.hooks.status_source, key, StatusPhaseSample {
+            phase: 1,
+            stamp: if enabled {
+                turn.now
+            } else {
+                -1
+            },
+            ..
+        });
+    if request.timing.len > 0 {
+        request.timing[0].accepted_ms = connection.accepted_ms;
+        request.timing[0].request_ms = session.block_started_ms;
+        request.timing[0].head_ms = turn.now;
+    }
+    if bodyless && request.timing.len > 0 {
+        request.timing[0].body_ms = request.timing[0].head_ms;
+    }
+}
+
 fn h2_handle_headers<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, connection: Connection&,
     frame: http2_wire::FrameView, turn: H2Turn&, driver: D&) {
     let header = frame.header;
@@ -169,8 +210,17 @@ fn h2_handle_headers<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionSt
             return;
         }
         if header.stream_id > session.streams.highest {
+            session.block_started_ms = if server_timing_any(driver) {
+                if session.frame_started_ms >= 0 {
+                    session.frame_started_ms
+                } else {
+                    turn.now
+                }
+            } else {
+                -1
+            };
             status_timing_begin(turn.hooks.status_source, connection.slot, false,
-                connection.generation, header.stream_id as u64);
+                connection.generation, header.stream_id as u64, session.block_started_ms);
         }
         session.block_stream = header.stream_id;
         session.block_end = (header.flags & 1) != 0;

@@ -2,6 +2,10 @@ namespace silly;
 
 struct StreamMetadata {
     ready: bool = false,
+    proxy_timing_early: ProxyTimingFacts = ProxyTimingFacts {
+    },
+    proxy_timing_completed: ProxyTimingFacts = ProxyTimingFacts {
+    },
     trailer_count: i64 = 0,
     trailer_limit_count: i64 = 0,
     trailer_limit_bytes: i64 = 0,

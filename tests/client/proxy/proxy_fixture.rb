@@ -60,6 +60,26 @@ module ProxyFixture
         sleep 2
         exchange.write("later")
         return
+      when "/timing", "/timing-upload"
+        if path == "/timing-upload" && exchange.request_body != "native timing upload"
+          raise "timed upload body mismatch"
+        end
+        exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </timing>\r\n\r\n")
+        exchange.flush
+        sleep 0.05
+        exchange.send_response(200)
+        exchange.send_header("Server-Timing", "upstream;dur=7")
+        exchange.send_header("X-Upstream-Connection", exchange.peer_port.to_s)
+        exchange.send_header("Trailer", "X-Upstream-Trailer, Server-Timing")
+        exchange.send_header("Transfer-Encoding", "chunked")
+        exchange.end_headers
+        exchange.write("5\r\nfirst\r\n")
+        exchange.flush
+        sleep 0.1
+        exchange.write("4\r\nlast\r\n0\r\nX-Upstream-Trailer: received\r\n")
+        exchange.write("Server-Timing: upstream-trailer;dur=11\r\n\r\n")
+        exchange.flush
+        return
       when "/reset"
         exchange.send_response(200)
         exchange.send_header("Content-Length", "1000000")
@@ -315,13 +335,53 @@ module ProxyFixture
       body, trailers = read_chunked_trailers(socket)
       raise "#{path} status #{code}" unless code == 200
       raise "#{path} body #{body.inspect}" unless body == expected_body
-      raise "#{path} trailers #{trailers.inspect}" unless trailers == expected_trailers
+      forwarded = trailers.reject { |name, _| name.downcase == "server-timing" }
+      raise "#{path} trailers #{trailers.inspect}" unless forwarded == expected_trailers
+      timing = trailers.select { |name, _| name.downcase == "server-timing" }.map(&:last).join(", ")
+      %w[response total proxy.response proxy.total].each do |name|
+        raise "#{path} missing #{name} trailer metric: #{timing.inspect}" unless timing.include?(name)
+      end
       if path == "/connection-trailers"
         raise "forwarded nominated trailer announcement" if fields(headers).fetch("trailer", "").include?("X-Hop")
       end
     ensure
       socket.close if socket
     end
+  end
+
+  def self.timing_case(port, path = "/timing", enabled = true, method = "GET", body = "")
+    socket = TCPSocket.new("127.0.0.1", port)
+    request = "#{method} #{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+    request << "Content-Length: #{body.bytesize}\r\n" unless body.empty?
+    request << "\r\n#{body}"
+    socket.write(request)
+    code, headers = FixtureHTTP.read_head(socket)
+    raise "timing status #{code}" unless code == 200
+    head_timing = headers.select { |name, _| name.downcase == "server-timing" }.map(&:last).join(", ")
+    expected_head = enabled ? %w[upstream proxy.idle proxy.connect proxy.request proxy.process] : %w[upstream]
+    expected_head.each do |name|
+      raise "missing #{name} in timing header: #{head_timing.inspect}" unless head_timing.include?(name)
+    end
+    generated = %w[connect request-header request-body request-total process response total proxy.idle
+                   proxy.connect proxy.request proxy.process proxy.response proxy.total]
+    if !enabled && generated.any? { |name| head_timing.include?("#{name};dur=") }
+      raise "timing Off generated metrics: #{head_timing.inspect}"
+    end
+    raise "HTTP/1 timing response not chunked" unless fields(headers)["transfer-encoding"] == "chunked"
+    body, trailers = read_chunked_trailers(socket)
+    raise "timing body #{body.inspect}" unless body == "firstlast"
+    trailer_timing = trailers.select { |name, _| name.downcase == "server-timing" }.map(&:last).join(", ")
+    expected_tail = enabled ? %w[upstream-trailer proxy.response proxy.total] : %w[upstream-trailer]
+    expected_tail.each do |name|
+      raise "missing #{name} in timing trailers: #{trailer_timing.inspect}" unless trailer_timing.include?(name)
+    end
+    if !enabled && generated.any? { |name| trailer_timing.include?("#{name};dur=") }
+      raise "timing Off generated trailers: #{trailer_timing.inspect}"
+    end
+    raise "upstream trailer lost: #{trailers.inspect}" unless trailers.include?(["X-Upstream-Trailer", "received"])
+    fields(headers).fetch("x-upstream-connection")
+  ensure
+    socket.close if socket
   end
 
   def self.duplex(port)
@@ -449,7 +509,8 @@ module ProxyFixture
       raise "missing final field" unless fields(headers)["x-final"] == "only"
       if fields(headers)["transfer-encoding"] == "chunked"
         body, trailers = read_chunked_trailers(socket)
-        raise "incorrect final trailer #{trailers.inspect}" unless trailers == [["X-Backend-Trailer", "end"]]
+        forwarded = trailers.reject { |name, _| name.downcase == "server-timing" }
+        raise "incorrect final trailer #{trailers.inspect}" unless forwarded == [["X-Backend-Trailer", "end"]]
       else
         body = FixtureHTTP.read_body(socket, code, headers, "GET")
       end
@@ -518,6 +579,11 @@ module ProxyFixture
         echo_cases(port, server.port)
         response_cases(port)
         trailer_cases(port)
+        first_connection = timing_case(port)
+        reused_connection = timing_case(port)
+        raise "upstream timed connection was not reused" unless first_connection == reused_connection
+        timing_case(port, "/timing-upload", true, "POST", "native timing upload")
+        timing_case(port, "/timing-off", false)
         raise "HTTP/2 proxy trailer fixture failed" unless system("node", File.join(__dir__, "trailers", "proxy_trailers.mjs"), port.to_s)
         duplex(port)
         reset_and_cancel(port)

@@ -63,7 +63,11 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
         options.representation_length = metadata.representation_length;
     }
     var wire: u8[>..] = [];
-    let plan = prepare_response_head(wire, response, options, slot.retained_cap);
+    if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off {
+        connection.timing[0].proxy = metadata.proxy_timing_early;
+    }
+
+    let plan = prepare_timed_h1_head(wire, response, options, slot.retained_cap, connection);
     if plan.error != ResponseError.None {
         return plan.error;
     }

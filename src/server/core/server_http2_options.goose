@@ -97,6 +97,16 @@ fn checked_buffer_mul(left: i64, right: i64) -> BufferSizeResult {
 // and one possible stream slot (41), plus alignment headroom.
 const RESPONSE_TRAILER_OWNER_BYTES = 64;
 const INFORMATIONAL_OWNER_DESCRIPTOR_BYTES = 320;
+const TIMING_OWNER_DESCRIPTOR_BYTES = 160;
+const TIMING_SIDECAR_BYTES = 96;
+
+fn timing_owner_bytes(options: ServerOptions) -> i64 {
+    return TIMING_OWNER_DESCRIPTOR_BYTES + (if options.server_timing_enabled {
+            TIMING_SIDECAR_BYTES
+        } else {
+            0
+        });
+}
 
 fn server_h1_informational_capacity(options: ServerOptions) -> i64 {
     return if options.send_informational == SendInformational.All {
@@ -121,10 +131,10 @@ fn checked_h2_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
             ..
         };
     }
-    let per_connection = 131200 + H2_MAX_STREAMS * 128;
+    let per_connection = 131200 + H2_MAX_STREAMS * 128 + 16;
     let stream_base = checked_buffer_add(262144 + RESPONSE_TRAILER_OWNER_BYTES
         + server_h2_informational_capacity(options)
-        + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES, server_http2_request_bytes(options));
+        + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES + timing_owner_bytes(options), server_http2_request_bytes(options));
     if !stream_base.ok {
         return BufferSizeResult {
             ok: false,
@@ -171,7 +181,8 @@ fn server_required_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
         }
     }
     per_connection = checked_buffer_add(per_connection.bytes, RESPONSE_TRAILER_OWNER_BYTES
-        + server_h1_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES);
+        + server_h1_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES
+        + timing_owner_bytes(options));
     if !per_connection.ok {
         return per_connection;
     }

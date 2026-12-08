@@ -18,6 +18,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
         return silly::ResponseError.InvalidLimits;
     }
     let capture_informational = silly::informational_enabled(ctx);
+    let capture_timing = silly::server_timing_enabled(ctx);
     let sink = ctx.stream_start;
     guard sink else {
         return silly::ResponseError.InvalidState;
@@ -36,6 +37,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
         tag: options.tag,
         poll_interval_ms: options.poll_interval_ms,
         inspection_bytes_max: options.inspection_bytes_max,
+        capture_timing: capture_timing,
         ..
     };
     if ctx.request.method.len > state.method.cap {
@@ -56,7 +58,8 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
             client.logger = logger;
             client.has_logger = true;
         }
-        state.failure.error = admit_proxy_request(state, ctx.request, options, client, fields, capture_informational);
+        state.failure.error = admit_proxy_request(state, ctx.request, options, client, fields,
+            capture_informational);
     }
     let result = silly::start_stream(ctx, 200, state);
     if result != silly::ResponseError.None {
@@ -103,7 +106,7 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             return ClientError.Invalid;
         },
     }
-    let admitted = submit_request(client, options.target_url, outgoing);
+    let admitted = submit_proxy_request(client, options.target_url, outgoing, state.capture_timing);
     if admitted.ok {
         state.upstream = admitted.request;
     }

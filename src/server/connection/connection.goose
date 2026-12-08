@@ -16,6 +16,12 @@ enum ConnectionPhase {
 struct Connection {
     listener_id: i64 = 0,
     accepted_ms: i64 = 0,
+    turn_ms: i64 = -1,
+    staged_ms: i64 = -1,
+    timing: TimingFacts[:] = EMPTY_TIMING_FACTS,
+    timing_pending: bool = false,
+    timing_head_bytes: i64 = 0,
+    timing_cap: i64 = 0,
     h2_allowed: bool = false,
     allow_h2c_upgrade: bool = false,
     h2_upgrading: bool = false,
@@ -144,7 +150,12 @@ fn reset_connection(connection: Connection&) {
         active_ms: connection.active_ms,
         ..
     };
+    let staged_ms = connection.staged_ms;
+    let timing = connection.timing;
+    reset_timing(timing);
     connection = next;
+    connection.staged_ms = staged_ms;
+    connection.timing = timing;
 }
 
 fn request_persistent(fields: HeaderView[:], minor: i32) -> bool {

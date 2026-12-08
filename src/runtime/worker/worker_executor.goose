@@ -125,6 +125,11 @@ fn stage_executor_reply<Tag>(connection: Connection&, buffers: ConnectionBuffers
     copy_server_bytes(buffers.body, reply.body);
     connection.head_bytes = reply.head.len - reply.terminal_bytes;
     connection.terminal_bytes = reply.terminal_bytes;
+    if connection.timing.len > 0 {
+        connection.timing[0] = reply.timing;
+    }
+    connection.timing_pending = reply.timing_pending;
+    connection.timing_cap = reply.timing_cap;
     connection.terminal_sent = 0;
     connection.body_bytes = reply.body.len;
     connection.head_sent = 0;

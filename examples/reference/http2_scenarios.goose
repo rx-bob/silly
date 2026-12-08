@@ -148,6 +148,7 @@ fn hint_route(ctx: Context&) {
 }
 
 fn http2_routes(router: silly::Router<Route>&) {
+    test_server_timing_routes(router);
     routes(router);
     test_status_mount(router);
     router.get("/trailers", Route.Trailers);
@@ -192,8 +193,33 @@ fn large_hint_route(ctx: Context&) {
     ctx.text(200, "hint-final");
 }
 
+fn timing_empty_status(target: u8[:]) -> i32 {
+    return if target == "/timing-enforce/empty" {
+        200
+    } else if target == "/timing-enforce/204" {
+        204
+    } else if target == "/timing-enforce/205" {
+        205
+    } else if target == "/timing-enforce/304" {
+        304
+    } else {
+        0
+    };
+}
+
 fn http2_handle(ctx: Context&, route: Route) {
-    if ctx.status_view != silly::StatusView.None {
+    let empty = timing_empty_status(ctx.request.target);
+    if empty != 0 {
+        ctx.respond_empty(empty);
+    } else if ctx.request.target == "/timing-fragmented-trailer" {
+        ctx.text(200, "ok");
+        let large: u8[16360] = ['x'; 16360];
+        ctx.trailer("X-Large", large);
+    } else if ctx.request.target == "/timing-hint-trailers" {
+        ctx.early_hints(HINT_FIELDS);
+        ctx.text(200, "hint-trailers");
+        ctx.trailer("X-Job-Result", "ready");
+    } else if ctx.status_view != silly::StatusView.None {
         test_status_handler(ctx);
     } else if ctx.request.target == "/hint-large" {
         large_hint_route(ctx);
@@ -232,10 +258,18 @@ thread_fn http2_worker(start: silly::WorkerStart, seed: i64) {
 }
 
 fn http2_stream_routes(router: silly::Router<Route>&, app: silly::NoState&) {
+    test_server_timing_routes(router);
     test_status_mount(router);
     router.get("/healthz", Route.Health);
     router.get("/stream/:id", Route.Stream);
     router.get("/deferred", Route.Service);
+    if test_server_timing_enabled() {
+        router.scope("/timing-enforce") {
+            group =>
+            group.get("/deferred", Route.Service);
+            group.get("/missing-stream", Route.Service);
+        };
+    }
     router.get("/hint-deferred", Route.Service);
     router.configure_early_hints(CONFIGURED_HINT_FIELDS);
     router.get("/trailers", Route.Trailers);
@@ -249,7 +283,14 @@ fn http2_stream_routes(router: silly::Router<Route>&, app: silly::NoState&) {
 }
 
 fn http2_stream_handle(ctx: silly::Context<silly::NoState, StreamState> & , route: Route) {
-    if ctx.status_view != silly::StatusView.None {
+    let empty = timing_empty_status(ctx.request.target);
+    if empty != 0 {
+        ctx.respond_empty(empty);
+    } else if ctx.request.target == "/timing-hint-trailers" {
+        ctx.early_hints(HINT_FIELDS);
+        ctx.text(200, "hint-trailers");
+        ctx.trailer("X-Job-Result", "ready");
+    } else if ctx.status_view != silly::StatusView.None {
         test_status_handler(ctx);
     } else if route == Route.CreateWorkspace {
         ctx.stream_input(200, StreamState {
@@ -260,9 +301,15 @@ fn http2_stream_handle(ctx: silly::Context<silly::NoState, StreamState> & , rout
                 ..
             });
     } else if route == Route.Service {
-        assert(ctx.stream(200, StreamState {
+        let status: i32 = if ctx.request.target == "/timing-enforce/missing-stream" {
+            404
+        } else {
+            200
+        };
+        assert(ctx.stream(status, StreamState {
                 payload: "deferred",
                 deferred: true,
+                status: status,
                 hint_gate: ctx.request.target == "/hint-deferred",
                 ..
             }) == silly::ResponseError.None);
@@ -324,7 +371,7 @@ fn http2_stream_step(state: StreamState&, event: silly::StreamEvent, out: silly:
             };
         }
         metadata.ready = true;
-        metadata.status = 200;
+        metadata.status = state.status;
         metadata.representation_length = state.payload.len;
         state.metadata_sent = true;
         return silly::StreamStep.Wait {
@@ -337,6 +384,7 @@ fn http2_stream_step(state: StreamState&, event: silly::StreamEvent, out: silly:
 }
 
 fn executor_routes(router: silly::Router<Route>&, app: silly::NoState&) {
+    test_server_timing_routes(router);
     let options = silly::RouteOptions {
         execution: silly::Execution.Lane {
             index: 0

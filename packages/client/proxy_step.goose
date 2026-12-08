@@ -43,7 +43,8 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
     if state.published && state.body_sent < state.body.len && out.bytes.len > 0 {
         return proxy_emit_owned(state, out);
     }
-    let status = snapshot(state.upstream);
+    let status = snapshot(state.upstream, state.capture_timing);
+    proxy_update_timing(state, status);
     if status.ok && status.informational_pending > 0 {
         return proxy_forward_informational(state, out, F);
     }
@@ -86,6 +87,7 @@ fn proxy_read_output<F>(state: ProxyTransfer&, status: ClientSnapshot, out: sill
         };
     }
     if status.status == ClientStatus.Complete {
+        proxy_update_timing(state, status);
         let terminal = proxy_finish_trailers(state, out);
         if terminal != ClientError.None {
             state.failure.error = terminal;
@@ -96,6 +98,12 @@ fn proxy_read_output<F>(state: ProxyTransfer&, status: ClientSnapshot, out: sill
         return silly::StreamStep.Done;
     }
     return proxy_wait(state);
+}
+
+fn proxy_update_timing(state: ProxyTransfer&, status: ClientSnapshot) {
+    if state.capture_timing && status.ok {
+        state.proxy_timing = status.proxy_timing;
+    }
 }
 
 fn proxy_forward_informational<F>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::StreamStep {
@@ -169,7 +177,7 @@ fn proxy_upload(state: ProxyTransfer&) -> ClientError {
     if state.input_sent < state.input.len {
         let copied = write_upload(state.upstream, state.input[state.input_sent..]);
         if !copied.ok {
-            let status = snapshot(state.upstream);
+            let status = snapshot(state.upstream, state.capture_timing);
             if status.ok && status.status == ClientStatus.Complete {
                 state.upload_finished = true;
                 state.input.clear();
@@ -188,7 +196,7 @@ fn proxy_upload(state: ProxyTransfer&) -> ClientError {
     if state.input_ended {
         let ended = finish_upload(state.upstream);
         if !ended.ok {
-            let status = snapshot(state.upstream);
+            let status = snapshot(state.upstream, state.capture_timing);
             if !status.ok || status.status != ClientStatus.Complete {
                 state.failure.phase = status.phase;
                 return ended.error;

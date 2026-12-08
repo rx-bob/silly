@@ -72,6 +72,44 @@ even an enabled request that receives no informational head allocates none.
 The existing notification descriptor signals new complete blocks without an
 extra empty-queue poll.
 
+## Proxy Server-Timing capture
+
+`proxy_response` reads the downstream request's prepared Server-Timing policy.
+When that policy is Off, it does not install curl debug callbacks or read timing
+milestones; an upstream `Server-Timing` field or trailer remains ordinary forwarded
+metadata. On and Enforce opt the request into five bounded monotonic timestamps in
+its native slot. The core has no dependency on this optional client package.
+
+The provider records backend transfer start before connection setup, readiness from
+libcurl's pre-request callback after DNS/TCP/TLS or connection reuse, the first final
+response head (interim 100/103 heads do not count), and successful network completion.
+The generated list uses these six durations when both endpoints were observed in
+order:
+
+- `proxy.idle`: downstream request start to backend transfer start.
+- `proxy.connect`: backend transfer start to request readiness.
+- `proxy.request`: request readiness to the observed end of the outbound request.
+- `proxy.process`: observed request-send end to the first final response head.
+- `proxy.response`: final response head to successful backend transfer completion.
+- `proxy.total`: request readiness to successful backend transfer completion.
+
+These are provider-observed transfer phases; downstream body consumption and trailer
+transmission are not included in the backend completion boundary.
+Request-send end uses the last outgoing `CURLINFO_HEADER_OUT` or `CURLINFO_DATA_OUT`
+event once a final response establishes request completion. The callback reads only
+the event type and monotonic timestamp; it does not inspect or copy header or body
+bytes. This is a provider-observed send boundary, not a socket-write acknowledgment.
+Early final responses during an unfinished upload therefore omit the send endpoint.
+Incomplete, failed, or unordered endpoint pairs are omitted.
+
+Silly accepts libcurl 7.85 or newer. `CURLINFO_POSTTRANSFER_TIME_T`, which could
+provide a different send milestone, starts in 8.10, so capture does not depend on
+it. The inspected local provider is libcurl 8.7.1 and uses the callback path. Proxy
+response and total trailer durations end at successful upstream network completion;
+downstream body drain and trailer delivery happen later and do not extend them.
+All facts are copied from the token/epoch-checked client slot into bounded stream
+metadata before the slot is released.
+
 `cancel(request)` requests worker-owned cancellation. Keep the request handle until
 its snapshot becomes terminal, then call `release(request)`. Release rejects live
 requests with `Busy`, invalidates the caller's handle on success, and explicitly

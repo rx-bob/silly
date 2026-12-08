@@ -60,6 +60,7 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connectio
         completion: connection.completion,
         response_policy: connection.response_policy,
         close_after_reply: connection.close_after_reply,
+        timing: timing_snapshot(connection.timing),
     };
     return submit_executor(executor, work);
 }
@@ -98,6 +99,9 @@ fn read_executing(connection: Connection&, staging: u8[:], events: i32, budget: 
     let result = connection_read(connection,
         staging[connection.staged_bytes..connection.staged_bytes + cap]);
     if result.status == silly_transport::IoStatus.Ready {
+        if connection.staged_bytes == 0 {
+            connection.staged_ms = connection.turn_ms;
+        }
         connection.staged_bytes += result.count;
     } else if result.status != silly_transport::IoStatus.WouldBlock
         && result.status != silly_transport::IoStatus.Interrupted {

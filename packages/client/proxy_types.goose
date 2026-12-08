@@ -49,6 +49,9 @@ struct ProxyTransfer {
     tag: u64 = 0,
     poll_interval_ms: i64 = 1,
     inspection_bytes_max: i64 = 0,
+    capture_timing: bool = false,
+    proxy_timing: silly::ProxyTimingFacts = silly::ProxyTimingFacts {
+    },
     input_enabled: bool = false,
     input_ended: bool = true,
     upload_finished: bool = true,

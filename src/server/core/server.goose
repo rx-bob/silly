@@ -121,6 +121,18 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
     var h2_requests: H2RequestSlot[..] = [..h2_stream_count];
     h2_requests.resize(h2_stream_count, H2RequestSlot {
         });
+    let timing_count = if options.server_timing_enabled {
+        h2_stream_count
+    } else {
+        0
+    };
+    var timing: TimingFacts[..] = [..timing_count];
+    timing.resize(timing_count, TimingFacts {
+        });
+    observe_timing_storage(options, true, timing.len);
+    for index in timing_count {
+        h2_requests[index].timing = timing[index..index + 1];
+    }
     let h2_request_count = h2_stream_count * server_http2_request_bytes(options);
     var h2_request: u8[..] = [..h2_request_count];
     h2_request.resize(h2_request_count, 0);
@@ -156,8 +168,6 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
 
 fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage) -> ServerResult {
-    var owned_listener = listener;
-    var owned_wake = wake;
     let access = driver_access_plan(driver);
     let access_render_count = access.formats.len * ACCESS_LOG_RECORD_MAX;
     var access_render_bytes: u8[..] = [..access_render_count];
@@ -175,6 +185,11 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
     var connections: Connection[..] = [..connection_count];
     connections.resize(connection_count, Connection {
         });
+    let timing_count = owner_timing_count(options);
+    var timing: TimingFacts[..] = [..timing_count];
+    timing.resize(timing_count, TimingFacts {
+        });
+    bind_owner_timing(connections, timing, options);
     let input_count = connection_count * options.limits.head_bytes_max;
     var input: u8[..] = [..input_count];
     input.resize(input_count, 0);
@@ -201,11 +216,8 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
     var events: i32[..] = [..poll_count];
     events.resize(poll_count, 0);
     var serving_hooks = hooks;
-    serving_hooks.access_input = input;
-    serving_hooks.access_head_stride = options.limits.head_bytes_max;
-    serving_hooks.access_header_fields = access_headers;
-    serving_hooks.access_header_stride = header_slots;
-    serving_hooks.access_render_bytes = access_render_bytes;
+    bind_access_storage(serving_hooks, input, access_headers, access_render_bytes, options.limits.head_bytes_max,
+        header_slots);
     var storage = ServerStorage {
         connections: connections,
         informational: informational,
@@ -223,7 +235,31 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
         http2: copy(http2),
         ..
     };
-    return run_owner_loop(storage, options, owned_listener, owned_wake, driver, O, Loop);
+    return run_owner_loop(storage, options, listener, wake, driver, O, Loop);
+}
+
+fn bind_access_storage(serving_hooks: HookState&, input: u8[:], access_headers: HeaderField[:],
+    access_render_bytes: u8[:], head_stride: i64, header_slots: i64) {
+    serving_hooks.access_input = input;
+    serving_hooks.access_head_stride = head_stride;
+    serving_hooks.access_header_fields = access_headers;
+    serving_hooks.access_header_stride = header_slots;
+    serving_hooks.access_render_bytes = access_render_bytes;
+}
+
+fn owner_timing_count(options: ServerOptions) -> i64 {
+    return if options.server_timing_enabled {
+        options.connections_max
+    } else {
+        0
+    };
+}
+
+fn bind_owner_timing(connections: Connection[:], timing: TimingFacts[:], options: ServerOptions) {
+    observe_timing_storage(options, false, timing.len);
+    for index in timing.len {
+        connections[index].timing = timing[index..index + 1];
+    }
 }
 
 fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,

@@ -244,11 +244,17 @@ fn h2c_reserve<D>(owner: H2OwnerStorage&, connection: Connection&, buffers: Conn
         return H2UpgradeResult.Fallback;
     }
     let request .= owner.requests[key.slot];
-    request = H2RequestSlot {
-    };
+    reset_h2_request_slot(request);
     status_h2_from_header(buffers.hooks.status_source, connection, key, true);
-    status_timing_phase(buffers.hooks.status_source, key.slot, true, key.slot_generation, 1, 2);
+    status_timing_phase(buffers.hooks.status_source, key.slot, true, key.slot_generation, 1, StatusPhaseSample {
+            phase: 2,
+            ..
+        });
     request.headers = decoded;
+    if request.timing.len > 0 && connection.timing.len > 0 {
+        request.timing[0] = connection.timing[0];
+        request.timing[0].body_ms = request.timing[0].head_ms;
+    }
     if !h2_prepare_request(request, connection, options, driver) {
         h2_stream_release(owner.streams, session.streams, key);
         session.generation = 0;
@@ -326,6 +332,7 @@ fn h2c_progress<D, H, E, O>(owner: H2OwnerStorage&, connection: Connection&, tur
         if result.status == silly_transport::IoStatus.Ready {
             connection.staged_read = 0;
             connection.staged_bytes = result.count;
+            connection.staged_ms = turn.now;
             if result.count > 0 {
                 connection.active_ms = turn.now;
             }

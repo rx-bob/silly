@@ -13,6 +13,8 @@ struct ResponseWireOptions {
     close: bool = true,
     representation_length: i64 = -1,
     stream_length: i64 = -1,
+    timing_trailer: bool = false,
+    timing_value: const u8[:] = "",
 }
 
 struct ResponseWirePlan {

@@ -18,6 +18,10 @@ struct LaneReply {
     header_list_bytes: i64 = 0,
     terminal_bytes: i64 = 0,
     terminal_header_list: i64 = 0,
+    timing: TimingFacts = TimingFacts {
+    },
+    timing_pending: bool = false,
+    timing_cap: i64 = 0,
 }
 
 fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
@@ -30,11 +34,7 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
             ..
         };
     }
-    var options = worker_server_options(start.server);
-    options.limits.head_bytes_max = start.options.head_bytes_max;
-    options.limits.body_bytes_max = start.options.body_bytes_max;
-    options.limits.output_bytes_max = start.options.response_body_bytes_max;
-    options.response_head_bytes_max = min(options.response_head_bytes_max, start.options.response_head_bytes_max);
+    let options = lane_server_options(start);
     if work.key.stream_id > 0 {
         return execute_h2_lane_work(start, work, driver, hooks, options, H, L, E);
     }
@@ -50,6 +50,10 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
         response_policy: work.response_policy,
         ..
     };
+    var timing: TimingFacts[1] = [work.timing];
+    if work.response_policy.server_timing != ServerTiming.Off {
+        connection.timing = timing;
+    }
     connection.informational.lane_key = work.key;
     connection.informational.lane_wake = start.owner_writers[work.key.owner];
     connection.completion.execution = ExecutionOutcome.Completed;
@@ -86,7 +90,19 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
         completion: connection.completion,
         close_after_reply: connection.close_after_reply,
         terminal_bytes: connection.terminal_bytes,
+        timing: timing_snapshot(connection.timing),
+        timing_pending: connection.timing_pending,
+        timing_cap: connection.timing_cap,
     };
+}
+
+fn lane_server_options(start: LaneStart) -> ServerOptions {
+    var options = worker_server_options(start.server);
+    options.limits.head_bytes_max = start.options.head_bytes_max;
+    options.limits.body_bytes_max = start.options.body_bytes_max;
+    options.limits.output_bytes_max = start.options.response_body_bytes_max;
+    options.response_head_bytes_max = min(options.response_head_bytes_max, start.options.response_head_bytes_max);
+    return options;
 }
 
 fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionBuffers,
@@ -99,6 +115,7 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
     }
     connection.http_minor = parsed.http_minor;
     let request = Request {
+        server_timing: connection.response_policy.server_timing,
         listener_id: connection.listener_id,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,

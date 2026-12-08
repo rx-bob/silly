@@ -54,6 +54,8 @@ struct H2ConnectionState {
     control_count: i64 = 0,
     header_fragment: u8[..H2_HEADER_BLOCK_MAX] = [],
     block_stream: i64 = 0,
+    block_started_ms: i64 = -1,
+    frame_started_ms: i64 = -1,
     block_end: bool = false,
     block_priority_error: bool = false,
     output_continuation: H2StreamKey = H2StreamKey {
@@ -80,6 +82,11 @@ struct H2ConnectionState {
 }
 
 struct H2RequestSlot {
+    timing: TimingFacts[:] = EMPTY_TIMING_FACTS,
+    timing_pending: bool = false,
+    timing_suppressed: bool = false,
+    timing_head_bytes: i64 = 0,
+    timing_cap: i64 = 0,
     headers: hpack::HpackFields = hpack::HpackFields {
     },
     admission: BodyAdmission = BodyAdmission {
@@ -127,6 +134,54 @@ struct H2RequestSlot {
     },
 }
 
+fn reset_h2_request_slot(request: H2RequestSlot&) {
+    reset_timing(request.timing);
+    let empty = H2RequestSlot {
+    };
+    request.timing_pending = empty.timing_pending;
+    request.timing_suppressed = empty.timing_suppressed;
+    request.timing_head_bytes = empty.timing_head_bytes;
+    request.timing_cap = empty.timing_cap;
+    request.headers = empty.headers;
+    request.admission = empty.admission;
+    request.policy = empty.policy;
+    request.completion = empty.completion;
+    request.access_selection = empty.access_selection;
+    request.access_started_us = empty.access_started_us;
+    request.access_timestamp = empty.access_timestamp;
+    request.access_peer = empty.access_peer;
+    request.request_count = empty.request_count;
+    request.request_received = empty.request_received;
+    request.response_count = empty.response_count;
+    request.response_sent = empty.response_sent;
+    request.response_base = empty.response_base;
+    request.response_acked = empty.response_acked;
+    request.stream_output = empty.stream_output;
+    request.stream_input = empty.stream_input;
+    request.stream_dispatched = empty.stream_dispatched;
+    request.running_permit = empty.running_permit;
+    request.streaming_permit = empty.streaming_permit;
+    request.pending = empty.pending;
+    request.pending_streaming = empty.pending_streaming;
+    request.execution_deadline = empty.execution_deadline;
+    request.input_delivered = empty.input_delivered;
+    request.input_end_delivered = empty.input_end_delivered;
+    request.output_finished = empty.output_finished;
+    request.cancelled = empty.cancelled;
+    request.header_block = empty.header_block;
+    request.header_sent = empty.header_sent;
+    request.terminal_bytes = empty.terminal_bytes;
+    request.terminal_header_list = empty.terminal_header_list;
+    request.header_started = empty.header_started;
+    request.response_ready = empty.response_ready;
+    request.response_header_list = empty.response_header_list;
+    request.expectation = empty.expectation;
+    request.discard_body = empty.discard_body;
+    request.head_valid = empty.head_valid;
+    request.response_started = empty.response_started;
+    request.informational = empty.informational;
+}
+
 let EMPTY_H2_CONNECTIONS: H2ConnectionState[0] = [];
 let EMPTY_H2_REQUESTS: H2RequestSlot[0] = [];
 let EMPTY_H2_BYTES: u8[0] = [];
@@ -150,6 +205,7 @@ struct H2Turn {
     events: i32 = 0,
     now: i64 = 0,
     dispatched: i64 = 0,
+    timing_stamp: i64 = -1,
 }
 
 fn h2_request_payload(owner: H2OwnerStorage&, slot: i64) -> u8[:] {
@@ -263,6 +319,7 @@ fn h2_slot_ready(owner: H2OwnerStorage&, session: H2ConnectionState&, index: i64
     }
     let head_end = request.header_block.len - request.terminal_bytes;
     return request.header_sent < head_end || !request.header_started
+        || (request.timing_pending && request.output_finished && request.response_sent == request.response_count)
         || (request.terminal_bytes > 0 && request.output_finished
         && request.response_sent == request.response_count && request.header_sent < request.header_block.len)
         || (request.stream_output && request.output_finished && request.response_sent == request.response_count)
@@ -401,45 +458,6 @@ fn h2_next_credit(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
         if stream.window.grant_pending > 0 && !owner.requests[key.slot].cancelled {
             let amount = h2_receive_offer(stream.window);
             return h2_offer_start(session.offer, 8, 0, key.stream_id, h2_u32(amount));
-        }
-    }
-    return false;
-}
-
-fn h2_output_ready(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
-    return session.failed || !h2_offer_empty(session.offer) || session.control_count > 0
-        || session.drain_phase == H2DrainPhase.AnnouncementPending
-        || session.drain_phase == H2DrainPhase.FinalPending
-        || session.output_continuation.slot >= 0 || session.ready_keys.len > 0
-        || h2_credit_ready(owner, session);
-}
-
-fn h2_schedule_output(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool {
-    if !h2_offer_empty(session.offer) {
-        return true;
-    }
-    if session.output_continuation.slot >= 0 {
-        if !h2_stream_current(owner.streams, session.output_continuation) {
-            h2_fail(session, 2);
-            return false;
-        }
-        return h2_schedule_slot(owner, session, session.output_continuation.slot);
-    }
-    if h2_next_control(owner, session) {
-        return true;
-    }
-    if session.failed {
-        return false;
-    }
-    if h2_next_credit(owner, session) {
-        return true;
-    }
-    while session.ready_keys.len > 0 {
-        let key = session.ready_keys[0];
-        h2_remove_key(session.ready_keys, key);
-        if h2_stream_current(owner.streams, key) && h2_slot_ready(owner, session, key.slot)
-            && h2_schedule_slot(owner, session, key.slot) {
-            return true;
         }
     }
     return false;

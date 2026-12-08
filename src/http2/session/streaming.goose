@@ -74,7 +74,15 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
             return false;
         }
     } else {
-        let plan = h2_encode_response(response, wire, session.settings.max_header_list_size, request.header_block);
+        let plan = h2_encode_timed_response(response, wire, request.header_block, request.timing, H2TimingOptions {
+                peer_limit: session.settings.max_header_list_size,
+                mode: request.policy.server_timing,
+                cap: stage.header_limit,
+                ..
+            });
+        request.timing_pending = plan.timing_pending;
+        request.timing_head_bytes = plan.timing_head_bytes;
+        request.timing_cap = stage.header_limit;
         if plan.error != ResponseError.None
             || (response.trailer_count > 0 && request.header_block.len > stage.header_limit) {
             return false;
@@ -99,11 +107,11 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
     }
     owner.streams.producer_active.push(stage.key.slot);
     request.stream_output = true;
-    request.stream_input = stage.input && slot.input_enabled && !request.output_finished;
-    request.stream_dispatched = true;
     if slot.deferred {
         request.output_finished = false;
     }
+    request.stream_input = stage.input && slot.input_enabled && !request.output_finished;
+    request.stream_dispatched = true;
     h2_mark_ready(owner, session, stage.key);
     return true;
 }
@@ -134,7 +142,18 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
     if slot.request_method == "HEAD" || metadata.status == 304 {
         options.representation_length = metadata.representation_length;
     }
-    let plan = h2_encode_response(response, options, session.settings.max_header_list_size, request.header_block);
+    if request.timing.len > 0 && request.policy.server_timing != ServerTiming.Off {
+        request.timing[0].proxy = metadata.proxy_timing_early;
+    }
+    let plan = h2_encode_timed_response(response, options, request.header_block, request.timing, H2TimingOptions {
+            peer_limit: session.settings.max_header_list_size,
+            mode: request.policy.server_timing,
+            cap: slot.retained_cap,
+            ..
+        });
+    request.timing_pending = plan.timing_pending;
+    request.timing_head_bytes = plan.timing_head_bytes;
+    request.timing_cap = slot.retained_cap;
     if plan.error != ResponseError.None
         || (response.trailer_count > 0 && request.header_block.len > slot.retained_cap) {
         return false;
@@ -363,6 +382,17 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
         h2_release_streaming_permit(session, request);
     }
     let metadata .= producer.continuation.metadata;
+    if request.timing_pending && request.timing.len > 0 {
+        request.timing[0].proxy = metadata.proxy_timing_completed;
+        request.timing_suppressed = metadata.header_fields.len + (if request.timing_head_bytes > 0 {
+                1
+            } else {
+                0
+            })
+            >= metadata.trailer_limit_count
+            || TIMING_TRAILER_RESERVE > metadata.trailer_limit_bytes
+            - metadata.header_bytes.len - request.timing_head_bytes;
+    }
     if slot.trailers_eligible && metadata.trailer_count > 0 {
         let before = request.header_block.len;
         let size = h2_append_trailer_block(request.header_block,
@@ -375,6 +405,13 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
         request.terminal_header_list = size;
     }
     request.output_finished = true;
+    if request.timing_pending && !request.timing_suppressed && request.timing.len > 0 && request.header_started
+        && request.header_sent >= request.header_block.len - request.terminal_bytes
+        && request.response_sent == request.response_count
+        && (h2_offer_empty(session.offer) || !h2_stream_key_equal(session.offer.stream, key))
+        && request.timing[0].terminal_ms < 0 {
+        request.timing[0].terminal_ms = timing_clock();
+    }
     request.stream_input = false;
     return true;
 }

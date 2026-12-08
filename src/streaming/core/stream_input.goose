@@ -65,8 +65,15 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         return;
     }
     if connection.reader.status == BodyStatus.Complete {
-        status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
-            connection.request_generation, 2);
+        status_h1_phase(buffers.hooks.status_source, connection, StatusPhaseSample {
+                phase: 2,
+                stamp: if connection.timing.len > 0 {
+                    connection.timing[0].body_ms
+                } else {
+                    -1
+                },
+                ..
+            });
         slot.input_ended = true;
         slot.input_stepped = true;
         stream_resume(slot.producer, slot.producer.continuation.key, StreamEvent.InputEnd, turn.now, turn.offer, F);
@@ -85,6 +92,7 @@ fn read_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         if read.status == silly_transport::IoStatus.Ready {
             connection.staged_read = 0;
             connection.staged_bytes = read.count;
+            connection.staged_ms = turn.now;
             connection.received_bytes += read.count;
             if read.count > 0 {
                 connection.active_ms = turn.now;
@@ -115,8 +123,19 @@ fn decode_stream_input<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         decoded[..capacity], options.work_bytes_per_turn);
     connection.staged_read += result.consumed;
     if result.status == BodyStatus.Complete {
-        status_timing_phase(buffers.hooks.status_source, connection.slot, false, connection.generation,
-            connection.request_generation, 2);
+        if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off
+            && connection.timing[0].body_ms < 0 {
+            connection.timing[0].body_ms = now;
+        }
+        status_h1_phase(buffers.hooks.status_source, connection, StatusPhaseSample {
+                phase: 2,
+                stamp: if connection.timing.len > 0 {
+                    connection.timing[0].body_ms
+                } else {
+                    -1
+                },
+                ..
+            });
     }
     if body_terminal(result.status) && result.status != BodyStatus.Complete {
         var failure = ResponseFailure {

@@ -100,6 +100,7 @@ struct RouteEntry<R> {
     policy: RoutePolicy = RoutePolicy {
     },
     response_policy: i64 = -1,
+    server_timing: ServerTiming = ServerTiming.Off,
     early_start: i64 = 0,
     early_count: i64 = 0,
     scope: i64 = 0,
@@ -193,6 +194,7 @@ root struct Router<R> {
     early_fields: HeaderField[>..] = [],
 }
 struct RoutePlan<R> {
+    server_timing_enabled: bool = false,
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
     entries: const RouteEntry<R>[:],

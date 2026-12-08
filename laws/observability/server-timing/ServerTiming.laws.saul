@@ -1,0 +1,82 @@
+# One serialized owner. Times are available monotonic ticks; bounded
+# representable deltas and successful writes reporting exactly their count
+# are assumptions. Physical clock precision, TLS and libcurl are external.
+def timing_pending(mode: Nat, h2: Bool, h11: Bool, chunked: Bool, eligible: Bool) : Bool
+  mode > 0 and (h2 or (h11 and (chunked or mode == 2))) and eligible
+end
+
+machine ServerTiming
+  field generation: Nat
+  field mode: Nat
+  field h2: Bool
+  field chunked: Bool
+  field early: Bool
+  field pending: Bool
+  field head: Bool
+  field remaining: Nat
+  field producer: Bool
+  field early_time: Nat
+  field frozen: Bool
+  field duration: Nat
+  field cancelled: Bool
+
+  init()
+  action reserve(generation: Nat, mode: Nat, h2: Bool, h11: Bool, chunked: Bool, eligible: Bool, body: Nat, producer: Bool, time: Nat)
+  action advance(generation: Nat, head: Bool, count: Nat, producer: Bool, time: Nat)
+  action cancel(generation: Nat)
+
+  law :off_emits_no_automatic_metrics do |s: ServerTiming, generation: Nat, h2: Bool, h11: Bool, chunked: Bool, eligible: Bool, body: Nat, producer: Bool, time: Nat|
+    case s.reserve(generation,0,h2,h11,chunked,eligible,body,producer,time)
+    when StepResult.accepted(n) then not n.early and not n.pending and not n.frozen
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :on_preserves_fixed_h1 do |s: ServerTiming, generation: Nat, h11: Bool, eligible: Bool, body: Nat, producer: Bool, time: Nat|
+    case s.reserve(generation,1,false,h11,false,eligible,body,producer,time)
+    when StepResult.accepted(n) then not n.chunked and not n.pending and n.early
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :enforce_eligible_h1_only do |s: ServerTiming, generation: Nat, h11: Bool, eligible: Bool, body: Nat, producer: Bool, time: Nat|
+    case s.reserve(generation,2,false,h11,false,eligible,body,producer,time)
+    when StepResult.accepted(n) then n.chunked == (h11 and eligible) and n.pending == (h11 and eligible)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :h2_terminal_independent_of_credit do |s: ServerTiming, generation: Nat, body: Nat, producer: Bool, time: Nat|
+    case s.reserve(generation,1,true,false,false,true,body,producer,time)
+    when StepResult.accepted(n) then n.pending and not n.chunked
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :late_requires_head_body_producer do |s: ServerTiming, generation: Nat, head: Bool, count: Nat, producer: Bool, time: Nat|
+    case s.advance(generation,head,count,producer,time)
+    when StepResult.accepted(n) then if n.frozen and not s.frozen then n.head and n.remaining == 0 and n.producer and s.pending and not s.cancelled else true end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :frozen_is_immutable do |s: ServerTiming, generation: Nat, head: Bool, count: Nat, producer: Bool, time: Nat|
+    case s.advance(generation,head,count,producer,time)
+    when StepResult.accepted(n) then if s.frozen then n.frozen and n.duration == s.duration else true end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :stale_generation_inert do |s: ServerTiming, generation: Nat, head: Bool, count: Nat, producer: Bool, time: Nat|
+    case s.advance(generation,head,count,producer,time)
+    when StepResult.accepted(n) then if generation != s.generation then n.duration == s.duration and n.frozen == s.frozen and n.remaining == s.remaining else true end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :cancel_suppresses_pending_suffix do |s: ServerTiming, generation: Nat|
+    case s.cancel(generation)
+    when StepResult.accepted(n) then if generation == s.generation then n.cancelled and not n.pending and n.frozen == s.frozen else true end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :positive_unequal_snapshot do
+    case ServerTiming.new(generation: 1, mode: 2, h2: false, chunked: true, early: true, pending: true, head: false, remaining: 2, producer: true, early_time: 10, frozen: false, duration: 0, cancelled: false).advance(1,true,2,true,31)
+    when StepResult.accepted(n) then n.frozen and n.duration == 21
+    when StepResult.rejected(_) then false
+    end
+  end
+end

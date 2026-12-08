@@ -33,8 +33,15 @@ fn prepare_response_head(out: u8[>..]&, response: Response&,
     let prefix = str("HTTP/1.", options.http_minor, " ", response.status, " ", reason, "\r\n");
     var framing = response_framing_lines(plan, options.http_minor);
     if plan.trailers {
-        let names = response_trailer_names(response.header_fields[response_head_count(response)..],
+        var names = response_trailer_names(response.header_fields[response_head_count(response)..],
             response.header_bytes);
+        if options.timing_trailer && response_trailer_index(response.header_fields[response_head_count(response)..],
+            response.header_bytes, "Server-Timing") < 0 {
+            if names.len > 0 {
+                names.append(", ");
+            }
+            names.append("Server-Timing");
+        }
         framing.append("Trailer: ");
         framing.append(names);
         framing.append("\r\n");
@@ -42,7 +49,12 @@ fn prepare_response_head(out: u8[>..]&, response: Response&,
     if prefix.len > cap || framing.len > cap - prefix.len || 2 > cap - prefix.len - framing.len {
         plan.error = ResponseError.HeaderBytesLimit;
     } else {
-        plan.error = response_field_size(response, cap - prefix.len - framing.len - 2);
+        let extra = if options.timing_value.len == 0 {
+            0
+        } else {
+            options.timing_value.len + 17
+        };
+        plan.error = response_field_size(response, cap - prefix.len - framing.len - 2 - extra);
     }
     if plan.error == ResponseError.None && plan.trailers {
         var ending: u8[>..] = [];
@@ -53,6 +65,12 @@ fn prepare_response_head(out: u8[>..]&, response: Response&,
         out.append(prefix);
         out.append(framing);
         append_response_fields(out, response);
+        if options.timing_value.len > 0 {
+            append_wire_field(out, HeaderView {
+                    name: "Server-Timing",
+                    value: options.timing_value
+                });
+        }
         out.append("\r\n");
     }
     return plan;
@@ -88,6 +106,10 @@ fn append_wire_field(out: u8[>..]&, field: HeaderView) {
 }
 
 fn response_field_size(response: Response&, capacity: i64) -> ResponseError {
+    if capacity < 0 {
+        return ResponseError.HeaderBytesLimit;
+    }
+
     if response.header_fields.len > response.limits.header_count_max {
         return ResponseError.HeaderCountLimit;
     }

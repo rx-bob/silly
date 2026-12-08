@@ -157,6 +157,7 @@ fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
     method: u8[:], target: u8[:], fields: HeaderView[:]) -> ResponsePolicyState {
     var state = ResponsePolicyState {
         emit_request_errors: global_request_errors(plan),
+        server_timing: global_server_timing(plan),
         ..
     };
     if selected.result == RouteMatchResult.InvalidPlan {
@@ -166,9 +167,15 @@ fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
     let path = route_request_path(target);
     if route_request_check(path, plan.limits) != RouteMatchResult.Matched {
         state.emit_request_errors = selected_request_errors(plan, selected.scope, "");
+        state.server_timing = selected_server_timing(plan, selected.scope, "");
         return state;
     }
     state.emit_request_errors = selected_request_errors(plan, selected.scope, path);
+    state.server_timing = if selected.route_id >= 0 {
+        plan.entries[selected.route_id].server_timing
+    } else {
+        selected_server_timing(plan, selected.scope, path)
+    };
     let index = if selected.route_id >= 0 {
         plan.entries[selected.route_id].response_policy
     } else {
@@ -228,6 +235,7 @@ fn resolve_response_policy<R>(driver: RoutePlan<R>&, parsed: ParsedHead,
     if admission.host.status == HostSelectStatus.Unmatched {
         return ResponsePolicyState {
             emit_request_errors: global_request_errors(driver),
+            server_timing: global_server_timing(driver),
             ..
         };
     }
@@ -246,4 +254,92 @@ fn resolve_response_policy<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHea
 fn resolve_response_policy<R, A>(driver: LifecycleDriver<R, A> & , parsed: ParsedHead,
     fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
     return resolve_response_policy(driver.plan, parsed, fields, admission);
+}
+
+fn server_timing<R>(router: Router<R>&, mode: ServerTiming) {
+    if !response_policy_ready(router) {
+        return;
+    }
+    for previous in router.response_policies {
+        if previous.timing_declared && previous.scope == router.current_scope
+            && previous.prefix_bytes == router.prefix_bytes
+            && router.bytes[previous.prefix_start..previous.prefix_start + previous.prefix_bytes]
+            == router.bytes[router.prefix_start..router.prefix_start + router.prefix_bytes] {
+            route_fail(router, RouteError.InvalidPolicy);
+            return;
+        }
+    }
+    var entry = inherited_response_policy(router);
+    entry.timing_declared = true;
+    entry.server_timing = mode;
+    router.current_response_policy = router.response_policies.len;
+    router.response_policies.push(entry);
+}
+
+fn global_server_timing<R>(plan: RoutePlan<R>) -> ServerTiming {
+    if !plan.server_timing_enabled {
+        return ServerTiming.Off;
+    }
+    var mode = ServerTiming.Off;
+    for entry in plan.response_policies {
+        if entry.timing_declared && entry.scope == 0 && entry.prefix_bytes == 0 {
+            mode = entry.server_timing;
+        }
+    }
+    return mode;
+}
+
+fn selected_server_timing<R>(plan: RoutePlan<R>, scope: i64, path: u8[:]) -> ServerTiming {
+    if !plan.server_timing_enabled {
+        return ServerTiming.Off;
+    }
+    var mode = global_server_timing(plan);
+    var length: i64 = -1;
+    for entry in plan.response_policies {
+        if !entry.timing_declared || entry.scope != scope || entry.prefix_bytes < length {
+            continue;
+        }
+        let prefix = plan.bytes[entry.prefix_start..entry.prefix_start + entry.prefix_bytes];
+        if entry.prefix_bytes == 0 || response_policy_prefix(prefix, path) {
+            mode = entry.server_timing;
+            length = entry.prefix_bytes;
+        }
+    }
+    return mode;
+}
+
+fn server_timing_any<R>(plan: RoutePlan<R>) -> bool {
+    return plan.server_timing_enabled;
+}
+
+fn global_server_timing(driver: NoState&) -> ServerTiming {
+    return ServerTiming.Off;
+}
+
+fn global_server_timing<R, A>(driver: RouteDriver<R, A> & ) -> ServerTiming {
+    return global_server_timing(driver.plan);
+}
+
+fn global_server_timing<R, A>(driver: LifecycleDriver<R, A> & ) -> ServerTiming {
+    return global_server_timing(driver.plan);
+}
+
+fn global_server_timing<R, A, S>(driver: StreamDriver<R, A, S> & ) -> ServerTiming {
+    return global_server_timing(driver.lifecycle.plan);
+}
+
+fn server_timing_any(driver: NoState&) -> bool {
+    return false;
+}
+
+fn server_timing_any<R, A>(driver: RouteDriver<R, A> & ) -> bool {
+    return server_timing_any(driver.plan);
+}
+
+fn server_timing_any<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
+    return server_timing_any(driver.plan);
+}
+
+fn server_timing_any<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
+    return server_timing_any(driver.lifecycle.plan);
 }
