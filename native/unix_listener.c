@@ -11,7 +11,6 @@
 
 #include "transport_internal.h"
 
-// Adapters for platform-specific sockaddr_un, account and stat layouts.
 typedef struct {
     uint64_t *data;
     int64_t len;
@@ -55,7 +54,10 @@ int64_t silly_unix_bind(int32_t fd, silly_bytes path) {
 #ifdef __APPLE__
     address.sun_len = (uint8_t)length;
 #endif
-    return bind(fd, (struct sockaddr *)&address, length) == 0 ? 0 : silly_failure(errno);
+    if (bind(fd, (struct sockaddr *)&address, length) < 0) {
+        return silly_failure(errno);
+    }
+    return 0;
 }
 
 int64_t silly_unix_parent(silly_bytes name) {
@@ -64,7 +66,10 @@ int64_t silly_unix_parent(silly_bytes name) {
         return silly_failure(EINVAL);
     }
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    return fd >= 0 ? fd : silly_failure(errno);
+    if (fd < 0) {
+        return silly_failure(errno);
+    }
+    return fd;
 }
 
 int64_t silly_unix_identity(int32_t parent, silly_bytes name, silly_uint64s identity) {
@@ -74,7 +79,10 @@ int64_t silly_unix_identity(int32_t parent, silly_bytes name, silly_uint64s iden
     }
     struct stat status;
     if (fstatat(parent, path, &status, AT_SYMLINK_NOFOLLOW) < 0) {
-        return errno == ENOENT ? 0 : silly_failure(errno);
+        if (errno == ENOENT) {
+            return 0;
+        }
+        return silly_failure(errno);
     }
     if (!S_ISSOCK(status.st_mode)) {
         return 2;
@@ -89,9 +97,10 @@ int64_t silly_unix_chown(int32_t parent, silly_bytes name, uint64_t uid, uint64_
     if (!copy_text(name, path, sizeof path)) {
         return silly_failure(EINVAL);
     }
-    return fchownat(parent, path, (uid_t)uid, (gid_t)gid, AT_SYMLINK_NOFOLLOW) == 0
-               ? 0
-               : silly_failure(errno);
+    if (fchownat(parent, path, (uid_t)uid, (gid_t)gid, AT_SYMLINK_NOFOLLOW) < 0) {
+        return silly_failure(errno);
+    }
+    return 0;
 }
 
 int64_t silly_unix_chmod(int32_t parent, silly_bytes name, int32_t mode) {
@@ -99,8 +108,10 @@ int64_t silly_unix_chmod(int32_t parent, silly_bytes name, int32_t mode) {
     if (!copy_text(name, path, sizeof path)) {
         return silly_failure(EINVAL);
     }
-    // The managed parent contract excludes changes between identity check and chmod.
-    return fchmodat(parent, path, (mode_t)mode, 0) == 0 ? 0 : silly_failure(errno);
+    if (fchmodat(parent, path, (mode_t)mode, 0) < 0) {
+        return silly_failure(errno);
+    }
+    return 0;
 }
 
 int64_t silly_unix_unlink(int32_t parent, silly_bytes name) {
@@ -108,11 +119,17 @@ int64_t silly_unix_unlink(int32_t parent, silly_bytes name) {
     if (!copy_text(name, path, sizeof path)) {
         return silly_failure(EINVAL);
     }
-    return unlinkat(parent, path, 0) == 0 ? 0 : silly_failure(errno);
+    if (unlinkat(parent, path, 0) < 0) {
+        return silly_failure(errno);
+    }
+    return 0;
 }
 
 int64_t silly_unix_listen(int32_t fd) {
-    return listen(fd, 128) == 0 ? 0 : silly_failure(errno);
+    if (listen(fd, 128) < 0) {
+        return silly_failure(errno);
+    }
+    return 0;
 }
 
 int64_t silly_unix_user(silly_bytes name, silly_uint64s ids) {

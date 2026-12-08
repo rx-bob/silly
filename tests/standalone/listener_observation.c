@@ -87,7 +87,6 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len) {
 }
 #endif
 
-// Account operations and only the configured Unix fixture basename.
 static void path_event(const char *path, char key) {
     if (strcmp(path, "http.sock") == 0) {
         event(key);
@@ -96,11 +95,11 @@ static void path_event(const char *path, char key) {
 
 #ifdef __APPLE__
 #define OBSERVED(name) observed_##name
-#define REAL(name, type) name
+#define REAL(name) name
 #define REGISTER(name) INTERPOSE(observed_##name, name)
 #else
 #define OBSERVED(name) name
-#define REAL(name, type) real_##name
+#define REAL(name) real_##name
 #define REGISTER(name)
 #define LOOKUP(name)                                                                               \
     void *symbol = dlsym(RTLD_NEXT, #name);                                                        \
@@ -121,7 +120,7 @@ static
     LOOKUP(getpwnam_r);
 #endif
     event('u');
-    return REAL(getpwnam_r, unused)(name, entry, buf, size, result);
+    return REAL(getpwnam_r)(name, entry, buf, size, result);
 }
 
 REGISTER(getpwnam_r);
@@ -136,7 +135,7 @@ static
     LOOKUP(getgrnam_r);
 #endif
     event('g');
-    return REAL(getgrnam_r, unused)(name, entry, buf, size, result);
+    return REAL(getgrnam_r)(name, entry, buf, size, result);
 }
 
 REGISTER(getgrnam_r);
@@ -150,7 +149,7 @@ static
     LOOKUP(fstatat);
 #endif
     path_event(name, 'i');
-    return REAL(fstatat, unused)(fd, name, status, flags);
+    return REAL(fstatat)(fd, name, status, flags);
 }
 
 REGISTER(fstatat);
@@ -164,7 +163,7 @@ static
     LOOKUP(fchownat);
 #endif
     path_event(name, 'o');
-    return REAL(fchownat, unused)(fd, name, uid, gid, flags);
+    return REAL(fchownat)(fd, name, uid, gid, flags);
 }
 
 REGISTER(fchownat);
@@ -178,7 +177,7 @@ static
     LOOKUP(fchmodat);
 #endif
     path_event(name, 'm');
-    return REAL(fchmodat, unused)(fd, name, mode, flags);
+    return REAL(fchmodat)(fd, name, mode, flags);
 }
 
 REGISTER(fchmodat);
@@ -192,7 +191,7 @@ static
     LOOKUP(unlinkat);
 #endif
     path_event(name, 'd');
-    return REAL(unlinkat, unused)(fd, name, flags);
+    return REAL(unlinkat)(fd, name, flags);
 }
 
 REGISTER(unlinkat);
