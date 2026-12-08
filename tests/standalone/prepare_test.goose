@@ -6,10 +6,11 @@ import tls from "../../packages/tls";
 import os;
 import std;
 
+import cli.configuration.types;
 import cli.prepare;
 import cli.site;
 
-fn prepare_once(path: const u8[:], expected: bool) {
+fn prepare_once(path: const u8[:], expected: bool, included_listener: const u8[:] = "") {
     var entries: silly::RouteEntry<standalone::Route>[>..] = [];
     var segments: silly::RouteSegment[>..] = [];
     var bytes: u8[>..] = [];
@@ -27,6 +28,18 @@ fn prepare_once(path: const u8[:], expected: bool) {
         assert(plan.issue.error == silly::RouteError.None);
         assert(prepared.app.mounts.len == 2);
         assert(prepared.owns_roots);
+        if included_listener.len > 0 {
+            assert(prepared.listen_kind == standalone::ListenKind.Unix);
+            assert(prepared.unix_path == "missing-parent/run.sock");
+            assert(prepared.unix_owner == "unresolved-owner");
+            assert(prepared.unix_group == "unresolved-group");
+            assert(prepared.unix_permission == 416);
+            assert(prepared.unix_owner_origin.line == 3);
+            assert(prepared.unix_group_origin.line == 4);
+            assert(prepared.unix_permission_origin.line == 5);
+            assert(prepared.unix_path_origin.source == included_listener);
+            assert(prepared.unix_path_origin.parent_source == path);
+        }
     } else {
         assert(prepared.app.mounts.len == 1);
         assert(!prepared.owns_roots);
@@ -59,5 +72,15 @@ fn::main() {
         prepare_once(path, true);
         assert(next_root_descriptor() == descriptor);
     }
+    let included_listener = str(path, ".listen");
+    let listener = str("type: unix\nport: missing-parent/run.sock\nowner: unresolved-owner\n",
+        "group: unresolved-group\npermission: 640\n");
+    assert(write_file(included_listener, listener));
+    let included = str("listen: !file ", included_listener, "\n",
+        "hosts: {local.test: {paths: {/: [{file.dir: /}, {file.dir: /}]}}}");
+    assert(write_file(path, included));
+    prepare_once(path, true, included_listener);
+    assert(next_root_descriptor() == descriptor);
+    assert(delete_file(included_listener));
     assert(delete_file(path));
 }

@@ -1,1 +1,1 @@
-c_sources = ["native/control.c", "native/files.c", "native/transport.c", "native/access_log_sink.c"];
+c_sources = ["native/control.c", "native/files.c", "native/transport.c", "native/unix_listener.c", "native/access_log_sink.c"];

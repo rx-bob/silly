@@ -26,6 +26,7 @@ fn failed_resolve(host: const u8[:], port: i32, errors: i32[:]) -> i64 {
 }
 
 fn::main() {
+    unix_activation_fixture();
     duplicate_fixture(false);
     duplicate_fixture(true);
     let invalid_host = silly_transport::resolve_endpoints("local\x00host", 8080, true);
@@ -105,4 +106,19 @@ fn duplicate_fixture(over: bool) {
         silly_transport::ActivationError.None
     };
     assert(plan.error == expected);
+}
+
+fn unix_activation_fixture() {
+    for path in["", "run/", "run/.", "run/..", "run/\x00name"] {
+        let result = silly_transport::acquire_unix(path, "", "", -1, false);
+        assert(result.stage == silly_transport::UnixStage.Bind);
+        assert(result.listener.fd < 0);
+        assert(result.path.parent.fd < 0);
+    }
+    let group_only = silly_transport::acquire_unix("unused.sock", "", "group", -1, false);
+    assert(group_only.stage == silly_transport::UnixStage.Group);
+    let mode = silly_transport::acquire_unix("unused.sock", "", "", 512, false);
+    assert(mode.stage == silly_transport::UnixStage.Permission);
+    let owner = silly_transport::acquire_unix("unused.sock", "a\x00b", "", -1, false);
+    assert(owner.stage == silly_transport::UnixStage.Owner);
 }

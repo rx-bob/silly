@@ -5,9 +5,13 @@ import silly from "../..";
 import std;
 
 import cli.config;
+import cli.configuration.types;
+import cli.configuration.unix_listener;
 
 fn::main() {
     check_listen_forms();
+    check_unix_forms();
+    check_unix_validation();
     check_layered();
     check_validation();
     check_failed_replacement();
@@ -147,4 +151,80 @@ fn check_listen_forms() {
     assert(!config.has_address);
     assert(standalone::parse_config("site.conf",
         "hosts: {one.test: {listen: 8080, paths: {/: {file.dir: a}}}, two.test: {listen: {port: 8080}, paths: {/: {file.dir: b}}}}", config).ok);
+}
+
+fn check_unix_forms() {
+    var config = standalone::Config {
+    };
+    let suffix = "\nhosts: {one.test: {paths: {/: {file.dir: public}}}}";
+    let common = str("listen:\n  type: unix\n  port: run/http.sock\n  permission: 660", suffix);
+    assert(standalone::parse_config("config/site.conf", common, config).ok);
+    assert(config.listen_kind == standalone::ListenKind.Unix);
+    assert(config.unix_path == "run/http.sock");
+    assert(config.unix_permission == 432);
+    assert(config.unix_path_mark.line == 3);
+    assert(config.unix_permission_mark.line == 4);
+    assert(config.actions[0].root_path == "config/public");
+    let json = str("{\"listen\":{\"type\":\"unix\",\"port\":\"run.sock\",\"permission\":600,",
+        "\"owner\":\"any-user\",\"group\":\"any-group\"},\"hosts\":{\"one.test\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}");
+    assert(standalone::parse_config("site.conf", json, config).ok);
+    assert(config.unix_owner == "any-user");
+    assert(config.unix_group == "any-group");
+    assert(config.unix_permission == 384);
+    let hosts = str("hosts: {one.test: {listen: {type: unix, port: x, permission: '0660'}, ",
+        "paths: {/: {file.dir: a}}}, two.test: {listen: {type: unix, port: x, permission: 660}, ",
+        "paths: {/: {file.dir: b}}}}");
+    assert(standalone::parse_config("site.conf", hosts, config).ok);
+    let alias = str("stash: &opts {type: unix, port: test.sock, owner: unknown-local, permission: 000}\n",
+        "listen: *opts", suffix);
+    assert(standalone::parse_config("site.conf", alias, config).ok);
+    assert(config.unix_permission == 0);
+    assert(config.unix_owner == "unknown-local");
+    assert(config.unix_group.len == 0);
+    var path: u8[>..] = [];
+    path.resize(silly_transport::silly_unix_path_limit(), 'a');
+    let boundary = str("listen: {type: unix, port: ", path, "}", suffix);
+    assert(standalone::parse_config("site.conf", boundary, config).ok);
+    assert(config.unix_path == path);
+    assert(config.unix_permission == -1);
+    let utf8_boundary = str("listen: {type: unix, port: ", path[..path.len - 2], "é}", suffix);
+    assert(standalone::parse_config("site.conf", utf8_boundary, config).ok);
+    let too_long = str("listen: {type: unix, port: ", path[..path.len - 1], "é}", suffix);
+    assert(!standalone::parse_config("site.conf", too_long, config).ok);
+    assert(!config.has_listener);
+    assert(config.unix_path.len == 0);
+    assert(standalone::parse_config("site.conf", str("listen: {type: tcp, port: 8080}", suffix), config).ok);
+    assert(config.listen_kind == standalone::ListenKind.Tcp);
+    assert(config.port == 8080);
+}
+
+fn check_unix_validation() {
+    let suffix = "\nhosts: {one.test: {paths: {/: {file.dir: public}}}}";
+    for fields in["port: ''", "port: /", "port: run/", "port: run/.", "port: run/..", "port: 'x', owner: ''",
+        "port: x, group: staff", "port: x, owner: me, group: []", "port: x, host: localhost",
+        "port: x, permission: -1", "port: x, permission: +7", "port: x, permission: 680",
+        "port: x, permission: '600a'", "port: x, permission: 1000", "port: x, permission: []",
+        "port: \"x\\u0000y\""] {
+        var config = standalone::Config {
+        };
+        let input = str("listen: {type: unix, ", fields, "}", suffix);
+        let result = standalone::parse_config("site.conf", input, config);
+        assert(!result.ok);
+        assert(result.line == 1);
+        assert(!config.has_listener);
+    }
+    for value in["{type: pipe, port: x}", "{type: [], port: 1}", "{type: tcp, port: 8080, permission: 660}"] {
+        var config = standalone::Config {
+        };
+        assert(!standalone::parse_config("site.conf", str("listen: ", value, suffix), config).ok);
+    }
+    for value in["{type: unix, port: y}", "{type: unix, port: x, permission: 000}", "{type: unix, port: x, owner: me}",
+        "{type: unix, port: x, ssl: {certificate-file: cert, key-file: key}}", "8080"] {
+        var config = standalone::Config {
+        };
+        let input = str("listen: {type: unix, port: x}\nhosts: {one.test: {listen: ", value,
+            ", paths: {/: {file.dir: public}}}}");
+        assert(!standalone::parse_config("site.conf", input, config).ok);
+        assert(config.unix_path.len == 0);
+    }
 }

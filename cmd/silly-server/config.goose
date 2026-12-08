@@ -6,6 +6,7 @@ import silly from "../..";
 import os;
 
 import configuration.scopes;
+import configuration.types;
 import directives;
 import yaml.reader;
 
@@ -15,6 +16,19 @@ let ADDRESS_BYTES_MAX = 255;
 let HOST_BYTES_MAX = 255;
 
 root struct Config {
+    listen_kind: ListenKind = ListenKind.Tcp,
+    unix_path: u8[..UNIX_PATH_STORAGE] = [],
+    unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
+    unix_group: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
+    unix_permission: i32 = -1,
+    unix_path_mark: ConfigMark = ConfigMark {
+    },
+    unix_owner_mark: ConfigMark = ConfigMark {
+    },
+    unix_group_mark: ConfigMark = ConfigMark {
+    },
+    unix_permission_mark: ConfigMark = ConfigMark {
+    },
     address: u8[..ADDRESS_BYTES_MAX] = [],
     port: i32 = 0,
     has_listener: bool = false,

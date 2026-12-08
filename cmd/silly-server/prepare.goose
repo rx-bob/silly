@@ -7,10 +7,24 @@ import tls from "../../packages/tls";
 import std;
 
 import config;
+import configuration.types;
 import site;
 import tls.tls;
 
 root struct PreparedSite {
+    listen_kind: ListenKind = ListenKind.Tcp,
+    unix_path: u8[..UNIX_PATH_STORAGE] = [],
+    unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
+    unix_group: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
+    unix_permission: i32 = -1,
+    unix_path_origin: PrepareResult = PrepareResult {
+    },
+    unix_owner_origin: PrepareResult = PrepareResult {
+    },
+    unix_group_origin: PrepareResult = PrepareResult {
+    },
+    unix_permission_origin: PrepareResult = PrepareResult {
+    },
     address: u8[..255] = [],
     has_address: bool = false,
     tls_chain_path: u8[..4096] = [],
@@ -150,6 +164,17 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
     var mark = ConfigMark {
     };
     if loaded.ok {
+        prepared.listen_kind = config.listen_kind;
+        prepared.unix_path = config.unix_path;
+        prepared.unix_owner = config.unix_owner;
+        prepared.unix_group = config.unix_group;
+        prepared.unix_permission = config.unix_permission;
+        if config.listen_kind == ListenKind.Unix {
+            prepared.unix_path_origin = prepare_failure_at(config, config.unix_path_mark, "");
+            prepared.unix_owner_origin = prepare_failure_at(config, config.unix_owner_mark, "");
+            prepared.unix_group_origin = prepare_failure_at(config, config.unix_group_mark, "");
+            prepared.unix_permission_origin = prepare_failure_at(config, config.unix_permission_mark, "");
+        }
         prepared.address = config.address;
         prepared.has_address = config.has_address;
         prepared.tls_chain_path = config.tls_chain_path;

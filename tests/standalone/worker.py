@@ -1,4 +1,7 @@
 import copy
+import grp
+import pwd
+import stat
 import http.client
 import json
 import os
@@ -321,11 +324,203 @@ def endpoint_checks(binary, cwd, site, path, context):
     print("wildcard shared hosts, rollback and TLS families:", families)
 
 
+def unix_retirement_checks(binary, cwd, path, socket_path):
+    for replacement in ("missing", "file", "socket"):
+        process = subprocess.Popen([binary, "-c", str(path)], cwd=cwd,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        saved_path = socket_path.with_name("previous.sock")
+        replacement_socket = None
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                assert process.poll() is None, process.communicate()
+                try:
+                    with socket.socket(socket.AF_UNIX) as probe:
+                        probe.settimeout(1)
+                        probe.connect(str(socket_path))
+                    break
+                except OSError:
+                    assert time.monotonic() < deadline
+                    time.sleep(.03)
+            socket_path.rename(saved_path)
+            if replacement == "file":
+                socket_path.write_text("operator file")
+            elif replacement == "socket":
+                replacement_socket = socket.socket(socket.AF_UNIX)
+                replacement_socket.bind(str(socket_path))
+                replacement_socket.listen()
+                assert socket_path.stat().st_ino != saved_path.stat().st_ino
+            stop(process, signal.SIGTERM)
+            assert saved_path.exists()
+            if replacement == "file":
+                assert socket_path.read_text() == "operator file"
+            elif replacement == "socket":
+                assert stat.S_ISSOCK(socket_path.stat().st_mode)
+            else:
+                assert not socket_path.exists()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+            if replacement_socket is not None:
+                replacement_socket.close()
+            socket_path.unlink(missing_ok=True)
+            saved_path.unlink(missing_ok=True)
+
+
+def unix_checks(binary, cwd, site, path, context):
+    owner = pwd.getpwuid(os.getuid())
+    group = grp.getgrgid(owner.pw_gid)
+    run_dir = cwd / "run"
+    run_dir.mkdir(mode=0o700)
+    relative = "run/http.sock"
+    socket_path = cwd / relative
+    config = {"listen": {"type": "unix", "port": relative}, "hosts": {
+        "one.test": {"paths": {"/": {"file.dir": "public"}}},
+        "two.test": {"paths": {"/": {"file.dir": "second"}}}}}
+    library = site / ("listener_observation.dylib" if sys.platform == "darwin" else "listener_observation.so")
+    event_file = site / "listener-events"
+    preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+    env = dict(os.environ, **{preload: str(library), "SILLY_LISTENER_OBSERVATIONS": str(event_file)})
+
+    def connect(tls=False):
+        connection = http.client.HTTPConnection("localhost", timeout=3)
+        sock = socket.socket(socket.AF_UNIX)
+        sock.settimeout(3)
+        try:
+            sock.connect(str(socket_path))
+            connection.sock = context.wrap_socket(sock, server_hostname="localhost") if tls else sock
+        except BaseException:
+            sock.close()
+            raise
+        return connection
+
+    def get(conn, host, expected):
+        conn.request("GET", "/hello.txt", headers={"Host": host})
+        response = conn.getresponse()
+        assert response.status == 200 and response.read() == expected
+        assert conn.sock is not None
+
+    for settings in ({}, {"owner": owner.pw_name}, {"owner": owner.pw_name, "group": group.gr_name,
+                    "permission": 660}, {"permission": 0}):
+        config["listen"] = {"type": "unix", "port": relative, **settings}
+        write_config(path, config)
+        event_file.write_bytes(b"")
+        invoke(binary, cwd, "-t", "-c", str(path), contains="configuration OK", env=env)
+        assert event_file.read_bytes() == b"" and not socket_path.exists()
+        result = subprocess.run([binary, "-t", "--check-bind", "-c", str(path)], cwd=cwd,
+                                capture_output=True, timeout=10, umask=0o077)
+        assert result.returncode == 0, result
+        assert not socket_path.exists()
+        process = subprocess.Popen([binary, "-c", str(path)], cwd=cwd, umask=0o077,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 10
+            while not socket_path.exists():
+                assert process.poll() is None, process.communicate()
+                assert time.monotonic() < deadline
+                time.sleep(.03)
+            expected_mode = {660: 0o660, 0: 0}.get(settings.get("permission"), 0o700)
+            parent = run_dir.stat()
+            default_gid = parent.st_gid if sys.platform == "darwin" or parent.st_mode & stat.S_ISGID else os.getgid()
+            expected_gid = owner.pw_gid if "owner" in settings else default_gid
+            while True:
+                info = socket_path.stat()
+                if stat.S_IMODE(info.st_mode) == expected_mode and info.st_gid == expected_gid:
+                    break
+                assert process.poll() is None, process.communicate()
+                assert time.monotonic() < deadline
+                time.sleep(.03)
+            assert stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
+            assert info.st_gid == expected_gid, info
+            stop(process, signal.SIGTERM)
+            assert not socket_path.exists()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+
+    for field in ("owner", "group"):
+        config["listen"] = {"type": "unix", "port": relative, "owner": owner.pw_name}
+        config["listen"][field] = "silly-account-fixture-does-not-exist"
+        write_config(path, config)
+        invoke(binary, cwd, "-t", "-c", str(path), contains="configuration OK")
+        invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains=field + " lookup")
+        assert not socket_path.exists()
+
+    config["listen"] = {"type": "unix", "port": "missing/http.sock"}
+    write_config(path, config)
+    invoke(binary, cwd, "-t", "-c", str(path), contains="configuration OK")
+    invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains="parent open")
+
+    config["listen"] = {"type": "unix", "port": relative, "owner": owner.pw_name,
+                        "group": group.gr_name, "permission": "0660"}
+    write_config(path, config)
+    socket_path.write_text("ordinary file")
+    invoke(binary, cwd, "-t", "-c", str(path), contains="configuration OK")
+    invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains="bind failed")
+    assert socket_path.read_text() == "ordinary file"
+    socket_path.unlink()
+    socket_path.symlink_to(site / "public" / "hello.txt")
+    invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains="bind failed")
+    assert socket_path.is_symlink()
+    socket_path.unlink()
+    socket_path.mkdir()
+    invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains="bind failed")
+    assert socket_path.is_dir()
+    socket_path.rmdir()
+
+    for tls in (False, True, False):
+        if tls:
+            config["listen"]["ssl"] = {"certificate-file": "server.pem", "key-file": "server.key"}
+        else:
+            config["listen"].pop("ssl", None)
+        write_config(path, config)
+        event_file.write_bytes(b"")
+        process = subprocess.Popen([binary, "-c", str(path)], cwd=cwd, env=env, umask=0o077,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                assert process.poll() is None, process.communicate()
+                try:
+                    conn = connect(tls)
+                    break
+                except OSError:
+                    assert time.monotonic() < deadline
+                    time.sleep(.03)
+            startup = event_file.read_bytes()
+            assert startup.count(b"r") == 0 and startup.count(b"b") == 1, startup
+            assert startup.count(b"u") == startup.count(b"g") == 1, startup
+            assert startup.count(b"i") == 3 and startup.count(b"o") == startup.count(b"m") == 1, startup
+            info = socket_path.stat()
+            assert stat.S_ISSOCK(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o660, info
+            assert info.st_uid == owner.pw_uid and info.st_gid == group.gr_gid
+            try:
+                for number in range(32):
+                    get(conn, "one.test" if number % 2 == 0 else "two.test",
+                        b"hello\n" if number % 2 == 0 else b"second\n")
+                assert event_file.read_bytes() == startup
+                invoke(binary, cwd, "-t", "--check-bind", "-c", str(path), ok=False, contains="bind failed")
+                get(conn, "two.test", b"second\n")
+            finally:
+                conn.close()
+            stop(process, signal.SIGTERM)
+            assert not socket_path.exists()
+            assert event_file.read_bytes() == startup + b"id", event_file.read_bytes()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    unix_retirement_checks(binary, cwd, path, socket_path)
+    print("Unix listener: setup 1 user/1 group/1 bind/3 identity/1 chown/1 chmod; 32 requests unchanged; cleanup 1 identity/1 unlink")
+
+
 def run(binary, credentials, helper, consumer):
     command = ["otool", "-L", consumer] if sys.platform == "darwin" else ["ldd", consumer]
     linked = subprocess.run(command, text=True, capture_output=True, check=True, timeout=10).stdout
     assert "libssl" not in linked and "libcrypto" not in linked, linked
-    with tempfile.TemporaryDirectory(prefix="silly-standalone-") as directory:
+    with tempfile.TemporaryDirectory(prefix="silly-standalone-", dir="/tmp") as directory:
         base = Path(directory)
         cwd = base / "empty"
         cwd.mkdir()
@@ -413,6 +608,7 @@ def run(binary, credentials, helper, consumer):
                 process.kill()
                 process.communicate()
         endpoint_checks(binary, cwd, site, path, context)
+        unix_checks(binary, cwd, site, path, context)
     layered_checks(binary)
     print("standalone executable CLI, pinned roots, HTTP/TLS, offline validation, and signals passed")
 

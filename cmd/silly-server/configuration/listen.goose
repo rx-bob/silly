@@ -4,6 +4,8 @@ import silly from "../../..";
 
 import config;
 import configuration.members;
+import configuration.types;
+import configuration.unix_listener;
 import yaml.reader;
 
 fn read_port(doc: YamlDocument&, id: i64) -> i32 {
@@ -31,12 +33,8 @@ fn read_resource<Buffer>(doc: YamlDocument&, id: i64, output: Buffer&) -> bool {
     return is_string(doc, id) && resolve_config_path(output, config_dir(yaml_source(doc, id)), yaml_text(doc, id));
 }
 
-fn read_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
-    if is_scalar(doc, id) {
-        config.port = read_port(doc, id);
-        return config.port > 0;
-    }
-    if !allowed_members(doc, id, ["host", "port", "ssl"]) {
+fn read_tcp_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
+    if !allowed_members(doc, id, ["type", "host", "port", "ssl"]) {
         return false;
     }
     let address = member(doc, id, "host");
@@ -48,8 +46,32 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
         }
     }
     config.port = read_port(doc, member(doc, id, "port"));
-    if config.port == 0 {
-        return false;
+    return config.port > 0;
+}
+
+fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
+    if is_scalar(doc, id) {
+        config.port = read_port(doc, id);
+        return config.port > 0 || compile_error(result, doc, id, "listen requires a numeric port");
+    }
+    let kind = member(doc, id, "type");
+    if kind >= 0 {
+        if !is_string(doc, kind) {
+            return compile_error(result, doc, kind, "listen.type requires tcp or unix");
+        }
+        let name = yaml_text(doc, kind);
+        if name == "unix" {
+            config.listen_kind = ListenKind.Unix;
+        } else if name != "tcp" {
+            return compile_error(result, doc, kind, "listen.type requires tcp or unix");
+        }
+    }
+    if config.listen_kind == ListenKind.Unix {
+        if !read_unix_listener(doc, id, config, result) {
+            return false;
+        }
+    } else if !read_tcp_listener(doc, id, config) {
+        return compile_error(result, doc, id, "TCP listen requires a valid host and numeric port");
     }
     let tls = member(doc, id, "ssl");
     if tls < 0 {
@@ -57,26 +79,39 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
     }
     config.tls_enabled = true;
     config.tls_mark = config_mark(doc, tls);
-    return allowed_members(doc, tls, ["certificate-file", "key-file"])
+    let valid = allowed_members(doc, tls, ["certificate-file", "key-file"])
         && read_resource(doc, member(doc, tls, "certificate-file"), config.tls_chain_path)
         && read_resource(doc, member(doc, tls, "key-file"), config.tls_key_path);
+    return valid || compile_error(result, doc, tls, "listen.ssl requires certificate-file and key-file");
 }
 
 fn equivalent_listener(a: Config&, b: Config&) -> bool {
-    return a.address == b.address && a.port == b.port && a.tls_enabled == b.tls_enabled
+    return a.listen_kind == b.listen_kind && a.unix_path == b.unix_path && a.unix_owner == b.unix_owner
+        && a.unix_group == b.unix_group && a.unix_permission == b.unix_permission && a.address == b.address
+        && a.port == b.port && a.tls_enabled == b.tls_enabled
         && a.tls_chain_path == b.tls_chain_path && a.tls_key_path == b.tls_key_path;
 }
 
-fn merge_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
+fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
     var candidate = Config {
     };
-    if !read_listener(doc, id, candidate) {
+    if !read_listener(doc, id, candidate, result) {
         return false;
     }
     if config.has_listener {
-        return equivalent_listener(config, candidate);
+        return equivalent_listener(config, candidate)
+            || compile_error(result, doc, id, "host requires a compatible listener");
     }
     config.has_listener = true;
+    config.listen_kind = candidate.listen_kind;
+    config.unix_path = candidate.unix_path;
+    config.unix_path_mark = candidate.unix_path_mark;
+    config.unix_owner = candidate.unix_owner;
+    config.unix_owner_mark = candidate.unix_owner_mark;
+    config.unix_group = candidate.unix_group;
+    config.unix_group_mark = candidate.unix_group_mark;
+    config.unix_permission = candidate.unix_permission;
+    config.unix_permission_mark = candidate.unix_permission_mark;
     config.has_address = candidate.has_address;
     config.listen_mark = config_mark(doc, id);
     config.address = candidate.address;
