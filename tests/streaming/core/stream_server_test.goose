@@ -245,6 +245,7 @@ thread_fn serve_set(first: i32, second: i32, wake: i32) {
         },
     ];
     var settings = options();
+    settings.log_config.level = quill::OFF;
     settings.accepts_per_turn = 1;
     let result = silly::run_prepared_stream_server_set<Route, App, State>(settings, listeners,
         silly_transport::Descriptor {
