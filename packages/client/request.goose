@@ -96,10 +96,16 @@ fn request_headers(out: u8[>..]&, options: RequestOptions) -> ClientError {
 
 fn submit_request(client: Client, url: u8[:], options: RequestOptions = RequestOptions {
     }) -> ClientSubmitResult {
-    return submit_request_hop(client, url, options, 0);
+    return submit_request_hop(client, url, options, 0, false);
 }
 
-fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops: i64) -> ClientSubmitResult {
+fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
+    capture_proxy_timing: bool) -> ClientSubmitResult {
+    return submit_request_hop(client, url, options, 0, capture_proxy_timing);
+}
+
+fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops: i64,
+    capture_proxy_timing: bool) -> ClientSubmitResult {
     if options.method.len > 32 || !request_token(options.method) || options.body_length < - 1
         || options.correlation.len > 128 {
         outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
@@ -127,10 +133,11 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops:
             ..
         };
     }
-    return submit_native(client, url, options, headers, hops);
+    return submit_native(client, url, options, headers, hops, capture_proxy_timing);
 }
 
-fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u8[:], hops: i64) -> ClientSubmitResult {
+fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u8[:], hops: i64,
+    capture_proxy_timing: bool) -> ClientSubmitResult {
     let mode: i64 = match options.body_mode {
         None => 0,
         Buffered => 1,
@@ -151,6 +158,9 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
         }];
     if options.capture_informational {
         settings[4] += 4;
+    }
+    if capture_proxy_timing {
+        settings[4] += 8;
     }
     for byte in options.correlation {
         settings.push(byte);

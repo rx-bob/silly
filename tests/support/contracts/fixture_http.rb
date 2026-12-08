@@ -220,6 +220,10 @@ module FixtureHTTP
       @request.body
     end
 
+    def peer_port
+      @io.peeraddr[1]
+    end
+
     def send_response(code, reason = nil)
       @status = code
       @reason = reason || REASONS[code] || ""

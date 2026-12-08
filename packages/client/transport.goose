@@ -1,6 +1,7 @@
 namespace silly_client;
 
 import quill from "../../vendors/quill";
+import silly from "../..";
 
 import.errors;
 import.native;
@@ -92,6 +93,19 @@ fn claim_outbound(epoch: i64, token: i64, cancel: bool, logger: const quill::Log
 fn snapshot(request: ClientRequest) -> ClientSnapshot {
     var fields: i64[10] = [0; 10];
     let result = silly_client_poll(request.epoch, request.token, fields);
+    return snapshot_result(request, fields, result);
+}
+
+fn snapshot(request: ClientRequest, capture_timing: bool) -> ClientSnapshot {
+    if !capture_timing {
+        return snapshot(request);
+    }
+    var fields: i64[15] = [0; 15];
+    let result = silly_client_poll(request.epoch, request.token, fields);
+    return snapshot_result(request, fields, result);
+}
+
+fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> ClientSnapshot {
     if result < 0 {
         return ClientSnapshot {
             ok: false,
@@ -126,6 +140,13 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
         new_connections: fields[7],
         pauses: fields[8],
         informational_pending: fields[9],
+        proxy_timing: silly::ProxyTimingFacts {
+            start_ms: if fields.len >= 15 { fields[10] } else { -1 },
+            ready_ms: if fields.len >= 15 { fields[11] } else { -1 },
+            sent_ms: if fields.len >= 15 { fields[12] } else { -1 },
+            response_ms: if fields.len >= 15 { fields[13] } else { -1 },
+            complete_ms: if fields.len >= 15 { fields[14] } else { -1 },
+        },
     };
 }
 

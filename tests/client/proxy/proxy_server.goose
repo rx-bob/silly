@@ -38,7 +38,9 @@ fn target(ctx: Context&, options: silly_client::ProxyOptions&) -> u8[>..] {
         ctx.app.cancellation_cases += 1;
     }
     var path: u8[>..] = [];
-    if starts_with(value, "/incoming/") {
+    if value == "/timing-off" {
+        path.append("/timing");
+    } else if starts_with(value, "/incoming/") {
         options.authorization = silly_client::ProxyAuthorization.Incoming;
         options.host = silly_client::ProxyHost.Incoming;
         path.append(value[9..]);
@@ -185,6 +187,16 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
         segments: segments,
         bytes: bytes,
         ..
+    };
+    router.server_timing(silly::ServerTiming.On);
+    router.scope("/timing-off") {
+        group =>
+        group.server_timing(silly::ServerTiming.Off);
+        group.get("", Route.Proxy, silly::RouteOptions {
+                body: silly::BodyMode.Streamed,
+                body_bytes_max: 4 * 1024 * 1024,
+                ..
+            });
     };
     router.get("/__stats", Route.Stats);
     router.post("/buffered", Route.Buffered);

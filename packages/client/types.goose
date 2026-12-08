@@ -1,6 +1,7 @@
 namespace silly_client;
 
 import quill from "../../vendors/quill";
+import silly from "../..";
 
 enum ClientError {
     None,
@@ -101,4 +102,6 @@ struct ClientSnapshot {
     new_connections: i64 = 0,
     pauses: i64 = 0,
     informational_pending: i64 = 0,
+    proxy_timing: silly::ProxyTimingFacts = silly::ProxyTimingFacts {
+    },
 }

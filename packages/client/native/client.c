@@ -52,7 +52,12 @@ enum {
     CLIENT_INFORMATIONAL_MAX = 16
 };
 
-enum { CLIENT_LOG_MODES = 4, CLIENT_LOG_RECEIPT = 2, CLIENT_CAPTURE_INFORMATIONAL = 4 };
+enum {
+    CLIENT_LOG_MODES = 4,
+    CLIENT_LOG_RECEIPT = 2,
+    CLIENT_CAPTURE_INFORMATIONAL = 4,
+    CLIENT_CAPTURE_TIMING = 8
+};
 
 struct client_receipt {
     struct client_receipt *next;
@@ -96,6 +101,7 @@ struct client_slot {
     int final_ready;
     int interim_count;
     int capture_informational;
+    int capture_timing;
     int informational_pending;
     struct client_informational *informational_first;
     struct client_informational *informational_last;
@@ -129,6 +135,12 @@ struct client_slot {
     int64_t total;
     int64_t connects;
     int64_t pauses;
+    int64_t timing_start_ms;
+    int64_t timing_ready_ms;
+    int64_t timing_send_event_ms;
+    int64_t timing_sent_ms;
+    int64_t timing_response_ms;
+    int64_t timing_complete_ms;
     long http_status;
     size_t pending;
     size_t taken;
@@ -513,6 +525,13 @@ static void client_header_status(struct client_slot *slot, const char *bytes, si
             ++slot->interim_count;
         } else {
             slot->phase = P_BODY;
+            if (slot->capture_timing && slot->timing_response_ms < 0) {
+                slot->timing_response_ms = client_now();
+                if (slot->timing_send_event_ms >= 0 &&
+                    (!slot->body_mode || slot->upload_done)) {
+                    slot->timing_sent_ms = slot->timing_send_event_ms;
+                }
+            }
         }
         if (slot->http_status == 101) {
             slot->error = C_PROTOCOL;
@@ -725,6 +744,22 @@ static size_t client_upload_read(char *out, size_t size, size_t count, void *opa
     return amount;
 }
 
+static int client_debug(CURL *easy, curl_infotype type, char *data, size_t length, void *opaque) {
+    (void)easy;
+    (void)data;
+    (void)length;
+    struct client_slot *slot = opaque;
+    if (!slot->capture_timing || (type != CURLINFO_HEADER_OUT && type != CURLINFO_DATA_OUT)) {
+        return 0;
+    }
+    pthread_mutex_lock(&client_lock);
+    if (slot->status == C_ACTIVE && !slot->cancelled && slot->timing_sent_ms < 0) {
+        slot->timing_send_event_ms = client_now();
+    }
+    pthread_mutex_unlock(&client_lock);
+    return 0;
+}
+
 static int client_prereq(void *opaque, char *primary, char *local, int port, int local_port) {
     (void)primary;
     (void)local;
@@ -737,6 +772,9 @@ static int client_prereq(void *opaque, char *primary, char *local, int port, int
         slot->phase = P_UPLOAD;
     }
     slot->phase_ms = slot->activity_ms = client_now();
+    if (slot->capture_timing && slot->timing_ready_ms < 0) {
+        slot->timing_ready_ms = slot->phase_ms;
+    }
     int cancelled = slot->cancelled;
     pthread_mutex_unlock(&client_lock);
     if (cancelled) {
@@ -831,6 +869,20 @@ static CURLcode client_configure_response(struct client_slot *slot) {
     code = curl_easy_setopt(easy, CURLOPT_PRIVATE, slot);
     if (code != CURLE_OK) {
         return code;
+    }
+    if (slot->capture_timing) {
+        code = curl_easy_setopt(easy, CURLOPT_VERBOSE, 1L);
+        if (code != CURLE_OK) {
+            return code;
+        }
+        code = curl_easy_setopt(easy, CURLOPT_DEBUGFUNCTION, client_debug);
+        if (code != CURLE_OK) {
+            return code;
+        }
+        code = curl_easy_setopt(easy, CURLOPT_DEBUGDATA, slot);
+        if (code != CURLE_OK) {
+            return code;
+        }
     }
     code = curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, slot->method);
     if (code != CURLE_OK) {
@@ -945,6 +997,9 @@ static CURLcode client_configure(struct client_slot *slot) {
 static void client_complete(struct client_slot *slot, int error, CURLcode code) {
     long status = 0;
     long connects = 0;
+    if (!error && slot->capture_timing && slot->timing_complete_ms < 0) {
+        slot->timing_complete_ms = client_now();
+    }
     if (slot->easy) {
         curl_easy_getinfo(slot->easy, CURLINFO_RESPONSE_CODE, &status);
         curl_easy_getinfo(slot->easy, CURLINFO_NUM_CONNECTS, &connects);
@@ -1039,6 +1094,9 @@ static void client_admit_queued(void) {
             next->status = C_ACTIVE;
             next->phase = P_CONNECT;
             next->phase_ms = next->activity_ms = client_now();
+            if (next->capture_timing && next->timing_start_ms < 0) {
+                next->timing_start_ms = next->phase_ms;
+            }
             ++client_pool.active;
         }
         pthread_mutex_unlock(&client_lock);
@@ -1143,6 +1201,9 @@ static void client_messages(void) {
             int deferred = message->data.result == CURLE_OK && slot->decoded;
             if (deferred) {
                 slot->network_done = 1;
+                if (slot->capture_timing && slot->timing_complete_ms < 0) {
+                    slot->timing_complete_ms = client_now();
+                }
                 client_notify();
             }
             pthread_mutex_unlock(&client_lock);
@@ -1442,7 +1503,7 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     if (!options.data || options.len < 5 || options.len > 133 || options.data[0] < 0 ||
         options.data[0] > 2 || options.data[1] < -1 || options.data[2] < 0 || options.data[2] > 1 ||
         options.data[4] < 0 ||
-        options.data[4] > CLIENT_CAPTURE_INFORMATIONAL + CLIENT_LOG_RECEIPT ||
+        options.data[4] > CLIENT_CAPTURE_TIMING + CLIENT_CAPTURE_INFORMATIONAL + CLIENT_LOG_RECEIPT ||
         options.data[4] % CLIENT_LOG_MODES == CLIENT_LOG_MODES - 1) {
         return -C_INVALID;
     }
@@ -1510,7 +1571,14 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     slot->log_hops = options.data[3];
     slot->log_correlation_len = (size_t)(options.len - 5);
     slot->log_proxy_owned = options.data[4] % CLIENT_LOG_MODES != 0;
-    slot->capture_informational = options.data[4] >= CLIENT_CAPTURE_INFORMATIONAL;
+    slot->capture_informational = (options.data[4] & CLIENT_CAPTURE_INFORMATIONAL) != 0;
+    slot->capture_timing = (options.data[4] & CLIENT_CAPTURE_TIMING) != 0;
+    slot->timing_start_ms = -1;
+    slot->timing_ready_ms = -1;
+    slot->timing_send_event_ms = -1;
+    slot->timing_sent_ms = -1;
+    slot->timing_response_ms = -1;
+    slot->timing_complete_ms = -1;
     slot->receipt = receipt;
     for (size_t i = 0; i < slot->log_correlation_len; i++) {
         slot->log_correlation[i] = (char)options.data[i + 5];
@@ -1760,6 +1828,13 @@ int64_t silly_client_poll(int64_t epoch, int64_t token, client_ints fields) {
     fields.data[8] = slot->pauses;
     if (fields.len >= 10) {
         fields.data[9] = slot->informational_pending;
+    }
+    if (fields.len >= 15) {
+        fields.data[10] = slot->capture_timing ? slot->timing_start_ms : -1;
+        fields.data[11] = slot->capture_timing ? slot->timing_ready_ms : -1;
+        fields.data[12] = slot->capture_timing ? slot->timing_sent_ms : -1;
+        fields.data[13] = slot->capture_timing ? slot->timing_response_ms : -1;
+        fields.data[14] = slot->capture_timing ? slot->timing_complete_ms : -1;
     }
     pthread_mutex_unlock(&client_lock);
     return 0;

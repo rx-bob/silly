@@ -29,7 +29,8 @@ fn proxy_prepare<F, I>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly
         }
         state.body.append(bytes[..copied.count]);
     }
-    let latest = snapshot(state.upstream);
+    let latest = snapshot(state.upstream, state.capture_timing);
+    proxy_update_timing(state, latest);
     if !latest.ok || latest.status == ClientStatus.Failed {
         state.failure.error = latest.error;
         state.failure.phase = latest.phase;
@@ -111,6 +112,12 @@ fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError
     metadata.replace_headers = true;
     metadata.close = state.input_enabled && !state.input_ended;
     metadata.representation_length = -1;
+    metadata.proxy_timing_early = if state.capture_timing {
+        state.proxy_timing
+    } else {
+        silly::ProxyTimingFacts {
+        }
+    };
     if state.method == "HEAD" || state.head.status_code == 304 {
         metadata.representation_length = proxy_representation_length(state.head);
     } else if state.inspection_bytes_max > 0 && state.head.status_code != 204 && state.head.status_code != 205 {
@@ -253,6 +260,13 @@ fn append_announced_trailer_names(out: ForwardHeaders&, value: u8[:], head: Clie
 }
 
 fn proxy_finish_trailers(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError {
+    let metadata = out.metadata;
+    guard metadata else {
+        return ClientError.Invalid;
+    }
+    if state.capture_timing {
+        metadata.proxy_timing_completed = state.proxy_timing;
+    }
     let tail = trailers(state.upstream);
     if !tail.ok {
         return tail.error;
@@ -367,6 +381,12 @@ fn proxy_error_step(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::S
             };
         }
         metadata.status = state.error_response.status;
+        if state.capture_timing && state.upstream.token != 0 {
+            let latest = snapshot(state.upstream, state.capture_timing);
+            proxy_update_timing(state, latest);
+            metadata.proxy_timing_early = state.proxy_timing;
+            metadata.proxy_timing_completed = state.proxy_timing;
+        }
         metadata.content_type = state.error_response.content_type;
         metadata.replace_headers = true;
         metadata.close = !state.input_ended;
