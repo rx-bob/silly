@@ -138,8 +138,6 @@ fn h2_schedule_trailer_block(session: H2ConnectionState&, request: H2RequestSlot
     key: H2StreamKey, head_end: i64) -> bool {
     let first = request.header_sent == head_end;
     if first && request.terminal_header_list > session.settings.max_header_list_size {
-        // A normal SETTINGS update resets the request before it gets here.
-        // A defensive last check must not leave an impossible ready key.
         h2_fail(session, 11);
         return false;
     }

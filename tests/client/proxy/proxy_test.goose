@@ -9,7 +9,7 @@ import std;
 import.proxy_failure_cases;
 import.proxy_fixture;
 import.proxy_server;
-import.proxy_trailer_metadata_test;
+import.trailers.proxy_trailer_metadata_test;
 import client.proxy;
 
 extern fn test_pid() -> i32 = "getpid";

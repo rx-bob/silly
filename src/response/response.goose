@@ -262,19 +262,24 @@ fn response_trailer(response: Response&, name: u8[:], value: u8[:], declared: bo
     }
 }
 
+fn next_response_trailer_name(fields: HeaderField[:], previous: i64) -> i64 {
+    var next: i64 = -1;
+    for index in fields.len {
+        if fields[index].name_start > previous
+            && (next < 0 || fields[index].name_start < fields[next].name_start) {
+            next = index;
+        }
+    }
+    return next;
+}
+
 fn response_trailer_names(fields: HeaderField[:], storage: u8[:]) -> u8[>..] {
     var names: u8[>..] = [];
     var previous: i64 = -1;
     // Names occupy the shared arena in first-seen order; a value filled on
     // a later turn may have moved its field descriptor to the end.
     for ignored in fields.len {
-        var next: i64 = -1;
-        for index in fields.len {
-            if fields[index].name_start > previous
-                && (next < 0 || fields[index].name_start < fields[next].name_start) {
-                next = index;
-            }
-        }
+        let next = next_response_trailer_name(fields, previous);
         if next < 0 {
             break;
         }
@@ -303,13 +308,7 @@ fn response_trailer_names(fields: HeaderField[:], storage: u8[:]) -> u8[>..] {
 fn copy_response_trailers(response: Response&, fields: HeaderField[:], storage: u8[:]) -> ResponseError {
     var previous: i64 = -1;
     for ignored in fields.len {
-        var next: i64 = -1;
-        for index in fields.len {
-            if fields[index].name_start > previous
-                && (next < 0 || fields[index].name_start < fields[next].name_start) {
-                next = index;
-            }
-        }
+        let next = next_response_trailer_name(fields, previous);
         if next < 0 {
             break;
         }

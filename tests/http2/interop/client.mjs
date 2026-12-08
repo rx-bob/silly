@@ -470,7 +470,15 @@ async function responseTrailersH1(url, streamed) {
           if (socket) assert.equal(response.socket, socket);
           else socket = response.socket;
           const chunks = [];
-          response.on('data', chunk => chunks.push(chunk));
+          let bytes = 0;
+          response.on('data', chunk => {
+            bytes += chunk.length;
+            if (bytes > RESPONSE_BYTES_MAX) {
+              response.destroy(new Error('response trailer body cap'));
+              return;
+            }
+            chunks.push(chunk);
+          });
           response.on('error', reject);
           response.on('end', () => {
             assert.equal(response.statusCode, 200);
@@ -504,7 +512,9 @@ async function responseTrailers(url, streamed) {
       assert.equal(reply.headers.trailer, 'X-Job-Result');
       assert.equal(reply.trailers['x-job-result'], 'ready');
     }
-    assertHealth(await get(session));
+    const reused = await get(session);
+    assertHealth(reused);
+    assert.equal(reused.trailers, undefined);
   } finally {
     session.destroy();
   }

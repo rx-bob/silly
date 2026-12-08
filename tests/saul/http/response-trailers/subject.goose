@@ -235,6 +235,68 @@ fn h2_trace(output: u8[>..]&, reject_peer: bool = false) {
     assert(silly::add_trailer(response, "X-Job-Result", "ready") == silly::ResponseError.None);
     assert(silly::h2_stage_buffered_response(owner, session, key, response, "GET"));
     drive_h2(output, owner, connection, hooks, pair.reader, reject_peer);
+    if !reject_peer {
+        h2_reuse(output, owner, connection, hooks, pair.reader);
+    }
+}
+
+fn h2_reuse(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::Connection&,
+    hooks: silly::HookState&, reader: silly_transport::Descriptor) {
+    let session .= owner.connections[0];
+    let old = owner.streams.slots[0].key;
+    assert(owner.requests[0].terminal_bytes == 0);
+    assert(owner.requests[0].header_block.len == 0);
+    let key = silly::h2_stream_open(owner.streams, session.streams, 0, 1, 3);
+    assert(key.slot == old.slot);
+    assert(key.slot_generation == old.slot_generation + 1);
+    owner.requests[key.slot] = silly::H2RequestSlot {
+        head_valid: true,
+        ..
+    };
+    silly::h2_track_open(session, key);
+    assert(!silly::h2_stream_end(owner.streams, session.streams, key, true));
+    var fields: silly::HeaderField[>..] = [];
+    var storage: u8[>..] = [];
+    var payload: u8[>..] = [];
+    var response = silly::Response {
+        limits: silly::Limits {
+        },
+        header_fields: fields,
+        header_bytes: storage,
+        output: payload,
+        ..
+    };
+    assert(silly::begin_response(response, 200) == silly::ResponseError.None);
+    assert(silly::prepare_response(response) == silly::ResponseError.None);
+    assert(silly::h2_stage_buffered_response(owner, session, key, response, "GET"));
+    assert(owner.requests[key.slot].terminal_bytes == 0);
+    var p = Projection {
+        generation: key.slot_generation as i64,
+        ..
+    };
+    start(output, p);
+    var outcome = Outcome {
+    };
+    var driver = silly::NoState {
+    };
+    fn observed(state: silly::NoState&, event: silly::ServerEvent) -> silly::HookResult {
+        return observe(outcome, event);
+    }
+    silly::h2_complete_request(owner, session, old, driver, hooks, silly::TransferOutcome.Cancelled, observed);
+    assert(outcome.count == 0);
+    assert(silly::h2_stream_current(owner.streams, key));
+    row(output, "h2-stale-cancel", str("{\"name\":\"cancel\",\"args\":[", old.slot_generation, "]}"), p);
+    session.settings.max_frame_size = 16384;
+    var turn = h2_replay_turn(hooks);
+    assert(silly::h2_schedule_output(owner, session));
+    assert(session.offer.bytes[3] == 1);
+    assert((session.offer.bytes[4] & 5) == 5);
+    assert(silly::h2_write_ready(owner, session, connection, turn, driver, observed));
+    capture(reader, session.offer.bytes[..session.offer.sent]);
+    assert(outcome.count == 1);
+    assert(outcome.delivered);
+    p.delivered = outcome.delivered;
+    row(output, "h2-reused-plain-complete", str("{\"name\":\"plain_complete\",\"args\":[", p.generation, ",0]}"), p);
 }
 
 fn drive_h2(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::Connection&,
@@ -255,14 +317,14 @@ fn drive_h2(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::
     owner.streams.slots[0].window.send = 0;
     var trailing = false;
     var partial = false;
-    while outcome.count == 0 {
+    for _ in request.header_block.len + 2 {
+        if outcome.count != 0 {
+            break;
+        }
         assert(silly::h2_schedule_output(owner, session));
         let offer .= session.offer;
-        let kind = offer.bytes[3];
         let flags = offer.bytes[4];
-        if kind == 1 && (flags & 1) != 0 {
-            trailing = true;
-        }
+        trailing = h2_trailing_fragment(offer.bytes[3], flags, trailing);
         let before = offer.sent;
         turn.options.work_bytes_per_turn = if trailing && !partial {
             1
@@ -274,8 +336,6 @@ fn drive_h2(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::
         assert(offer.sent - before == accepted);
         capture(reader, offer.bytes[before..offer.sent]);
         if reject_peer && !trailing && offer.sent == offer.length && (flags & 4) != 0 {
-            // Peer SETTINGS changes after initial HEADERS is acknowledged;
-            // the output owner takes the normal stream-local reset path.
             session.settings.max_header_list_size = request.terminal_header_list - 1;
             silly::h2_enforce_peer_headers(owner, session, driver, hooks, observed);
             assert(outcome.count == 1);
@@ -288,6 +348,9 @@ fn drive_h2(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::
         if trailing {
             p.acknowledged += accepted;
             p.delivered = outcome.delivered;
+            if (flags & 4) == 0 || offer.sent < offer.length {
+                assert(outcome.count == 0);
+            }
             progress(output, if !partial {
                     "h2-partial"
                 } else {
@@ -306,6 +369,17 @@ fn drive_h2(output: u8[>..]&, owner: silly::H2OwnerStorage&, connection: silly::
     assert(p.acknowledged == p.terminal);
     assert(outcome.delivered);
     assert(outcome.count == 1);
+}
+
+fn h2_trailing_fragment(kind: u8, flags: u8, trailing: bool) -> bool {
+    if trailing {
+        assert(kind == 1 || kind == 9);
+        if kind == 9 {
+            assert((flags & 1) == 0);
+        }
+        return true;
+    }
+    return kind == 1 && (flags & 1) != 0;
 }
 
 fn h2_projection(request: silly::H2RequestSlot&) -> Projection {

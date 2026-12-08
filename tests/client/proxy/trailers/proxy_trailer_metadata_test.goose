@@ -1,7 +1,7 @@
 namespace proxy_trailer_metadata_test;
 
-import client from "../../../packages/client";
-import silly from "../../../";
+import client from "../../../../packages/client";
+import silly from "../../../../";
 
 import std;
 

@@ -421,7 +421,7 @@ module ProxyFixture
       echo_cases(port, server.port)
       response_cases(port)
       trailer_cases(port)
-      raise "HTTP/2 proxy trailer fixture failed" unless system("node", File.join(__dir__, "proxy_trailers.mjs"), port.to_s)
+      raise "HTTP/2 proxy trailer fixture failed" unless system("node", File.join(__dir__, "trailers", "proxy_trailers.mjs"), port.to_s)
       duplex(port)
       reset_and_cancel(port)
 

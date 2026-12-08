@@ -17,7 +17,15 @@ try {
       const chunks = [];
       request.on('response', value => { headers = value; });
       request.on('trailers', value => { trailers = value; });
-      request.on('data', chunk => chunks.push(chunk));
+      let bytes = 0;
+      request.on('data', chunk => {
+        bytes += chunk.length;
+        if (bytes > 2) {
+          request.destroy(new Error('proxy trailer fixture body cap'));
+          return;
+        }
+        chunks.push(chunk);
+      });
       request.on('error', reject);
       request.on('end', () => resolve({ headers, trailers, body: Buffer.concat(chunks).toString() }));
       request.end();
