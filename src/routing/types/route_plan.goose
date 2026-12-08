@@ -84,7 +84,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     }
     router.prepared = true;
     host_scope_root(router);
-    build_prefix_index(router.entries, router.prefix_index);
+    sort_prefix_index(router.entries, router.prefix_index);
     for scope in router.host_scopes.len {
         router.host_scopes[scope].prefix_start = 0;
         router.host_scopes[scope].prefix_count = 0;

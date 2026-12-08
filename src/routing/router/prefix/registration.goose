@@ -109,6 +109,7 @@ fn prefix_retain<R>(router: Router<R>&, canonical: u8[:], actions: R[:], options
         return;
     }
     router.prefix_actions.append(actions);
+    router.prefix_index.push(route_id);
     router.entries[route_id].is_prefix = true;
     router.entries[route_id].prefix_action_start = action_start;
     router.entries[route_id].prefix_action_count = actions.len;

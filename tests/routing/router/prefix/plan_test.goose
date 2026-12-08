@@ -108,6 +108,7 @@ fn::main() {
     prefix_plan_test::exact_limits();
     prefix_plan_test::scope_cases();
     prefix_plan_test::invalid_declarations();
+    prefix_plan_test::independent_plans();
     print("immutable prefix plans passed");
 }
 
@@ -231,4 +232,46 @@ fn captured_scope_rejected() {
         scoped.prefix("/files", [1]);
     };
     assert(silly::prepare(router).issue.error == silly::RouteError.InvalidPath);
+}
+
+fn independent_plans() {
+    var entries_first: silly::RouteEntry<i64>[>..] = [];
+    var segments_first: silly::RouteSegment[>..] = [];
+    var bytes_first: u8[>..] = [];
+    var first = silly::Router<i64> {
+        entries: entries_first,
+        segments: segments_first,
+        bytes: bytes_first,
+        ..
+    };
+    first.get("/health", 10);
+    first.prefix("/assets", [11]);
+    first.prefix("/assets/icons", [12]);
+    let plan_first = silly::prepare(first);
+    assert(plan_first.issue.error == silly::RouteError.None);
+    assert(plan_first.prefix_index == [2, 1]);
+
+    var entries_second: silly::RouteEntry<i64>[>..] = [];
+    var segments_second: silly::RouteSegment[>..] = [];
+    var bytes_second: u8[>..] = [];
+    var second = silly::Router<i64> {
+        entries: entries_second,
+        segments: segments_second,
+        bytes: bytes_second,
+        ..
+    };
+    second.prefix("/assets/icons", [20]);
+    second.get("/health", 21);
+    second.prefix("/assets", [22]);
+    let plan_second = silly::prepare(second);
+    assert(plan_second.issue.error == silly::RouteError.None);
+    assert(plan_second.prefix_index == [0, 2]);
+
+    let selected_first = silly::match_route(plan_first, "GET", "/assets/icons/one");
+    let selected_second = silly::match_route(plan_second, "GET", "/assets/icons/one");
+    assert(plan_first.prefix_actions[selected_first.prefix_action_start] == 12);
+    assert(plan_second.prefix_actions[selected_second.prefix_action_start] == 20);
+    assert(silly::match_route(plan_first, "GET", "/health").route_id == 0);
+    assert(silly::match_route(plan_second, "GET", "/health").route_id == 1);
+    assert(plan_first.prefix_index == [2, 1]);
 }

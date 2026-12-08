@@ -167,13 +167,7 @@ fn prefix_path_requires_rewrite(path: u8[:]) -> bool {
     return tail == "." || tail == "..";
 }
 
-fn build_prefix_index<R>(entries: RouteEntry<R>[:], index: i64[>..]&) {
-    index.clear();
-    for route_id in entries.len {
-        if entries[route_id].is_prefix {
-            index.push(route_id);
-        }
-    }
+fn sort_prefix_index<R>(entries: RouteEntry<R>[:], index: i64[:]) {
     for position in 1..index.len {
         let route_id = index[position];
         var destination = position;
