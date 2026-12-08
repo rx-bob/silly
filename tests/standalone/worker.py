@@ -106,9 +106,12 @@ def cli_checks(binary, cwd, helper):
             assert text in help_text
     version = invoke(binary, cwd, "--version", contains="TLS key exchanges", env=report_env)
     assert invoke(binary, cwd, "-v", env=report_env) == version
-    assert invoke(binary, cwd, "--list-directives", env=report_env).splitlines() == [
+    expected_directives = [
         "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
-        "max-connections", "paths", "silly.file", "stash"]
+        "max-connections", "paths", "silly.file", "stash", "user"]
+    if sys.platform.startswith("linux"):
+        expected_directives.insert(0, "capabilities")
+    assert invoke(binary, cwd, "--list-directives", env=report_env).splitlines() == expected_directives
     report_groups = version.split("TLS key exchanges", 1)[1].splitlines()[1:]
     assert report_groups and sorted(set(report_groups)) == report_groups
     assert "not-a-real-tls-group" not in report_groups

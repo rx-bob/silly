@@ -12,13 +12,15 @@
 #include <netdb.h>
 #include <grp.h>
 #include <pwd.h>
+#include <time.h>
+#include "observation_support.h"
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-static void event(char byte) {
+void silly_test_listener_event(char byte) {
     int saved_error = errno;
     const char *path = getenv("SILLY_LISTENER_OBSERVATIONS");
     if (path) {
@@ -43,26 +45,31 @@ static void observe_bind(int fd, const struct sockaddr *addr) {
             abort();
         }
     }
-    event('b');
+    silly_test_listener_event('b');
+}
+
+static int pause_binding(int result) {
+    if (result == 0 && getenv("SILLY_PRIVILEGE_PAUSE_AFTER_BIND")) {
+        silly_test_listener_event('B');
+        struct timespec pause = { .tv_sec = 2 };
+        nanosleep(&pause, NULL);
+    }
+    return result;
 }
 
 #ifdef __APPLE__
 static int observed_resolve(
     const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
-    event('r');
+    silly_test_listener_event('r');
     return getaddrinfo(node, service, hints, res);
 }
 
 static int observed_bind(int fd, const struct sockaddr *addr, socklen_t len) {
     observe_bind(fd, addr);
-    return bind(fd, addr, len);
+    const int result = bind(fd, addr, len);
+    return pause_binding(result);
 }
 
-#define INTERPOSE(replacement, original)                                                           \
-    __attribute__((used, section("__DATA,__interpose"))) static const struct {                     \
-        const void *replacement_ptr;                                                               \
-        const void *original_ptr;                                                                  \
-    } interpose_##original = { (const void *)(replacement), (const void *)(original) }
 INTERPOSE(observed_resolve, getaddrinfo);
 INTERPOSE(observed_bind, bind);
 #else
@@ -75,7 +82,7 @@ int getaddrinfo(
         abort();
     }
     memcpy(&real, &symbol, sizeof real);
-    event('r');
+    silly_test_listener_event('r');
     return real(node, service, hints, res);
 }
 
@@ -88,32 +95,16 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len) {
     }
     memcpy(&real, &symbol, sizeof real);
     observe_bind(fd, addr);
-    return real(fd, addr, len);
+    const int result = real(fd, addr, len);
+    return pause_binding(result);
 }
 #endif
 
 static void path_event(const char *path, char key) {
     if (strcmp(path, "http.sock") == 0) {
-        event(key);
+        silly_test_listener_event(key);
     }
 }
-
-#ifdef __APPLE__
-#define OBSERVED(name) observed_##name
-#define REAL(name) name
-#define REGISTER(name) INTERPOSE(observed_##name, name)
-#else
-#define OBSERVED(name) name
-#define REAL(name) real_##name
-#define REGISTER(name)
-#define LOOKUP(name)                                                                               \
-    void *symbol = dlsym(RTLD_NEXT, #name);                                                        \
-    _Static_assert(sizeof real_##name == sizeof symbol, "Function pointer ABI");                   \
-    if (!symbol) {                                                                                 \
-        abort();                                                                                   \
-    }                                                                                              \
-    memcpy(&real_##name, &symbol, sizeof symbol)
-#endif
 
 #ifdef __APPLE__
 static
@@ -124,7 +115,7 @@ static
     int (*real_getpwnam_r)(const char *, struct passwd *, char *, size_t, struct passwd **);
     LOOKUP(getpwnam_r);
 #endif
-    event('u');
+    silly_test_listener_event('u');
     return REAL(getpwnam_r)(name, entry, buf, size, result);
 }
 
@@ -139,7 +130,7 @@ static
     int (*real_getgrnam_r)(const char *, struct group *, char *, size_t, struct group **);
     LOOKUP(getgrnam_r);
 #endif
-    event('g');
+    silly_test_listener_event('g');
     return REAL(getgrnam_r)(name, entry, buf, size, result);
 }
 

@@ -8,6 +8,8 @@ import std;
 
 import activation;
 import prepare;
+import privilege;
+import privilege_gate;
 import shutdown;
 import silly.src.files.static.static_extensions;
 import site;
@@ -29,7 +31,56 @@ fn finish_executor(executor: silly::FileExecutor&) -> bool {
     return result.complete;
 }
 
+fn startup_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    check_only: bool, token: i64) -> bool {
+    var identity = ServiceIdentity {
+    };
+    var activation = SiteActivation {
+    };
+    var gate = PrivilegeGate {
+    };
+    fn step(stage: PrivilegeStage) -> bool {
+        match stage {
+            Select => {
+                return select_identity(path, prepared, identity);
+            },
+            Bind => {
+                activation = activate_site(path, prepared, check_only);
+                return activation.ready;
+            },
+            Runtime => {
+                if silly::shutdown_signal_requested(token) {
+                    return true;
+                }
+                return run_worker(path, prepared, plan, activation, token);
+            },
+            Release => {
+                return release_site(path, prepared, activation);
+            },
+            _ => {
+                return apply_privilege_stage(path, prepared, identity, stage);
+            },
+        }
+    }
+    return privilege_gate(gate, check_only, step);
+}
+
 fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>) -> bool {
+    var signals = silly::install_shutdown_signals();
+    if !signals.ok {
+        worker_error(path, "signal installation failed", signals.error);
+        return false;
+    }
+    let served = startup_site(path, prepared, plan, false, signals.token);
+    let uninstalled = silly::uninstall_shutdown_signals(signals);
+    if !uninstalled {
+        worker_error(path, "signal uninstall failed", signals.error);
+    }
+    return served && uninstalled;
+}
+
+fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, token: i64) -> bool {
     var started = silly::start_file_executor(prepared.executor_options);
     if !started.ok {
         worker_error(path, "file executor startup failed", started.error);
@@ -38,7 +89,7 @@ fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Rou
     for index in prepared.app.mounts.len {
         prepared.app.mounts[index].executor = started.executor;
     }
-    let served = serve_site(path, prepared, plan);
+    let served = with_signals(path, prepared, plan, activation, token);
     let finished = finish_executor(started.executor);
     if !finished {
         worker_error(path, "file executor shutdown failed");
@@ -46,21 +97,8 @@ fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Rou
     return served && finished;
 }
 
-fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>) -> bool {
-    var signals = silly::install_shutdown_signals();
-    if !signals.ok {
-        worker_error(path, "signal installation failed", signals.error);
-        return false;
-    }
-    let served = with_signals(path, prepared, plan, signals.token);
-    let uninstalled = silly::uninstall_shutdown_signals(signals);
-    if !uninstalled {
-        worker_error(path, "signal uninstall failed", signals.error);
-    }
-    return served && uninstalled;
-}
-
-fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>, token: i64) -> bool {
+fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, token: i64) -> bool {
     var wake = silly_transport::wake_pair();
     if wake.status != silly_transport::IoStatus.Ready {
         worker_error(path, "wake pair failed", wake.error);
@@ -79,7 +117,7 @@ fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
     }
     qlimit<WatchResult>(1);
     let watcher = thread_spawn(watch_shutdown, token, stop.reader.fd, wake.writer.fd);
-    let served = bind_site(path, prepared, plan, wake.reader);
+    let served = serve_site(path, prepared, plan, activation, wake.reader);
     let stopped = silly_transport::close(stop.writer);
     let joined = thread_wait(watcher);
     let report, received = qpoll<WatchResult>();
@@ -91,18 +129,9 @@ fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
     return served;
 }
 
-fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
-    wake: silly_transport::Descriptor) -> bool {
+fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, wake: silly_transport::Descriptor) -> bool {
     let options = site_options(prepared);
-    var activation = activate_site(path, prepared, false);
-    if !activation.ready {
-        var owned_wake = wake;
-        let closed = silly_transport::close(owned_wake);
-        if closed.status != silly_transport::IoStatus.Ready {
-            worker_error(path, "wake reader cleanup failed", closed.error);
-        }
-        return false;
-    }
     fn site_media(state: silly::StaticTransfer&) {
         if state.mount.extension_count == 0 {
             silly::default_static_media(state);
@@ -124,7 +153,5 @@ fn bind_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<
     if !result.ok {
         worker_error(path, result.message, result.system_error);
     }
-    silly_transport::retire_unix(activation.unix);
-    report_unix_activation(path, prepared, activation.unix);
-    return result.ok && !activation.unix.cleanup_failed;
+    return result.ok;
 }

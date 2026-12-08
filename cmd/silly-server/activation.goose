@@ -150,3 +150,37 @@ fn activate_ip_site(path: const u8[:], prepared: PreparedSite&, check_only: bool
     write_stderr("\n");
     return activation;
 }
+
+fn retire_site_resources<Close, Retire>(activation: SiteActivation&) -> bool {
+    var ok = true;
+    for i in activation.listeners.len {
+        if activation.listeners[i].fd >= 0 {
+            let closed = Close(activation.listeners[i]);
+            ok = ok && closed;
+        }
+    }
+    if activation.unix.path.parent.fd >= 0 {
+        let retired = Retire(activation.unix);
+        ok = ok && retired;
+    }
+    return ok;
+}
+
+fn release_site(path: const u8[:], prepared: PreparedSite&, activation: SiteActivation&) -> bool {
+    fn close_listener(listener: silly_transport::Descriptor&) -> bool {
+        let closed = silly_transport::close(listener);
+        if closed.status != silly_transport::IoStatus.Ready {
+            write_stderr(str(path, ": listener cleanup failed (system error ", closed.error, ")\n"));
+            return false;
+        }
+        return true;
+    }
+
+    fn retire_path(unix: silly_transport::UnixActivation&) -> bool {
+        silly_transport::retire_unix(unix);
+        report_unix_activation(path, prepared, unix);
+        return !unix.cleanup_failed;
+    }
+
+    return retire_site_resources(activation, close_listener, retire_path);
+}

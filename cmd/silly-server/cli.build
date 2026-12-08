@@ -1,1 +1,1 @@
-c_sources = ["../../native/descriptor_limit.c"];
+c_sources = ["../../native/descriptor_limit.c", "../../native/process_privileges.c"];
