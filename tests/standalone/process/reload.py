@@ -268,20 +268,35 @@ def run(binary, mode, replacement=None, use_tls=False):
             gate = cwd / "pause-gate"
             gate.touch()
             prior_failures = log.read_text().count("candidate preparation or handoff failed")
+            queued = None
             try:
                 os.kill(master, signal.SIGHUP)
                 wait_for(lambda: f"{active_worker} Q" in events.read_text().splitlines(), timeout=5)
                 candidate_worker = wait_for(lambda: next(
                     (pid for pid in children(master) if pid != active_worker), None), timeout=5)
+                queued = socket.create_connection(("127.0.0.1", port), timeout=15)
                 os.kill(candidate_worker, signal.SIGKILL)
+                gate.unlink()
+                wait_for(lambda: log.read_text().count("candidate preparation or handoff failed") > prior_failures)
+                if tls:
+                    queued = tls.wrap_socket(queued, server_hostname="localhost")
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+                connection.sock = queued
+                try:
+                    connection.request("GET", "/index.txt", headers={"Host": "a.test"})
+                    response = connection.getresponse()
+                    assert response.status == 200 and response.read() == b"new"
+                finally:
+                    connection.close()
             finally:
                 gate.unlink(missing_ok=True)
-            wait_for(lambda: log.read_text().count("candidate preparation or handoff failed") > prior_failures)
+                if queued is not None:
+                    queued.close()
             wait_for(lambda: get(port, tls=tls) == b"new")
             assert active_worker in children(master)
             assert candidate_worker not in children(master)
             assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
-            print("Candidate process exit during paused-owner handoff restores the actual old worker")
+            print("Candidate exit during paused-owner handoff restores old worker and serves queued connection")
             saved = cwd / "good-server"
             os.rename(entry, saved)
             rejected("replacement spawn failed", "candidate settings send failed", "invalid candidate readiness")
