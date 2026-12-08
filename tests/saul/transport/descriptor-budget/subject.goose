@@ -20,6 +20,7 @@ struct Case {
     unlimited: bool = false,
     soft_unlimited: bool = false,
     sparse: bool = false,
+    inherited: i64 = 0,
     failure: i64 = 0,
     name: const u8[:] = "inspect",
 }
@@ -112,7 +113,7 @@ fn trace_decision(data: u8[>..]&, spec: Case, budget: standalone::DescriptorBudg
         if spec.failure == 2 {
             return -5;
         }
-        if fd < 3 || (spec.sparse && fd == 8) {
+        if fd < 3 + spec.inherited || (spec.sparse && fd == 8) {
             system.occupied += 1;
             return 1;
         }
@@ -181,5 +182,58 @@ fn trace_outcomes(
                 ready: allowed,
                 ..
             });
+    }
+}
+
+fn managed_roles(data: u8[>..]&) {
+    let spec = Case {
+        soft: 10,
+        hard: 20,
+        ..
+    };
+    for unix in[false, true] {
+        for pid in[false, true] {
+            let listeners = if unix {
+                1
+            } else {
+                2
+            };
+            let ownership = (if unix {
+                    1
+                } else {
+                    0
+                }) + (if pid {
+                    3
+                } else {
+                    0
+                });
+            row(data, "init", "[]", standalone::DescriptorBudget {
+                }, Snapshot {
+                });
+            let master = standalone::master_descriptor_budget(listeners, unix, pid);
+            row(data, "master", str("{\"name\":\"master_budget\",\"args\":[", listeners, ",", ownership, "]}"),
+                master, Snapshot {
+                });
+            trace_decision(data, spec, master);
+            row(data, "init", "[]", standalone::DescriptorBudget {
+                }, Snapshot {
+                });
+            var prepared = standalone::PreparedSite {
+                max_connections: spec.connections,
+                ..
+            };
+            let options = standalone::site_options(prepared);
+            let executor = prepared.executor_options;
+            let application = standalone::server_options_valid_for_listeners(options, listeners);
+            let budget = standalone::configured_descriptor_budget(options, spec.roots, listeners, unix,
+                executor, standalone::process_descriptor_count(pid));
+            let managed = standalone::managed_worker_descriptor_budget(budget, listeners, unix, pid);
+            row(data, "managed", str("{\"name\":\"managed_budget\",\"args\":[", spec.roots, ",", spec.connections, ",",
+                listeners, ",", executor.capacity, ",", executor.workers, ",", application, "]}"), managed, Snapshot {
+                });
+            var worker_spec = spec;
+            worker_spec.inherited = listeners + 1;
+            trace_decision(data, worker_spec, managed);
+        }
     }
 }

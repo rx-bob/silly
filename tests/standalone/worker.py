@@ -107,7 +107,7 @@ def cli_checks(binary, cwd, helper):
     version = invoke(binary, cwd, "--version", contains="TLS key exchanges", env=report_env)
     assert invoke(binary, cwd, "-v", env=report_env) == version
     expected_directives = [
-        "crash-handler", "crash-handler.wait-pipe-close", "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
+        "crash-handler", "crash-handler.wait-pipe-close", "error-log", "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
         "max-connections", "paths", "pid-file", "silly.file", "stash", "user"]
     if sys.platform.startswith("linux"):
         expected_directives.insert(0, "capabilities")
@@ -134,7 +134,7 @@ def cli_checks(binary, cwd, helper):
                  ("--help", "--unknown"), ("--check-bind",), ("--check-bind", "-m", "worker"), ("--check-bind", "-t", "--help"), ("--mode=unknown",), ("-m", "worker", "-t")):
         invoke(binary, cwd, *args, ok=False)
     for mode in ("master", "daemon"):
-        invoke(binary, cwd, f"--mode={mode}", ok=False, contains="unsupported")
+        invoke(binary, cwd, f"--mode={mode}", ok=False, contains="silly.conf")
     invoke(binary, cwd, "-t", ok=False, contains="silly.conf")
 
 

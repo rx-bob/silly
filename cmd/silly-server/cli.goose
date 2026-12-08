@@ -6,6 +6,8 @@ import std;
 enum Mode {
     Worker,
     Test,
+    Master,
+    Daemon,
 }
 
 enum Report {
@@ -24,16 +26,16 @@ struct Invocation {
 }
 
 fn choose_mode(invocation: Invocation&, explicit: bool&, value: const u8[:]) {
-    if value == "master" || value == "daemon" {
-        invocation.error = "unsupported mode (master and daemon require rank 23)";
-        return;
-    }
-    if value != "worker" && value != "test" {
+    if value != "worker" && value != "test" && value != "master" && value != "daemon" {
         invocation.error = "unknown mode";
         return;
     }
     let mode = if value == "test" {
         Mode.Test
+    } else if value == "master" {
+        Mode.Master
+    } else if value == "daemon" {
+        Mode.Daemon
     } else {
         Mode.Worker
     };
@@ -110,11 +112,11 @@ fn parse_invocation<A>(arguments: A) -> Invocation {
 
 fn help() {
     write_stdout("silly-server: foreground configured web server\n");
-    write_stdout("Usage: silly-server [-c|--conf FILE] [-m|--mode worker|test] [-t|--test]\n");
+    write_stdout("Usage: silly-server [-c|--conf FILE] [-m|--mode worker|test|master|daemon] [-t|--test]\n");
     write_stdout("  -h, --help              show help\n  -v, --version           report linked build capabilities\n");
     write_stdout("  --list-directives      list supported directive names (listen supports port or host/port map)\n");
     write_stdout("Default: worker mode, ./silly.conf. Config syntax: bounded block or flow YAML (including JSON).\n");
     write_stdout("One shared TCP listener with multiple hosts and ordered file.dir paths.\n");
     write_stdout("Integer listen binds supported wildcard interfaces; specify host: 127.0.0.1 for loopback.\n  --check-bind           check live port availability in test mode (default test is offline).\nOptional listen.ssl has certificate-file and key-file.\n");
-    write_stdout("Master and daemon are not yet supported.\n");
+    write_stdout("Master and daemon supervise configured workers; SIGHUP reloads, TERM stops.\n");
 }

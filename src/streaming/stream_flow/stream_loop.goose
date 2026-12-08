@@ -9,6 +9,7 @@ import src.streaming.core.stream;
 import src.streaming.core.stream_deadlines;
 import src.streaming.core.stream_driver;
 import src.streaming.core.stream_input;
+import src.streaming.stream_flow.admission;
 import src.streaming.stream_flow.stream_transport;
 import src.transport.listen_endpoints;
 
@@ -73,58 +74,63 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
     driver: StreamDriver<R, A, S> & ) -> ServerResult {
-    var draining = false;
-    var active_listeners = copy_stream_listener_set(listeners);
-    var active_wake = wake;
-    while !draining || direct_h2_remaining(storage.connections) {
+    return controlled_stream_loop(storage, options, listeners, wake, false, driver, H, F, O);
+}
+
+fn controlled_stream_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
+    listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, managed: bool,
+    driver: StreamDriver<R, A, S> & ) -> ServerResult {
+    var control = StreamControl {
+        channel: wake,
+        managed: managed,
+        ..
+    };
+    if managed {
+        control.admission = StreamAdmission.Waiting;
+        if !stream_admission_reply(wake, 'R') {
+            return stream_control_failure();
+        }
+    }
+    while true {
+        let draining = control.admission == StreamAdmission.Draining;
+        if draining && !managed_streams_remaining(storage.connections) {
+            break;
+        }
         if storage.hooks.failure != HookResult.Ok {
             return hook_server_result(storage.hooks);
         }
         let before = silly_transport::monotonic_ms();
         if before.status != silly_transport::IoStatus.Ready {
-            return ServerResult {
-                ok: false,
-                error: ServerError.Clock,
-                message: "clock failed",
-                ..
-            };
+            return stream_loop_failure(ServerError.Clock, "clock failed");
         }
-        prepare_poll(storage, active_listeners[0], active_wake);
-        prepare_stream_listener_set(storage, active_listeners, draining);
-        let timeout = stream_poll(storage, options, driver, before.count);
+        prepare_poll(storage, listeners[0], control.channel);
+        prepare_stream_listener_set(storage, listeners, control.admission != StreamAdmission.Accepting);
+        var timeout = stream_poll(storage, options, driver, before.count);
+        if draining && managed {
+            if managed_drain_expired(before.count, control.deadline) {
+                cancel_h1_streams_for_drain(storage, driver, F, O);
+                break;
+            }
+            timeout = min(timeout as i64, control.deadline - before.count)as i32;
+        }
         let result = silly_transport::poll(storage.fds, storage.interests, storage.events, timeout);
         if result.status == silly_transport::IoStatus.Interrupted {
             continue;
         }
         if result.status != silly_transport::IoStatus.Ready {
-            return ServerResult {
-                ok: false,
-                error: ServerError.Poll,
-                message: "poll failed",
-                ..
-            };
+            return stream_loop_failure(ServerError.Poll, "poll failed");
         }
         let clock = silly_transport::monotonic_ms();
         if clock.status != silly_transport::IoStatus.Ready {
-            return ServerResult {
-                ok: false,
-                error: ServerError.Clock,
-                message: "clock failed",
-                ..
-            };
+            return stream_loop_failure(ServerError.Clock, "clock failed");
         }
         if !draining && storage.events[1] != 0 {
-            draining = true;
-            for index in active_listeners.len {
-                active_listeners[index].fd = -1;
+            if !advance_stream_control(control, storage, options, driver, clock.count, F, O) {
+                return stream_control_failure();
             }
-            active_wake.fd = -1;
-            cancel_h1_streams_for_drain(storage, driver, F, O);
-            begin_direct_drain(storage, driver, clock.count, O);
-            status_tick(storage, options, clock.count, true);
             continue;
         }
-        if !draining {
+        if control.admission == StreamAdmission.Accepting {
             let accepted = stream_accept_ready_set(storage, options, listeners, clock.count);
             if !accepted.ok {
                 return accepted;
@@ -140,21 +146,36 @@ fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Server
     };
 }
 
-fn copy_stream_listener_set(listeners: silly_transport::Descriptor[:]) -> silly_transport::Descriptor[..] {
-    var active: silly_transport::Descriptor[..] = [..listeners.len];
-    active.resize(listeners.len, silly_transport::Descriptor {
-        });
-    for index in listeners.len {
-        active[index] = listeners[index];
+fn advance_stream_control<R, A, S, F, O>(control: StreamControl&, storage: ServerStorage&, options: ServerOptions,
+    driver: StreamDriver<R, A, S> & , now: i64) -> bool {
+    control.admission = if control.managed {
+        receive_stream_admission(control.channel, control.admission)
+    } else {
+        StreamAdmission.Draining
+    };
+    if control.admission == StreamAdmission.Draining {
+        control.channel.fd = -1;
+        if control.managed {
+            control.deadline = now + MANAGED_STREAM_DRAIN_MS;
+            begin_managed_stream_drain(storage, driver, now, O);
+        } else {
+            cancel_h1_streams_for_drain(storage, driver, F, O);
+            begin_direct_drain(storage, driver, now, O);
+        }
+        status_tick(storage, options, now, true);
     }
-    return active;
+    return control.admission != StreamAdmission.Invalid;
 }
 
 fn prepare_stream_listener_set(storage: ServerStorage&, active: silly_transport::Descriptor[:], draining: bool) {
     let can_accept = !draining && available_connection(storage.connections) >= 0;
     for index in active.len {
         let poll_index = stream_listener_poll_index(storage.connections.len, index);
-        storage.fds[poll_index] = active[index].fd;
+        storage.fds[poll_index] = if draining {
+            -1
+        } else {
+            active[index].fd
+        };
         storage.interests[poll_index] = if can_accept {
             silly_transport::READ
         } else {

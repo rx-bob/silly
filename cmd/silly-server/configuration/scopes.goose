@@ -13,6 +13,14 @@ import directives;
 import yaml.reader;
 
 fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
+    let log = member(doc, doc.root, "error-log");
+    if log >= 0 {
+        let text = yaml_text(doc, log);
+        if !is_string(doc, log) || !copy_bounded(config.error_log, text, CONFIG_PATH_BYTES_MAX - 1)
+            || starts_with(text, "|") {
+            return compile_error(result, doc, log, "error-log requires a file path; pipes are unsupported");
+        }
+    }
     let pid = member(doc, doc.root, "pid-file");
     if pid >= 0 {
         config.pid_mark = config_mark(doc, pid);
@@ -265,6 +273,7 @@ fn clear_config(config: Config&) {
     };
     config.tls_chain_path.clear();
     config.tls_key_path.clear();
+    config.error_log.clear();
     config.pid_path.clear();
     config.pid_mark = ConfigMark {
     };

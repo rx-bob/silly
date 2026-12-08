@@ -219,3 +219,47 @@ fn process_descriptor_count(pid: bool) -> i64 {
         3
     };
 }
+
+// Master admission does not reserve connections or file executor slots.
+// Count listeners, optional PID/Unix ownership, one active control, socketpair,
+// duplicated spawn inputs, and daemon startup even if already inherited.
+fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool) -> DescriptorBudget {
+    if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX {
+        return DescriptorBudget {
+        };
+    }
+    let ownership = (if unix {
+            1
+        } else {
+            0
+        }) + (if pid {
+            3
+        } else {
+            0
+        });
+    return DescriptorBudget {
+        valid: true,
+        additional: 2 * listeners + ownership + 5,
+    };
+}
+
+fn managed_worker_descriptor_budget(budget: DescriptorBudget, listeners: i64, unix: bool,
+    pid: bool) -> DescriptorBudget {
+    if !budget.valid {
+        return budget;
+    }
+    let parent = if unix {
+        1
+    } else {
+        0
+    };
+    let pid_lease = if pid {
+        2
+    } else {
+        0
+    };
+    return DescriptorBudget {
+        valid: true,
+        additional: budget.additional - listeners - parent - pid_lease - 4,
+    };
+}

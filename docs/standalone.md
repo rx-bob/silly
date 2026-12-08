@@ -627,17 +627,96 @@ connections, and zero crash-channel writes in that ordinary TCP traffic.
 There is no throughput claim. The complete regression and aggregate Saul
 gates are independent acceptance checks for the final reviewed candidate.
 
-For rank 23 managed modes the persistent master must own the PID lease;
-worker generations must not independently publish, replace or retire it.
-Supervisor, SIGHUP, and generation handoff are deferred to that rank.
+## Managed operation and binary upgrades
+
+The default mode remains `worker`. Use `-m master` (or `--mode=master`)
+to run the foreground supervisor. Use `-m daemon` to detach; daemon mode
+requires an explicit `error-log`. For either mode:
+
+```yaml
+listen: {host: 127.0.0.1, port: 8080}
+pid-file: run/silly.pid
+error-log: run/error.log
+hosts:
+  a.test:
+    paths:
+      /:
+        file.dir: public-a
+  b.test:
+    paths:
+      /:
+        file.dir: public-b
+```
+
+Prepare the run directory and static directories before starting. Then execute:
+
+```sh
+./silly-server -t -c silly.conf
+./silly-server -m master -c silly.conf
+# In another terminal, after changing the configuration:
+kill -HUP "$(cat run/silly.pid)"
+curl --fail -H 'Host: b.test' http://127.0.0.1:8080/index.txt
+kill -TERM "$(cat run/silly.pid)"
+```
+
+Test mode validates without claiming the PID path or creating the log.
+`error-log` is a global file path, opened in append mode relative to the
+launch directory. Pipe commands are not supported. In direct worker mode the
+same directive directs stderr to the file. The master owns the PID lease,
+listener set, and Unix socket pathname cleanup; workers inherit listener copies
+and perform their own verified service identity changes before admission.
+PID publication alone is not readiness. The daemon launcher waits for successful
+initial activation. The PID file is optional; the log identifies the active
+master.
+
+For a binary upgrade, validate and install a compatible executable at the
+original launch entry, using atomic rename of the file or symlink replacement.
+Do not truncate the running executable. Send SIGHUP to the master. It retains
+its original executable image and bound listeners, and starts a worker with
+the replacement image and freshly validated site. Private managed protocol
+version 1 must be compatible. A change to the master ABI, listener endpoints,
+Unix socket ownership/permissions, PID path or error-log requires a full stop
+and restart; candidate failure leaves the previous viable owner serving.
+A successful candidate is held until the previous owner acknowledges pause,
+and the previous owner retires only after the replacement becomes active.
+The master allows up to 500 milliseconds of paused-owner settling after
+activation, so connections accepted immediately before pause can complete
+normal TLS negotiation and header processing. The old listener stays
+disabled; once retirement starts no new H1 request dispatch is allowed.
+Existing admitted HTTP/1 and HTTP/2 responses have up to 30 seconds to finish
+before cancellation. Cold startup and individual admission acknowledgements
+have bounded waits (15 seconds); the daemon launcher allows 20 seconds for
+initial activation. Repeated HUPs coalesce while the prior generation retires.
+TERM/INT requests orderly retirement. The master additionally enforces a
+35-second child retirement deadline, including worker cleanup.
+
+The supervisor does not accept or proxy requests. Each role budgets its own
+descriptors; the master budgets listener copies and transition overlap rather
+than client slots. Workers retain their prepared roots and TLS context until
+their runtime exits. One logical listener group may be plain or TLS, not both.
+Configure separate instances for simultaneous plain and TLS listeners.
+
+Managed acceptance is covered by `tests/standalone/process/reload.py` and
+`tests/standalone/process/daemon.py`, including included-root reload, full
+admitted response hash, stable PID and Unix socket identity, bad executable
+and incompatible configuration rollback, role-specific descriptor budget,
+and a test-only process observer. The observer checks 32 persistent and 32
+fresh requests per generation without additional supervisor sends, spawn,
+bind, resolution or PID-claim operations. The GenerationHandoff Saul pair
+checks 14 laws with 117 driver and 43 channel observations; the named wrong
+fields `unready_candidate_accepts` and `foreign_grant_selects_waiter` are
+rejected. DescriptorBudget now checks 103 production observations, including
+master and inherited-worker roles and its existing required-value control.
+The models rely on compatible operator-selected binaries, private ordered
+channels, truthful acknowledgements, and stable managed directories; they do
+not establish OS process, socket or TLS behavior.
+
 The rank 27 installed-artifact gate must additionally check the bundled
 symbol handling on a clean target and exercise the specified descriptor limit.
 
 ## Pending Phase 3 release check
 
 Rank 19: Unix sockets (not part of the TCP listener expansion).
-Rank 23: master and daemon modes, daemon error-log requirements, SIGHUP
-reload, failed-reload preservation and zero-loss generation handoff.
 Rank 24: certificate renewal. Rank 50: ordered index file lookup.
 
 Rank 27 must still install the release artifact on a clean target, validate

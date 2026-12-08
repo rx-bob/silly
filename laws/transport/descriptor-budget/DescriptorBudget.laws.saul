@@ -16,6 +16,8 @@ machine DescriptorBudget
   field pending: Bool
   init()
   action budget(roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, process: Nat, application: Bool)
+  action master_budget(listeners: Nat, ownership: Nat)
+  action managed_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool)
   action inspect(occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool)
   action confirm(raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648))
 
@@ -28,6 +30,18 @@ machine DescriptorBudget
   law :exact_inventory do |s: DescriptorBudget, roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, process: Nat, application: Bool|
     case s.budget(roots,connections,listeners,parent,slots,workers,process,application)
     when StepResult.accepted(n) then implies n.valid, n.additional == roots + connections + listeners + parent + 4 + slots + workers + workers + process
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :master_inventory do |s: DescriptorBudget, listeners: Nat, ownership: Nat|
+    case s.master_budget(listeners,ownership)
+    when StepResult.accepted(n) then implies n.valid, n.additional == listeners + listeners + ownership + 5 and not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :managed_inventory do |s: DescriptorBudget, roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool|
+    case s.managed_budget(roots,connections,listeners,slots,workers,application)
+    when StepResult.accepted(n) then implies n.valid, n.additional == roots + connections + slots + workers + workers + 3 and not n.eligible
     when StepResult.rejected(_) then true
     end
   end
