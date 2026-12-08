@@ -141,7 +141,7 @@ fn trace_outcomes(
     spec: Case,
     budget: standalone::DescriptorBudget,
     decision: standalone::DescriptorDecision,
-    system: System
+    system: System,
 ) {
     let allowed = standalone::descriptor_startup_allowed(decision);
     let queried = system.reads > 0 && spec.failure != 1;
@@ -234,6 +234,45 @@ fn managed_roles(data: u8[>..]&) {
             var worker_spec = spec;
             worker_spec.inherited = listeners + 1;
             trace_decision(data, worker_spec, managed);
+        }
+    }
+}
+
+fn acme_roles(data: u8[>..]&) {
+    let spec = Case {
+        soft: 10,
+        hard: 30,
+        ..
+    };
+    for hard in[22, 23, 24] {
+        row(data, "init", "[]", standalone::DescriptorBudget {
+            }, Snapshot {
+            });
+        let budget = standalone::acme_challenge_descriptor_budget();
+        row(data, "challenge", "{\"name\":\"acme_challenge_budget\",\"args\":[]}", budget, Snapshot {
+            });
+        var child_spec = spec;
+        child_spec.inherited = 2;
+        child_spec.hard = hard as u64;
+        trace_decision(data, child_spec, budget);
+    }
+    for listeners in[1, 2, 4, 5] {
+        for challenge in[1, 2, 4, 5] {
+            for pid in[false, true] {
+                let ownership = if pid {
+                    3
+                } else {
+                    0
+                };
+                row(data, "init", "[]", standalone::DescriptorBudget {
+                    }, Snapshot {
+                    });
+                let budget = standalone::master_descriptor_budget(listeners, false, pid, challenge);
+                row(data, "acme", str("{\"name\":\"master_acme_budget\",\"args\":[",
+                    listeners, ",", ownership, ",", challenge, "]}"), budget, Snapshot {
+                    });
+                trace_decision(data, spec, budget);
+            }
         }
     }
 }

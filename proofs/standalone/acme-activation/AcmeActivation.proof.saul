@@ -1,0 +1,35 @@
+require "LAWS"
+
+implement AcmeActivation
+  def init(revision: Nat, selected: Nat) : StepResult(AcmeActivation)
+    StepResult.accepted(AcmeActivation.new(revision: revision, selected: selected, previous: selected, trace: 0, recovered: 0, rollback_resume: 0))
+  end
+  on activate(revision: Nat, version: Nat, complete: Bool, valid: Bool, prepared: Bool, paused: Bool, persisted: Bool, granted: Bool, restored: Bool, resumed: Bool) do
+    if revision != self.revision or version <= self.selected or not complete or not valid
+      self.with(previous: self.selected, trace: 0, rollback_resume: 0)
+    elsif not prepared
+      self.with(previous: self.selected, trace: 15, rollback_resume: 0)
+    elsif self.selected > 0 and not paused
+      self.with(previous: self.selected, trace: 1257, rollback_resume: 0)
+    elsif not persisted
+      self.with(previous: self.selected, rollback_resume: if restored then if self.selected == 0 then 0 else 1 end else 0 end, trace: if self.selected == 0 then 1356 else if restored then 123567 else 12356 end end)
+    elsif not granted
+      self.with(previous: self.selected, rollback_resume: if restored then if self.selected == 0 then 0 else 1 end else 0 end, trace: if self.selected == 0 then 13456 else if restored then 1234567 else 123456 end end)
+    else
+      self.with(previous: self.selected, selected: version, rollback_resume: 0, trace: if self.selected == 0 then 134 else 12348 end)
+    end
+  end
+  on recover(version: Nat, complete: Bool, valid: Bool) do
+    self.with(recovered: if complete and valid then version else 0 end)
+  end
+end
+proof :invalid_never_published do |s,revision,version,complete,valid,prepared,paused,persisted,granted,restored,resumed| qed end
+proof :activation_requires_durable_and_acknowledged do |s,revision,version,complete,valid,prepared,paused,persisted,granted,restored,resumed| qed end
+proof :restore_failure_blocks_resume do |s,revision,version,complete,valid,prepared,paused,persisted,granted,restored,resumed|
+  if restored
+    qed
+  else
+    qed
+  end
+end
+proof :recover_only_complete_valid do |s,version,complete,valid| qed end

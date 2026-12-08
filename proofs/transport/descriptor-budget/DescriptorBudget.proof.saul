@@ -24,6 +24,21 @@ implement DescriptorBudget
     end
   end
 
+  on master_acme_budget(listeners: Nat, ownership: Nat, challenge: Nat) do
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    worker = listeners + listeners + ownership + 8
+    bootstrap = listeners + challenge + challenge + ownership + 5
+    if listeners > 0 and listeners <= 4 and challenge > 0 and challenge <= 4
+      master = if worker <= bootstrap then bootstrap else worker end
+      child = challenge + 19
+      base.with(valid: true, additional: if master <= child then child else master end)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+  on acme_challenge_budget() do
+    self.with(valid: true, additional: 18, required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+  end
   on managed_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool) do
     total = roots + connections + slots + workers + workers + 3
     base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
@@ -75,3 +90,7 @@ proof :raise_is_monotone do |s,occupied,soft,hard,queried,inventoried| qed end
 proof :query_and_hard_failure_deny do |s,occupied,soft,hard,queried,inventoried| qed end
 proof :confirmation_has_capacity do |s,raised,verified,soft,hard| qed end
 proof :confirmation_failure_denies do |s,raised,verified,soft,hard| qed end
+
+proof :master_acme_inventory do |s,listeners,ownership,challenge| qed end
+
+proof :acme_challenge_inventory do |s| qed end

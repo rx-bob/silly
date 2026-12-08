@@ -7,8 +7,12 @@ import tls from "../../packages/tls";
 import os;
 import std;
 
+import acme.challenge;
+import acme.loader;
+import acme.store;
 import activation;
 import cli;
+import config;
 import crash_report;
 import descriptor_budget;
 import directives;
@@ -20,27 +24,7 @@ import worker;
 
 fn::main() {
     let argv = args();
-    if argv.len == 2 && argv[1] == "--internal-crash-reporter" {
-        if !standalone::run_crash_reporter() {
-            exit(1);
-        }
-        return;
-    }
-    if argv.len == 4 && argv[1] == "--internal-managed-worker-v1" {
-        if !standalone::internal_managed_worker(argv[2], argv[3]) {
-            exit(1);
-        }
-        return;
-    }
-    if argv.len == 4 && argv[1] == "--internal-managed-daemon-v1" {
-        var startup = silly_transport::Descriptor {
-            fd: 3
-        };
-        if standalone::silly_managed_validate_control(3) != 0
-            || standalone::silly_managed_cloexec(3) != 0 || standalone::silly_managed_detach() != 0
-            || !standalone::managed_supervisor(argv[0], argv[2], startup) {
-            exit(1);
-        }
+    if standalone::dispatch_internal(argv) {
         return;
     }
     let invocation = standalone::parse_invocation(argv[1..]);
@@ -113,7 +97,11 @@ fn run_invocation(invocation: standalone::Invocation) {
         exit(1);
     }
     var ok = true;
-    if invocation.mode == standalone::Mode.Worker {
+    if invocation.mode == standalone::Mode.Worker && prepared.acme.enabled {
+        write_stderr(str("silly-server: ACME requires managed mode; run silly-server -m master -c ",
+            invocation.path, "\n"));
+        ok = false;
+    } else if invocation.mode == standalone::Mode.Worker {
         if prepared.error_log.len > 0 && standalone::silly_managed_log(prepared.error_log) != 0 {
             write_stderr("silly-server: error-log open failed\n");
             ok = false;
@@ -122,6 +110,15 @@ fn run_invocation(invocation: standalone::Invocation) {
         }
     } else if invocation.check_bind {
         ok = standalone::startup_site(invocation.path, prepared, plan, true, 0);
+        if ok && prepared.acme.enabled {
+            let challenge = silly_transport::resolve_endpoints(prepared.address, prepared.acme.challenge_port,
+                prepared.has_address);
+            let activated = silly_transport::activate_endpoints(challenge, true);
+            ok = activated.error == silly_transport::ActivationError.None;
+            if !ok {
+                write_stderr("silly-server: ACME challenge port unavailable\n");
+            }
+        }
     }
     let closed = standalone::close_prepared_site(prepared);
     if !closed {
@@ -132,6 +129,9 @@ fn run_invocation(invocation: standalone::Invocation) {
         exit(1);
     }
     if invocation.mode == standalone::Mode.Test {
+        if prepared.acme_pending {
+            write_stdout("ACME first issuance pending\n");
+        }
         if invocation.check_bind {
             write_stdout("configuration OK (bind available)\n");
         } else {
@@ -192,17 +192,17 @@ fn internal_managed_worker(path: const u8[:], count_text: const u8[:]) -> bool {
         bytes: bytes,
         ..
     };
+    var control = silly_transport::Descriptor {
+        fd: 3
+    };
     var prepared = standalone::PreparedSite {
     };
-    let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0');
+    let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0', control);
     if !result.ok {
         standalone::report_prepare_error(path, result);
         return false;
     }
     var activation = standalone::SiteActivation {
-    };
-    var control = silly_transport::Descriptor {
-        fd: 3
     };
     var ok = false;
     let matched = standalone::managed_listener_match(prepared, count_text[0] - '0', activation);
@@ -216,4 +216,70 @@ fn internal_managed_worker(path: const u8[:], count_text: const u8[:]) -> bool {
     }
     let closed = standalone::close_prepared_site(prepared);
     return ok && closed;
+}
+
+fn internal_acme_loader(path: const u8[:], config: standalone::Config&) -> bool {
+    var prepared = standalone::PreparedSite {
+    };
+    standalone::prepare_settings(prepared, config);
+    let directory = standalone::acme_namespace(config.acme);
+    prepared.acme_version = standalone::silly_acme_read_version(directory);
+    let control = silly_transport::Descriptor {
+        fd: 3
+    };
+    if prepared.acme_version < 0 || !standalone::managed_candidate_settings(prepared, control) {
+        write_stderr("silly-server: ACME loader configuration changed; restart required\n");
+        return false;
+    }
+    return standalone::acme_loader_service(config, directory, control);
+}
+
+fn dispatch_internal<A>(argv: A) -> bool {
+    if argv.len == 2 && argv[1] == "--internal-crash-reporter" {
+        if !standalone::run_crash_reporter() {
+            exit(1);
+        }
+        return true;
+    }
+    if argv.len == 4 && argv[1] == "--internal-acme-loader-v1" {
+        var config = standalone::Config {
+        };
+        if argv[3] != "1" || standalone::silly_managed_cloexec(4) != 0
+            || standalone::silly_managed_validate_control(3) != 0
+            || standalone::silly_managed_cloexec(3) != 0 || !standalone::load_config(argv[2], config).ok
+            || !config.acme.enabled || !standalone::internal_acme_loader(argv[2], config) {
+            exit(1);
+        }
+        return true;
+    }
+    if argv.len == 4 && argv[1] == "--internal-acme-challenge-v1" {
+        if argv[3].len != 1 || argv[3][0] < '1' || argv[3][0] > '4'
+            || standalone::silly_managed_validate_control(3) != 0
+            || standalone::silly_managed_cloexec(3) != 0
+            || !standalone::acme_challenge_service(argv[2], argv[3][0] - '0',
+            silly_transport::Descriptor {
+                fd: 3
+            }) {
+            exit(1);
+        }
+        return true;
+    }
+    if argv.len == 4 && argv[1] == "--internal-managed-worker-v1" {
+        if !standalone::internal_managed_worker(argv[2], argv[3]) {
+            exit(1);
+        }
+        return true;
+    }
+    if argv.len == 4 && argv[1] == "--internal-managed-daemon-v1" {
+        var startup = silly_transport::Descriptor {
+            fd: 3
+        };
+        if standalone::silly_managed_validate_control(3) != 0
+            || standalone::silly_managed_cloexec(3) != 0 || standalone::silly_managed_detach() != 0
+            || !standalone::managed_supervisor(argv[0], argv[2], startup) {
+            exit(1);
+        }
+        return true;
+    }
+    return false;
 }

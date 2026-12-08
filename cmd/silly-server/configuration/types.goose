@@ -30,7 +30,22 @@ struct ConfigMark {
     offset: i64 = -1,
 }
 
+struct AcmeConfig {
+    enabled: bool = false,
+    mark: ConfigMark = ConfigMark {
+    },
+    email: u8[..254] = [],
+    state_dir: u8[..4096] = [],
+    directory_url: u8[..4096] = [],
+    directory_ca_file: u8[..4096] = [],
+    loader: u8[..4096] = [],
+    challenge_port: i32 = 80,
+}
+
 struct HostConfig {
+    acme_name: u8[..253] = [],
+    tls_chain_path: u8[..4096] = [],
+    tls_key_path: u8[..4096] = [],
     mark: ConfigMark = ConfigMark {
     },
     name: u8[..255] = [],

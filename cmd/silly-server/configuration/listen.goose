@@ -3,6 +3,7 @@ namespace standalone;
 import silly from "../../..";
 
 import config;
+import configuration.acme;
 import configuration.members;
 import configuration.types;
 import configuration.unix_listener;
@@ -62,6 +63,9 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigRes
     }
     config.tls_enabled = true;
     config.tls_mark = config_mark(doc, tls);
+    if is_mapping(doc, tls) && doc.nodes[tls].first < 0 {
+        return true;
+    }
     let valid = allowed_members(doc, tls, ["certificate-file", "key-file"])
         && read_resource(doc, member(doc, tls, "certificate-file"), config.tls_chain_path)
         && read_resource(doc, member(doc, tls, "key-file"), config.tls_key_path);
@@ -72,14 +76,28 @@ fn equivalent_listener(a: Config&, b: Config&) -> bool {
     return a.listen_kind == b.listen_kind && a.unix_path == b.unix_path && a.unix_owner == b.unix_owner
         && a.unix_group == b.unix_group && a.unix_permission == b.unix_permission && a.address == b.address
         && a.port == b.port && a.tls_enabled == b.tls_enabled
-        && a.tls_chain_path == b.tls_chain_path && a.tls_key_path == b.tls_key_path;
+        && (a.acme.mark.source >= 0 || (a.tls_chain_path == b.tls_chain_path && a.tls_key_path == b.tls_key_path));
 }
 
-fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
+fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig&, result: ConfigResult&) -> bool {
     var candidate = Config {
     };
     if !read_listener(doc, id, candidate, result) {
         return false;
+    }
+    if candidate.tls_enabled && candidate.tls_chain_path.len == 0 {
+        let tls = member(doc, id, "ssl");
+        if config.acme.mark.source < 0 || candidate.listen_kind != ListenKind.Tcp || host.name.len == 0 {
+            return compile_error(result, doc, tls, "empty listen.ssl requires host-level TCP listen and global acme");
+        }
+        if !read_acme_name(host, candidate.port) || config.acme.challenge_port == candidate.port {
+            return compile_error(result, doc, tls,
+                "ACME requires an exact DNS hostname and distinct HTTP and TLS ports");
+        }
+        config.acme.enabled = true;
+    } else {
+        host.tls_chain_path = candidate.tls_chain_path;
+        host.tls_key_path = candidate.tls_key_path;
     }
     if config.has_listener {
         return equivalent_listener(config, candidate)

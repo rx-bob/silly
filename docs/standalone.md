@@ -143,6 +143,7 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 
 | Directive | Scope | Value |
 | --- | --- | --- |
+| `acme` | global | ACME account, CA directory and HTTP-01 listener settings |
 | `capabilities` | global | Linux sequence; currently `CAP_NET_BIND_SERVICE` only |
 | `listen` | global, host | numeric port or TCP/Unix mapping |
 | `max-connections` | global | positive decimal integer, default 16 |
@@ -375,6 +376,76 @@ curl -i -H 'Host: two.test' localhost:8080/b.logbook
 The first and third content types are text/plain with UTF-8 charset;
 the second is application/octet-stream. Bodies come from the respective
 prepared roots.
+
+## Automatic certificates with ACME
+
+Configure an account once, then select automatic issuance for each DNS host
+with an empty host-level `listen.ssl` map. Replace the example hostname and
+email with your own. The service must receive public TCP port 80 traffic for
+HTTP-01 validation and TCP port 443 traffic for HTTPS.
+
+```yaml
+acme:
+  email: tls-admin@example.org
+  accept-tos: YES
+  state-dir: ./acme-state
+  directory-url: https://acme-staging-v02.api.letsencrypt.org/directory
+hosts:
+  www.example.org:
+    listen: {port: 443, ssl: {}}
+    paths:
+      /: {file.dir: ./public}
+```
+
+```sh
+silly-server -t -c site.yaml
+silly-server -m master -c site.yaml
+```
+
+The account requires an email and explicit `accept-tos: YES`. The default
+directory URL is Let's Encrypt staging. Set `directory-url` to your chosen
+production HTTPS endpoint after verifying issuance and renewal in staging.
+Put private `state-dir` outside all public document roots. Its default is
+`acme-state` beside the declaring configuration file. The optional
+`directory-ca-file` selects the trust anchor for the CA's HTTPS endpoint.
+An optional `loader` names a custom executable. Relative state, trust and
+loader paths resolve against the file declaring the value.
+
+The managed sites share a TCP listener. Their HTTP-01 listener uses the same
+bind address and defaults to port 80. Set `challenge-port` when a frontend
+forwards public port 80 or a private test CA performs validation on a
+different port. Managed identifiers come from the configured DNS hosts.
+Use ASCII A-labels for internationalized names. Manual certificate and
+key pairs may share the TLS endpoint with managed names.
+
+The supplied adapter runs the `lego` executable found on the service's
+`PATH`. The checked version is Lego 4.26.0. The ACME process uses a private
+umask. Its public HTTP-01 token files contain only the challenge response.
+Each certificate becomes due when one third of its lifetime remains, capped
+at 30 days. The loader checks at least hourly and wakes earlier for short
+lifetimes. An unsuccessful cycle retries after two minutes with exponential
+backoff up to one hour. Certificate snapshots activate only after validation.
+
+A custom `loader` first receives `--check`, then `--pid PID --directory DIR
+--email ADDRESS NAME...`. Within its private CA/account directory it places
+each completed pair in `certificates/NAME.crt` and `certificates/NAME.key`.
+It publishes each public HTTP-01 response beneath
+`webroot/.well-known/acme-challenge/` with mode 0644 and keeps private keys
+at 0600. It sends SIGHUP to the supplied PID when a complete update is ready
+and exits when standard input closes. The process receives
+`SILLY_ACME_DIRECTORY_URL` and `SILLY_ACME_DIRECTORY_CA_FILE`. Its standard
+output and error streams are discarded to keep accounts and challenge data
+out of application logs. The supervisor reports the process exit status.
+
+The local interoperability fixture uses `lego` 4.26.0, `pebble` 2.10.3 and
+`pebble-challtestsrv` 2.10.3. Put these executables in one directory and run
+the fixture against a built standalone server. It verifies both hosts with
+Pebble's issuing root, forces fresh HTTP-01 checks during renewal, and
+exercises denied validation and recovery.
+
+```sh
+python3 tests/standalone/acme/pebble.py /path/to/silly-server --tools /path/to/test-tools
+```
 
 ## HTTPS and ownership
 

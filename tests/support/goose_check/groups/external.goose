@@ -252,6 +252,8 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
+        command(config, str("run-acme-activation-", mode), [argument(python[..]),
+            "tests/standalone/acme/activation.py", binary(config, source, mode)]);
         command(config, str("run-managed-reload-", mode), [argument(python[..]),
             "tests/standalone/process/reload.py", binary(config, source, mode)]);
         command(config, str("run-managed-daemon-", mode), [argument(python[..]),

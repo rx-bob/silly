@@ -1,0 +1,37 @@
+# One writer and one serialized handoff. Validation, durable atomic replacement,
+# and worker acknowledgement are external observations, not cryptographic proofs.
+machine AcmeActivation
+  field revision: Nat
+  field selected: Nat
+  field previous: Nat
+  field trace: Nat
+  field recovered: Nat
+  field rollback_resume: Nat
+  init(revision: Nat, selected: Nat)
+  action activate(revision: Nat, version: Nat, complete: Bool, valid: Bool, prepared: Bool, paused: Bool, persisted: Bool, granted: Bool, restored: Bool, resumed: Bool)
+  action recover(version: Nat, complete: Bool, valid: Bool)
+  law :invalid_never_published do |s: AcmeActivation, revision: Nat, version: Nat, complete: Bool, valid: Bool, prepared: Bool, paused: Bool, persisted: Bool, granted: Bool, restored: Bool, resumed: Bool|
+    case s.activate(revision,version,complete,valid,prepared,paused,persisted,granted,restored,resumed)
+    when StepResult.accepted(n) then implies revision != s.revision or version <= s.selected or not complete or not valid, n.selected == s.selected and n.trace == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :activation_requires_durable_and_acknowledged do |s: AcmeActivation, revision: Nat, version: Nat, complete: Bool, valid: Bool, prepared: Bool, paused: Bool, persisted: Bool, granted: Bool, restored: Bool, resumed: Bool|
+    case s.activate(revision,version,complete,valid,prepared,paused,persisted,granted,restored,resumed)
+    when StepResult.accepted(n) then n.selected == (if revision != s.revision or version <= s.selected or not complete or not valid or not prepared or (s.selected > 0 and not paused) or not persisted or not granted then s.selected else version end)
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :restore_failure_blocks_resume do |s: AcmeActivation, revision: Nat, version: Nat, complete: Bool, valid: Bool, prepared: Bool, paused: Bool, persisted: Bool, granted: Bool, restored: Bool, resumed: Bool|
+    case s.activate(revision,version,complete,valid,prepared,paused,persisted,granted,restored,resumed)
+    when StepResult.accepted(n) then n.rollback_resume == (if revision != s.revision or version <= s.selected or not complete or not valid or not prepared or (s.selected > 0 and not paused) then 0 else if not persisted or not granted then if restored then if s.selected == 0 then 0 else 1 end else 0 end else 0 end end)
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :recover_only_complete_valid do |s: AcmeActivation, version: Nat, complete: Bool, valid: Bool|
+    case s.recover(version,complete,valid)
+    when StepResult.accepted(n) then n.recovered == (if complete and valid then version else 0 end)
+    when StepResult.rejected(_) then true
+    end
+  end
+end

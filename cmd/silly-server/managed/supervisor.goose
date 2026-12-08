@@ -5,11 +5,12 @@ import silly from "../../..";
 import os;
 import std;
 
+import acme.managed;
 import activation;
 import config;
 import configuration.types;
 import descriptor_budget;
-import managed.generation;
+import managed.replacement;
 import pid_file;
 import prepare;
 
@@ -54,6 +55,17 @@ fn managed_settings(prepared: PreparedSite&) -> u8[>..] {
         prepared.unix_owner.len, ":", prepared.unix_owner,
         prepared.unix_group.len, ":", prepared.unix_group,
         ":", prepared.unix_permission, "\n"));
+    if prepared.acme.enabled {
+        bytes.append(str("acme:", prepared.port, ":", prepared.address.len, ":", prepared.address,
+            ":", prepared.user_name.len, ":", prepared.user_name, ":", prepared.acme.challenge_port, ":",
+            prepared.acme.state_dir.len, ":", prepared.acme.state_dir,
+            prepared.acme.directory_url.len, ":", prepared.acme.directory_url,
+            prepared.acme.directory_ca_file.len, ":", prepared.acme.directory_ca_file,
+            prepared.acme.loader.len, ":", prepared.acme.loader,
+            prepared.acme.email.len, ":", prepared.acme.email,
+            prepared.acme_names.len, ":", prepared.acme_names,
+            prepared.acme_version, "\n"));
+    }
     return bytes;
 }
 
@@ -142,7 +154,7 @@ fn managed_listener_match(prepared: PreparedSite&, count: i32, activation: SiteA
             }
         }
         activation.listeners.push(silly_transport::Descriptor {
-                fd: fd
+                fd: fd,
             });
     }
     activation.ready = site_options_valid_for_listeners(prepared, count);
@@ -159,6 +171,21 @@ fn managed_candidate_settings(prepared: PreparedSite&, control: silly_transport:
         }
     }
     return managed_wait(control, 0);
+}
+
+fn managed_candidate_version(control: silly_transport::Descriptor) -> i64 {
+    var version: i64 = 0;
+    for _ in 20 {
+        let byte = managed_receive(control, 1000);
+        if byte == 0 {
+            return version;
+        }
+        if byte < '0' || byte > '9' || version > (9223372036854775807 - 9) / 10 {
+            return -1;
+        }
+        version = version * 10 + byte - '0';
+    }
+    return -1;
 }
 
 fn managed_start(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
@@ -181,6 +208,14 @@ fn managed_start(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     }
     generation.pid = pid as i32;
     generation.control = pair.reader;
+    if prepared.acme.enabled {
+        let version = str(prepared.acme_version);
+        let version_sent = silly_transport::write_parts(generation.control, version, "");
+        if version_sent.status != silly_transport::IoStatus.Ready || version_sent.count != version.len
+            || !managed_send(generation.control, 0) {
+            return false;
+        }
+    }
     let settings = managed_settings(prepared);
     let sent = silly_transport::write_parts(generation.control, settings, "");
     if sent.status != silly_transport::IoStatus.Ready || sent.count != settings.len {
@@ -222,74 +257,6 @@ fn managed_discard(generation: Generation&) {
     }
 }
 
-// A connection accepted just before PAUSE may still be negotiating TLS or
-// sending its first header. The new owner is already ACTIVE, so keep the old
-// listener paused during this bounded settle interval before irreversible D.
-// This serves existing sockets only and adds no work to the request path.
-fn settle_paused_owner() {
-    let deadline = silly_transport::monotonic_ms().count + 500;
-    while silly_managed_stopping() == 0 && silly_transport::monotonic_ms().count < deadline {
-        sleep_ms(10);
-    }
-}
-
-fn managed_replace(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
-    activation: SiteActivation&, active: Generation&, draining: Generation&) -> bool {
-    var candidate = Generation {
-    };
-    fn prepare() -> bool {
-        return managed_start(entry, path, prepared, activation, candidate);
-    }
-
-    fn pause() -> bool {
-        return managed_send(active.control, 'P') && managed_wait(active.control, 'Q');
-    }
-
-    fn grant() -> bool {
-        return managed_send(candidate.control, 'G') && managed_wait(candidate.control, 'A');
-    }
-
-    fn abort() {
-        managed_discard(candidate);
-        write_stderr("silly-server: candidate preparation or handoff failed; see preceding diagnostics\n");
-    }
-
-    fn resume() -> bool {
-        if silly_managed_stopping() != 0 {
-            return false;
-        }
-        var restored = false;
-        if managed_send(active.control, 'U') {
-            // A delayed pause acknowledgement precedes the resume acknowledgement.
-            var reply = managed_receive(active.control, 15000);
-            if reply == 'Q' {
-                reply = managed_receive(active.control, 15000);
-            }
-            restored = reply == 'A';
-        }
-        if !restored && silly_managed_stopping() == 0 {
-            write_stderr("silly-server: old worker did not resume; no viable accepting generation\n");
-            managed_discard(active);
-        }
-        return restored;
-    }
-
-    fn retire() {
-        draining = active;
-        settle_paused_owner();
-        managed_send(draining.control, 'D');
-        // EOF has the same bounded retirement meaning as D. Closing here also
-        // prevents a retiring worker from retaining a stale supervisor channel.
-        silly_transport::close(draining.control);
-        draining.retirement_deadline = silly_transport::monotonic_ms().count + 35000;
-    }
-    if !handoff_generation(active.pid > 0, prepare, pause, grant, abort, resume, retire) {
-        return false;
-    }
-    active = candidate;
-    return true;
-}
-
 fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     activation: SiteActivation&, startup: silly_transport::Descriptor&) -> bool {
     var active = Generation {
@@ -326,6 +293,9 @@ fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
             managed_discard(draining);
             return false;
         }
+        if silly_managed_stopping() != 0 {
+            break;
+        }
         if pending && draining.pid < 0 {
             pending = false;
             managed_replace(entry, path, prepared, activation, active, draining);
@@ -335,6 +305,10 @@ fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
         var events: i32[1] = [0];
         silly_transport::poll(fds, interests, events, 100);
     }
+    return managed_stop_generations(active, draining);
+}
+
+fn managed_stop_generations(active: Generation&, draining: Generation&) -> bool {
     if active.pid > 0 {
         managed_send(active.control, 'X');
         silly_transport::close(active.control);
@@ -374,7 +348,12 @@ fn managed_supervisor(entry: const u8[:], path: const u8[:], startup: silly_tran
     }
     let unix = prepared.listen_kind == ListenKind.Unix;
     let listeners = listener_budget(unix, prepared.has_address, prepared.address);
-    let budget = master_descriptor_budget(listeners, unix, prepared.pid_path.len > 0);
+    let budget = master_descriptor_budget(listeners, unix, prepared.pid_path.len > 0,
+        if prepared.acme.enabled {
+            listeners
+        } else {
+            0
+        });
     if !descriptor_startup_allowed(live_descriptor_budget(budget)) {
         write_stderr("silly-server: master descriptor budget unavailable\n");
         return false;
@@ -388,7 +367,11 @@ fn managed_supervisor(entry: const u8[:], path: const u8[:], startup: silly_tran
     var activation = activate_site(path, prepared, false);
     var ok = false;
     if activation.ready {
-        ok = managed_loop(entry, path, prepared, activation, startup);
+        if prepared.acme.enabled {
+            ok = acme_managed_loop(entry, path, prepared, config, activation, startup);
+        } else {
+            ok = managed_loop(entry, path, prepared, activation, startup);
+        }
     }
     let released = release_site(path, prepared, activation);
     let retired = retire_pid(lease);
@@ -409,9 +392,10 @@ fn managed_daemon(entry: const u8[:], path: const u8[:]) -> bool {
     }
     var generation = Generation {
         pid: pid as i32,
-        control: pair.reader
+        control: pair.reader,
     };
-    if managed_receive(pair.reader, 20000) != 'A' {
+    let ready = managed_receive(pair.reader, 20000);
+    if ready != 'A' && ready != 'B' {
         silly_managed_terminate(generation.pid);
         for i in 3500 {
             if managed_reap(generation) {

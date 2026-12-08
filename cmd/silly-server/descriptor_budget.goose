@@ -5,6 +5,7 @@ import silly from "../..";
 import std;
 
 const DESCRIPTOR_DOMAIN = 2147483648;
+const ACME_CHALLENGE_CONNECTIONS = 16;
 
 enum DescriptorStage {
     Ready,
@@ -67,7 +68,7 @@ fn descriptor_budget(
     listeners: i64,
     unix: bool,
     executor: silly::FileExecutorOptions,
-    process: i64 = 0
+    process: i64 = 0,
 ) -> DescriptorBudget {
     if !silly::stream_poll_capacity_valid(connections, listeners)
         || roots < 0 || process < 0 || executor.capacity <= 0 || executor.workers <= 0 {
@@ -223,8 +224,9 @@ fn process_descriptor_count(pid: bool) -> i64 {
 // Master admission does not reserve connections or file executor slots.
 // Count listeners, optional PID/Unix ownership, one active control, socketpair,
 // duplicated spawn inputs, and daemon startup even if already inherited.
-fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool) -> DescriptorBudget {
-    if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX {
+fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i64 = 0) -> DescriptorBudget {
+    if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX
+        || challenge < 0 || challenge > silly_transport::ENDPOINT_MAX {
         return DescriptorBudget {
         };
     }
@@ -237,9 +239,23 @@ fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool) -> Descriptor
         } else {
             0
         });
+    let master = 2 * listeners + ownership + 5;
+    let additional = if challenge > 0 {
+        max(max(master + 3, listeners + 2 * challenge + ownership + 5),
+            challenge + 1 + acme_challenge_descriptor_budget().additional)
+    } else {
+        master
+    };
     return DescriptorBudget {
         valid: true,
-        additional: 2 * listeners + ownership + 5,
+        additional: additional,
+    };
+}
+
+fn acme_challenge_descriptor_budget() -> DescriptorBudget {
+    return DescriptorBudget {
+        valid: true,
+        additional: ACME_CHALLENGE_CONNECTIONS + 2,
     };
 }
 

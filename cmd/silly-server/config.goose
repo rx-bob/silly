@@ -16,6 +16,8 @@ let ADDRESS_BYTES_MAX = 255;
 let HOST_BYTES_MAX = 255;
 
 root struct Config {
+    acme: AcmeConfig = AcmeConfig {
+    },
     listen_kind: ListenKind = ListenKind.Tcp,
     unix_path: u8[..UNIX_PATH_STORAGE] = [],
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
