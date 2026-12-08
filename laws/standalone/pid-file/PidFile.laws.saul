@@ -1,0 +1,53 @@
+# Cooperating writers in a trusted local directory; kernel identity, lock,
+# publication and close observations are trusted. Fatal exits release OS locks.
+# Generation 0 is absent; 1 is the staged owner; 2 represents a foreign inode.
+machine PidFile
+  field eligible: Bool
+  field published: Nat
+  field entry: Nat
+  field acquired: Nat
+  field closed: Nat
+  field removed: Nat
+  field terminal: Bool
+  init()
+  action acquire(eligible: Bool, staged: Bool, allowed: Bool, foreign: Bool, attempted: Bool, closed_candidate: Nat)
+  action release(entry: Nat(0..2), content_matches: Bool)
+  action retry()
+
+  law :verified_owner_only do |s: PidFile, eligible: Bool, staged: Bool, allowed: Bool, foreign: Bool, attempted: Bool, closed_candidate: Nat|
+    case s.acquire(eligible,staged,allowed,foreign,attempted,closed_candidate)
+    when StepResult.accepted(n) then implies n.published == 1, eligible and staged and allowed and attempted
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :conflict_preserves_foreign do |s: PidFile, eligible: Bool, staged: Bool, attempted: Bool, closed_candidate: Nat|
+    case s.acquire(eligible,staged,false,true,attempted,closed_candidate)
+    when StepResult.accepted(n) then n.entry == 2
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :matching_owned_generation_only do |s: PidFile, entry: Nat(0..2), content_matches: Bool|
+    case s.release(entry,content_matches)
+    when StepResult.accepted(n) then implies n.removed == 1, s.published == 1 and entry == 1 and content_matches
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :foreign_generation_survives do |s: PidFile, content_matches: Bool|
+    case s.release(2,content_matches)
+    when StepResult.accepted(n) then n.entry == 2 and n.removed == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :terminal_disposes_resources do |s: PidFile, entry: Nat(0..2), content_matches: Bool|
+    case s.release(entry,content_matches)
+    when StepResult.accepted(n) then n.closed == s.acquired and n.terminal and n.published == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :retry_preserves_disposal do |s: PidFile|
+    case s.retry()
+    when StepResult.accepted(n) then n.closed == s.closed and n.removed == s.removed and n.entry == s.entry
+    when StepResult.rejected(_) then true
+    end
+  end
+end

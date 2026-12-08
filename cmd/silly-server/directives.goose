@@ -23,11 +23,21 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[12] = [
+const DIRECTIVES: DirectiveEntry[15] = [
     DirectiveEntry {
         name: "capabilities",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "crash-handler",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "crash-handler.wait-pipe-close",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "extension",
@@ -68,6 +78,11 @@ const DIRECTIVES: DirectiveEntry[12] = [
         name: "paths",
         scopes: [DirectiveScope.Host],
         shapes: [YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "pid-file",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "silly.file",

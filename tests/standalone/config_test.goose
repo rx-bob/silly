@@ -10,6 +10,7 @@ import cli.configuration.unix_listener;
 import cli.directives;
 
 fn::main() {
+    check_process_policy();
     check_max_connections();
     check_listen_forms();
     check_unix_forms();
@@ -399,4 +400,40 @@ fn check_unix_validation() {
         assert(!standalone::parse_config("site.conf", input, config).ok);
         assert(config.unix_path.len == 0);
     }
+}
+
+fn check_process_policy() {
+    var config = standalone::Config {
+    };
+    let base = "listen: 8080\nhosts: {localhost: {paths: {/: {file.dir: public}}}}\n";
+    assert(standalone::parse_config("/site/silly.conf", base, config).ok);
+    assert(config.pid_path.len == 0);
+    assert(config.crash_path.len == 0);
+    assert(!config.crash_wait);
+    let custom = str(base, "pid-file: run/worker.pid\ncrash-handler: tool with spaces\n",
+        "crash-handler.wait-pipe-close: oN\n");
+    assert(standalone::parse_config("/site/silly.conf", custom, config).ok);
+    assert(config.pid_path == "run/worker.pid");
+    assert(config.crash_path == "/site/tool with spaces");
+    assert(config.crash_wait);
+    assert(config.pid_mark.line == 3);
+    assert(config.crash_mark.line == 4);
+    assert(config.crash_wait_mark.line == 5);
+    for invalid in["pid-file: ''", "crash-handler: {}", "crash-handler: ''",
+        "crash-handler.wait-pipe-close: yes", "crash-handler.wait-pipe-close: []",
+        "pid-file: \"bad\\0path\""] {
+        var invalid_config = standalone::Config {
+        };
+        let result = standalone::parse_config("site.conf", str(base, invalid, "\n"), invalid_config);
+        assert(!result.ok);
+        assert(result.line == 3);
+    }
+    let nested = "listen: 8080\nhosts: {localhost: {pid-file: worker.pid, paths: {/: {file.dir: public}}}}";
+    assert(!standalone::parse_config("site.conf", nested, config).ok);
+    let include = str("/tmp/silly-crash-policy-", time_ns());
+    assert(write_file(include, "annotator\n"));
+    assert(standalone::parse_config("site.conf", str(base, "crash-handler: !file ", include, "\n"), config).ok);
+    assert(config.crash_path == "/tmp/annotator");
+    assert(config.sources[config.crash_mark.source].path == include);
+    assert(delete_file(include));
 }

@@ -7,6 +7,8 @@ import os;
 import std;
 
 import activation;
+import crash_report;
+import pid_file;
 import prepare;
 import privilege;
 import privilege_gate;
@@ -49,10 +51,7 @@ fn startup_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
                 return activation.ready;
             },
             Runtime => {
-                if silly::shutdown_signal_requested(token) {
-                    return true;
-                }
-                return run_worker(path, prepared, plan, activation, token);
+                return run_process_worker(path, prepared, plan, activation, token);
             },
             Release => {
                 return release_site(path, prepared, activation);
@@ -77,6 +76,57 @@ fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Rou
         worker_error(path, "signal uninstall failed", signals.error);
     }
     return served && uninstalled;
+}
+
+fn run_process_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, token: i64) -> bool {
+    var lease = PidLease {
+    };
+    fn acquire(lease: PidLease&) -> i64 {
+        let error = acquire_pid(lease, prepared.pid_path);
+        if error != 0 {
+            privilege_error(path, prepared.pid_origin, "pid-file: acquisition failed", error);
+        }
+        return error;
+    }
+
+    fn serve() -> bool {
+        return run_reported_worker(path, prepared, plan, activation, token);
+    }
+    let result = pid_lifecycle(lease, silly::shutdown_signal_requested(token), acquire, serve, retire_pid);
+    if !result.retired {
+        privilege_error(path, prepared.pid_origin, "pid-file: retirement failed", 0);
+    }
+    return result.served && result.retired;
+}
+
+fn run_reported_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, token: i64) -> bool {
+    if silly::shutdown_signal_requested(token) {
+        return true;
+    }
+    var report = start_crash_reporter(prepared.crash_path, prepared.crash_path.len == 0, prepared.crash_wait);
+    if report.error != 0 {
+        let message = if report.reporter.active {
+            "crash-handler: helper startup failed; using raw stderr"
+        } else {
+            "crash-handler: fatal signal installation failed"
+        };
+        privilege_error(path, prepared.crash_origin, message, report.error);
+    }
+    var served = false;
+    if report.reporter.active {
+        served = if silly::shutdown_signal_requested(token) {
+            true
+        } else {
+            run_worker(path, prepared, plan, activation, token)
+        };
+    }
+    let stopped = stop_crash_reporter(report.reporter);
+    if !stopped {
+        privilege_error(path, prepared.crash_origin, "crash-handler: retirement failed", 0);
+    }
+    return served && stopped;
 }
 
 fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,

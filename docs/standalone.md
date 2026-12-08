@@ -462,24 +462,39 @@ confirms startup counts remain unchanged during 32 persistent requests and 32
 fresh connections. The same fixture checks inherited descriptors, TLS and
 single-slot admission, where a second client waits until the first keep-alive
 connection closes. The DescriptorBudget contract contains eight symbolic laws,
-with 63 production replay observations and a negative control that must fail
+with 75 production replay observations and a negative control that must fail
 specifically on the required descriptor target.
 
 Silly keeps its embedded server default of 16 connections and computes a
 finite requirement:
-`A = R + C + L + U + 4 + F + 2W`. `R` counts every `file.dir` action, even
+`A = R + C + L + U + 4 + F + 2W + P`. `R` counts every `file.dir` action, even
 repeated paths. `C` is `max-connections`. `L` is the supported listener bound:
 one for Unix or an explicit numeric address, two when TCP host is omitted,
 and four for a hostname. `U` is one for the Unix parent descriptor and zero
 otherwise. The two wake/coordinator pairs use four descriptors. `F` and `W`
 are the file executor queue capacity (16) and worker count (1). `F` allows one
 retained file per queue slot, including close-pending jobs; each worker also
-needs two scratch descriptors while walking gzip paths.
+needs two scratch descriptors while walking gzip paths. `P` is three for the
+reporter (socket endpoint and two scratch pipe descriptors) and five when
+the PID lease retains a directory and inode descriptor. Startup uses at most
+five reporter descriptors during spawn (channel, exec-status pair, and
+transient descriptor inventory) before the scratch pair is opened; the
+PID claim uses at most three before releasing the stale candidate. Thus the
+setup peak is at most `R + L + U + 5` without PID publication and
+`R + L + U + 7` with it (at most two retained PID descriptors when the
+reporter launches). At both setup peaks the four runtime wake/coordinator
+descriptors and connection and executor inventory have not yet been opened.
+Since `C >= 1`, `F >= 1` and `W >= 1`, the steady-state inventory covers
+these transient overlaps. The standalone process reserves any missing
+standard-stream slots before inventory so no listener or file root can
+become a diagnostic stream.
 
 For numeric TCP with one root, three standard descriptors and the default
-16-connection pool, `A` is 40 and the sufficient soft target is 43. With
-`max-connections: 8`, `A` is 32 and target is 35. The planner probes from
-descriptor zero and counts each occupied descriptor number once; gaps count
+16-connection pool, `A` is 43 and the sufficient soft target is 46. With
+`max-connections: 8`, `A` is 35 and target is 38; the additional PID lease
+raises the latter target to 40. A literal custom reporter has the same worker
+inventory as the bundled reporter; its own descriptor use is independent.
+The planner probes from descriptor zero and counts each occupied descriptor number once; gaps count
 as free positions. It raises only soft to the smallest sufficient finite
 target and preserves hard. It never lowers either limit. There is no rollback
 to the previous soft limit. The limit change affects only this executable
@@ -498,6 +513,125 @@ inventory. Worker mode and explicit `--test --check-bind` perform the live
 check; offline `-t` validates configuration, roots, TLS and static capacity
 without querying, inventorying or changing descriptor limits. The separate
 rank 27 release check still needs validation under a specified process limit.
+
+## Standalone PID ownership and fatal reporting
+
+```yaml
+listen: 8080
+pid-file: run/silly.pid
+crash-handler: tools/annotator
+crash-handler.wait-pipe-close: OFF
+hosts:
+  localhost:
+    paths:
+      /:
+        file.dir: public
+```
+
+All three directives are global. Omit `pid-file` to disable PID publication;
+omit `crash-handler` to use the bundled reporter. The PID path is relative to
+the launch working directory; a relative handler executable is relative to
+the configuration file defining the value. It is one literal executable path,
+not a shell command or argument list. The configuration test does not create a
+PID file, launch a handler or change fatal signal actions.
+
+The foreground process publishes a whole decimal PID line after the service
+identity has been verified, before request processing. A successful HTTP GET
+separately establishes readiness. The run directory must already exist and
+be writable/readable by that identity, and must be a trusted service-managed
+local directory. Keep the published inode locked for the worker lifetime.
+The worker refuses a live, locked, malformed, ambiguous or multiply linked
+PID entry rather than replacing it. The Linux and Darwin native no-replace
+rename primitives make a new publication atomic; an unsupported filesystem
+or OS fails closed. A killed worker releases its OS lock, and the next worker
+may reclaim a valid stale entry after a dead-PID check. PID reuse can cause
+conservative refusal; operator investigation and manual retirement are then
+required. Ordinary TERM/INT retires only the entry whose inode and original
+content still match. A renamed or replaced entry or modified content survives.
+Administrators must coordinate concurrent directory changes: POSIX has no
+general atomic compare-and-unlink operation, and an abrupt exit before
+publication may leave a private staging file for manual recovery.
+
+Fatal reporting covers ABRT, BUS, FPE, ILL and SEGV, while TERM/INT retain
+ordinary shutdown. The reporter runs with the verified service credentials
+and receives records over a dedicated stream channel, with its diagnostics
+directed to stderr. Before direct exec, the worker snapshots its actual
+descriptor table (including inherited descriptors above a lowered limit);
+only the intended standard endpoints survive. The fatal action emits bounded
+raw frames then re-delivers the original signal. Report fidelity depends on
+available stack frame pointers, platform ABI and debug data; incomplete frame records are identified as
+truncated. The native handler supports interrupted context on Linux and
+Darwin x86-64 and AArch64. It captures at most 32 frames and a 24 KiB record;
+it uses a preallocated nonblocking scratch pipe for checked frame copies, not
+unchecked pointer dereferences. Loaded executable image ranges and paths
+are prepared before installing actions (at most 64 images with paths of at
+most 511 bytes); unmatched images preserve raw addresses. The default Goose
+reporter uses `addr2line` on Linux or `atos` on Darwin when available.
+Optimized or stripped images, unavailable tools and pointer authentication
+beyond the compiled ABI may reduce symbol fidelity. Stack exhaustion or
+inaccessible frames can prevent a full trace.
+The pinned Goose runtime installs SIGSEGV/SIGBUS actions that terminate on
+data/native guard overflow (no recoverable guard-fault path) and restore the
+previous action for other faults. The standalone worker temporarily replaces
+these fatal actions, so its crash record and signal status supersede the
+runtime's overflow-specific message. Goose program threads allocate an
+alternate signal stack if none exists; not all native threads have one.
+Ordinary teardown restores the previous actions.
+A missing or broken helper falls back to raw stderr. By default the worker
+does not wait for the reporter. With wait ON, a successfully delivered record
+can delay fatal exit until the helper closes its stdin; choose only a trusted
+handler with a suitable closure policy. Normal termination restores fatal
+actions and closes/reaps the helper without a crash record. Handler tools and
+the executable must be accessible to the post-drop identity.
+
+### Focused verification
+
+The rank 22 process evidence was observed on Darwin 25.6.0 arm64 with
+Goose v2026.5 / Clang 17 and `atos`, and on Linux x86-64 in a disposable
+`gcc:14` Docker container with Goose v2026.5 and `addr2line`. Both
+optimized and debug worker builds exercised the PID and crash fixtures. The
+existing descriptor fixture passed in both modes on Darwin.
+Darwin's observed exact PID descriptor target was 40; the Linux launcher
+retained additional occupied slots, so the observed target was 43.
+The fixtures test one below the observed target and stale reclamation at
+the exact target. The Linux container additionally exercised actual post-drop
+service ownership; Darwin's non-root run exercised the unchanged service
+identity. Linux AArch64 and Darwin x86-64 have code paths but were not
+executed in this review.
+
+From the repository root, the focused commands were equivalent to:
+
+```sh
+goose build cmd/silly-server/main.goose --offline -o "$out/server"
+goose build cmd/silly-server/main.goose --offline --debug -o "$out/server-debug"
+for server in "$out/server" "$out/server-debug"; do
+  python3 tests/standalone/process/pid_file.py "$server"
+  python3 tests/standalone/process/crash_report.py "$server" "$PWD"
+done
+python3 tests/standalone/descriptor/descriptor_worker.py "$out/server" "$tls"
+python3 tests/standalone/descriptor/descriptor_worker.py "$out/server-debug" "$tls"
+sh tests/saul/transport/listener-activation/verify.sh
+sh tests/saul/transport/unix-listener/verify.sh
+sh tests/saul/transport/descriptor-budget/verify.sh
+sh tests/saul/standalone/pid-file/verify.sh
+sh tests/saul/standalone/process-privileges/verify.sh
+```
+
+The focused production replays passed 45 ListenerActivation, 68
+UnixListener, 75 DescriptorBudget, 64 PidFile, and 220 ProcessPrivileges
+observations, including their named mismatch controls. The PID control
+rejects removal of a foreign generation. The process observer checks
+unchanged PID locking, helper launch, channel setup, fatal dispositions and
+configuration-read events during 32 persistent requests and 32 fresh
+connections, and zero crash-channel writes in that ordinary TCP traffic.
+There is no throughput claim. The complete regression and aggregate Saul
+gates are independent acceptance checks for the final reviewed candidate.
+
+For rank 23 managed modes the persistent master must own the PID lease;
+worker generations must not independently publish, replace or retire it.
+Supervisor, SIGHUP, and generation handoff are deferred to that rank.
+The rank 27 installed-artifact gate must additionally check the bundled
+symbol handling on a clean target and exercise the specified descriptor limit.
 
 ## Pending Phase 3 release check
 

@@ -1,3 +1,3 @@
 dylibs_linux = ["c=libc.so.6"];
 
-c_sources = ["../../native/descriptor_limit.c", "../../native/process_privileges.c"];
+c_sources = ["../../native/descriptor_limit.c", "../../native/process_privileges.c", "../../native/pid_file.c", "../../native/crash_signal.c", "../../native/crash_channel.c", "../../native/crash_images.c", "../../native/crash_annotation_io.c"];

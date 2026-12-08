@@ -1,0 +1,40 @@
+require "LAWS"
+
+implement PidFile
+  def init() : StepResult(PidFile)
+    StepResult.accepted(PidFile.new(eligible: false, published: 0, entry: 0, acquired: 0, closed: 0, removed: 0, terminal: false))
+  end
+  on acquire(eligible: Bool, staged: Bool, allowed: Bool, foreign: Bool, attempted: Bool, closed_candidate: Nat) do
+    guard not self.terminal and self.acquired == 0, :already_claimed
+    guard implies staged, attempted and eligible, :stage_without_admission
+    guard closed_candidate <= 1, :invalid_candidate
+    guard implies closed_candidate == 1, staged, :no_stage
+    base = self.with(published: 0, removed: 0, eligible: eligible, acquired: if attempted then (if staged then 2 + closed_candidate else 1 end) else 0 end, closed: closed_candidate, entry: if foreign then 2 else 0 end)
+    if eligible and staged and allowed and attempted
+      base.with(published: 1, entry: 1)
+    elsif foreign
+      base.with(entry: 2)
+    else
+      base.with(entry: 0)
+    end
+  end
+  on release(entry: Nat(0..2), content_matches: Bool) do
+    guard not self.terminal, :released
+    if self.published == 1 and entry == 1 and content_matches
+      self.with(published: 0, entry: 0, closed: self.acquired, removed: 1, terminal: true)
+    else
+      self.with(published: 0, entry: entry, closed: self.acquired, removed: 0, terminal: true)
+    end
+  end
+  on retry() do
+    guard self.terminal, :not_released
+    self
+  end
+end
+
+proof :verified_owner_only do |s,eligible,staged,allowed,foreign,attempted,closed_candidate| qed end
+proof :conflict_preserves_foreign do |s,eligible,staged,attempted,closed_candidate| qed end
+proof :matching_owned_generation_only do |s,entry,content_matches| qed end
+proof :foreign_generation_survives do |s,content_matches| qed end
+proof :terminal_disposes_resources do |s,entry,content_matches| qed end
+proof :retry_preserves_disposal do |s| qed end

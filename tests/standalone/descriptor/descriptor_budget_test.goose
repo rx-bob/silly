@@ -9,6 +9,10 @@ import cli.descriptor_budget;
 fn budget_tests() {
     let executor = standalone::standalone_executor_options();
     assert(standalone::descriptor_budget(1, 8, 1, false, executor).additional == 32);
+    assert(standalone::descriptor_budget(1, 8, 1, false, executor, 3).additional == 35);
+    assert(standalone::descriptor_budget(1, 8, 1, false, executor, 5).additional == 37);
+    assert(!standalone::descriptor_budget(1, 8, 1, false, executor, -1).valid);
+    assert(!standalone::descriptor_budget(1, 8, 1, false, executor, 2147483648).valid);
     assert(standalone::descriptor_budget(1, 16, 1, false, executor).additional == 40);
     assert(standalone::descriptor_budget(1, 8, 2, false, executor).additional == 33);
     assert(standalone::descriptor_budget(1, 8, 4, false, executor).additional == 35);

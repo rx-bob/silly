@@ -12,6 +12,49 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
+fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
+    let pid = member(doc, doc.root, "pid-file");
+    if pid >= 0 {
+        config.pid_mark = config_mark(doc, pid);
+        if !is_string(doc, pid) || !copy_bounded(config.pid_path, yaml_text(doc, pid), CONFIG_PATH_BYTES_MAX - 1) {
+            return compile_error(result, doc, pid, "pid-file requires a nonempty path without NUL");
+        }
+    }
+    let handler = member(doc, doc.root, "crash-handler");
+    if handler >= 0 {
+        config.crash_mark = config_mark(doc, handler);
+        if !is_string(doc, handler)
+            || !resolve_config_path(config.crash_path, config_dir(yaml_source(doc, handler)), yaml_text(doc, handler))
+            || config.crash_path.len >= CONFIG_PATH_BYTES_MAX {
+            return compile_error(result, doc, handler, "crash-handler requires a nonempty executable path without NUL");
+        }
+    }
+    let wait = member(doc, doc.root, "crash-handler.wait-pipe-close");
+    if wait >= 0 {
+        config.crash_wait_mark = config_mark(doc, wait);
+        if !is_string(doc, wait) {
+            return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
+        }
+        var value: u8[..3] = [];
+        let input = yaml_text(doc, wait);
+        if input.len > 3 {
+            return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
+        }
+        for byte in input {
+            value.push(if byte >= 'a' && byte <= 'z' {
+                    byte - 32
+                } else {
+                    byte
+                });
+        }
+        if value != "ON" && value != "OFF" {
+            return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
+        }
+        config.crash_wait = value == "ON";
+    }
+    return true;
+}
+
 fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let user = member(doc, doc.root, "user");
     if user >= 0 {
@@ -222,6 +265,15 @@ fn clear_config(config: Config&) {
     };
     config.tls_chain_path.clear();
     config.tls_key_path.clear();
+    config.pid_path.clear();
+    config.pid_mark = ConfigMark {
+    };
+    config.crash_path.clear();
+    config.crash_mark = ConfigMark {
+    };
+    config.crash_wait = false;
+    config.crash_wait_mark = ConfigMark {
+    };
     config.user_name.clear();
     config.user_mark = ConfigMark {
     };
@@ -240,7 +292,7 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
         return result;
     }
-    if !read_privilege_policy(doc, config, result) {
+    if !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result) {
         return result;
     }
     let listener = member(doc, doc.root, "listen");

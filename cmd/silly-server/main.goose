@@ -9,6 +9,7 @@ import std;
 
 import activation;
 import cli;
+import crash_report;
 import descriptor_budget;
 import directives;
 import prepare;
@@ -18,6 +19,12 @@ import worker;
 
 fn::main() {
     let argv = args();
+    if argv.len == 2 && argv[1] == "--internal-crash-reporter" {
+        if !standalone::run_crash_reporter() {
+            exit(1);
+        }
+        return;
+    }
     let invocation = standalone::parse_invocation(argv[1..]);
     if invocation.error.len > 0 {
         write_stderr(str("silly-server: ", invocation.error, "\n"));
@@ -40,6 +47,17 @@ fn::main() {
         },
         None => {
         },
+    }
+    standalone::run_invocation(invocation);
+}
+
+fn run_invocation(invocation: standalone::Invocation) {
+    if invocation.mode == standalone::Mode.Worker || invocation.check_bind {
+        let reserved = standalone::silly_crash_reserve_standard_streams();
+        if reserved != 0 {
+            write_stderr(str("silly-server: standard stream setup failed (system error ", reserved, ")\n"));
+            exit(1);
+        }
     }
     var entries: silly::RouteEntry<standalone::Route>[>..] = [];
     var segments: silly::RouteSegment[>..] = [];

@@ -252,6 +252,10 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
+        command(config, str("run-pid-file-", mode), [argument(python[..]),
+            "tests/standalone/process/pid_file.py", binary(config, source, mode)]);
+        command(config, str("run-crash-report-", mode), [argument(python[..]),
+            "tests/standalone/process/crash_report.py", binary(config, source, mode), config.root]);
         command(config, str("run-process-privileges-", mode), [argument(python[..]),
             "tests/standalone/privilege/process_privileges.py", binary(config, source, mode), directory]);
         if command(config, str("run-standalone-", mode), [argument(python[..]),

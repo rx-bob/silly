@@ -50,6 +50,28 @@ fn cases() -> descriptor_subject::Case[] {
             ..
         },
         descriptor_subject::Case {
+            process: 3,
+            soft: 38,
+            hard: 38,
+            ..
+        },
+        descriptor_subject::Case {
+            process: 5,
+            soft: 40,
+            hard: 40,
+            ..
+        },
+        descriptor_subject::Case {
+            process: 5,
+            soft: 39,
+            hard: 39,
+            ..
+        },
+        descriptor_subject::Case {
+            process: 2147483648,
+            ..
+        },
+        descriptor_subject::Case {
             connections: 256,
             ..
         },
@@ -135,7 +157,7 @@ fn::main() {
     let bundle = observations::open_bundle(spec);
     defer saul::bundle_free(bundle);
     let count = observations::replay_observations(bundle, spec, data, false);
-    assert(count == 63);
+    assert(count == 75);
     assert(observations::replay_observations(bundle, spec, data, true) == 2);
     print("DescriptorBudget production replay passed ", count, " rows");
 }
