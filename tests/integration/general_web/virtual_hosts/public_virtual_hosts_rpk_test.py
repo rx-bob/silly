@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the public mixed RPK/X.509 virtual-host example over real TLS."""
 import hashlib
+import http.client
 import os
 import re
 import runpy
@@ -37,6 +38,7 @@ def ensure_ports_free():
         for address, port in RESERVED_PORTS:
             probe = socket.socket()
             sockets.append(probe)
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind((address, port))
     except OSError as error:
         fail(f"public example port {address}:{port} is unavailable: {error}")
@@ -45,19 +47,32 @@ def ensure_ports_free():
             probe.close()
 
 
+def server_log_tail(log_path):
+    with open(log_path, "rb") as log:
+        log.seek(0, os.SEEK_END)
+        log.seek(max(0, log.tell() - 3000))
+        return log.read(3000).decode("utf-8", "replace")
+
+
 def wait_ready(process, log_path):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            fail(f"public example exited before listening (status {process.returncode})",
-                 subprocess.CompletedProcess([], 1, open(log_path, "rb").read(), b""))
+            fail(f"public example exited before listening (status {process.returncode})\n"
+                 f"{server_log_tail(log_path)}")
+        probe = http.client.HTTPConnection(HOST, 8082, timeout=0.25)
         try:
-            with socket.create_connection((HOST, TLS_PORT), timeout=0.25):
+            probe.request("GET", "/health",
+                          headers={"Host": "admin.silly.test", "Connection": "close"})
+            response = probe.getresponse()
+            if response.status == 200 and response.read(512) == b"admin-health|listener=2\n":
                 return
-        except OSError:
-            time.sleep(0.05)
-    fail("public example did not listen on TLS port 8443",
-         subprocess.CompletedProcess([], 1, open(log_path, "rb").read(), b""))
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            probe.close()
+        time.sleep(0.05)
+    fail(f"public example admin endpoint did not become ready\n{server_log_tail(log_path)}")
 
 
 def stop_server(process):
@@ -194,6 +209,8 @@ def run_mixed_cases(binary, openssl, ca_cert, web, raw_key, pin, log_path):
             require_alert(result, f"{label} without a default",
                           ("unrecognized name", "alert number 112"))
         print("public mixed example rejected unknown and absent SNI without a default")
+    except AssertionError as error:
+        raise AssertionError(f"{error}\nServer log:\n{server_log_tail(log_path)}") from error
     finally:
         stop_server(process)
         log.close()
