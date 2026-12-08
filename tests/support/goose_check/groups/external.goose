@@ -243,10 +243,26 @@ fn pending_tls_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
     }
 }
 
+fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let source = "cmd/silly-server/main.goose";
+    let helper = str(config.output, "/standalone-provider-groups-", mode);
+    let consumer = "tests/support/process_tests/consumer_import.goose";
+    if compile(config, source, mode) && compile(config, consumer, mode)
+        && command(config, str("build-standalone-provider-", mode),
+        ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
+        "-lssl", "-lcrypto", "-o", helper]) {
+        let python = environment("PYTHON_TLS13", "python3");
+        command(config, str("run-standalone-", mode), [argument(python[..]),
+            "tests/standalone/worker.py", binary(config, source, mode), directory, helper,
+            binary(config, consumer, mode)]);
+    }
+}
+
 fn external_checks(config: Config&, mode: u8[:]) {
     let directory = str(config.output, "/tls-", mode);
     let tls = tls_files(config, directory, mode);
     if tls {
+        standalone_fixture(config, mode, directory);
         tls_provider_fixture(config, mode, directory);
         buffered_tls_fixture(config, mode, directory);
         sni_tls_fixture(config, mode);

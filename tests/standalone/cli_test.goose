@@ -1,0 +1,36 @@
+import cli from "../../cmd/silly-server";
+
+import std;
+
+import cli.cli;
+
+fn::main() {
+    let empty: (const u8[:])[0] = [];
+    let default = standalone::parse_invocation(empty);
+    assert(default.path == "silly.conf");
+    assert(default.mode == standalone::Mode.Worker);
+    let valid = [
+        ["-c", "other", "-m", "test"],
+        ["--conf", "other", "--mode", "test"],
+        ["--conf=other", "--mode=test", "-t", "--test"],
+    ];
+    for arguments in valid {
+        let case = standalone::parse_invocation(arguments);
+        assert(case.error.len == 0);
+        assert(case.path == "other");
+        assert(case.mode == standalone::Mode.Test);
+    }
+    for arg in["-c", "--conf=", "--bad", "foo", "--mode=master"] {
+        assert(standalone::parse_invocation([arg]).error.len > 0);
+    }
+    for arguments in[["-m", "daemon"], ["-m", "bogus"], ["--help", "--bad"]] {
+        assert(standalone::parse_invocation(arguments).error.len > 0);
+    }
+    assert(standalone::parse_invocation(["-m", "worker", "-t"]).error.len > 0);
+    for arg in["-h", "--help", "-v", "--version", "--list-directives"] {
+        let arguments = [arg];
+        let case = standalone::parse_invocation(arguments);
+        assert(case.error.len == 0);
+        assert(case.report != standalone::Report.None);
+    }
+}

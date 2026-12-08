@@ -18,6 +18,34 @@ git clone --recurse-submodules https://github.com/rx-bob/silly.git
 mkdir -p hello
 ```
 
+## Standalone server
+
+Optionally build the configurable foreground HTTP/HTTPS server separately
+from the library (requires OpenSSL headers and libraries):
+
+```sh
+goose build cmd/silly-server/main.goose --offline -O2 -o ./silly-server
+mkdir -p public
+printf 'hello\n' > public/hello.txt
+```
+
+Save `silly.conf`:
+
+```json
+{
+  "listen": {"host": "127.0.0.1", "port": 8080},
+  "hosts": {"localhost": {"paths": {"/": {"file.dir": "public"}}}}
+}
+```
+
+Validate with `./silly-server -t` and serve with `./silly-server`.
+In another terminal, run `curl --fail http://localhost:8080/hello.txt`.
+Ctrl-C or SIGTERM stops the foreground worker. Use `--version`,
+`--list-directives`, and `--help` to inspect the executable.
+
+See [the standalone guide](docs/standalone.md) for the build environment,
+bounded configuration syntax, TLS settings, and deferred features.
+
 ## Examples
 
 ### Minimal routed server

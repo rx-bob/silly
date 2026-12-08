@@ -1,0 +1,114 @@
+namespace standalone;
+
+import os;
+import std;
+
+enum Mode {
+    Worker,
+    Test
+}
+
+enum Report {
+    None,
+    Help,
+    Version,
+    Directives
+}
+
+struct Invocation {
+    mode: Mode = Mode.Worker,
+    report: Report = Report.None,
+    path: const u8[:] = "silly.conf",
+    error: const u8[:] = "",
+}
+
+fn choose_mode(invocation: Invocation&, explicit: bool&, value: const u8[:]) {
+    if value == "master" || value == "daemon" {
+        invocation.error = "unsupported mode (master and daemon require rank 23)";
+        return;
+    }
+    if value != "worker" && value != "test" {
+        invocation.error = "unknown mode";
+        return;
+    }
+    let mode = if value == "test" {
+        Mode.Test
+    } else {
+        Mode.Worker
+    };
+    if explicit && invocation.mode != mode {
+        invocation.error = "incompatible mode choices";
+        return;
+    }
+    invocation.mode = mode;
+    explicit = true;
+}
+
+fn choose_report(invocation: Invocation&, report: Report) {
+    if invocation.report != Report.None && invocation.report != report {
+        invocation.error = "incompatible report choices";
+    }
+    invocation.report = report;
+}
+
+fn parse_invocation<A>(arguments: A) -> Invocation {
+    var invocation = Invocation {
+    };
+    var explicit = false;
+    var index = 0;
+    while index < arguments.len {
+        let arg = arguments[index];
+        index += 1;
+        if arg == "-h" || arg == "--help" {
+            choose_report(invocation, Report.Help);
+        } else if arg == "-v" || arg == "--version" {
+            choose_report(invocation, Report.Version);
+        } else if arg == "--list-directives" {
+            choose_report(invocation, Report.Directives);
+        } else if arg == "-t" || arg == "--test" {
+            choose_mode(invocation, explicit, "test");
+        } else {
+            let split = find(arg, "=");
+            let option = if split >= 0 {
+                arg[..split]
+            } else {
+                arg
+            };
+            let conf = option == "--conf" || option == "-c";
+            let mode = option == "--mode" || option == "-m";
+            if !conf && !mode {
+                invocation.error = "unknown option or positional argument";
+                break;
+            }
+            var operand = arg[..0];
+            if split >= 0 && (option == "--conf" || option == "--mode") {
+                operand = arg[split + 1..];
+            } else if split < 0 && index < arguments.len && !starts_with(arguments[index], "-") {
+                operand = arguments[index];
+                index += 1;
+            }
+            if operand.len == 0 {
+                invocation.error = "missing option argument";
+            } else if conf {
+                invocation.path = operand;
+            } else {
+                choose_mode(invocation, explicit, operand);
+            }
+        }
+        if invocation.error.len > 0 {
+            break;
+        }
+    }
+    return invocation;
+}
+
+fn help() {
+    write_stdout("silly-server: foreground configured web server\n");
+    write_stdout("Usage: silly-server [-c|--conf FILE] [-m|--mode worker|test] [-t|--test]\n");
+    write_stdout("  -h, --help              show help\n  -v, --version           report linked build capabilities\n");
+    write_stdout("  --list-directives      list supported directives\n");
+    write_stdout("Default: worker mode, ./silly.conf. Config syntax: bounded JSON-flow YAML.\n");
+    write_stdout("One numeric listen host and port, one hosts member, one paths entry / with file.dir.\n");
+    write_stdout("Integer listen defaults to 127.0.0.1; optional listen.ssl has certificate-file and key-file.\n");
+    write_stdout("Master and daemon are not yet supported.\n");
+}

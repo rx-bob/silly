@@ -43,6 +43,8 @@ struct PairResult {
 
 extern fn silly_native_listen(address: const u8[:], port: i32, backlog: i32) -> i64;
 
+extern fn silly_native_valid_numeric_address(address: const u8[:]) -> i64;
+
 extern fn silly_native_connect(address: const u8[:], port: i32) -> i64;
 
 extern fn silly_native_finish_connect(fd: i32) -> i64;
@@ -79,13 +81,17 @@ fn listen(address: u8[:], port: i32, backlog: i32) -> OpenResult {
     return opened(silly_native_listen(address, port, backlog));
 }
 
+fn valid_numeric_address(address: const u8[:]) -> bool {
+    return silly_native_valid_numeric_address(address) != 0;
+}
+
 fn connect(address: u8[:], port: i32) -> OpenResult {
     let raw = silly_native_connect(address, port);
     if raw >= 4294967296 {
         return OpenResult {
             status: IoStatus.WouldBlock,
             descriptor: Descriptor {
-                fd: (raw - 4294967296)as i32
+                fd: (raw - 4294967296)as i32,
             },
             ..
         };
@@ -108,7 +114,7 @@ fn accept(listener: Descriptor) -> OpenResult {
 fn close(descriptor: Descriptor&) -> IoResult {
     if descriptor.fd < 0 {
         return IoResult {
-            status: IoStatus.Closed
+            status: IoStatus.Closed,
         };
     }
     let fd = descriptor.fd;
@@ -120,7 +126,7 @@ fn read(descriptor: Descriptor, output: u8[:]) -> IoResult {
     let raw = silly_native_read(descriptor.fd, output);
     if raw == 0 {
         return IoResult {
-            status: IoStatus.Closed
+            status: IoStatus.Closed,
         };
     }
     return decoded(raw);
@@ -148,10 +154,10 @@ fn wake_pair(send_buffer: i32 = 0) -> PairResult {
     return PairResult {
         status: result.status,
         reader: Descriptor {
-            fd: fds[0]
+            fd: fds[0],
         },
         writer: Descriptor {
-            fd: fds[1]
+            fd: fds[1],
         },
         error: result.error,
     };
@@ -176,7 +182,7 @@ fn opened(raw: i64) -> OpenResult {
     return OpenResult {
         status: result.status,
         descriptor: descriptor,
-        error: result.error
+        error: result.error,
     };
 }
 
@@ -184,7 +190,7 @@ fn decoded(raw: i64) -> IoResult {
     if raw >= 0 {
         return IoResult {
             status: IoStatus.Ready,
-            count: raw
+            count: raw,
         };
     }
     let code = -raw;
@@ -198,7 +204,7 @@ fn decoded(raw: i64) -> IoResult {
     };
     return IoResult {
         status: status,
-        error: (code / 256)as i32
+        error: (code / 256)as i32,
     };
 }
 
