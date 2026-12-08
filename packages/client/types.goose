@@ -100,4 +100,5 @@ struct ClientSnapshot {
     received_bytes: i64 = 0,
     new_connections: i64 = 0,
     pauses: i64 = 0,
+    informational_pending: i64 = 0,
 }

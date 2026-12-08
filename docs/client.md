@@ -44,6 +44,34 @@ counts every received block and trailer. A short destination returns `Limit` wit
 a partial copy. `response(request)` provides the normalized structured view described
 below.
 
+
+### Optional informational response capture
+
+Set `RequestOptions.capture_informational` to true at submission to retain complete
+upstream 100–199 heads, except 101 (which remains unsupported). The default is false.
+Use `snapshot(request).informational_pending` for the count of available blocks,
+then `take_informational(request)` to destructively retrieve the oldest block.
+The result is an owned `ClientResponse`: `ok && ready` indicates a block and
+`status_code`, `fields` and `response_header` provide its contents in arrival order.
+An empty FIFO yields `ok && !ready`; an exhausted failed transfer returns its typed
+error. Header views borrow the returned block rather than the request slot.
+Completed blocks remain available after the final head becomes ready and until
+taken, cancelled or released; they never alter `response(request)` or its
+`interim_count`. No final-response decoding or metadata filtering applies to
+captured blocks.
+
+The FIFO holds at most 16 completed unread blocks. Its raw payload shares the
+cumulative `response_header_bytes_max` budget with final heads and trailers
+(each callback's bytes count once). A burst exceeding the descriptor cap fails
+the transfer with `ClientError.Limit` without overwriting previous blocks.
+On macOS arm64 the native slot grows from 139856 to 139880 bytes (24 bytes);
+retained capture allocations are bounded by 16384 raw bytes and 16 descriptors
+of 16 bytes each per active/retained slot, excluding allocator overhead.
+No capture payload is copied or allocated on the ordinary no-capture path;
+even an enabled request that receives no informational head allocates none.
+The existing notification descriptor signals new complete blocks without an
+extra empty-queue poll.
+
 `cancel(request)` requests worker-owned cancellation. Keep the request handle until
 its snapshot becomes terminal, then call `release(request)`. Release rejects live
 requests with `Busy`, invalidates the caller's handle on success, and explicitly
@@ -288,6 +316,21 @@ side. The server regenerates response framing. Raw content decoding is the defau
 and length metadata. Duplicate end-to-end headers, redirects and HTTP error response
 bodies remain intact.
 
+The default proxy also relays eligible upstream informational sections before the final
+response. It enables upstream capture at submission only if the actual downstream
+transport and server selector permit informational output and the first matching
+`No-Early-Hints` value does not opt out. Local Expect admission remains independent:
+upstream 100 is consumed, never forwarded; 101 remains unsupported. Each producer
+step consumes at most one completed block and yields. Standard hop-by-hop fields
+and all Connection-nominated fields are filtered using the same forwarding path as
+the final response, before applying the server's 103-only route fields and suppressing
+an empty 103. End-to-end values (including duplicates) retain their order; final
+representation metadata and inspection hooks are not applied to 1xx.
+The existing response/snapshot availability facts keep informational blocks ahead
+of the final even when curl receives both in one worker turn, without an extra
+native poll for an empty FIFO. Informational output is not final commitment:
+a later upstream failure may still select its usual mapped final error.
+
 The default `inspection_bytes_max:0` streams responses with bounded staging and gives
 the inspection callback metadata plus an empty body slice. A positive value explicitly
 requests complete-body inspection, capped at 32768 bytes; overflow becomes a typed
@@ -299,7 +342,7 @@ and failure hooks. Body views must not escape the callback.
 
 The error hook receives `ProxyFailure {error, phase, tag}` and returns a bounded
 `ProxyErrorResponse {status, body, content_type}`. Defaults are 504 for timeout and 502
-for other upstream failures. The mapped failure remains available until the first wire write, including a failure
+for other upstream failures. The mapped failure remains available until the first final-head wire write, including a failure
 after metadata selection while the first output chunk is pending. After that commitment,
 failure terminates the downstream stream; it cannot produce a second status or append
 an error envelope. Incoming body framing failures and downstream transport

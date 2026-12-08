@@ -61,6 +61,7 @@ struct ChunkWriter {
     trailer_failed: bool = false,
     metadata: StreamMetadata? = null,
     failure: StreamFailureResponse? = null,
+    informational_offer: InformationalOffer? = null,
 }
 
 struct StreamStart<S> {

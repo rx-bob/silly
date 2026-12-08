@@ -18,48 +18,15 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
     };
     storage.fds[1] = wake.fd;
     storage.interests[1] = silly_transport::READ;
+    if storage.connections.len == 0 {
+        return;
+    }
+    let staging_capacity = storage.staging.len / storage.connections.len;
     for index in storage.connections.len {
         let connection .= storage.connections[index];
         connection.poll_generation = connection.generation;
         storage.fds[index + 2] = connection.socket.fd;
-        storage.interests[index + 2] = match connection.phase {
-            Free => {
-                0
-            },
-            Handshake => {
-                if connection.tls_want != 0 {
-                    connection.tls_want
-                } else {
-                    silly_transport::READ
-                }
-            },
-            Closing => {
-                if connection.tls_want != 0 {
-                    connection.tls_want
-                } else {
-                    silly_transport::WRITE
-                }
-            },
-            Reading => {
-                silly_transport::READ
-            },
-            ReadingBody => {
-                silly_transport::READ
-            },
-            Continue => {
-                silly_transport::WRITE
-            },
-            Writing => {
-                silly_transport::WRITE
-            },
-            Executing => {
-                if connection.staged_bytes - connection.staged_read < storage.staging.len / storage.connections.len {
-                    silly_transport::READ
-                } else {
-                    0
-                }
-            },
-        };
+        storage.interests[index + 2] = connection_poll_interest(connection, staging_capacity);
         if connection.h2_active {
             let session .= storage.http2.connections[index];
             storage.interests[index + 2] = if !session.failed && session.control_count < H2_CONTROL_CAP - 4 {
@@ -74,10 +41,54 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
         if connection.tls_session != 0 && connection.tls_want != 0
             && !(connection.tls_operation == 1 && connection.tls_want == silly_transport::READ
             && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue
-            || connection.h2_active)) {
+            || executing_interim_write_interest(connection) != 0 || connection.h2_active)) {
             storage.interests[index + 2] = connection.tls_want;
         }
     }
+}
+
+fn connection_poll_interest(connection: Connection&, staging_capacity: i64) -> i32 {
+    return match connection.phase {
+        Free => {
+            0
+        },
+        Handshake => {
+            if connection.tls_want != 0 {
+                connection.tls_want
+            } else {
+                silly_transport::READ
+            }
+        },
+        Closing => {
+            if connection.tls_want != 0 {
+                connection.tls_want
+            } else {
+                silly_transport::WRITE
+            }
+        },
+        Reading => {
+            silly_transport::READ
+        },
+        ReadingBody => {
+            silly_transport::READ
+        },
+        Continue => {
+            silly_transport::WRITE
+        },
+        Writing => {
+            silly_transport::WRITE
+        },
+        Executing => {
+            let interim = executing_interim_write_interest(connection);
+            if interim != 0 {
+                interim
+            } else if connection.staged_bytes - connection.staged_read < staging_capacity {
+                silly_transport::READ
+            } else {
+                0
+            }
+        },
+    };
 }
 
 fn input_pending(connection: Connection&) -> bool {

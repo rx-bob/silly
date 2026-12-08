@@ -13,6 +13,7 @@ import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.core.server_poll;
 import src.server.io.server_body;
+import src.server.io.server_buffers;
 import src.server.io.server_io;
 import src.server.policy.server_request_errors;
 
@@ -27,6 +28,7 @@ struct ServerStorage {
     interests: i32[:],
     events: i32[:],
     hooks: HookState&,
+    informational: u8[:] = EMPTY_INFORMATIONAL_STORAGE,
     access_headers: HeaderField[:] = EMPTY_ACCESS_HEADER_STORAGE,
     access_header_slots: i64 = 0,
     service_cursor: i64 = 0,
@@ -224,7 +226,7 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
             && connection.tls_want != 0 && !(connection.tls_operation == 1
             && connection.tls_want == silly_transport::READ
             && (connection.phase == ConnectionPhase.Writing || connection.phase == ConnectionPhase.Continue
-            || connection.h2_active));
+            || executing_interim_write_interest(connection) != 0 || connection.h2_active));
         let event_mask = if tls_wait {
             connection.tls_want | silly_transport::ERROR | silly_transport::CLOSED
         } else {
@@ -280,6 +282,17 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     if connection.phase == ConnectionPhase.Executing {
+        if executing_interim_write_interest(connection) & events != 0 {
+            let interim = write_pending_informational(connection, options.work_bytes_per_turn);
+            if interim.count > 0 {
+                connection.active_ms = now;
+            }
+            if interim.status == WireStatus.Failed || interim.status == WireStatus.InvalidState {
+                finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+                release_connection(connection);
+            }
+            return;
+        }
         read_executing(connection, buffers.staging, events, options.work_bytes_per_turn,
             error_destination(options));
         if connection.phase == ConnectionPhase.Free {
@@ -376,7 +389,7 @@ fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerO
     let input_before = connection.input_bytes;
     let received_before = connection.received_bytes;
     let staged_before = connection.staged_read;
-    let output_before = connection.head_sent + connection.body_sent;
+    let output_before = connection.head_sent + connection.body_sent + connection.informational.sent;
     let phase_before = connection.phase;
     if connection.phase == ConnectionPhase.Reading || connection.phase == ConnectionPhase.ReadingBody {
         read_connection(connection, buffers, options, driver, storage.http2, H, E, O);
@@ -388,7 +401,7 @@ fn service_connection_http<D, H, E, O>(storage: ServerStorage&, options: ServerO
         finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
     }
     if connection.received_bytes != received_before || connection.staged_read != staged_before
-        || connection.head_sent + connection.body_sent != output_before
+        || connection.head_sent + connection.body_sent + connection.informational.sent != output_before
         || connection.phase != phase_before {
         connection.active_ms = now;
     }
@@ -461,24 +474,6 @@ fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], cod
         event.int("transport_code", code);
     }
     deliver_server_diagnostic(destination, level, "tls handshake failed", event.body);
-}
-
-fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64) -> ConnectionBuffers {
-    let input_start = index * options.limits.head_bytes_max;
-    let head_start = index * options.response_head_bytes_max;
-    let body_start = index * options.limits.output_bytes_max;
-    let request_start = index * options.limits.body_bytes_max;
-    let staging_start = index * server_read_bytes(options);
-    let access_start = index * storage.access_header_slots;
-    return ConnectionBuffers {
-        input: storage.input[input_start..input_start + options.limits.head_bytes_max],
-        head: storage.head[head_start..head_start + options.response_head_bytes_max],
-        body: storage.body[body_start..body_start + options.limits.output_bytes_max],
-        request: storage.request[request_start..request_start + options.limits.body_bytes_max],
-        staging: storage.staging[staging_start..staging_start + server_read_bytes(options)],
-        hooks: storage.hooks,
-        access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
-    };
 }
 
 fn connection_expired(storage: ServerStorage&, options: ServerOptions, index: i64, now: i64) -> bool {

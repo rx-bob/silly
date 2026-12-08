@@ -6,6 +6,7 @@ require_relative "../../support/contracts/fixture_http"
 module ProxyFixture
   PAYLOAD = ((0..255).to_a.pack("C*") * 512).freeze
   COMPRESSED = FixtureHTTP.gzip(PAYLOAD).freeze
+  HINT_GATE = Queue.new
   PREFIX = ("p" * 262144).freeze
 
   class Upstream
@@ -17,6 +18,30 @@ module ProxyFixture
       exchange = @exchange
       path = exchange.path.split("?", 2)[0]
       case path
+      when "/hints", "/hints-gated", "/hints-configured-gated", "/hints-error"
+        exchange.write("HTTP/1.1 100 Continue\r\n\r\n")
+        exchange.write("HTTP/1.1 103 Early Hints\r\nX-Remove: omit\r\nConnection: X-Remove\r\n\r\n")
+        exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </one>\r\nLink: </two>\r\nX-Remove: omit\r\nConnection: X-Remove\r\n\r\n")
+        exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </three>\r\n\r\n")
+        exchange.write("HTTP/1.1 102 Processing\r\n\r\n")
+        exchange.flush
+        Timeout.timeout(5) { HINT_GATE.pop } if path.end_with?("gated", "error")
+        if path == "/hints-error"
+          exchange.close_connection = true
+          return
+        end
+        exchange.send_response(200)
+        exchange.send_header("Trailer", "X-Backend-Trailer")
+        exchange.send_header("Transfer-Encoding", "chunked")
+        exchange.send_header("X-Final", "only")
+        exchange.end_headers
+        exchange.write("2\r\nok\r\n0\r\nX-Backend-Trailer: end\r\n\r\n")
+        exchange.flush
+        return
+      when "/hints-release"
+        HINT_GATE.push(true)
+        fixed("ok".b)
+        return
       when "/stall-header"
         sleep 2
         fixed("late".b)
@@ -385,7 +410,75 @@ module ProxyFixture
     end
   end
 
-  def self.run(executable, work)
+  def self.hint_head(socket)
+    line = FixtureHTTP.read_line(socket)
+    raise "missing hint head" unless line
+    code = Integer(line.split(" ", 3)[1])
+    headers = []
+    loop do
+      line = FixtureHTTP.read_line(socket)
+      raise "truncated hint head" unless line
+      break if line.empty?
+      name, value = line.split(":", 2)
+      raise "invalid hint field" unless value
+      headers << [name.downcase, value.strip]
+    end
+    [code, headers]
+  end
+
+  def self.hint_exchange(port, path, version, extra, expected, error: false)
+    socket = TCPSocket.new("127.0.0.1", port)
+    socket.write("GET #{path} HTTP/#{version}\r\nHost: localhost\r\nConnection: close\r\n#{extra}\r\n")
+    Timeout.timeout(8) do
+      if expected
+        wanted = [[103, [["link", "</one>"], ["link", "</two>"]]],
+                  [103, [["link", "</three>"]]], [102, []]]
+        if path == "/hints-configured-gated"
+          configured = ["link", "</configured>"]
+          wanted = [[103, [configured]], [103, [configured]]] +
+            wanted.map { |code, headers| [code, code == 103 ? headers + [configured] : headers] }
+        end
+        blocks = wanted.length.times.map { hint_head(socket) }
+        raise "observed #{blocks.inspect}" unless blocks == wanted
+        HINT_GATE.push(true) if path.end_with?("gated", "error")
+      end
+      code, headers = hint_head(socket)
+      raise "unexpected final #{code}, #{headers.inspect}" unless code == (error ? 502 : 200)
+      raise "interim leaked to final" if fields(headers).key?("link")
+      return if error
+      raise "missing final field" unless fields(headers)["x-final"] == "only"
+      if fields(headers)["transfer-encoding"] == "chunked"
+        body, trailers = read_chunked_trailers(socket)
+        raise "incorrect final trailer #{trailers.inspect}" unless trailers == [["X-Backend-Trailer", "end"]]
+      else
+        body = FixtureHTTP.read_body(socket, code, headers, "GET")
+      end
+      raise "incorrect final body #{body.inspect}" unless body == "ok"
+    end
+  ensure
+    socket.close if socket
+  end
+
+  def self.hint_cases(port, upstream, policy)
+    if policy == "all"
+      hint_exchange(port, "/hints-gated", "1.1", "", true)
+      hint_exchange(port, "/hints-configured-gated", "1.1", "", true)
+      hint_exchange(port, "/hints-error", "1.1", "", true, error: true)
+      hint_exchange(port, "/hints", "1.1", "No-Early-Hints: 1\r\n", false)
+      hint_exchange(port, "/hints", "1.1", "No-Early-Hints: 0\r\n", true)
+      hint_exchange(port, "/hints", "1.1", "No-Early-Hints: 01\r\n", true)
+      hint_exchange(port, "/hints", "1.1", "No-Early-Hints: 0\r\nNo-Early-Hints: 1\r\n", true)
+      hint_exchange(port, "/hints", "1.1", "No-Early-Hints: 1\r\nNo-Early-Hints: 0\r\n", false)
+      hint_exchange(port, "/hints", "1.0", "", false)
+    else
+      hint_exchange(port, "/hints", "1.1", "", false)
+    end
+    raise "HTTP/2 proxy hint fixture failed" unless system("node", File.join(__dir__, "proxy_hints.mjs"), port.to_s, upstream.to_s, policy)
+    healthy(port)
+    puts "proxy informational forwarding policy=#{policy} passed"
+  end
+
+  def self.run(executable, work, policy = "all", hints_only = false)
     server = FixtureHTTP::Server.new(EchoUpstream).start
     stall = FixtureHTTP::DrainServer.new(5).start
     refused = FixtureHTTP.refused_port
@@ -396,7 +489,8 @@ module ProxyFixture
       "SILLY_PROXY_REFUSED" => "http://127.0.0.1:#{refused}",
       "SILLY_PROXY_STALL" => "https://127.0.0.1:#{stall.port}",
       "SILLY_PROXY_READY" => ready,
-      "SILLY_PROXY_STOP" => stop
+      "SILLY_PROXY_STOP" => stop,
+      "SILLY_PROXY_HINT_POLICY" => policy
     }
     child = FixtureHTTP::Child.new(executable, env)
     shutdown_socket = nil
@@ -418,20 +512,25 @@ module ProxyFixture
       raise "proxy did not publish a complete port (#{child.poll.inspect})" if port.nil?
 
       healthy(port)
-      echo_cases(port, server.port)
-      response_cases(port)
-      trailer_cases(port)
-      raise "HTTP/2 proxy trailer fixture failed" unless system("node", File.join(__dir__, "trailers", "proxy_trailers.mjs"), port.to_s)
-      duplex(port)
-      reset_and_cancel(port)
+      if hints_only
+        hint_cases(port, server.port, policy)
+      else
+        echo_cases(port, server.port)
+        response_cases(port)
+        trailer_cases(port)
+        raise "HTTP/2 proxy trailer fixture failed" unless system("node", File.join(__dir__, "trailers", "proxy_trailers.mjs"), port.to_s)
+        duplex(port)
+        reset_and_cancel(port)
+        hint_cases(port, server.port, policy)
 
-      shutdown_socket = TCPSocket.new("127.0.0.1", port)
-      shutdown_socket.write("GET /stall-body HTTP/1.1\r\nHost: localhost\r\n\r\n")
-      unless shutdown_socket.readpartial(1024).start_with?("HTTP/1.1 200 ")
-        raise "shutdown response did not start"
+        shutdown_socket = TCPSocket.new("127.0.0.1", port)
+        shutdown_socket.write("GET /stall-body HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        unless shutdown_socket.readpartial(1024).start_with?("HTTP/1.1 200 ")
+          raise "shutdown response did not start"
+        end
+        puts "proxy streaming, policies, framing, inspection and cancellation passed"
+        $stdout.flush
       end
-      puts "proxy streaming, policies, framing, inspection and cancellation passed"
-      $stdout.flush
     ensure
       File.write(stop, "")
       begin
@@ -456,5 +555,10 @@ end
 if $PROGRAM_NAME == __FILE__
   Dir.mktmpdir("silly-proxy-fixture-") do |directory|
     ProxyFixture.run(ARGV[0], directory)
+  end
+  ["default", "none"].each do |policy|
+    Dir.mktmpdir("silly-proxy-hints-") do |directory|
+      ProxyFixture.run(ARGV[0], directory, policy, true)
+    end
   end
 end

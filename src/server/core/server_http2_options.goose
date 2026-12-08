@@ -95,6 +95,23 @@ fn checked_buffer_mul(left: i64, right: i64) -> BufferSizeResult {
 // Packed Goose-generated layout delta: one request/connection (16),
 // and one possible stream slot (41), plus alignment headroom.
 const RESPONSE_TRAILER_OWNER_BYTES = 64;
+const INFORMATIONAL_OWNER_DESCRIPTOR_BYTES = 320;
+
+fn server_h1_informational_capacity(options: ServerOptions) -> i64 {
+    return if options.send_informational == SendInformational.All {
+        min(options.response_head_bytes_max, INFORMATIONAL_BYTES_MAX)
+    } else {
+        0
+    };
+}
+
+fn server_h2_informational_capacity(options: ServerOptions) -> i64 {
+    return if options.send_informational != SendInformational.None {
+        min(options.response_head_bytes_max, INFORMATIONAL_BYTES_MAX)
+    } else {
+        0
+    };
+}
 
 fn checked_h2_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
     if !server_http2_enabled(options) {
@@ -104,7 +121,9 @@ fn checked_h2_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
         };
     }
     let per_connection = 131200 + H2_MAX_STREAMS * 128;
-    let stream_base = checked_buffer_add(262144 + RESPONSE_TRAILER_OWNER_BYTES, server_http2_request_bytes(options));
+    let stream_base = checked_buffer_add(262144 + RESPONSE_TRAILER_OWNER_BYTES
+        + server_h2_informational_capacity(options)
+        + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES, server_http2_request_bytes(options));
     if !stream_base.ok {
         return BufferSizeResult {
             ok: false,
@@ -150,7 +169,8 @@ fn server_required_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
             return per_connection;
         }
     }
-    per_connection = checked_buffer_add(per_connection.bytes, RESPONSE_TRAILER_OWNER_BYTES);
+    per_connection = checked_buffer_add(per_connection.bytes, RESPONSE_TRAILER_OWNER_BYTES
+        + server_h1_informational_capacity(options) + INFORMATIONAL_OWNER_DESCRIPTOR_BYTES);
     if !per_connection.ok {
         return per_connection;
     }

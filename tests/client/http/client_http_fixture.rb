@@ -6,6 +6,7 @@ module ClientHTTPFixture
   PAYLOAD = ("compressed\x00payload\xff".b * 128).freeze
   GZIP = FixtureHTTP.gzip(PAYLOAD).freeze
   DEFLATE = FixtureHTTP.deflate(PAYLOAD).freeze
+  HINT_GATE = Queue.new
   LARGE = (0...131072).map { |index| index % 251 }.pack("C*").freeze
 
   class Handler
@@ -54,6 +55,25 @@ module ClientHTTPFixture
           ["X-Request-TE", exchange.headers.get("Transfer-Encoding", "none")],
           ["X-Request-Length", exchange.headers.get("Content-Length", "none")]
         ]
+      when "/interim-gated"
+        exchange.write("HTTP/1.1 100 Continue\r\n\r\n")
+        exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </one>\r\nLink: </two>\r\n\r\n")
+        exchange.flush
+        Timeout.timeout(5) { HINT_GATE.pop }
+        exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </three>\r\n\r\n")
+        exchange.write("HTTP/1.1 102 Processing\r\n\r\n")
+        fields = [["X-Final", "only"]]
+        chunked = true
+      when "/interim-release"
+        HINT_GATE.push(true)
+      when "/interim-raw-exact"
+        exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </one>\r\n\r\n")
+        exchange.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        exchange.flush
+        return
+      when "/interim-exact", "/interim-over"
+        count = path == "/interim-exact" ? 16 : 17
+        count.times { exchange.write("HTTP/1.1 102 Processing\r\n\r\n") }
       when "/interim"
         exchange.write("HTTP/1.1 100 Continue\r\nX-Interim: first\r\n\r\n")
         exchange.write("HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n")

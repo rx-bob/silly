@@ -87,6 +87,9 @@ struct Connection {
     first_request_failure: u8[..40] = [],
     response_policy: ResponsePolicyState = ResponsePolicyState {
     },
+    informational_bytes: u8[:] = EMPTY_INFORMATIONAL_STORAGE,
+    informational: InformationalOutput = InformationalOutput {
+    },
 }
 
 fn release_connection(connection: Connection&) {

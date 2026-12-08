@@ -5,6 +5,7 @@ import std;
 import src.runtime.core.runtime_control;
 import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_driver;
+import src.server.io.server_buffers;
 
 fn drain_executor_results<Tag, E>(storage: ServerStorage&, options: ServerOptions, driver: NoState&, now: i64) -> bool {
     return false;
@@ -34,7 +35,9 @@ fn drain_executor_results<Tag, R, A, E>(storage: ServerStorage&, options: Server
         if driver.executor.outstanding <= 0 {
             continue;
         }
-        driver.executor.outstanding -= 1;
+        if !reply.informational {
+            driver.executor.outstanding -= 1;
+        }
         apply_executor_reply(storage, options, driver.executor, reply, now, E);
     }
     return true;
@@ -63,6 +66,13 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
         return false;
     }
     let buffers = connection_buffers(storage, options, reply.key.slot);
+    if reply.informational {
+        if now >= connection.execution_deadline {
+            return false;
+        }
+        connection.informational_bytes = buffers.informational;
+        return retain_lane_informational(connection.informational, buffers.informational, reply.head);
+    }
     var outcome = reply.outcome;
     let fits = reply.head.len <= buffers.head.len && reply.body.len <= buffers.body.len;
     if !fits {
@@ -74,7 +84,9 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
     if reply.head.len == 0 && outcome == ExecutionOutcome.Completed {
         outcome = ExecutionOutcome.Unavailable;
     }
+    let previous_wire = connection.completion.wire_bytes;
     connection.completion = reply.completion;
+    connection.completion.wire_bytes = previous_wire;
     connection.completion.execution = outcome;
     if outcome == ExecutionOutcome.Deadline {
         connection.completion.timeout = TimeoutKind.Execution;
@@ -100,6 +112,11 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
             }, E);
         return true;
     }
+    stage_executor_reply(connection, buffers, reply, now);
+    return true;
+}
+
+fn stage_executor_reply<Tag>(connection: Connection&, buffers: ConnectionBuffers, reply: ExecReply<Tag>, now: i64) {
     copy_server_bytes(buffers.head, reply.head);
     copy_server_bytes(buffers.body, reply.body);
     connection.head_bytes = reply.head.len - reply.terminal_bytes;
@@ -111,5 +128,4 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
     connection.close_after_reply = reply.close_after_reply;
     connection.active_ms = now;
     connection.phase = ConnectionPhase.Writing;
-    return true;
 }

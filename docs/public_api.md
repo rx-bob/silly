@@ -573,3 +573,17 @@ Use `error_log: silly::ErrorLog.Pipe { command: "cat >> /var/log/silly/errors.lo
 on ServerOptions or WorkerOptions for an owned diagnostic pipe. It uses the server
 logging severity/format configuration; the command is a trusted operator literal,
 not a per-request action. The inline command storage is bounded to 256 bytes.
+
+### Live informational responses
+
+| Entry point | Result |
+| --- | --- |
+| `ctx.early_hints(fields: HeaderView[:])` | InformationalResult; complete optional 103 offer |
+| `ctx.informational(status, fields)` | Explicit 102–199 request-scoped informational offer |
+| `out.early_hints(fields)`, `out.informational(status, fields)` | Same offer during a deferred producer step, before final headers |
+| `router.configure_early_hints(fields)` | Attach owned additive 103-only fields to the preceding route |
+| `ServerOptions.send_informational`, `WorkerOptions.send_informational` | ExceptH1 (default), All or None |
+| `informational_enabled(ctx)` | Check actual protocol eligibility and first No-Early-Hints field at an opt-in feature decision |
+
+See [Informational responses](responses.md#informational-responses-including-103-early-hints)
+for lifetime, suppression, bounds and final ownership.

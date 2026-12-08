@@ -190,12 +190,16 @@ fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: Buff
         request: ctx.request,
         response: ctx.response,
         app: driver.lifecycle.app,
+        informational_output: ctx.informational_output,
         stream_start: slot.start,
         audit: ctx.audit,
         logger: ctx.logger,
         route_captures: ctx.route_captures,
     };
     dispatch_route(driver.lifecycle.plan, typed, H);
+    if slot.start.selected && slot.start.defer_headers {
+        informational_enabled(typed);
+    }
 }
 
 fn observe_stream_lifecycle<R, A, S, F, L>(driver: StreamDriver<R, A, S> & ,

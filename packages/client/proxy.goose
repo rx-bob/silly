@@ -17,6 +17,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
         || options.pending_bytes_max < 1 || options.pending_bytes_max > 4096 {
         return silly::ResponseError.InvalidLimits;
     }
+    let capture_informational = silly::informational_enabled(ctx);
     let sink = ctx.stream_start;
     guard sink else {
         return silly::ResponseError.InvalidState;
@@ -55,7 +56,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
             client.logger = logger;
             client.has_logger = true;
         }
-        state.failure.error = admit_proxy_request(state, ctx.request, options, client, fields);
+        state.failure.error = admit_proxy_request(state, ctx.request, options, client, fields, capture_informational);
     }
     let result = silly::start_stream(ctx, 200, state);
     if result != silly::ResponseError.None {
@@ -70,13 +71,15 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
 }
 
 fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
-    options: ProxyOptions, client: Client, fields: RequestHeader[:]) -> ClientError {
+    options: ProxyOptions, client: Client, fields: RequestHeader[:],
+    capture_informational: bool = false) -> ClientError {
     var outgoing = RequestOptions {
         method: request.method,
         headers: fields,
         decoding: options.decoding,
         suppress_default_accept: options.suppress_default_accept,
         correlation: options.correlation,
+        capture_informational: capture_informational,
         ..
     };
     match request.body_state {

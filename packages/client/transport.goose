@@ -90,7 +90,7 @@ fn claim_outbound(epoch: i64, token: i64, cancel: bool, logger: const quill::Log
 }
 
 fn snapshot(request: ClientRequest) -> ClientSnapshot {
-    var fields: i64[9] = [0; 9];
+    var fields: i64[10] = [0; 10];
     let result = silly_client_poll(request.epoch, request.token, fields);
     if result < 0 {
         return ClientSnapshot {
@@ -125,6 +125,7 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
         received_bytes: fields[6],
         new_connections: fields[7],
         pauses: fields[8],
+        informational_pending: fields[9],
     };
 }
 

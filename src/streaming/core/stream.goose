@@ -25,7 +25,7 @@ fn valid_stream_limits(limits: StreamLimits) -> bool {
 }
 
 fn stream_resume<S, F>(producer: StreamProducer<S>&, key: TransferKey,
-    event: StreamEvent, now: i64) -> ResumeResult {
+    event: StreamEvent, now: i64, informational_offer: InformationalOffer? = null) -> ResumeResult {
     let slot .= producer.continuation;
     if !valid_transfer_key(key) || !key_equal(slot.key, key) {
         return ResumeResult.Stale;
@@ -49,9 +49,9 @@ fn stream_resume<S, F>(producer: StreamProducer<S>&, key: TransferKey,
     slot.chunk_capacity = producer.limits.pending_bytes_max;
     slot.failure_enabled = !producer.committed;
     let result = if slot.phase == ContinuationPhase.Pending {
-        resume_pending(slot, event, F)
+        resume_pending(slot, event, informational_offer, F)
     } else {
-        resume(slot, key, event, F)
+        resume(slot, key, event, informational_offer, F)
     };
     if slot.phase == ContinuationPhase.Failed {
         stream_failure_policy(producer);

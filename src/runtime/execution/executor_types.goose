@@ -36,6 +36,7 @@ struct ExecWork {
 }
 struct ExecReply<Tag> {
     key: TransferKey,
+    informational: bool = false,
     outcome: ExecutionOutcome = ExecutionOutcome.Completed,
     head: u8[..16384] = [],
     body: u8[..65536] = [],

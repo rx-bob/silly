@@ -37,6 +37,7 @@ struct ClientResponse {
     error: ClientError = ClientError.None,
     status_code: i32 = 0,
     interim_count: i64 = 0,
+    informational_pending: i64 = 0,
     decoded: bool = false,
     bodyless: bool = false,
     trailer_announced: bool = false,
@@ -61,7 +62,7 @@ fn redirect_status(status: i32) -> bool {
 }
 
 fn response(request: ClientRequest) -> ClientResponse {
-    var facts: i64[4] = [0; 4];
+    var facts: i64[5] = [0; 5];
     let result = silly_client_response(request.epoch, request.token, facts);
     if result < 0 {
         return response_error(client_error(-result));
@@ -74,6 +75,7 @@ fn response(request: ClientRequest) -> ClientResponse {
         if pending.status == ClientStatus.Queued || pending.status == ClientStatus.Active {
             return ClientResponse {
                 interim_count: facts[1],
+                informational_pending: pending.informational_pending,
                 ..
             };
         }
@@ -86,13 +88,13 @@ fn response(request: ClientRequest) -> ClientResponse {
                     pending.error
                 } else {
                     ClientError.Protocol
-                });
+                }, facts[4]);
         }
     }
     var raw: u8[16384] = [0; 16384];
     let copied = headers(request, raw);
     if !copied.ok {
-        return response_error(copied.error);
+        return response_error(copied.error, facts[4]);
     }
     let state = snapshot(request);
     if !state.ok {
@@ -100,13 +102,15 @@ fn response(request: ClientRequest) -> ClientResponse {
     }
     var head = parse_client_response(raw[..copied.count], state.status_code, facts[2] != 0, facts[3] != 0);
     head.interim_count = facts[1];
+    head.informational_pending = state.informational_pending;
     return head;
 }
 
-fn response_error(error: ClientError) -> ClientResponse {
+fn response_error(error: ClientError, informational_pending: i64 = 0) -> ClientResponse {
     return ClientResponse {
         ok: false,
         error: error,
+        informational_pending: informational_pending,
         ..
     };
 }
@@ -120,7 +124,8 @@ fn response_header_value(value: u8[:]) -> bool {
     return true;
 }
 
-fn append_response_field(head: ClientResponse&, line: u8[:], transfer_coded: bool) -> ClientError {
+fn append_response_field(head: ClientResponse&, line: u8[:], transfer_coded: bool,
+    informational: bool = false) -> ClientError {
     let colon = find(line, ":");
     if colon <= 0 || !request_token(line[..colon]) {
         return ClientError.Protocol;
@@ -137,7 +142,7 @@ fn append_response_field(head: ClientResponse&, line: u8[:], transfer_coded: boo
     if !response_header_value(value) {
         return ClientError.Protocol;
     }
-    if !decoded_response_field(line[..colon], head.decoded, head.bodyless, transfer_coded) {
+    if !informational && !decoded_response_field(line[..colon], head.decoded, head.bodyless, transfer_coded) {
         return ClientError.None;
     }
     if head.fields.len >= head.fields.cap || colon > head.bytes.cap - head.bytes.len
@@ -159,7 +164,7 @@ fn response_status_line(line: u8[:], status: i32) -> bool {
     if line.len < 12 || (line[..9] != "HTTP/1.0 " && line[..9] != "HTTP/1.1 ") {
         return false;
     }
-    if status < 200 || status > 599 {
+    if status < 100 || status > 599 {
         return false;
     }
     for index in 3 {
@@ -195,7 +200,14 @@ fn response_raw_facts(raw: u8[:]) -> ResponseRawFacts {
 }
 
 fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
-    bodyless: bool = false) -> ClientResponse {
+    bodyless: bool = false, informational: bool = false) -> ClientResponse {
+    if informational {
+        if status < 100 || status == 101 || status >= 200 {
+            return response_error(ClientError.Protocol);
+        }
+    } else if status < 200 {
+        return response_error(ClientError.Protocol);
+    }
     if raw.len > 16384 {
         return response_error(ClientError.Limit);
     }
@@ -217,7 +229,12 @@ fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
         },
         ..
     };
-    let raw_facts = response_raw_facts(raw);
+    let raw_facts = if informational {
+        ResponseRawFacts {
+        }
+    } else {
+        response_raw_facts(raw)
+    };
     head.trailer_announced = raw_facts.trailer_announced;
     var at = first + 2;
     var count: i64 = 0;
@@ -238,7 +255,7 @@ fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
         if count > 128 {
             return response_error(ClientError.Limit);
         }
-        let error = append_response_field(head, raw[at..end], raw_facts.transfer_coded);
+        let error = append_response_field(head, raw[at..end], raw_facts.transfer_coded, informational);
         if error != ClientError.None {
             return response_error(error);
         }
@@ -462,4 +479,21 @@ fn get_trailer(head: ClientTrailers&, name: u8[:]) -> HeaderValue {
 
 fn content_type(head: ClientResponse&) -> HeaderValue {
     return get_header(head, "Content-Type");
+}
+
+fn take_informational(request: ClientRequest) -> ClientResponse {
+    var raw: u8[16384] = [0; 16384];
+    let copied = silly_client_take_informational(request.epoch, request.token, raw);
+    if copied < 0 {
+        return response_error(client_error(-copied));
+    }
+    if copied == 0 {
+        return ClientResponse {
+        };
+    }
+    if copied < 12 {
+        return response_error(ClientError.Protocol);
+    }
+    let status = (raw[9] - '0')as i32 * 100 + (raw[10] - '0')as i32 * 10 + (raw[11] - '0');
+    return parse_client_response(raw[..copied], status, false, false, true);
 }

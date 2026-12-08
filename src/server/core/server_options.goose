@@ -262,6 +262,7 @@ struct ServerOptions {
     owned_access_log_registry: bool = false,
     error_log_sink: i64 = 0,
     error_log_system_error: i32 = 0,
+    send_informational: SendInformational = SendInformational.ExceptH1,
     protocols: ListenerProtocols = ListenerProtocols.Http1,
     http2_test_observations: bool = false,
     listener_protocols: ListenerProtocols[4] = [ListenerProtocols.Http1; 4],

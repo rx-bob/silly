@@ -6,7 +6,8 @@ import src.streaming.core.stream;
 import src.streaming.core.stream_driver;
 
 fn stream_wants_write<S>(slot: StreamSlot<S>&, connection: Connection&) -> bool {
-    return slot.producer.commit_requested && (connection.head_sent < connection.head_bytes
+    return connection.informational.sent < connection.informational.used || slot.producer.commit_requested
+        && (connection.head_sent < connection.head_bytes
         || stream_pending_bytes(slot.producer) > 0 || slot.ending);
 }
 

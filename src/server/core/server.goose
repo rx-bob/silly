@@ -122,6 +122,9 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
     let h2_response_count = h2_stream_count * max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES);
     var h2_response: u8[..] = [..h2_response_count];
     h2_response.resize(h2_response_count, 0);
+    let h2_informational_count = h2_stream_count * server_h2_informational_capacity(options);
+    var h2_informational: u8[..] = [..h2_informational_count];
+    h2_informational.resize(h2_informational_count, 0);
     var h2_stream_slots: H2StreamSlot[..] = [..h2_stream_count];
     h2_stream_slots.resize(h2_stream_count, H2StreamSlot {
         });
@@ -134,6 +137,7 @@ fn run_owned_server_storage_loop<D, O, Loop>(options: ServerOptions, listener: s
         requests: h2_requests,
         request_payload: h2_request,
         response_payload: h2_response,
+        informational_payload: h2_informational,
         test_observations: if options.http2_test_observations {
             128
         } else {
@@ -169,6 +173,9 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
     let input_count = connection_count * options.limits.head_bytes_max;
     var input: u8[..] = [..input_count];
     input.resize(input_count, 0);
+    let informational_count = connection_count * server_h1_informational_capacity(options);
+    var informational: u8[..] = [..informational_count];
+    informational.resize(informational_count, 0);
     let head_count = connection_count * options.response_head_bytes_max;
     var head: u8[..] = [..head_count];
     head.resize(head_count, 0);
@@ -196,6 +203,7 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listener: silly_t
     serving_hooks.access_render_bytes = access_render_bytes;
     var storage = ServerStorage {
         connections: connections,
+        informational: informational,
         input: input,
         head: head,
         body: body,

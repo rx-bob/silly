@@ -52,7 +52,7 @@ fn advance(slot: silly::StreamSlot<State>&) {
             request: empty,
             staging: empty,
             hooks: hooks,
-        }, 0, step);
+        }, 0, silly::EMPTY_INFORMATIONAL_FIELDS, "", step);
 }
 
 fn retention_limits() {

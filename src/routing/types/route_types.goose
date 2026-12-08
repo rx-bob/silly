@@ -97,6 +97,8 @@ struct RouteEntry<R> {
     policy: RoutePolicy = RoutePolicy {
     },
     response_policy: i64 = -1,
+    early_start: i64 = 0,
+    early_count: i64 = 0,
     scope: i64 = 0,
     scope_next: i64 = -1,
 }
@@ -183,6 +185,7 @@ root struct Router<R> {
     access_log_route_scopes: i64[>..] = [],
     access_log_path_selections: AccessLogSelection[>..] = [],
     response_policies: ResponsePolicyEntry[>..] = [],
+    early_fields: HeaderField[>..] = [],
 }
 struct RoutePlan<R> {
     entries: const RouteEntry<R>[:],
@@ -191,6 +194,7 @@ struct RoutePlan<R> {
     limits: RouteLimits,
     issue: RouteIssue,
     response_policies: const ResponsePolicyEntry[:] = EMPTY_RESPONSE_POLICIES,
+    early_fields: const HeaderField[:] = EMPTY_INFORMATIONAL_FIELDS,
     access_log: AccessLogPlan = AccessLogPlan {
     },
     host_scopes: const HostScope[:] = EMPTY_HOST_SCOPES,

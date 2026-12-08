@@ -14,6 +14,7 @@ struct ConnectionBuffers {
     request: u8[:],
     staging: u8[:],
     hooks: HookState&,
+    informational: u8[:] = EMPTY_INFORMATIONAL_STORAGE,
     access_headers: HeaderField[:] = EMPTY_ACCESS_HEADER_STORAGE,
 }
 struct BodyAdmission {

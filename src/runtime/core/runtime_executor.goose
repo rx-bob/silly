@@ -66,7 +66,7 @@ fn close_runtime_owners(owners: RuntimeWorker[:]) {
 }
 
 fn discard_runtime_executor_replies<Tag>(capacity: i64) {
-    for index in capacity {
+    for index in capacity * (INFORMATIONAL_BLOCKS_MAX + 1) {
         let reply, present = qpoll<ExecReply<Tag>>();
         if !present {
             break;

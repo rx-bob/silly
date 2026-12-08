@@ -778,7 +778,7 @@ owner reserves one shared stream pool sized to the largest opted-in listener's
 `max_streams`, independent of its connection count. Each selected listener also
 enforces its own stream cap. Startup rejects a budget that cannot contain the
 owner state and stream pool. The conservative reservation is
-`connections_max * (131072 + 256 * 128) + owner_streams * (262144 + 64 + max(body_bytes_max, 65535, largest input_window_bytes) + max(output_bytes_max, CONTINUATION_CHUNK_BYTES))`;
+`connections_max * (131072 + 256 * 128) + owner_streams * (262144 + 64 + 320 + h2_informational_capacity + max(body_bytes_max, 65535, largest input_window_bytes) + max(output_bytes_max, CONTINUATION_CHUNK_BYTES))`;
 the per-connection term includes session state and the bounded live/ready/pending
 key indexes. The per-stream term covers server-owned HTTP/2 request metadata,
 fixed producer/continuation bookkeeping and the separate body and response slabs.
@@ -912,3 +912,61 @@ reduction, H1.0/HEAD/no-trailer controls, and a named negative control for
 premature completion. Upstream
 HTTP/2 is unchanged and belongs to rank 38. The Phase 2 release checks and
 Server-Timing integration remain rank 14.
+
+
+## Rank 12 informational storage and phase handoff
+
+The HTTP/1 owner allocates a distinct prefix slab only with selector All; the
+HTTP/2 owner allocates a distinct prefix slab unless selector None. Each
+capable request slot is charged min(response_head_bytes_max, 32768) bytes,
+plus a fixed 320-byte generic descriptor allowance for every connection and
+reserved H2 stream. No maximum-sized payload arrays are embedded in idle
+requests. The final head reservation is unchanged. An in-flight lane task
+can publish up to eight informational replies to the same FIFO as its final
+reply (up to 16384 cumulative encoded bytes), and the startup constraint
+charges 9 reply slots per outstanding task. The egress reservation is
+independent of the final permit. No additional queue message or HPACK encoding
+is performed for a final-only buffered handler.
+
+Packed arm64 Goose-generated C record layouts (reference app, Clang
+-fdump-record-layouts) compared with the recorded rank 11 candidate at
+838a5749:
+
+| Record | Base bytes | Candidate bytes | Delta |
+| --- | ---: | ---: | ---: |
+| Response | 135 | 135 | 0 |
+| Connection | 14819 | 15111 | 292 |
+| H2RequestSlot | 59467 | 59743 | 276 |
+| StreamSlot<StreamState> | 59061 | 59065 | 4 |
+| Continuation<StreamState> | 38215 | 38217 | 2 |
+| LaneReply / ExecReply | 83495 | 83496 | 1 |
+| ChunkWriter | 42 | 50 | 8 |
+
+InformationalOutput is 276 bytes and the short-lived
+InformationalOffer is 56 bytes. ExecWork is 85863 bytes, covered by the
+new 86016-byte reservation per queue payload slot. The reference state gains
+two fixture booleans. Client native retained-slot layout grows 139856 to
+139880 bytes; opt-in callback payload is lazy and shares the existing
+cumulative response-header cap. No-capture and eligible no-interim proxy
+requests do not allocate or copy interim payload, parse a block or poll an
+empty FIFO just for informational responses.
+
+The independent selector matrix covers H1.1 and H2 over plain and negotiated
+TLS, first opt-out values 1, 0, 01, ordered duplicate values 0/1 and 1/0, and
+HTTP/1.0 suppression, bodyless HEAD, 100 admission before explicit hints,
+H1 keep-alive isolation, h2c stream 1 under the default selector, and
+independent streams with zero DATA credit. Large ordinary fields force a
+16384-byte HEADERS fragment plus contiguous CONTINUATION in an independent
+wire fixture. File gates cause lane/serialized and deferred requests to
+hold their final response until an independent client has observed before-final
+103 fields. The upstream proxy gates similarly wait for actual downstream
+acknowledgement and verify a mapped error after an accepted prefix. The
+InformationalResponses model and 125-row production replay verify partial
+writes, zero retry, final commitment, cancellation mid-header and stale reuse;
+the deliberate final_committed negative control fails at h1-interim-partial. The rank-14 phase gate remains pending: run the reference-app
+H2 concurrency under a small budget, cancellation, exhausted/restored DATA
+credit, GOAWAY/drain, H1 persistence on the same listener, informational and
+trailing fields together with Server-Timing. Preserve the earlier HTTP/2
+default/provider/budget decision at that gate. General configured-header
+rewrites remain rank 29; upstream H2 rank 38; proxy.expect FORWARD rank 39;
+downstream H3 rank 41; upstream H3 rank 46.

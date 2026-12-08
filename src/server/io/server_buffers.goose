@@ -4,6 +4,7 @@ import std;
 
 import src.server.connection.connection;
 import src.server.core.server_executor;
+import src.server.core.server_loop;
 import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_body;
@@ -75,6 +76,17 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     }
 }
 
+fn prepare_application_informational(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
+    wire_options: ResponseWireOptions) {
+    connection.informational.policy = options.send_informational;
+    connection.informational.minor = wire_options.http_minor;
+    connection.informational.cap = options.response_head_bytes_max;
+    connection.informational.count_max = options.limits.header_count_max;
+    connection.informational.bytes_max = options.limits.header_bytes_max;
+    connection.informational.line_max = options.limits.header_line_bytes_max;
+    connection.informational_bytes = buffers.informational;
+}
+
 fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
     var fields: HeaderField[>..] = [];
@@ -87,12 +99,18 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
         output: output,
         ..
     };
+    prepare_application_informational(connection, buffers, options, wire_options);
+    var interim = InformationalOffer {
+        state: connection.informational,
+        bytes: buffers.informational
+    };
     var app = NoState {
     };
     var ctx = BufferedContext {
         request: request,
         response: response,
         app: app,
+        informational_output: interim,
         audit: connection.completion,
         logger: options.resolved_logger,
     };
@@ -287,4 +305,25 @@ fn scoped_response_failure(connection: Connection&, input: u8[:], failure: Respo
         }
     }
     return scoped;
+}
+
+fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64) -> ConnectionBuffers {
+    let input_start = index * options.limits.head_bytes_max;
+    let head_start = index * options.response_head_bytes_max;
+    let body_start = index * options.limits.output_bytes_max;
+    let request_start = index * options.limits.body_bytes_max;
+    let staging_start = index * server_read_bytes(options);
+    let access_start = index * storage.access_header_slots;
+    return ConnectionBuffers {
+        input: storage.input[input_start..input_start + options.limits.head_bytes_max],
+        head: storage.head[head_start..head_start + options.response_head_bytes_max],
+        body: storage.body[body_start..body_start + options.limits.output_bytes_max],
+        request: storage.request[request_start..request_start + options.limits.body_bytes_max],
+        staging: storage.staging[staging_start..staging_start + server_read_bytes(options)],
+        hooks: storage.hooks,
+        informational: storage.informational[min(storage.informational.len,
+            index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
+            + 1) * server_h1_informational_capacity(options))],
+        access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
+    };
 }

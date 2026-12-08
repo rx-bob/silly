@@ -61,6 +61,7 @@ fn dispatch_lifecycle_route<R, A, H>(driver: LifecycleDriver<R, A> & , ctx: Buff
         request: ctx.request,
         response: ctx.response,
         app: driver.app,
+        informational_output: ctx.informational_output,
         stream_start: ctx.stream_start,
         audit: ctx.audit,
         logger: ctx.logger,

@@ -338,7 +338,13 @@ fn h2_enforce_peer_headers<D, O>(owner: H2OwnerStorage&, session: H2ConnectionSt
     let keys = session.live_keys;
     for key in keys {
         let request .= owner.requests[key.slot];
-        if request.response_ready && ((!request.header_started
+        var interim_limited = false;
+        for index in request.informational.block_index..request.informational.blocks {
+            if request.informational.list_sizes[index] > session.settings.max_header_list_size {
+                interim_limited = true;
+            }
+        }
+        if interim_limited || request.response_ready && ((!request.header_started
             && request.response_header_list > session.settings.max_header_list_size)
             || (request.terminal_bytes > 0
             && request.header_sent <= request.header_block.len - request.terminal_bytes

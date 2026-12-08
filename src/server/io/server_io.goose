@@ -213,6 +213,15 @@ fn write_connection(connection: Connection&, head: u8[:], body: u8[:], budget: i
 
 fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u8[:], budget: i64,
     driver: D&, hooks: HookState&) {
+    if connection.informational.sent < connection.informational.used {
+        let interim = write_pending_informational(connection, budget);
+        if interim.status == WireStatus.Failed || interim.status == WireStatus.InvalidState {
+            connection.completion.system_error = interim.system_error;
+            finish_transfer(connection, driver, hooks, TransferOutcome.Cancelled, O);
+            release_connection(connection);
+        }
+        return;
+    }
     var cursor = WireCursor {
         prefix_sent: connection.head_sent,
         payload_sent: connection.body_sent,
@@ -242,6 +251,10 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
     connection.head_sent = cursor.prefix_sent;
     connection.body_sent = cursor.payload_sent;
     connection.terminal_sent = cursor.suffix_sent;
+    finish_connection_write(connection, result, driver, hooks, O);
+}
+
+fn finish_connection_write<D, O>(connection: Connection&, result: WireWrite, driver: D&, hooks: HookState&) {
     if result.status == WireStatus.Complete {
         if connection.phase == ConnectionPhase.Continue {
             connection.phase = ConnectionPhase.ReadingBody;

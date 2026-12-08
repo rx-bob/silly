@@ -6,6 +6,7 @@ import tls from "../../packages/tls";
 
 import std;
 
+import.http2_run;
 import.http2_scenarios;
 import tls.hosts.tls_hosts;
 import tls.tls;
@@ -17,6 +18,8 @@ struct StreamState {
     sent: bool = false,
     echo: bool = false,
     deferred: bool = false,
+    hint_gate: bool = false,
+    hint_sent: bool = false,
     metadata_sent: bool = false,
     trailers: bool = false,
 }

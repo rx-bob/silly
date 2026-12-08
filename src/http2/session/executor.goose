@@ -81,6 +81,7 @@ struct H2LaneResponse {
     peer_limit: i64,
     head_limit: i64,
     body_limit: i64,
+    wake: i32,
 }
 
 fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
@@ -129,7 +130,23 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
             peer_limit: work.peer_header_list_limit,
             head_limit: start.options.response_head_bytes_max,
             body_limit: start.options.response_body_bytes_max,
+            wake: start.owner_writers[work.key.owner],
         }, H, L, E);
+}
+
+fn lane_informational(lane: H2LaneResponse, key: TransferKey) -> InformationalOutput {
+    return InformationalOutput {
+        cap: min(lane.head_limit, lane.options.response_head_bytes_max),
+        count_max: lane.options.limits.header_count_max,
+        bytes_max: lane.options.limits.header_bytes_max,
+        line_max: lane.options.limits.header_line_bytes_max,
+        policy: lane.options.send_informational,
+        http2: true,
+        peer_limit: lane.peer_limit,
+        lane_wake: lane.wake,
+        lane_key: key,
+        ..
+    };
 }
 
 fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Request, initial: LaneReply,
@@ -144,10 +161,16 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         header_bytes: headers,
         output: output,
     };
+    var interim = lane_informational(lane, reply.key);
+    var offer = InformationalOffer {
+        state: interim,
+        bytes: EMPTY_INFORMATIONAL_STORAGE
+    };
     var ctx = Context<A, NoStream> {
         request: request,
         response: response,
         app: driver.app,
+        informational_output: offer,
         audit: reply.completion,
         logger: lane.options.resolved_logger,
     };
@@ -183,9 +206,14 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         reply.outcome = ExecutionOutcome.Unavailable;
         return reply;
     }
+    return encode_h2_lane_response(response, request.method, reply, lane);
+}
+
+fn encode_h2_lane_response(response: Response&, method: u8[:], initial: LaneReply, lane: H2LaneResponse) -> LaneReply {
+    var reply = initial;
     var encoded: u8[..H2_HEADER_BLOCK_MAX] = [];
     let plan = h2_encode_response(response, ResponseWireOptions {
-            request_method: request.method,
+            request_method: method,
             ..
         }, lane.peer_limit, encoded);
     if plan.error != ResponseError.None || encoded.len > lane.head_limit
@@ -197,7 +225,7 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
     reply.header_list_bytes = plan.header_list_bytes;
     reply.terminal_bytes = plan.terminal_bytes;
     reply.terminal_header_list = plan.terminal_header_list;
-    reply.body.append(output[..plan.body_bytes]);
+    reply.body.append(response.output[..plan.body_bytes]);
     reply.completion.status = response.status;
     return reply;
 }
@@ -251,6 +279,21 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
         || request.completion.execution != ExecutionOutcome.Queued {
         return false;
     }
+    if reply.informational {
+        if now >= request.execution_deadline {
+            return false;
+        }
+        if reply.header_list_bytes > session.settings.max_header_list_size {
+            h2_abort_executor_response(storage.http2, session, key);
+            return false;
+        }
+        let retained = retain_lane_informational(request.informational, h2_informational_payload(storage.http2,
+            key.slot), reply.head, reply.header_list_bytes);
+        if retained {
+            h2_mark_ready(storage.http2, session, key);
+        }
+        return retained;
+    }
     var outcome = reply.outcome;
     let target = h2_response_payload(storage.http2, key.slot);
     let fits = reply.head.len <= request.header_block.cap && reply.body.len <= target.len
@@ -261,7 +304,9 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     } else if !fits {
         outcome = ExecutionOutcome.OutputLimit;
     }
+    let previous_wire = request.completion.wire_bytes;
     request.completion = reply.completion;
+    request.completion.wire_bytes = previous_wire;
     request.completion.execution = outcome;
     if outcome == ExecutionOutcome.Deadline {
         request.completion.timeout = TimeoutKind.Execution;
