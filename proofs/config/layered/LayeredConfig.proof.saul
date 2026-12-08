@@ -1,0 +1,34 @@
+require "LAWS"
+
+def first_value(near: Nat, farther: Nat) : Nat
+  if near == 0 then farther else near end
+end
+
+implement LayeredConfig
+  def init(budget: Nat) : StepResult(LayeredConfig)
+    StepResult.accepted(LayeredConfig.new(budget: budget, published: false, winner: 0, media: 0, sibling: 0))
+  end
+
+  on evaluate(first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool) do
+    if valid and needed <= self.budget
+      self.with(published: true, winner: first_value(explicit, first_value(first, later)),
+        media: first_value(path, first_value(host, global)), sibling: global)
+    else
+      self.with(published: false, winner: 0, media: 0, sibling: 0)
+    end
+  end
+end
+
+proof :only_completed_candidate_is_selectable do |s, first, later, explicit, global, host, path, needed, valid| qed end
+
+proof :local_member_overrides_merges do |s, first, later, explicit, global, host, path, needed, valid| qed end
+
+proof :first_merge_source_wins do |s, first, later, explicit, global, host, path, needed, valid| qed end
+
+proof :later_merge_fills_missing_key do |s, first, later, explicit, global, host, path, needed, valid| qed end
+
+proof :nearest_scope_wins do |s, first, later, explicit, global, host, path, needed, valid| qed end
+
+proof :sibling_inherits_own_ancestry do |s, first, later, explicit, global, host, path, needed, valid| qed end
+
+proof :failed_candidate_has_no_selectable_values do |s, first, later, explicit, global, host, path, needed, valid| qed end

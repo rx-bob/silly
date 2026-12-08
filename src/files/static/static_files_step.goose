@@ -18,6 +18,15 @@ fn static_file_step(state: StaticTransfer&, event: StreamEvent, out: ChunkWriter
 
 fn static_file_step_with_policy<V, P>(state: StaticTransfer&, event: StreamEvent,
     out: ChunkWriter&) -> StreamStep {
+    return static_file_step_with_media(state, event, out, V, P, default_static_media);
+}
+
+fn default_static_media(state: StaticTransfer&) {
+    state.transfer.content_type.append(static_mime(state.path));
+}
+
+fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEvent,
+    out: ChunkWriter&) -> StreamStep {
     if event == StreamEvent.Cancelled {
         finish_file_transfer(state.transfer);
         return StreamStep.Done;
@@ -74,7 +83,7 @@ fn static_file_step_with_policy<V, P>(state: StaticTransfer&, event: StreamEvent
         state.transfer.content_encoding.append("gzip");
     }
     state.transfer.content_type.clear();
-    state.transfer.content_type.append(static_mime(state.path));
+    M(state);
     if state.transfer.content_type.len >= 5 && state.transfer.content_type[..5] == "text/" {
         state.transfer.content_type.append("; charset=utf-8");
     }

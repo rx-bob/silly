@@ -1,0 +1,94 @@
+namespace standalone;
+
+import config;
+import yaml.reader;
+
+fn is_mapping(doc: YamlDocument&, id: i64) -> bool {
+    return id >= 0 && doc.nodes[id].kind == YamlKind.Mapping;
+}
+
+fn is_scalar(doc: YamlDocument&, id: i64) -> bool {
+    return id >= 0 && doc.nodes[id].kind == YamlKind.Scalar;
+}
+
+fn is_string(doc: YamlDocument&, id: i64) -> bool {
+    return is_scalar(doc, id) && (!doc.sources[doc.nodes[id].source].json_flow || doc.nodes[id].quoted);
+}
+
+fn member(doc: YamlDocument&, id: i64, name: const u8[:]) -> i64 {
+    if !is_mapping(doc, id) {
+        return -1;
+    }
+    var edge = doc.nodes[id].first;
+    while edge >= 0 {
+        if yaml_text(doc, doc.edges[edge].key) == name {
+            return doc.edges[edge].value;
+        }
+        edge = doc.edges[edge].next;
+    }
+    return -1;
+}
+
+fn allowed_members(doc: YamlDocument&, id: i64, names: const(const u8[:])[:]) -> bool {
+    if !is_mapping(doc, id) {
+        return false;
+    }
+    var edge = doc.nodes[id].first;
+    while edge >= 0 {
+        var known = false;
+        for name in names {
+            if yaml_text(doc, doc.edges[edge].key) == name {
+                known = true;
+            }
+        }
+        if !known {
+            return false;
+        }
+        edge = doc.edges[edge].next;
+    }
+    return true;
+}
+
+fn compile_error(result: ConfigResult&, doc: YamlDocument&, id: i64, message: const u8[:]) -> bool {
+    result.error = message;
+    if id >= 0 {
+        result.offset = doc.nodes[id].offset;
+        result.line = doc.nodes[id].line;
+        result.column = doc.nodes[id].column;
+        result.source.append(yaml_source(doc, id));
+        let parent = doc.sources[doc.nodes[id].source].parent;
+        if parent >= 0 {
+            result.parent_source.append(yaml_source(doc, parent));
+            result.parent_line = doc.nodes[parent].line;
+        }
+    }
+    return false;
+}
+
+fn config_mark(doc: YamlDocument&, id: i64) -> ConfigMark {
+    if id < 0 {
+        return ConfigMark {
+        };
+    }
+    let node = doc.nodes[id];
+    return ConfigMark {
+        source: node.source,
+        line: node.line,
+        column: node.column,
+        offset: node.offset
+    };
+}
+
+fn retain_sources(doc: YamlDocument&, config: Config&) {
+    for index in doc.sources.len {
+        let source = doc.sources[index];
+        var retained = ConfigSource {
+        };
+        retained.path.append(yaml_filename(doc, index));
+        if source.parent >= 0 {
+            retained.parent_path.append(yaml_source(doc, source.parent));
+            retained.parent_line = doc.nodes[source.parent].line;
+        }
+        config.sources.push(retained);
+    }
+}

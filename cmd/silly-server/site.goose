@@ -3,17 +3,28 @@ namespace standalone;
 import quill from "../../vendors/quill";
 import silly from "../..";
 
-enum Route {
-    Static
+type Route = i64;
+
+struct SiteApp {
+    mounts: silly::FileMount[>..] = [],
 }
 
-fn handle_site(ctx: silly::Context<silly::FileMount, silly::StaticTransfer> & , route: Route) {
-    let result = silly::static_mount_response(ctx, ctx.app);
-    if result != silly::ResponseError.None {
-        silly::fail_response(ctx.response, result);
+fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route) {
+    if ctx.request.method == "OPTIONS" {
+        silly::begin_response(ctx.response, 204);
+        silly::add_header(ctx.response, "Allow", "GET, HEAD, OPTIONS");
+        silly::prepare_response(ctx.response);
+        return;
     }
+    if ctx.request.method != "GET" && ctx.request.method != "HEAD" {
+        silly::begin_response(ctx.response, 405);
+        silly::add_header(ctx.response, "Allow", "GET, HEAD, OPTIONS");
+        silly::prepare_response(ctx.response);
+        return;
+    }
+    silly::try_static_mount(ctx, ctx.app.mounts[route]);
 }
 
-fn site_lifecycle(app: silly::FileMount&, event: silly::Lifecycle<Route>) -> silly::HookResult {
+fn site_lifecycle(app: SiteApp&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     return silly::HookResult.Ok;
 }

@@ -1,0 +1,53 @@
+namespace standalone;
+
+import silly from "../../..";
+
+const CONFIG_ACTIONS_MAX = 4096;
+const CONFIG_EXTENSIONS_MAX = 4096;
+const CONFIG_PATHS_MAX = 1024;
+const CONFIG_EXTENSION_SCOPE_MAX = 128;
+const CONFIG_MATERIALIZED_RULES_MAX = 65536;
+
+struct ConfigSource {
+    path: u8[..4096] = [],
+    parent_path: u8[..4096] = [],
+    parent_line: i64 = 0,
+}
+
+struct ConfigMark {
+    source: i64 = -1,
+    line: i64 = 0,
+    column: i64 = 0,
+    offset: i64 = -1,
+}
+
+struct HostConfig {
+    mark: ConfigMark = ConfigMark {
+    },
+    name: u8[..255] = [],
+    path_start: i64 = 0,
+    path_count: i64 = 0,
+}
+
+struct PathConfig {
+    mark: ConfigMark = ConfigMark {
+    },
+    prefix: u8[..8192] = [],
+    action_start: i64 = 0,
+    action_count: i64 = 0,
+}
+
+struct ActionConfig {
+    mark: ConfigMark = ConfigMark {
+    },
+    root_path: u8[..4096] = [],
+    directory_policy: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
+    extension_start: i64 = 0,
+    extension_count: i64 = 0,
+}
+
+struct Settings {
+    has_listener: bool = false,
+    listing: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
+    extensions: silly::StaticExtension[>..] = [],
+}

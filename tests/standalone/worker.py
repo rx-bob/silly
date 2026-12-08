@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 
+from layered_worker import layered_checks
+
 
 def invoke(binary, cwd, *args, ok=True, contains=None, excludes=None, env=None):
     result = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=10, env=env)
@@ -101,7 +103,9 @@ def cli_checks(binary, cwd, helper):
             assert text in help_text
     version = invoke(binary, cwd, "--version", contains="TLS key exchanges", env=report_env)
     assert invoke(binary, cwd, "-v", env=report_env) == version
-    assert invoke(binary, cwd, "--list-directives", env=report_env).splitlines() == ["file.dir", "hosts", "listen", "paths"]
+    assert invoke(binary, cwd, "--list-directives", env=report_env).splitlines() == [
+        "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
+        "paths", "silly.file", "stash"]
     report_groups = version.split("TLS key exchanges", 1)[1].splitlines()[1:]
     assert report_groups and sorted(set(report_groups)) == report_groups
     assert "not-a-real-tls-group" not in report_groups
@@ -142,16 +146,17 @@ def invalid_config_checks(binary, cwd, path, valid):
         ("listen", {"host": "127.0.0.1", "port": 8080, "unknown": True}),
         ("hosts", {}),
         ("hosts", {"bad host": {"paths": {"/": {"file.dir": "public"}}}}),
-        ("hosts", {"localhost": {"paths": {"/other": {"file.dir": "public"}}}}),
         ("hosts", {"localhost": {"paths": {"/": {"file.dir": "missing"}}}}),
         ("hosts", {"localhost": {"paths": {"/": {"file.dir": "public/hello.txt"}}}}),
         ("hosts", {"localhost": {"paths": {"/": {"file.dir": ""}}}}),
         ("hosts", {"localhost": {"paths": {"/": {"file.dir": "public\0suffix"}}}}),
         ("hosts", {"localhost": {"paths": {"/": {"file.dir": "public"}}},
-                   "other": {"paths": {"/": {"file.dir": "public"}}}}),
+                   "other": {"listen": 3, "paths": {"/": {"file.dir": "public"}}}}),
         ("hosts", {"localhost": {"paths": {"/": {"file.dir": "public"},
-                                          "/other": {"file.dir": "public"}}}}),
+                                          "/other": {"file.dir": "missing"}}}}),
         ("unknown", True),
+        ("listen", "8080"),
+        ("hosts", {"localhost": {"paths": {"/": {"file.dir": 9}}}}),
     ]
     for key, value in changes:
         config = copy.deepcopy(valid)
@@ -221,7 +226,8 @@ def run(binary, credentials, helper, consumer):
                 process.kill()
                 process.communicate()
         (public / "hello.txt").write_bytes(b"hello\n")
-        write_config(path, config)
+        path.write_text(f"listen: {port}\nhosts:\n  localhost:\n    paths:\n      /:\n        file.dir: public\n")
+        invoke(binary, cwd, "-t", "-c", str(path), contains="configuration OK")
         process = launch(binary, cwd, path, port)
         stop(process, signal.SIGINT)
 
@@ -256,6 +262,7 @@ def run(binary, credentials, helper, consumer):
             if process.poll() is None:
                 process.kill()
                 process.communicate()
+    layered_checks(binary)
     print("standalone executable CLI, pinned roots, HTTP/TLS, offline validation, and signals passed")
 
 

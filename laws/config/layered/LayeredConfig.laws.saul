@@ -1,0 +1,62 @@
+# One merge key and one suffix in two sibling hosts. Positive natural IDs denote
+# concrete values; zero denotes absence. The sibling has no local declaration.
+# needed counts bounded production resolution work. valid covers subsequent
+# directive validation. published means eligible for resource preparation.
+machine LayeredConfig
+  field budget: Nat
+  field published: Bool
+  field winner: Nat
+  field media: Nat
+  field sibling: Nat
+  init(budget: Nat)
+  action evaluate(first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool)
+
+  law :only_completed_candidate_is_selectable do |s: LayeredConfig, first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool|
+    case s.evaluate(first, later, explicit, global, host, path, needed, valid)
+    when StepResult.accepted(n) then n.published == (valid and needed <= s.budget) and n.budget == s.budget
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :local_member_overrides_merges do |s: LayeredConfig, first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool|
+    case s.evaluate(first, later, explicit, global, host, path, needed, valid)
+    when StepResult.accepted(n) then implies n.published and explicit != 0, n.winner == explicit
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :first_merge_source_wins do |s: LayeredConfig, first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool|
+    case s.evaluate(first, later, explicit, global, host, path, needed, valid)
+    when StepResult.accepted(n) then if n.published then if explicit == 0 then if first == 0 then true else n.winner == first end else true end else true end
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :later_merge_fills_missing_key do |s: LayeredConfig, first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool|
+    case s.evaluate(first, later, explicit, global, host, path, needed, valid)
+    when StepResult.accepted(n) then if n.published then if explicit == 0 then if first == 0 then n.winner == later else true end else true end else true end
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :nearest_scope_wins do |s: LayeredConfig, first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool|
+    case s.evaluate(first, later, explicit, global, host, path, needed, valid)
+    when StepResult.accepted(n) then if n.published then if path == 0 then if host == 0 then n.media == global else n.media == host end else n.media == path end else true end
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :sibling_inherits_own_ancestry do |s: LayeredConfig, first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool|
+    case s.evaluate(first, later, explicit, global, host, path, needed, valid)
+    when StepResult.accepted(n) then implies n.published, n.sibling == global
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :failed_candidate_has_no_selectable_values do |s: LayeredConfig, first: Nat, later: Nat, explicit: Nat, global: Nat, host: Nat, path: Nat, needed: Nat, valid: Bool|
+    case s.evaluate(first, later, explicit, global, host, path, needed, valid)
+    when StepResult.accepted(n) then implies not (valid and needed <= s.budget), not n.published and n.winner == 0 and n.media == 0 and n.sibling == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end

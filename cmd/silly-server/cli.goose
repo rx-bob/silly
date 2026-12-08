@@ -107,8 +107,8 @@ fn help() {
     write_stdout("Usage: silly-server [-c|--conf FILE] [-m|--mode worker|test] [-t|--test]\n");
     write_stdout("  -h, --help              show help\n  -v, --version           report linked build capabilities\n");
     write_stdout("  --list-directives      list supported directives\n");
-    write_stdout("Default: worker mode, ./silly.conf. Config syntax: bounded JSON-flow YAML.\n");
-    write_stdout("One numeric listen host and port, one hosts member, one paths entry / with file.dir.\n");
+    write_stdout("Default: worker mode, ./silly.conf. Config syntax: bounded block or flow YAML (including JSON).\n");
+    write_stdout("One numeric listen endpoint with multiple hosts and ordered file.dir paths.\n");
     write_stdout("Integer listen defaults to 127.0.0.1; optional listen.ssl has certificate-file and key-file.\n");
     write_stdout("Master and daemon are not yet supported.\n");
 }

@@ -1,25 +1,22 @@
 # Standalone server
 
-Build the optional executable from a checkout with Goose v2026.5, a C compiler,
-the pinned Quill dependency and OpenSSL development headers and libraries:
+Build the optional executable with Goose v2026.5, a C compiler, the pinned
+Quill dependency and OpenSSL development headers and libraries:
 
 ```sh
 goose build cmd/silly-server/main.goose --offline -O2 -o ./silly-server
 ```
 
-For OpenSSL installed outside the compiler's default paths, set `CPATH` and
-`LIBRARY_PATH` to the installation's include and library directories before
-building; on Homebrew, for example:
+Use `-O0 --debug` for a debug build. Set `CPATH` and `LIBRARY_PATH` if
+OpenSSL is installed outside the compiler's default search paths. For Homebrew:
 
 ```sh
 export CPATH="$(brew --prefix openssl@3)/include"
 export LIBRARY_PATH="$(brew --prefix openssl@3)/lib"
-goose build cmd/silly-server/main.goose --offline -O2 -o ./silly-server
 ```
 
-Use `-O0 --debug` instead of `-O2` for a debug build. The binary is independent
-of the native-quality CMake targets. Importing the core Silly package does not
-require OpenSSL or import the standalone main.
+The executable is independent of the native-quality CMake targets. Importing
+the core Silly package does not require OpenSSL or import the standalone main.
 
 ## Serve a site
 
@@ -32,6 +29,24 @@ printf 'hello\n' > public/hello.txt
 
 Save this as `silly.conf`:
 
+```yaml
+listen: 8080
+hosts:
+  localhost:
+    paths:
+      /:
+        file.dir: public
+```
+
+Run `/path/to/silly-server -t` to validate the configuration and then
+`/path/to/silly-server` to serve it in the foreground. In another terminal:
+
+```sh
+curl --fail http://localhost:8080/hello.txt
+```
+
+The equivalent JSON flow document is also accepted:
+
 ```json
 {
   "listen": {"host": "127.0.0.1", "port": 8080},
@@ -39,90 +54,231 @@ Save this as `silly.conf`:
 }
 ```
 
-Run `/path/to/silly-server -t` to validate the configuration; then
-`/path/to/silly-server` to serve it in the foreground. In another terminal:
+`-c FILE`, `--conf FILE`, and `--conf=FILE` select the configuration.
+`-m worker` (default) serves; `-m test`, `--mode=test` and `-t/--test`
+validate without binding. `-h/--help`, `-v/--version` and
+`--list-directives` report capabilities without reading a configuration.
+The binary uses the source-tree identifier until a release is packaged.
 
-```sh
-curl --fail http://localhost:8080/hello.txt
+## Configuration profile
+
+A file is one UTF-8 block or flow document. The supported profile includes
+indent-based and flow maps and lists, quoted JSON keys, plain and single- or
+double-quoted scalars, JSON escapes, single-quote doubling, comments,
+indentless block sequences, and standalone optional `---` and `...`
+markers. Quoted values can contain colons and number signs. Empty
+collections are distinct from empty scalar values. Block text scalars,
+complex/tagged mapping keys, multiline quoted scalars, other tags, trailing
+documents and duplicate decoded mapping keys are not supported.
+
+Anchors may designate scalars, maps or lists. An alias must follow its
+definition in the same document. Anchors are not imported from another
+document. `stash` holds inert user data in any scope; directives inside
+it only acquire meaning when referenced elsewhere. The entire document
+graph, including unused stash, is checked during preparation.
+
+`<<` accepts a mapping or a sequence of mappings. Explicit local keys
+always win; the earliest mapping wins a collision in a merge list.
+Inherited unshadowed keys appear at the merge position in stable source
+order. This is not a deep merge. This matches the common H2O/YOML
+override-after-merge case, but normalizes explicit-before-merge and mixed
+action ordering rather than reproducing all pinned YOML ordering behavior.
+For repeated path handlers, use a sequence of maps.
+
+`!file` reads a scalar filename relative to the process working directory,
+including when used in an included document. The POSIX filesystem
+canonical path (resolved via Goose FFI to the existing C runtime) keys
+the per-load include cache, including relative, absolute and symlink
+spellings. The first defining spelling supplies the source location and
+resource-path base. A relative `file.dir` or TLS
+credential path is instead based on the defining scalar's configuration
+directory. Includes may themselves use `!file`, and may be values or
+merge operands. `!env` reads a named process variable once per load.
+Missing or empty values become an empty scalar, not parsed YAML. Required
+empty ports or paths are rejected. Diagnostics include source location
+and, for included documents, the inclusion origin; substituted values
+are not printed.
+
+The preparation ceilings are:
+
+| Item | Limit |
+| --- | ---: |
+| Per document source | 65,536 bytes |
+| Total source / decoded scalar bytes (each) | 1,048,576 |
+| Documents | 64 |
+| Structural and include depth (each) | 32 |
+| Input nodes | 16,384 |
+| Resolution work steps | 65,536 |
+| Host scopes / bindings | 8 / 16 |
+| Prefixes / actions | 1024 / 4096 |
+| Actions per prefix | 64 |
+| Effective extension selectors per scope | 128 |
+| Retained extension entries | 4096 |
+| Extension entries materialized across actions | 65,536 |
+| Resource path / prefix | 4096 / 8192 bytes |
+
+Route registration also applies the existing route segment, host and storage
+limits. The 64 KiB document allowance includes whitespace and comments.
+
+## Scopes and directives
+
+| Directive | Scope | Value |
+| --- | --- | --- |
+| `listen` | global, host | numeric port or endpoint map |
+| `hosts` | global | host map |
+| `paths` | host | prefix map |
+| `file.dir` | path | directory path |
+| `file.dirlisting` | global, host, path | ON/OFF, default OFF |
+| `file.custom-handler` | global, host, path | extension map |
+| `extension` | extension | suffix, list, or `default` |
+| `silly.file` | extension | media type |
+| `stash` | all | inert YAML value |
+
+There is one numeric listener endpoint, shared by every host. Host-local
+listener declarations must agree with the global listener or with one
+another if no global listener is supplied. A scalar port uses 127.0.0.1.
+The port is 1–65535. Numeric IPv4 and IPv6 addresses are supported; no
+hostname lookup or multi-address binding occurs here.
+
+Host selection uses Silly's exact/wildcard binding rules, with the first
+configured host as fallback. Paths use the existing normalized ordered
+prefix matcher. A path can have one mapping or an ordered list of
+`file.dir` mappings. A missing file may decline to the next mount in
+the same path; it cannot fall back to a shorter prefix. An existing
+directory remains terminal. Directory-listing inheritance is independent
+of the written order of a parent setting. The default is OFF.
+
+The H2O-style `file.custom-handler` container accepts an extension selector
+and exactly one supported handler, Silly's own `silly.file: <media-type>`.
+It overrides the content type of an already selected ordinary regular file.
+Suffixes are ASCII case-insensitive; exact suffix beats `default`.
+Nearest scope wins each suffix independently. Other suffixes inherit.
+Text media types retain the UTF-8 charset policy. The lookup uses the logical
+decoded filename's final suffix, excluding query and compression sidecar.
+No configured handler means ordinary static MIME selection. A configured
+unsupported gateway handler is rejected, not treated as a static fallback.
+Full MIME database and index-search work remain ranks 49 and 50; script
+dispatch, PATH_INFO and FastCGI belong to ranks 60–62.
+
+## Layered example
+
+Save this in `site/silly.conf` and start commands from `site/`:
+
+```yaml
+listen: !env SILLY_PORT
+file.dirlisting: OFF
+stash:
+  public: &public
+    file.dir: public
+  static_type: &static_type
+    extension: [.note, .logbook]
+    silly.file: text/plain
+file.custom-handler: *static_type
+hosts:
+  one.test:
+    paths:
+      /: *public
+      /assets:
+        - file.dir: primary
+        - file.dir: fallback
+  two.test:
+    paths: !file includes/two-paths.yml
 ```
 
-`-c FILE` and `--conf FILE` select another configuration file. `--conf=FILE`
-also works. `-m worker` (default) serves; `-m test`, `--mode=test`, and
-`-t/--test` validate without binding a socket. `-h/--help`, `-v/--version`
-and `--list-directives` report capabilities without reading a configuration.
-The executable uses the source-tree rank-15 identifier until a release is
-packaged.
+In `site/includes/two-paths.yml`:
 
-## Configuration subset
+```yaml
+/:
+  file.dir: ../second
+  file.custom-handler:
+    extension: .note
+    silly.file: application/octet-stream
+```
 
-This rank accepts the JSON flow form of YAML 1.2, at most 65,536 bytes. It does
-not accept block YAML, includes, or unknown/duplicate fields. There must be one
-listener, one host, one root path `/` and one `file.dir`. The first configured
-host serves as the default fallback. The listener accepts a numeric IPv4 or
-IPv6 address and an integral port from 1 through 65535; an integer listener
-uses the loopback address 127.0.0.1. Relative file paths resolve against the
-directory containing the selected configuration.
-
-For HTTPS, configure `listen.ssl` with both `certificate-file` and `key-file`.
-The files contain the PEM certificate chain and matching private key.
-Configuration testing loads and verifies this identity without opening a
-listener. Both modes reject invalid or missing roots and credentials. Plain
-HTTP requires no TLS context.
-
-The service uses the existing static file mount defaults, including HEAD,
-ranges and validators. It rejects directories and missing files rather than
-performing index lookups or listings. The standalone HTTP protocol is HTTP/1;
-HTTP/2 and advanced TLS policy remain library-only. The report describes the
-linked provider's key exchanges, not extra enabled configuration directives.
-On older providers that cannot enumerate, it identifies the verified scope.
-
-## Lifetimes and checks
-
-One config read and bounded decode, route-plan preparation, root open and
-optional TLS context creation occur before activation. The worker uses the
-same root, route plan and context; the streaming handler sees the prepared
-file mount only. No configuration read, directive scan, root reopen or TLS
-capability query is added to request or handshake handling. The executable
-regression replaces the original configuration and root pathname while the
-worker is running and verifies 32 requests still return the pinned root's
-bytes.
-
-SIGINT (Ctrl-C) and SIGTERM request shutdown in the foreground process. The
-coordinator wakes the existing stream owner; active HTTP/1 transfers can be
-cancelled by direct shutdown, not gracefully drained. Pending file work is
-finished before releasing the pinned resources. Validation does not start an
-executor, bind a listener, or install signal hooks.
-
-Run the both-mode check and existing production Saul replays:
+Create `public`, `primary`, `fallback` and `second`. Put distinct
+`a.note` files in `public` and `second`, plus a `b.logbook` in
+`second`. Put a file only in `fallback` for a first-miss test, and
+the same filename in both `primary` and `fallback` for first-hit order.
+Export `SILLY_PORT=8080`, validate and serve the example:
 
 ```sh
+silly-server -t -c silly.conf
+silly-server -c silly.conf
+curl -i -H 'Host: one.test' localhost:8080/a.note
+curl -i -H 'Host: two.test' localhost:8080/a.note
+curl -i -H 'Host: two.test' localhost:8080/b.logbook
+```
+
+The first and third content types are text/plain with UTF-8 charset;
+the second is application/octet-stream. Bodies come from the respective
+prepared roots.
+
+## HTTPS and ownership
+
+For HTTPS, use `listen.ssl` with `certificate-file` and `key-file`,
+containing a PEM certificate chain and matching private key. Both modes
+verify all roots and the TLS identity before activation. HTTP/1 is the
+standalone protocol; HTTP/2 and advanced TLS policy remain library-only.
+The version report describes linked provider groups, not extra enabled
+configuration directives.
+
+The parser, graph resolution and compiler are Goose startup operations;
+no native YAML library is linked. Typed actions
+carry indices into the prepared mount and extension storage. Route
+preparation, all root opens and TLS preparation precede listener binding.
+Config source, graph and environment buffers leave scope before worker
+activation. The caller-owned prepared site keeps extension entries immutable through
+the worker lifetime. A local transfer-step callback borrows the table; each
+action carries only a bounded table range. Adjacent equivalent effective tables share storage.
+The static transfer has no extension work when its range is empty; otherwise
+one binary search follows successful regular-file selection. Request dispatch
+does not read configuration, resolve directives or reopen roots.
+
+SIGINT and SIGTERM request shutdown; active transfers may be cancelled rather
+than gracefully drained. Pending file work finishes before closing roots.
+Test mode does not start the executor, bind a listener or install signal
+hooks.
+
+## Verification
+
+Run the focused LayeredConfig and aggregate Saul checks and both-mode
+executable suite:
+
+```sh
+export SAUL_DIR=/path/to/libsaul
+export SAUL_GOOSE_DIR=/path/to/saul.goose
+sh tests/saul/config/layered/verify.sh
+sh tests/saul/verify.sh
 goose build tests/support/goose_check/check.goose --offline -o /tmp/silly-check
 /tmp/silly-check --group all --mode both
-sh tests/saul/verify.sh
 ```
 
-Focused implementation verification passed against the actual debug and
-optimized executables linked to OpenSSL 3.6.4, plus a debug executable linked
-to OpenSSL 3.0.18. The independent provider comparison checks reported groups
-against the union of TLS 1.2 and TLS 1.3 CLI lists on 3.6.4, and against provider
-group IDs with effective group-name checks on 3.0.18. It rejects deliberately
-truncated lists and unknown names on that branch. Each executable replay covers
-HTTP and trusted HTTPS, occupied ports, signal shutdown, config limits and the
-32-request resource-pinning scenario. These are behavior and ownership checks,
-not throughput measurements. The existing virtual-host and
-TLS policy/retry replays cover the library paths; this straight-line executable
-boundary introduces no abstract Saul machine.
+The LayeredConfig abstract machine only models independent normalized
+keys, merge/effective-value precedence, sibling preservation, finite
+work and publication eligibility. Lexing, filesystem acquisition and
+socket semantics are not part of the proof; the production replay projects
+the configuration compiler's actual results. OrderedPrefix and VirtualHost
+remain the canonical runtime route-selection contracts.
+
+The layered executable fixture replaces the root and included YAML and
+renames the mounted directories after readiness, then exercises 32
+persistent requests across hosts, overlapping paths, ordered mounts and
+extension selections. It checks GET, HEAD, range and validator semantics,
+directory listing inheritance, wildcard and fallback selection. An
+in-process fail-then-prepare loop checks descriptor reuse and closure.
+The legacy fixture retains JSON, HTTPS, occupied ports, signals and
+ordinary method coverage. These are behavior/ownership checks, not
+throughput measurements.
 
 ## Pending Phase 3 release check
 
-Rank 17: general layered YAML and includes, additional hosts, paths and
-extensions. Rank 18: listener hostname/dual-family improvements. Rank 23:
-master and daemon modes, daemon error-log requirements, SIGHUP reload,
-failed-reload preservation and zero-loss generation handoff. Rank 24:
-certificate renewal. Rank 50: ordered index file lookup.
+Rank 18: listener hostname/dual-family improvements. Rank 19: Unix sockets.
+Rank 23: master and daemon modes, daemon error-log requirements, SIGHUP
+reload, failed-reload preservation and zero-loss generation handoff.
+Rank 24: certificate renewal. Rank 50: ordered index file lookup.
 
-Rank 27 must still install the release artifact on a clean target, validate a
-two-host configuration, reload it under traffic, attempt a failing reload,
+Rank 27 must still install the release artifact on a clean target, validate
+a two-host configuration, reload it under traffic, attempt a failing reload,
 observe in-flight requests draining and new clients using the selected
 generation, then renew a certificate against a test CA. This phase check is
-pending, not claimed by the foreground slice.
+pending.

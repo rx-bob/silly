@@ -52,14 +52,7 @@ fn::main() {
     };
     let plan, result = standalone::prepare_site(invocation.path, prepared, router);
     if !result.ok {
-        write_stderr(str(invocation.path, ": ", result.error));
-        if result.offset >= 0 {
-            write_stderr(str(" (byte ", result.offset, ")"));
-        }
-        if result.system_error != 0 {
-            write_stderr(str(" (system error ", result.system_error, ")"));
-        }
-        write_stderr("\n");
+        standalone::report_prepare_error(invocation.path, result);
         exit(1);
     }
     var ok = true;
@@ -77,4 +70,22 @@ fn::main() {
     if invocation.mode == standalone::Mode.Test {
         write_stdout("configuration OK\n");
     }
+}
+
+fn report_prepare_error(path: const u8[:], result: standalone::PrepareResult) {
+    if result.source.len > 0 {
+        write_stderr(str(result.source, ":", result.line, ":", result.column, ": ", result.error));
+    } else {
+        write_stderr(str(path, ": ", result.error));
+    }
+    if result.parent_source.len > 0 {
+        write_stderr(str(" (included from ", result.parent_source, ":", result.parent_line, ")"));
+    }
+    if result.offset >= 0 {
+        write_stderr(str(" (byte ", result.offset, ")"));
+    }
+    if result.system_error != 0 {
+        write_stderr(str(" (system error ", result.system_error, ")"));
+    }
+    write_stderr("\n");
 }

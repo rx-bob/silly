@@ -1,52 +1,84 @@
 namespace standalone;
 
-import silly from "../..";
-
 import os;
 
-enum Directive {
-    FileDir,
-    Hosts,
-    Listen,
-    Paths,
-}
+import yaml.nodes;
+
+const SCOPE_GLOBAL = 1;
+const SCOPE_HOST = 2;
+const SCOPE_PATH = 4;
+const SCOPE_EXTENSION = 8;
+
+const SHAPE_SCALAR = 1;
+const SHAPE_MAPPING = 2;
+const SHAPE_SEQUENCE = 4;
 
 struct DirectiveEntry {
     name: const u8[:],
-    directive: Directive,
+    scopes: i32,
+    shapes: i32,
 }
 
-const DIRECTIVES: DirectiveEntry[4] = [
+const DIRECTIVES: DirectiveEntry[9] = [
+    DirectiveEntry {
+        name: "extension",
+        scopes: SCOPE_EXTENSION,
+        shapes: 5
+    },
+    DirectiveEntry {
+        name: "file.custom-handler",
+        scopes: 7,
+        shapes: 2
+    },
     DirectiveEntry {
         name: "file.dir",
-        directive: Directive.FileDir
+        scopes: SCOPE_PATH,
+        shapes: 1
+    },
+    DirectiveEntry {
+        name: "file.dirlisting",
+        scopes: 7,
+        shapes: 1
     },
     DirectiveEntry {
         name: "hosts",
-        directive: Directive.Hosts
+        scopes: SCOPE_GLOBAL,
+        shapes: 2
     },
     DirectiveEntry {
         name: "listen",
-        directive: Directive.Listen
+        scopes: 3,
+        shapes: 3
     },
     DirectiveEntry {
         name: "paths",
-        directive: Directive.Paths
+        scopes: SCOPE_HOST,
+        shapes: 2
+    },
+    DirectiveEntry {
+        name: "silly.file",
+        scopes: SCOPE_EXTENSION,
+        shapes: 1
+    },
+    DirectiveEntry {
+        name: "stash",
+        scopes: 15,
+        shapes: 7
     },
 ];
 
-fn directive_name(directive: Directive) -> const u8[:] {
+fn directive_allowed(name: const u8[:], scope: i32, kind: YamlKind) -> bool {
+    let shape = match kind {
+        Scalar => SHAPE_SCALAR,
+        Mapping => SHAPE_MAPPING,
+        Sequence => SHAPE_SEQUENCE,
+    };
     for entry in DIRECTIVES {
-        if entry.directive == directive {
-            return entry.name;
+        if entry.name == name {
+            return (entry.scopes & scope) != 0 && (entry.shapes & shape) != 0;
         }
     }
-    assert(false);
-    return "";
-}
-
-fn directive_member(object: silly::JsonValue, directive: Directive) -> silly::JsonMember {
-    return silly::json_member(object, directive_name(directive), silly::JsonDuplicate.Reject);
+    return false;
 }
 
 fn list_directives() {
