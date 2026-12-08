@@ -4,7 +4,7 @@ struct Rejection {
     source: const u8[:],
     diagnostic: const u8[:]
 }
-const REJECTIONS: Rejection[28] = [
+const REJECTIONS: Rejection[30] = [
     Rejection {
         source: "tests/lifetimes/requests/borrowed_queue_rejected.goose",
         diagnostic: "queue elements must be flat"

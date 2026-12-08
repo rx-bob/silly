@@ -300,7 +300,6 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
     }
     if connection_timeout(connection, options, now) != TimeoutKind.None {
         finish_pending_prefix_handler(connection, driver, storage.hooks, O);
-        // This request owns a file-executor attempt, not a queued app lane.
         connection.phase = ConnectionPhase.Writing;
         finish_stream_connection(driver, connection, storage.hooks, TransferOutcome.Cancelled, F, O);
         return;

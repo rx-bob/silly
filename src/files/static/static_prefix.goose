@@ -8,7 +8,6 @@ import src.files.static.static_lookup;
 import src.files.static.static_native;
 import src.routing.types.route_match;
 
-// Keep rooted file validation separate from normalized routing.
 fn static_path_hex(byte: u8) -> i32 {
     if byte >= '0' && byte <= '9' {
         return byte - '0';
@@ -111,8 +110,6 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
         fail_response(ctx.response, ResponseError.Application);
         return from silly::endpoint;
     }
-    // Prepare only private transfer metadata. The response visible to the
-    // handler remains empty while the executor owns the lookup.
     let lookup = opened.file;
     var fields: HeaderField[>..] = [];
     var headers: u8[>..] = [];
@@ -138,8 +135,6 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
         fail_response(ctx.response, error);
         return from silly::endpoint;
     }
-    // While parked, prefix_file owns the token. The prepared transfer metadata
-    // is not live until a hit transfers ownership to the ordinary stream.
     sink.prefix_file = lookup;
     sink.state = staged.state;
     sink.pending_bytes_max = staged.pending_bytes_max;

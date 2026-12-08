@@ -1,5 +1,5 @@
 import src.routing.router.early_hints;
-import src.routing.router.prefix;
+import src.routing.router.prefix.registration;
 import src.routing.router.router;
 import src.routing.router.status;
 import src.routing.types.route_types;

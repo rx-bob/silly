@@ -168,8 +168,6 @@ fn observe_pending(trace: u8[>..]&, slot: silly::StreamSlot<silly::StaticTransfe
         ..
     };
     row(trace, "init", str("[1,2,", prefix_id, "]"), state);
-    // The executor may already have completed, but the owner has not resumed it.
-    // Waiting never invokes an action or modifies the response.
     row(trace, "wait", "{\"name\":\"wait\",\"args\":[]}", state);
     assert(silly::prefix_lookup_current(slot, 1, 1));
     assert(!silly::prefix_lookup_current(slot, 1, 2));

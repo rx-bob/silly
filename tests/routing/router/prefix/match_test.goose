@@ -1,8 +1,8 @@
 namespace prefix_match_test;
 
-import quill from "../../../vendors/quill";
-import route_test from "../route_test";
-import silly from "../../..";
+import quill from "../../../../vendors/quill";
+import route_test from "../../route_test";
+import silly from "../../../..";
 
 fn define(router: silly::Router<route_test::Action>&) {
     router.prefix("/", [route_test::Action.Root]);

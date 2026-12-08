@@ -74,7 +74,6 @@ fn clean_prefix_attempt<A, S>(ctx: Context<A, S> & ) -> bool {
     return !offer || (offer.state.blocks == 0 && offer.state.sent == 0);
 }
 
-// Explicitly leave the current endpoint without selecting a response.
 fn decline<A, S>(ctx: Context<A, S> & ) {
     if clean_prefix_attempt(ctx) {
         ctx.attempt_disposition = AttemptDisposition.Declined;
