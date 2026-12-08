@@ -22,3 +22,6 @@ export GOOSE_HOME=${GOOSE_HOME:-"$work/goose"}
 cd "$root"
 goose build tests/saul/http2/drain/replay.goose --offline --debug -o "$work/replay"
 "$work/replay"
+
+goose build tests/saul/http2/drain/managed_runtime.goose --offline --debug -o "$work/managed-runtime"
+"${PYTHON_TLS13:-python3}" -B tests/saul/http2/drain/managed_runtime.py "$work/managed-runtime"
