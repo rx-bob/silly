@@ -13,13 +13,13 @@ let ADDRESS_BYTES_MAX = 46;
 let HOST_BYTES_MAX = 255;
 
 struct Config {
-    address: u8[..46] = [],
+    address: u8[..ADDRESS_BYTES_MAX] = [],
     port: i32 = 8080,
-    host: u8[..255] = [],
-    root_path: u8[..4096] = [],
+    host: u8[..HOST_BYTES_MAX] = [],
+    root_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
     tls_enabled: bool = false,
-    tls_chain_path: u8[..4096] = [],
-    tls_key_path: u8[..4096] = [],
+    tls_chain_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
+    tls_key_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
 }
 
 struct ConfigResult {
@@ -37,7 +37,7 @@ fn config_error(message: const u8[:], offset: i64 = -1) -> ConfigResult {
     };
 }
 
-fn contains_nul(bytes: const u8[:]) -> bool {
+fn contains_nul(bytes: u8[:]) -> bool {
     for byte in bytes {
         if byte == 0 {
             return true;
@@ -55,26 +55,9 @@ fn copy_bounded<Buffer>(output: Buffer&, input: const u8[:], maximum: i64) -> bo
     return true;
 }
 
-fn member_known(object: silly::JsonValue, accepted: Directive[:]) -> bool {
+fn member_known(object: silly::JsonValue, names: const(const u8[:])[:]) -> bool {
     var it = silly::json_object(object);
-    while true {
-        let item = silly::next_json_member(it);
-        if item.error != silly::JsonError.None {
-            return false;
-        }
-        if !item.present {
-            return true;
-        }
-        if !is_expected_directive(item.key, accepted) {
-            return false;
-        }
-    }
-    return false;
-}
-
-fn member_known_mapping(object: silly::JsonValue, names: const(const u8[:])[:]) -> bool {
-    var it = silly::json_object(object);
-    while true {
+    for _ in names.len + 1 {
         let item = silly::next_json_member(it);
         if item.error != silly::JsonError.None {
             return false;
@@ -95,7 +78,7 @@ fn member_known_mapping(object: silly::JsonValue, names: const(const u8[:])[:]) 
     return false;
 }
 
-fn json_string_member(object: silly::JsonValue, name: const u8[:]) -> silly::JsonMember {
+fn unique_member(object: silly::JsonValue, name: const u8[:]) -> silly::JsonMember {
     return silly::json_member(object, name, silly::JsonDuplicate.Reject);
 }
 
@@ -146,11 +129,11 @@ fn parse_listen(value: silly::JsonValue, config: Config&, config_path: const u8[
         return "listen must be an object or integer port";
     }
     let names = ["host", "port", "ssl"];
-    if !member_known_mapping(value, names) {
+    if !member_known(value, names) {
         return "listen contains an unknown or duplicate key";
     }
-    let host = json_string_member(value, "host");
-    let port_member = json_string_member(value, "port");
+    let host = unique_member(value, "host");
+    let port_member = unique_member(value, "port");
     if host.error == silly::JsonError.Duplicate || port_member.error == silly::JsonError.Duplicate {
         return "duplicate listen host or port";
     }
@@ -174,7 +157,7 @@ fn parse_listen(value: silly::JsonValue, config: Config&, config_path: const u8[
 }
 
 fn parse_tls_with_path(listen: silly::JsonValue, config: Config&, config_path: const u8[:]) -> const u8[:] {
-    let ssl = json_string_member(listen, "ssl");
+    let ssl = unique_member(listen, "ssl");
     if ssl.error == silly::JsonError.Duplicate {
         return "duplicate listen.ssl";
     }
@@ -185,11 +168,11 @@ fn parse_tls_with_path(listen: silly::JsonValue, config: Config&, config_path: c
         return "listen.ssl must be an object";
     }
     let names = ["certificate-file", "key-file"];
-    if !member_known_mapping(ssl.value, names) {
+    if !member_known(ssl.value, names) {
         return "listen.ssl contains an unknown or duplicate key";
     }
-    let certificate = json_string_member(ssl.value, "certificate-file");
-    let key = json_string_member(ssl.value, "key-file");
+    let certificate = unique_member(ssl.value, "certificate-file");
+    let key = unique_member(ssl.value, "key-file");
     if certificate.error == silly::JsonError.Duplicate || key.error == silly::JsonError.Duplicate {
         return "duplicate listen.ssl credential key";
     }
@@ -261,7 +244,7 @@ fn parse_hosts(value: silly::JsonValue, config: Config&, config_path: const u8[:
     if host.value.kind != silly::JsonKind.Object {
         return "host configuration must be an object";
     }
-    let host_names: Directive[1] = [Directive.Paths];
+    let host_names = [directive_name(Directive.Paths)];
     if !member_known(host.value, host_names) {
         return "host contains an unknown or duplicate key";
     }
@@ -273,17 +256,17 @@ fn parse_hosts(value: silly::JsonValue, config: Config&, config_path: const u8[:
         return "host requires a paths object";
     }
     let path_names = ["/"];
-    if !member_known_mapping(paths.value, path_names) {
+    if !member_known(paths.value, path_names) {
         return "paths supports only one / entry";
     }
-    let root = json_string_member(paths.value, "/");
+    let root = unique_member(paths.value, "/");
     if root.error == silly::JsonError.Duplicate {
         return "duplicate paths / entry";
     }
     if !root.present || root.value.kind != silly::JsonKind.Object {
         return "paths requires one / object";
     }
-    let mount_names: Directive[1] = [Directive.FileDir];
+    let mount_names = [directive_name(Directive.FileDir)];
     if !member_known(root.value, mount_names) {
         return "path / contains an unknown or duplicate key";
     }
@@ -325,7 +308,7 @@ fn parse_config(path: const u8[:], input: const u8[:]) -> ConfigResult {
     if document.value.kind != silly::JsonKind.Object {
         return config_error("configuration root must be an object", document.value.offset);
     }
-    let names: Directive[2] = [Directive.Listen, Directive.Hosts];
+    let names = [directive_name(Directive.Listen), directive_name(Directive.Hosts)];
     if !member_known(document.value, names) {
         return config_error("configuration contains an unknown or duplicate key");
     }

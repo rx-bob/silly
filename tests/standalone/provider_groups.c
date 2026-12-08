@@ -19,8 +19,8 @@ typedef struct {
 typedef struct {
     SSL_CTX *ctx;
     char **argv;
-    int argc;
     size_t count;
+    int argc;
     Group groups[MAX_GROUPS];
     bool matched[MAX_GROUPS];
     bool failed;
@@ -64,7 +64,9 @@ static int compare_group(const OSSL_PARAM params[], void *argument) {
     for (int i = 1; i < check->argc; ++i) {
         if (strcasecmp(name, check->argv[i]) == 0) {
             if (group->argument != -1 && group->argument != i) {
-                fprintf(stderr, "multiple report aliases for TLS group %u\n", id);
+                fputs("multiple report aliases for TLS group: ", stderr);
+                fputs(name, stderr);
+                fputc('\n', stderr);
                 check->failed = true;
                 return 0;
             }
@@ -100,13 +102,15 @@ static bool complete_groups(SSL_CTX *ctx, int argc, char **argv) {
     }
     for (size_t i = 0; i < check.count; ++i) {
         if (check.groups[i].argument == -1) {
-            fprintf(stderr, "report omitted TLS group %u\n", check.groups[i].id);
+            fputs("report omitted an enumerated TLS group\n", stderr);
             return false;
         }
     }
     for (int i = 1; i < argc; ++i) {
         if (!check.matched[i]) {
-            fprintf(stderr, "reported group not enumerated by provider: %s\n", argv[i]);
+            fputs("reported group not enumerated by provider: ", stderr);
+            fputs(argv[i], stderr);
+            fputc('\n', stderr);
             return false;
         }
     }
@@ -132,7 +136,9 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         x25519 = x25519 || strcasecmp(argv[i], "X25519") == 0;
         if (SSL_CTX_set1_groups_list(ctx, argv[i]) != 1) {
-            fprintf(stderr, "unsupported group reported: %s\n", argv[i]);
+            fputs("unsupported group reported: ", stderr);
+            fputs(argv[i], stderr);
+            fputc('\n', stderr);
             SSL_CTX_free(ctx);
             return 1;
         }
@@ -141,5 +147,8 @@ int main(int argc, char **argv) {
     bool absent = SSL_CTX_set1_groups_list(ctx, "not-a-real-tls-group") != 1;
     bool complete = complete_groups(ctx, argc, argv);
     SSL_CTX_free(ctx);
-    return positive && absent && complete ? 0 : 1;
+    if (!positive || !absent || !complete) {
+        return 1;
+    }
+    return 0;
 }

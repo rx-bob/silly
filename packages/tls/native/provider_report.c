@@ -15,24 +15,38 @@ int64_t silly_tls_linked_version(tls_bytes output) {
     return (int64_t)length;
 }
 
+enum { GROUP_INITIAL_CAPACITY = 16, GROUP_MAX_CAPACITY = 4096 };
+
 typedef struct {
-    char **names;
+    char *name;
+} GroupName;
+
+typedef struct {
+    GroupName *names;
     size_t count;
     size_t capacity;
-} group_report;
+} GroupReport;
 
-static int report_group(group_report *report, const char *name) {
-    for (size_t i = 0; i < report->count; ++i) {
-        if (strcmp(report->names[i], name) == 0) {
+static int report_group(GroupReport *report, const char *name) {
+    size_t position = 0;
+    for (; position < report->count; ++position) {
+        int order = strcmp(report->names[position].name, name);
+        if (order == 0) {
             return 1;
+        }
+        if (order > 0) {
+            break;
         }
     }
     if (report->count == report->capacity) {
-        size_t capacity = report->capacity ? report->capacity * 2 : 16;
-        if (capacity > 4096) {
+        size_t capacity = GROUP_INITIAL_CAPACITY;
+        if (report->capacity > 0) {
+            capacity = report->capacity * 2;
+        }
+        if (capacity > GROUP_MAX_CAPACITY) {
             return 0;
         }
-        char **next = realloc(report->names, capacity * sizeof(*next));
+        GroupName *next = realloc(report->names, capacity * sizeof(*next));
         if (!next) {
             return 0;
         }
@@ -45,17 +59,16 @@ static int report_group(group_report *report, const char *name) {
         return 0;
     }
     memcpy(copy, name, length);
-    report->names[report->count++] = copy;
+    memmove(report->names + position + 1, report->names + position,
+        (report->count - position) * sizeof(*report->names));
+    report->names[position].name = copy;
+    ++report->count;
     return 1;
-}
-
-static int compare_report_groups(const void *left, const void *right) {
-    return strcmp(*(char *const *)left, *(char *const *)right);
 }
 
 #if defined(SSL_CTRL_GET0_IMPLEMENTED_GROUPS)
 
-static int enumerate_report_groups(SSL_CTX *probe, group_report *report) {
+static int enumerate_report_groups(SSL_CTX *probe, GroupReport *report) {
     STACK_OF(OPENSSL_CSTRING) *names = sk_OPENSSL_CSTRING_new_null();
     if (!names) {
         return 0;
@@ -80,14 +93,14 @@ int32_t silly_tls_key_exchanges_scope(void) {
 
 typedef struct {
     SSL_CTX *probe;
-    group_report *report;
-    unsigned int ids[4096];
+    GroupReport *report;
     size_t count;
+    unsigned int ids[GROUP_MAX_CAPACITY];
     int failed;
-} provider_report;
+} ProviderReport;
 
 static int provider_group(const OSSL_PARAM params[], void *argument) {
-    provider_report *state = argument;
+    ProviderReport *state = argument;
     const OSSL_PARAM *name_param = OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_NAME);
     const OSSL_PARAM *id_param = OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_ID);
     const char *name = NULL;
@@ -116,7 +129,7 @@ static int provider_group(const OSSL_PARAM params[], void *argument) {
 }
 
 static int report_provider(OSSL_PROVIDER *provider, void *argument) {
-    provider_report *state = argument;
+    ProviderReport *state = argument;
     ERR_clear_error();
     if (OSSL_PROVIDER_get_capabilities(provider, "TLS-GROUP", provider_group, state) != 1 &&
         ERR_peek_error() != 0) {
@@ -125,8 +138,8 @@ static int report_provider(OSSL_PROVIDER *provider, void *argument) {
     return !state->failed;
 }
 
-static int enumerate_report_groups(SSL_CTX *probe, group_report *report) {
-    provider_report state = { .probe = probe, .report = report };
+static int enumerate_report_groups(SSL_CTX *probe, GroupReport *report) {
+    ProviderReport state = { .probe = probe, .report = report };
     return OSSL_PROVIDER_do_all(NULL, report_provider, &state) == 1 && !state.failed;
 }
 
@@ -136,7 +149,7 @@ int32_t silly_tls_key_exchanges_scope(void) {
 
 #else
 
-static int enumerate_report_groups(SSL_CTX *probe, group_report *report) {
+static int enumerate_report_groups(SSL_CTX *probe, GroupReport *report) {
     const char *names[] = { "P-256", "P-384", "P-521", "X25519", "X448", "ffdhe2048", "ffdhe3072",
         "ffdhe4096", "ffdhe6144", "ffdhe8192" };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
@@ -162,19 +175,18 @@ int64_t silly_tls_key_exchanges(tls_bytes output) {
     if (!probe) {
         return -1;
     }
-    group_report report = { 0 };
+    GroupReport report = { 0 };
     int ok = enumerate_report_groups(probe, &report);
     SSL_CTX_free(probe);
     int64_t used = 0;
     if (ok && report.count > 0 && output.len >= 0) {
-        qsort(report.names, report.count, sizeof(*report.names), compare_report_groups);
         for (size_t i = 0; i < report.count; ++i) {
-            size_t length = strlen(report.names[i]);
+            size_t length = strlen(report.names[i].name);
             if (length >= (uint64_t)(output.len - used)) {
                 ok = 0;
                 break;
             }
-            memcpy(output.data + used, report.names[i], length);
+            memcpy(output.data + used, report.names[i].name, length);
             used += (int64_t)length;
             output.data[used++] = '\n';
         }
@@ -182,8 +194,11 @@ int64_t silly_tls_key_exchanges(tls_bytes output) {
         ok = 0;
     }
     for (size_t i = 0; i < report.count; ++i) {
-        free(report.names[i]);
+        free(report.names[i].name);
     }
     free(report.names);
-    return ok ? used : -1;
+    if (!ok) {
+        return -1;
+    }
+    return used;
 }

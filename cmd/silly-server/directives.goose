@@ -1,5 +1,7 @@
 namespace standalone;
 
+import silly from "../..";
+
 import os;
 
 enum Directive {
@@ -33,29 +35,18 @@ const DIRECTIVES: DirectiveEntry[4] = [
     },
 ];
 
-fn is_expected_directive(name: const u8[:], accepted: Directive[:]) -> bool {
+fn directive_name(directive: Directive) -> const u8[:] {
     for entry in DIRECTIVES {
-        if entry.name == name {
-            for item in accepted {
-                if entry.directive == item {
-                    return true;
-                }
-            }
+        if entry.directive == directive {
+            return entry.name;
         }
     }
-    return false;
+    assert(false);
+    return "";
 }
 
 fn directive_member(object: silly::JsonValue, directive: Directive) -> silly::JsonMember {
-    for entry in DIRECTIVES {
-        if entry.directive == directive {
-            return silly::json_member(object, entry.name, silly::JsonDuplicate.Reject);
-        }
-    }
-    return silly::JsonMember {
-        error: silly::JsonError.Unknown,
-        ..
-    };
+    return silly::json_member(object, directive_name(directive), silly::JsonDuplicate.Reject);
 }
 
 fn list_directives() {
