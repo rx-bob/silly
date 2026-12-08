@@ -1,0 +1,1 @@
+c_sources = ["../../../native/managed_process.c", "../../../native/acme_loader.c"];

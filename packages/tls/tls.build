@@ -1,2 +1,2 @@
-c_sources = ["native/server_tls.c", "native/provider_report.c"];
+c_sources = ["native/acme_clock.c", "native/server_tls.c", "native/provider_report.c"];
 c_libs = ["ssl", "crypto"];
