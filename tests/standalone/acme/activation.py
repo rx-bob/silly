@@ -124,7 +124,6 @@ def run(binary):
             output.mkdir()
             for index, name in enumerate(NAMES):
                 cert(output, name, base + index)
-        # Swap local fixture keys to exercise ordinary validation failure.
         invalid = root / "invalid"
         (invalid / f"{NAMES[0]}.key").write_bytes((invalid / f"{NAMES[1]}.key").read_bytes())
         loader_script(root)
@@ -207,7 +206,6 @@ hosts:
                 if sys.exc_info()[0] is not None:
                     print(log_path.read_text(), file=sys.stderr)
         assert (root / "loader-stopped").read_text() == "EOF"
-        # Cached boot with the helper never issuing fresh artifacts.
         (root / "command").unlink()
         with log_path.open("a") as log:
             process = subprocess.Popen([binary, "-m", "master", "-c", str(config)], stdout=log, stderr=log)

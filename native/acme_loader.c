@@ -180,7 +180,6 @@ int64_t silly_acme_loader_result(int32_t pid) {
     if (!info.si_pid) {
         return 0;
     }
-    // The unreaped leader reserves the process group ID while its remaining children exit.
     kill(-pid, SIGKILL);
     int status;
     while (waitpid(pid, &status, 0) < 0) {

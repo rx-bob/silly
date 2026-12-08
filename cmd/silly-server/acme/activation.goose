@@ -21,9 +21,6 @@ struct AcmeSubmission {
     validated: bool,
 }
 
-// This transition runs under the sole state-store writer. Persist and
-// Restore must use durable atomic replacement; Grant uses managed handoff.
-// Restore must run before admission to the prior generation can resume.
 fn activate_acme_set<Persist, Grant, Restore>(
     selected: AcmeSelection&, submission: AcmeSubmission
 ) -> AcmeActivationResult {

@@ -82,7 +82,6 @@ fn acme_remove_set(directory: const u8[:], hosts: const HostConfig[:], version: 
     silly_acme_remove_directory(set);
 }
 
-// The manifest stays untouched until all copied files have passed validation.
 fn acme_stage_set(directory: const u8[:], hosts: const HostConfig[:], previous: i64) -> i64 {
     let source = str(directory, "/certificates");
     let version = acme_create_set(directory, previous);
@@ -120,7 +119,6 @@ fn acme_stage_set(directory: const u8[:], hosts: const HostConfig[:], previous: 
             let next = str(set, "/", chain);
             let order = silly_tls::silly_tls_managed_compare(old, next);
             if order == -2 && silly_acme_private_artifact(acme_version_path(directory, previous), chain) != 0 {
-                // A new configured name after restart has no previous leaf.
                 changed = true;
                 continue;
             }

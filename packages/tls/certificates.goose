@@ -289,7 +289,6 @@ fn prepare_certificates(certificates: Certificates, policy: Policy) -> Context, 
         });
 }
 
-// Managed identity validation is a setup-only operation on private snapshots.
 extern fn silly_tls_managed_identity(chain: const u8[:], key: const u8[:], name: const u8[:]) -> i64;
 
 fn valid_managed_identity(chain: const u8[:], key: const u8[:], name: const u8[:]) -> bool {

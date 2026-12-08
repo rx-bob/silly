@@ -239,9 +239,6 @@ fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i6
             0
         });
     let master = 2 * listeners + ownership + 5;
-    // ACME control descriptors persist across worker spawn: challenge, loader
-    // and state lock. During challenge spawn, its listener set and duplicated
-    // spawn inputs overlap instead; the application listeners are not copied.
     let additional = if challenge > 0 {
         max(master + 3, listeners + 2 * challenge + ownership + 5)
     } else {

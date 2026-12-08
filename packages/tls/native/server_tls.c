@@ -61,8 +61,6 @@ int64_t silly_tls_managed_trust(tls_bytes file) {
     return ok;
 }
 
-// Inspect the exact private staged artifact, without network trust or DNS
-// resolution. Managed identities require a literal DNS SAN (never CN or wildcard).
 int64_t silly_tls_managed_identity(tls_bytes chain, tls_bytes key, tls_bytes name) {
     if (!tls_budget_init()) {
         return 0;
@@ -98,7 +96,6 @@ static X509 *read_leaf(tls_bytes path) {
     return cert;
 }
 
-// -2 invalid, -1 older, 0 identical, 1 later or distinct same-time leaf.
 int64_t silly_tls_managed_compare(tls_bytes previous, tls_bytes candidate) {
     if (!tls_budget_init()) {
         return -2;
