@@ -144,6 +144,10 @@ def main():
                     print(f"{version.name} {mode} cap={cap} alpn={alpn}: pass")
         if len(sys.argv) == 3:
             client = str(Path(sys.argv[2]).resolve())
+            for invalid in ("bad", "4extra", "256", "99999999999999999999999"):
+                result = subprocess.run([client, "443", str(root / "cert.pem"), invalid,
+                                         "0", "0", "0"], timeout=5)
+                assert result.returncode == 2
             for cap in (0, 1, 4):
                 test_wire(binary, root, client, cap)
                 print(f"TLSv1_3 ticket request wire cap={cap}: pass")

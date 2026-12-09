@@ -49,17 +49,46 @@ fn managed_ticket_owner_start(prepared: PreparedSite&, config: Config&) -> bool 
         }
         silly_tls::free_context(context);
     }
+    if prepared.tickets.store_file {
+        return managed_file_ticket_start(prepared, config);
+    }
     prepared.ticket_owner = silly_tls::silly_tls_ticket_shared_new(prepared.tickets.lifetime_seconds);
     if prepared.ticket_owner == 0 {
         return managed_ticket_error(config, config.tls_mark, "cannot establish private ticket publication");
     }
     if !managed_ticket_maintain(prepared, true) {
         managed_ticket_owner_close(prepared);
-        if prepared.tickets.store_file {
-            return managed_ticket_error(config, config.tickets.file_mark, "invalid or unavailable private ticket-file");
-        }
         return managed_ticket_error(config, config.tls_mark, "cannot establish initial ticket epoch");
     }
+    return true;
+}
+
+fn publish_ticket_stage(owner: i64, stage: i64) -> bool {
+    let published = silly_tls::silly_tls_ticket_shared_file(owner, stage) != 0;
+    silly_tls::silly_tls_ticket_file_set_free(stage);
+    return published;
+}
+
+fn managed_file_ticket_start(prepared: PreparedSite&, config: Config&) -> bool {
+    let stage = load_ticket_file(prepared.tickets.file_path, prepared.tickets.service_uid);
+    if stage == 0 {
+        return managed_ticket_error(config, config.tickets.file_mark, "invalid or unavailable private ticket-file");
+    }
+    let deadline = managed_deadline_after(1000);
+    if deadline < 0 {
+        silly_tls::silly_tls_ticket_file_set_free(stage);
+        return managed_ticket_error(config, config.tickets.file_mark, "cannot establish ticket-file polling deadline");
+    }
+    prepared.ticket_owner = silly_tls::silly_tls_ticket_shared_new(prepared.tickets.lifetime_seconds);
+    if prepared.ticket_owner == 0 {
+        silly_tls::silly_tls_ticket_file_set_free(stage);
+        return managed_ticket_error(config, config.tls_mark, "cannot establish private ticket publication");
+    }
+    if !publish_ticket_stage(prepared.ticket_owner, stage) {
+        managed_ticket_owner_close(prepared);
+        return managed_ticket_error(config, config.tickets.file_mark, "invalid or unavailable private ticket-file");
+    }
+    prepared.ticket_next_file_check = deadline;
     return true;
 }
 
@@ -101,9 +130,7 @@ fn maintain_ticket_owner(owner: i64, settings: TicketSettings, next_file_check: 
         if stage == 0 {
             return false;
         }
-        let published = silly_tls::silly_tls_ticket_shared_file(owner, stage) != 0;
-        silly_tls::silly_tls_ticket_file_set_free(stage);
-        return published;
+        return publish_ticket_stage(owner, stage);
     }
     var state = silly_tls_rotation::RotationState {
     };
@@ -134,9 +161,12 @@ fn managed_ticket_receive(prepared: PreparedSite&, control: silly_transport::Des
     if prepared.ticket_owner == 0 && prepared.ticket_prior_owner == 0 {
         return managed_receive(control, 15000);
     }
-    let deadline = silly_transport::monotonic_ms().count + 15000;
+    let deadline = managed_deadline_after(15000);
+    if deadline < 0 {
+        return -1;
+    }
     while silly_managed_stopping() == 0 {
-        let now = silly_transport::monotonic_ms().count;
+        let now = managed_clock_now();
         if now < 0 || now >= deadline {
             return -1;
         }

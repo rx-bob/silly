@@ -84,16 +84,39 @@ fn managed_send(control: silly_transport::Descriptor, command: u8) -> bool {
     return result.status == silly_transport::IoStatus.Ready && result.count == 1;
 }
 
+fn managed_clock_now() -> i64 {
+    let clock = silly_transport::monotonic_ms();
+    if clock.status != silly_transport::IoStatus.Ready || clock.count < 0 {
+        return -1;
+    }
+    return clock.count;
+}
+
+fn managed_deadline_after(timeout: i64) -> i64 {
+    let now = managed_clock_now();
+    if now < 0 || timeout < 0 || timeout > 9223372036854775807 - now {
+        return -1;
+    }
+    return now + timeout;
+}
+
 fn managed_receive(control: silly_transport::Descriptor, timeout_ms: i32) -> i64 {
     var fds: i32[1] = [control.fd];
     var interests: i32[1] = [silly_transport::READ];
     var events: i32[1] = [0];
-    let deadline = silly_transport::monotonic_ms().count + timeout_ms;
+    let deadline = managed_deadline_after(timeout_ms);
+    if deadline < 0 {
+        return -1;
+    }
     while true {
         if silly_managed_stopping() != 0 {
             return -1;
         }
-        let remaining = deadline - silly_transport::monotonic_ms().count;
+        let now = managed_clock_now();
+        if now < 0 {
+            return -1;
+        }
+        let remaining = deadline - now;
         if remaining < 0 {
             return -2;
         }

@@ -12,11 +12,11 @@
 enum { TICKET_REQUEST = 58, NO_HINT = -1 };
 
 typedef struct {
-    unsigned char request[2];
+    SSL_SESSION *saved;
     int use_extension;
     int hint;
     int tickets;
-    SSL_SESSION *saved;
+    unsigned char request[2];
 } ClientObservation;
 
 static int add_request(SSL *ssl, unsigned int type, unsigned int context,
@@ -135,23 +135,36 @@ static int check_connection(SSL_CTX *context, ClientObservation *observation, in
     return ok;
 }
 
+static int parse_count(const char *text, int minimum, int maximum, int *output) {
+    char *end = NULL;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value < minimum || value > maximum) {
+        return 0;
+    }
+    *output = (int)value;
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (argc != 7 && argc != 8) {
         return 2;
     }
     int disabled = argc == 8 && strcmp(argv[7], "off") == 0;
-    int port = atoi(argv[1]);
-    int initial = atoi(argv[3]);
-    int resumed = atoi(argv[4]);
-    int expected_initial = atoi(argv[5]);
-    int expected_resumed = atoi(argv[6]);
-    if (port <= 0 || port > 65535 || initial < -1 || initial > 255 || resumed < 0 ||
-        resumed > 255 || expected_initial < 0 || expected_resumed < 0) {
+    int port;
+    int initial;
+    int resumed;
+    int expected_initial;
+    int expected_resumed;
+    if (!parse_count(argv[1], 1, 65535, &port) || !parse_count(argv[3], -1, 255, &initial) ||
+        !parse_count(argv[4], 0, 255, &resumed) ||
+        !parse_count(argv[5], 0, 255, &expected_initial) ||
+        !parse_count(argv[6], 0, 255, &expected_resumed)) {
         return 2;
     }
-    ClientObservation observation = { .request = { (unsigned char)initial, (unsigned char)resumed },
-        .use_extension = initial >= 0,
-        .hint = NO_HINT };
+    ClientObservation observation = { .use_extension = initial >= 0,
+        .hint = NO_HINT,
+        .request = { (unsigned char)initial, (unsigned char)resumed } };
     SSL_CTX *context = SSL_CTX_new(TLS_client_method());
     int ok = context && SSL_CTX_set_min_proto_version(context, TLS1_3_VERSION) == 1 &&
              SSL_CTX_set_max_proto_version(context, TLS1_3_VERSION) == 1 &&

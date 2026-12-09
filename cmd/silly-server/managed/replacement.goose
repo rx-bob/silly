@@ -48,8 +48,15 @@ fn managed_retire_owner(active: Generation&, draining: Generation&, prepared: Pr
 }
 
 fn settle_paused_owner(prepared: PreparedSite&) {
-    let deadline = silly_transport::monotonic_ms().count + 500;
-    while silly_managed_stopping() == 0 && silly_transport::monotonic_ms().count < deadline {
+    let deadline = managed_deadline_after(500);
+    if deadline < 0 {
+        return;
+    }
+    while silly_managed_stopping() == 0 {
+        let now = managed_clock_now();
+        if now < 0 || now >= deadline {
+            break;
+        }
         managed_ticket_maintain(prepared);
         sleep_ms(10);
     }
