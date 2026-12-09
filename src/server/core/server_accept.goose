@@ -59,7 +59,7 @@ fn install_accepted_connection(connections: Connection[:], index: i64,
     }
     var session: i64 = 0;
     if provider != 0 {
-        session = silly_transport::silly_native_tls_create(provider, options.tls_context, descriptor.fd);
+        session = silly_transport::create_tls_session(provider, options.tls_context, descriptor.fd);
         if session == 0 {
             status_failed_handshake(status);
             handshake_failure(error_destination(options), "session_create", 0);

@@ -224,7 +224,8 @@ fn process_descriptor_count(pid: bool) -> i64 {
 // Master admission does not reserve connections or file executor slots.
 // Count listeners, optional PID/Unix ownership, one active control, socketpair,
 // duplicated spawn inputs, and daemon startup even if already inherited.
-fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i64 = 0) -> DescriptorBudget {
+fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i64 = 0,
+    tickets: bool = false) -> DescriptorBudget {
     if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX
         || challenge < 0 || challenge > silly_transport::ENDPOINT_MAX {
         return DescriptorBudget {
@@ -239,7 +240,12 @@ fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i6
         } else {
             0
         });
-    let master = 2 * listeners + ownership + 5;
+    let ticket_descriptors = if tickets {
+        2
+    } else {
+        0
+    };
+    let master = 2 * listeners + ownership + 5 + ticket_descriptors;
     let additional = if challenge > 0 {
         max(max(master + 3, listeners + 2 * challenge + ownership + 5),
             challenge + 1 + acme_challenge_descriptor_budget().additional)
@@ -260,7 +266,7 @@ fn acme_challenge_descriptor_budget() -> DescriptorBudget {
 }
 
 fn managed_worker_descriptor_budget(budget: DescriptorBudget, listeners: i64, unix: bool,
-    pid: bool) -> DescriptorBudget {
+    pid: bool, ticket: bool = false) -> DescriptorBudget {
     if !budget.valid {
         return budget;
     }
@@ -274,8 +280,24 @@ fn managed_worker_descriptor_budget(budget: DescriptorBudget, listeners: i64, un
     } else {
         0
     };
+    let ticket_inherited = if ticket {
+        1
+    } else {
+        0
+    };
     return DescriptorBudget {
         valid: true,
-        additional: budget.additional - listeners - parent - pid_lease - 4,
+        additional: budget.additional - listeners - parent - pid_lease - 4 - ticket_inherited,
+    };
+}
+
+fn ticket_candidate_descriptor_budget(listeners: i64) -> DescriptorBudget {
+    if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX {
+        return DescriptorBudget {
+        };
+    }
+    return DescriptorBudget {
+        valid: true,
+        additional: listeners + 5,
     };
 }

@@ -17,6 +17,7 @@ import crash_report;
 import descriptor_budget;
 import directives;
 import managed.supervisor;
+import managed.tickets;
 import prepare;
 import report;
 import site;
@@ -89,6 +90,7 @@ fn run_invocation(invocation: standalone::Invocation) {
         ..
     };
     var prepared = standalone::PreparedSite {
+        ticket_test: invocation.mode == standalone::Mode.Test,
     };
     let plan, result = standalone::prepare_site(invocation.path, prepared, router,
         invocation.mode == standalone::Mode.Worker || invocation.check_bind);
@@ -177,7 +179,7 @@ fn report_prepare_error(path: const u8[:], result: standalone::PrepareResult) {
     write_stderr("\n");
 }
 
-fn internal_managed_worker(path: const u8[:], count_text: const u8[:]) -> bool {
+fn internal_managed_worker(path: const u8[:], count_text: const u8[:], tickets: bool = false) -> bool {
     if count_text.len != 1 || count_text[0] < '1' || count_text[0] > '4'
         || standalone::silly_managed_validate_control(3) != 0 || standalone::silly_managed_cloexec(3) != 0 {
         write_stderr("silly-server: invalid private worker control or listener count\n");
@@ -195,10 +197,25 @@ fn internal_managed_worker(path: const u8[:], count_text: const u8[:]) -> bool {
     var control = silly_transport::Descriptor {
         fd: 3
     };
+    let ticket_fd: i32 = if tickets {
+        count_text[0] - '0' + 4
+    } else {
+        -1
+    };
+    var ticket_descriptor = silly_transport::Descriptor {
+        fd: ticket_fd
+    };
+    if tickets && standalone::silly_managed_cloexec(ticket_fd) != 0 {
+        return false;
+    }
     var prepared = standalone::PreparedSite {
+        ticket_inherited: tickets,
     };
     let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0', control);
     if !result.ok {
+        if tickets {
+            silly_transport::close(ticket_descriptor);
+        }
         standalone::report_prepare_error(path, result);
         return false;
     }
@@ -209,7 +226,14 @@ fn internal_managed_worker(path: const u8[:], count_text: const u8[:]) -> bool {
     if !matched {
         write_stderr("silly-server: listener mismatch\n");
     }
-    if matched && standalone::managed_candidate_settings(prepared, control) {
+    let settings_match = matched && standalone::managed_candidate_settings(prepared, control);
+    var ticket_match = tickets == prepared.ticket_enabled;
+    if tickets {
+        ticket_match = ticket_match && settings_match
+            && standalone::managed_ticket_worker_attach(path, prepared, ticket_fd);
+        silly_transport::close(ticket_descriptor);
+    }
+    if settings_match && ticket_match {
         ok = standalone::managed_worker(path, prepared, plan, activation, control);
     } else {
         write_stderr("silly-server: inherited listener or master settings mismatch; restart required\n");
@@ -227,7 +251,7 @@ fn internal_acme_loader(path: const u8[:], config: standalone::Config&) -> bool 
     let control = silly_transport::Descriptor {
         fd: 3
     };
-    if prepared.acme_version < 0 || !standalone::managed_candidate_settings(prepared, control) {
+    if prepared.acme_version < 0 || !standalone::managed_candidate_settings(prepared, control, false) {
         write_stderr("silly-server: ACME loader configuration changed; restart required\n");
         return false;
     }
@@ -260,6 +284,12 @@ fn dispatch_internal<A>(argv: A) -> bool {
             silly_transport::Descriptor {
                 fd: 3
             }) {
+            exit(1);
+        }
+        return true;
+    }
+    if argv.len == 4 && argv[1] == "--internal-managed-worker-ticket-v2" {
+        if !standalone::internal_managed_worker(argv[2], argv[3], true) {
             exit(1);
         }
         return true;

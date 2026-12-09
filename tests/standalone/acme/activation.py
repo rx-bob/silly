@@ -69,6 +69,39 @@ def tls_body(port_number, name, trust):
             return digest, response.read()
 
 
+def ticket_session(port_number, name, context, session=None):
+    with socket.create_connection(("127.0.0.1", port_number), timeout=3) as raw:
+        with context.wrap_socket(raw, server_hostname=name, session=session) as secured:
+            secured.sendall(f"GET /body.txt HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n".encode())
+            response = bytearray()
+            while True:
+                chunk = secured.recv(4096)
+                if not chunk:
+                    break
+                response.extend(chunk)
+            assert response.startswith(b"HTTP/1.1 200 ")
+            assert response.endswith(b"stable fixture body")
+            return secured.session, secured.session_reused
+
+
+def ticket_handoff(port_number, name, trust, master):
+    saved = []
+    for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+        context = ssl.create_default_context(cafile=str(trust))
+        context.minimum_version = version
+        context.maximum_version = version
+        session, reused = ticket_session(port_number, name, context)
+        assert session.has_ticket and not reused
+        saved.append((context, session))
+    original = set(owned_processes(master))
+    os.kill(master, signal.SIGHUP)
+    eventually(lambda: bool(set(owned_processes(master)) - original))
+    time.sleep(0.8)
+    for context, session in saved:
+        assert ticket_session(port_number, name, context, session)[1]
+    print("ACME compatible HUP retained ordinary TLS1.2 and TLS1.3 sessions")
+
+
 def challenge(port_number, target, host=NAMES[0]):
     connection = http.client.HTTPConnection("127.0.0.1", port_number, timeout=1)
     try:
@@ -326,6 +359,7 @@ hosts:
                 manifest = namespace / "selected"
                 original = manifest.read_bytes()
                 assert "F" in events.read_text() and "I" in events.read_text(), events.read_text()
+                ticket_handoff(tls_port, NAMES[0], root / "first" / f"{NAMES[0]}.crt", process.pid)
                 request_workload(tls_port, NAMES[0], root / "first" / f"{NAMES[0]}.crt",
                                  process.pid, events, "ACME enabled")
                 cursor = len(events.read_bytes())

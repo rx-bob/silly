@@ -465,7 +465,40 @@ static int serve_map(int argc, char **argv) {
     return serve_published_map(published, serve_count, 0);
 }
 
+static int verify_ticket_policy(char *chain, char *key) {
+    int64_t builder = silly_tls_policy_new();
+    if (!builder) {
+        return 1;
+    }
+    tls_policy_error error = { 0, -1 };
+    silly_tls_policy_tickets(builder, 0, 0, 0);
+    int64_t disabled = silly_tls_context_create_policy(builder, bytes(chain), bytes(key), &error);
+    SSL_CTX *ctx = (SSL_CTX *)(intptr_t)disabled;
+    int ok = ctx && SSL_CTX_get_session_cache_mode(ctx) == SSL_SESS_CACHE_OFF &&
+             (SSL_CTX_get_options(ctx) & SSL_OP_NO_TICKET) != 0 &&
+             SSL_CTX_get_num_tickets(ctx) == 0 && SSL_CTX_get_max_early_data(ctx) == 0;
+    silly_tls_context_free(disabled);
+    silly_tls_policy_tickets(builder, 1, 60, 1);
+    int64_t enabled = silly_tls_context_create_policy(builder, bytes(chain), bytes(key), &error);
+    ctx = (SSL_CTX *)(intptr_t)enabled;
+    ok = ok && ctx && SSL_CTX_get_session_cache_mode(ctx) == SSL_SESS_CACHE_OFF &&
+         (SSL_CTX_get_options(ctx) & SSL_OP_NO_TICKET) == 0 && SSL_CTX_get_num_tickets(ctx) == 1 &&
+         SSL_CTX_get_timeout(ctx) == 60 && SSL_CTX_get_max_early_data(ctx) == 0;
+    silly_tls_context_free(enabled);
+    silly_tls_policy_tickets(builder, 1, 60, 0);
+    int64_t zero = silly_tls_context_create_policy(builder, bytes(chain), bytes(key), &error);
+    ctx = (SSL_CTX *)(intptr_t)zero;
+    ok = ok && ctx && (SSL_CTX_get_options(ctx) & SSL_OP_NO_TICKET) == 0 &&
+         SSL_CTX_get_num_tickets(ctx) == 0;
+    silly_tls_context_free(zero);
+    silly_tls_policy_free(builder);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[3], "ticket-policy") == 0) {
+        return verify_ticket_policy(argv[1], argv[2]);
+    }
     if (argc == 2 && strcmp(argv[1], "--provider-max") == 0) {
         printf("%lld\n", (long long)silly_tls_provider_max_version());
         return 0;

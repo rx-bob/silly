@@ -19,6 +19,7 @@ fixture, directory, policy_client = sys.argv[1:]
 cert, key, ca = (os.path.join(directory, name) for name in ('server.pem', 'server.key', 'ca.pem'))
 READ_TIMEOUT = 6
 OPENSSL_CLI = os.environ.get('OPENSSL', 'openssl')
+subprocess.run([fixture, cert, key, 'ticket-policy'], check=True, timeout=READ_TIMEOUT)
 
 
 class Fixture:

@@ -1,5 +1,7 @@
 namespace silly_tls;
 
+import ticket_rotation;
+
 extern fn silly_tls_context_create(chain: const u8[:], key: const u8[:]) -> i64;
 
 extern fn silly_tls_context_free(context: i64);
@@ -56,7 +58,8 @@ enum PolicyField {
     Duplicate,
     Limit,
     Unsupported,
-    ClientCa
+    ClientCa,
+    Tickets
 }
 
 struct PolicyError {
@@ -69,6 +72,13 @@ struct NativePolicyError {
     index: i64 = -1
 }
 
+enum Tickets {
+    Off,
+    Internal {
+        lifetime_seconds: i64 = 3600
+    }
+}
+
 struct Policy {
     min_version: VersionBound = VersionBound.Inherit,
     max_version: VersionBound = VersionBound.Inherit,
@@ -79,7 +89,10 @@ struct Policy {
     groups: const u8[:] = "",
     groups_supplied: bool = false,
     preference: Preference = Preference.ProviderDefault,
-    client_auth: ClientAuth = ClientAuth.Inherit
+    client_auth: ClientAuth = ClientAuth.Inherit,
+    tickets: Tickets = Tickets.Internal {
+    },
+    max_tickets: i64 = 4
 }
 
 struct Context {
@@ -117,6 +130,8 @@ extern fn silly_tls_policy_ciphers(policy: i64, list12: const u8[:], set12: i64,
 extern fn silly_tls_policy_groups(policy: i64, groups: const u8[:], supplied: i64);
 
 extern fn silly_tls_policy_preference(policy: i64, preference: i64);
+
+extern fn silly_tls_policy_tickets(policy: i64, enabled: i64, lifetime: i64, maximum: i64);
 
 extern fn silly_tls_policy_client_auth(policy: i64, mode: i64, ca_file: const u8[:]);
 
@@ -161,6 +176,8 @@ fn policy_field(code: i64) -> PolicyField {
         PolicyField.Unsupported
     } else if code == 11 {
         PolicyField.ClientCa
+    } else if code == 12 {
+        PolicyField.Tickets
     } else {
         PolicyField.None
     };
@@ -298,11 +315,30 @@ fn configure_policy(builder: i64, policy: Policy) -> PolicyError {
     if auth.field != PolicyField.None {
         return auth;
     }
+    let tickets = configure_tickets(builder, policy.tickets, policy.max_tickets);
+    if tickets.field != PolicyField.None {
+        return tickets;
+    }
     silly_tls_policy_versions(builder, bound_code(policy.min_version), bound_code(policy.max_version));
     silly_tls_policy_ciphers(builder, policy.ciphers12, bool_code(policy.ciphers12_supplied),
         policy.ciphers13, bool_code(policy.ciphers13_supplied));
     silly_tls_policy_groups(builder, policy.groups, bool_code(policy.groups_supplied));
     silly_tls_policy_preference(builder, preference_code(policy.preference));
+    return PolicyError {
+    };
+}
+
+fn configure_tickets(builder: i64, tickets: Tickets, maximum: i64) -> PolicyError {
+    let lifetime = match tickets {
+        Off => 3600,
+        Internal internal => internal.lifetime_seconds,
+    };
+    if maximum < 0 || maximum > 16 || lifetime < 1 || lifetime > 604800 {
+        return PolicyError {
+            field: PolicyField.Tickets
+        };
+    }
+    silly_tls_policy_tickets(builder, bool_code(tickets != Tickets.Off), lifetime, maximum);
     return PolicyError {
     };
 }
@@ -383,6 +419,7 @@ fn free_context(context: Context&) {
 }
 
 fn create_session(context: Context, fd: i32) -> Session {
+    silly_tls_rotation::renew_ticket_owner(context.handle);
     return Session {
         handle: silly_tls_session_create(context.handle, fd)
     };

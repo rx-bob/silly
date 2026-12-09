@@ -42,6 +42,16 @@ struct AcmeConfig {
     challenge_port: i32 = 80,
 }
 
+struct TicketSettings {
+    enabled: bool = true,
+    lifetime_seconds: i64 = 3600,
+    store_file: bool = false,
+    service_uid: i64 = -1,
+    file_path: u8[..4096] = [],
+    file_mark: ConfigMark = ConfigMark {
+    },
+}
+
 struct HostConfig {
     acme_name: u8[..253] = [],
     tls_chain_path: u8[..4096] = [],

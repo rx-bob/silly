@@ -47,6 +47,9 @@ root struct Config {
     extensions: silly::StaticExtension[>..] = [],
     materialized_rules: i64 = 0,
     tls_enabled: bool = false,
+    tickets: TicketSettings = TicketSettings {
+    },
+    max_tickets: i64 = 4,
     tls_mark: ConfigMark = ConfigMark {
     },
     tls_chain_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
@@ -95,25 +98,29 @@ fn default_connections_max() -> i64 {
 }
 
 fn read_max_connections(doc: YamlDocument&, id: i64) -> i64 {
-    return read_bounded_decimal(doc, id, silly_transport::POLL_MAX - 2);
+    let number = read_bounded_decimal(doc, id, silly_transport::POLL_MAX - 2);
+    if number < 0 {
+        return 0;
+    }
+    return number;
 }
 
 fn read_bounded_decimal(doc: YamlDocument&, id: i64, upper: i64) -> i64 {
     if !is_scalar(doc, id) || (doc.sources[doc.nodes[id].source].json_flow && doc.nodes[id].quoted) {
-        return 0;
+        return -1;
     }
     let bytes = yaml_text(doc, id);
     if bytes.len == 0 {
-        return 0;
+        return -1;
     }
     var value: i64 = 0;
     for byte in bytes {
         if byte < '0' || byte > '9' {
-            return 0;
+            return -1;
         }
         let digit = (byte - '0')as i64;
         if digit > upper || value > (upper - digit) / 10 {
-            return 0;
+            return -1;
         }
         value = value * 10 + digit;
     }

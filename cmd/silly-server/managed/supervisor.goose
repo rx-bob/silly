@@ -1,6 +1,7 @@
 namespace standalone;
 
 import silly from "../../..";
+import tls from "../../../packages/tls";
 
 import os;
 import std;
@@ -11,8 +12,10 @@ import config;
 import configuration.types;
 import descriptor_budget;
 import managed.replacement;
+import managed.tickets;
 import pid_file;
 import prepare;
+import tls.shared_tickets;
 
 extern fn silly_managed_detach() -> i64;
 
@@ -41,13 +44,14 @@ extern fn silly_managed_socket(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
 extern fn silly_managed_validate_control(fd: i32) -> i64;
 
 struct Generation {
+    retired_ticket_owner: i64 = 0,
     pid: i32 = -1,
     retirement_deadline: i64 = 0,
     control: silly_transport::Descriptor = silly_transport::Descriptor {
     },
 }
 
-fn managed_settings(prepared: PreparedSite&) -> u8[>..] {
+fn managed_settings(prepared: PreparedSite&, include_tickets: bool = true) -> u8[>..] {
     var bytes: u8[>..] = [];
     bytes.append("silly-managed-1");
     bytes.append(str(prepared.pid_path.len, ":", prepared.pid_path,
@@ -65,6 +69,11 @@ fn managed_settings(prepared: PreparedSite&) -> u8[>..] {
             prepared.acme.email.len, ":", prepared.acme.email,
             prepared.acme_names.len, ":", prepared.acme_names,
             prepared.acme_version, "\n"));
+    }
+    if include_tickets && prepared.ticket_enabled {
+        bytes.append(str("tickets-v2:", prepared.tickets.lifetime_seconds, ":", prepared.max_tickets, ":",
+            prepared.tickets.store_file, ":", prepared.tickets.service_uid, ":",
+            prepared.tickets.file_path.len, ":", prepared.tickets.file_path, "\n"));
     }
     return bytes;
 }
@@ -86,14 +95,17 @@ fn managed_receive(control: silly_transport::Descriptor, timeout_ms: i32) -> i64
         }
         let remaining = deadline - silly_transport::monotonic_ms().count;
         if remaining < 0 {
-            return -1;
+            return -2;
         }
         let polled = silly_transport::poll(fds, interests, events, remaining as i32);
         if polled.status == silly_transport::IoStatus.Interrupted {
             continue;
         }
-        if polled.status != silly_transport::IoStatus.Ready || events[0] == 0 {
+        if polled.status != silly_transport::IoStatus.Ready {
             return -1;
+        }
+        if events[0] == 0 {
+            return -2;
         }
         break;
     }
@@ -161,8 +173,9 @@ fn managed_listener_match(prepared: PreparedSite&, count: i32, activation: SiteA
     return activation.ready;
 }
 
-fn managed_candidate_settings(prepared: PreparedSite&, control: silly_transport::Descriptor) -> bool {
-    let settings = managed_settings(prepared);
+fn managed_candidate_settings(prepared: PreparedSite&, control: silly_transport::Descriptor,
+    include_tickets: bool = true) -> bool {
+    let settings = managed_settings(prepared, include_tickets);
     for byte in settings {
         let actual = managed_receive(control, 1000);
         if actual != byte {
@@ -194,12 +207,23 @@ fn managed_start(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     if pair.status != silly_transport::IoStatus.Ready {
         return false;
     }
-    var fds: i32[..5] = [];
+    var fds: i32[..6] = [];
     fds.push(pair.writer.fd);
     for listener in activation.listeners {
         fds.push(listener.fd);
     }
-    let pid = silly_managed_spawn(entry, path, fds, "--internal-managed-worker-v1");
+    var mode: const u8[:] = "--internal-managed-worker-v1";
+    if prepared.ticket_owner != 0 {
+        let fd = silly_tls::silly_tls_ticket_shared_fd(prepared.ticket_owner);
+        if fd < 0 {
+            silly_transport::close(pair.writer);
+            silly_transport::close(pair.reader);
+            return false;
+        }
+        fds.push(fd);
+        mode = "--internal-managed-worker-ticket-v2";
+    }
+    let pid = silly_managed_spawn(entry, path, fds, mode);
     silly_transport::close(pair.writer);
     if pid < 0 {
         silly_transport::close(pair.reader);
@@ -226,9 +250,8 @@ fn managed_start(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
         write_stderr("silly-server: candidate settings terminator failed\n");
         return false;
     }
-    let ready = managed_receive(generation.control, 15000);
-    if ready != 'R' {
-        write_stderr(str("silly-server: invalid candidate readiness: ", ready, "\n"));
+    if !managed_ticket_wait(prepared, generation.control, 'R') {
+        write_stderr("silly-server: invalid candidate readiness\n");
         return false;
     }
     return true;
@@ -245,6 +268,10 @@ fn managed_reap(generation: Generation&) -> bool {
         silly_transport::close(generation.control);
     }
     generation.pid = -1;
+    if generation.retired_ticket_owner != 0 {
+        silly_tls::silly_tls_ticket_shared_free(generation.retired_ticket_owner);
+        generation.retired_ticket_owner = 0;
+    }
     return true;
 }
 
@@ -276,6 +303,7 @@ fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     }
     var pending = false;
     while true {
+        managed_ticket_maintain(prepared);
         let notice = silly_managed_notice();
         if notice == 2 {
             break;
@@ -353,7 +381,7 @@ fn managed_supervisor(entry: const u8[:], path: const u8[:], startup: silly_tran
             listeners
         } else {
             0
-        });
+        }, prepared.ticket_enabled);
     if !descriptor_startup_allowed(live_descriptor_budget(budget)) {
         write_stderr("silly-server: master descriptor budget unavailable\n");
         return false;
@@ -366,13 +394,14 @@ fn managed_supervisor(entry: const u8[:], path: const u8[:], startup: silly_tran
     }
     var activation = activate_site(path, prepared, false);
     var ok = false;
-    if activation.ready {
+    if activation.ready && (prepared.acme.enabled || managed_ticket_owner_start(prepared, config)) {
         if prepared.acme.enabled {
             ok = acme_managed_loop(entry, path, prepared, config, activation, startup);
         } else {
             ok = managed_loop(entry, path, prepared, activation, startup);
         }
     }
+    managed_ticket_owner_close(prepared);
     let released = release_site(path, prepared, activation);
     let retired = retire_pid(lease);
     return ok && released && retired;

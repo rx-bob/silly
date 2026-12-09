@@ -266,6 +266,18 @@ static const struct silly_tls_dispatch *tls_provider(int64_t value) {
     return (const struct silly_tls_dispatch *)(intptr_t)value;
 }
 
+int64_t silly_native_tls_ticket_state(int64_t p, int64_t c, struct silly_ticket_rotation *state) {
+    const struct silly_tls_dispatch *provider = tls_provider(p);
+    return provider->ticket_state && provider->ticket_state(c, state);
+}
+
+int64_t silly_native_tls_ticket_rotate(
+    int64_t p, int64_t c, int64_t expected, int64_t start, int64_t issue_end, int64_t accept_end) {
+    const struct silly_tls_dispatch *provider = tls_provider(p);
+    return provider->ticket_rotate &&
+           provider->ticket_rotate(c, expected, start, issue_end, accept_end);
+}
+
 int64_t silly_native_tls_create(int64_t p, int64_t c, int32_t fd) {
     return tls_provider(p)->create(c, fd);
 }

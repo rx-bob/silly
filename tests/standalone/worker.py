@@ -108,7 +108,7 @@ def cli_checks(binary, cwd, helper):
     assert invoke(binary, cwd, "-v", env=report_env) == version
     expected_directives = [
         "acme", "crash-handler", "crash-handler.wait-pipe-close", "error-log", "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
-        "max-connections", "paths", "pid-file", "silly.file", "stash", "user"]
+        "max-connections", "paths", "pid-file", "silly.file", "ssl-session-resumption", "stash", "user"]
     if sys.platform.startswith("linux"):
         expected_directives.insert(1, "capabilities")
     assert invoke(binary, cwd, "--list-directives", env=report_env).splitlines() == expected_directives
