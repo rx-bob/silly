@@ -1,0 +1,76 @@
+require "LAWS"
+
+implement IdleRetention
+  def init() : StepResult(IdleRetention)
+    StepResult.accepted(IdleRetention.new(state: 0, owner: 0, member: 0, socket: 0, ticket: 0, released: 0, expires: 0, accepted: false))
+  end
+  on recycle(owner: Nat, member: Nat, socket: Nat) do
+    if self.state == 0 and socket > 0
+      self.with(state: 1, owner: owner, member: member, socket: socket, ticket: self.ticket + 1, released: 0, expires: 0, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on release(owner: Nat, member: Nat, socket: Nat, now: Nat, ttl: Nat) do
+    if self.state == 1 and matches(self.owner, self.member, self.socket, owner, member, socket)
+      if ttl == 0
+        self.with(state: 0, owner: 0, member: 0, socket: 0, released: 0, expires: 0, ticket: self.ticket + 1, accepted: true)
+      else
+        self.with(state: 2, released: now, expires: now + ttl, ticket: self.ticket + 1, accepted: true)
+      end
+    else
+      self.with(accepted: false)
+    end
+  end
+  on acquire(owner: Nat, member: Nat, socket: Nat, ticket: Nat, now: Nat, ttl: Nat) do
+    if self.ticket == ticket and eligible(self.state, self.owner, self.member, self.socket, self.released, self.expires, owner, member, socket, now, ttl)
+      self.with(state: 1, released: 0, expires: 0, ticket: self.ticket + 1, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on expire(ticket: Nat, now: Nat) do
+    if due(self.state, self.expires, now) and self.ticket == ticket
+      self.with(state: 0, owner: 0, member: 0, socket: 0, released: 0, expires: 0, ticket: self.ticket + 1, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on close(ticket: Nat) do
+    if self.state == 2 and self.ticket == ticket
+      self.with(state: 0, owner: 0, member: 0, socket: 0, released: 0, expires: 0, ticket: self.ticket + 1, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on cleanup(ticket: Nat) do
+    if self.state != 0 and self.ticket == ticket
+      self.with(state: 0, owner: 0, member: 0, socket: 0, released: 0, expires: 0, ticket: self.ticket + 1, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+end
+
+proof :zero_ineligible do |owner, member, socket, released, expires, now| qed end
+proof :original_deadline_is_exclusive do |owner, member, socket, released, expires, now, ttl| qed end
+proof :caller_deadline_is_exclusive do |owner, member, socket, released, expires, now, ttl| qed end
+proof :active_does_not_expire do |expires, now| qed end
+proof :wrong_owner_cannot_acquire do |owner, other, member, socket, released, expires, now, ttl| qed end
+proof :wrong_member_cannot_acquire do |owner, member, other, socket, released, expires, now, ttl| qed end
+proof :wrong_socket_cannot_acquire do |owner, member, socket, other, released, expires, now, ttl| qed end
+proof :release_refreshes_age do qed end
+proof :zero_release_retires do qed end
+proof :reuse_consumes_ticket do qed end
+proof :second_acquire_cannot_reuse do qed end
+proof :equality_rejects_acquire do qed end
+proof :stale_ticket_does_not_expire do qed end
+proof :stale_socket_close_cannot_damage_replacement do qed end
+proof :current_idle_expires_at_equality do qed end
+proof :duplicate_release_does_not_extend_interval do qed end
+proof :cleanup_releases_active do qed end
+proof :duplicate_cleanup_ignored do qed end
+proof :stale_cleanup_cannot_damage_active_replacement do qed end
+proof :stale_close_is_noop do |owner, member, socket, current, event, released, expires| qed end
+proof :reacquisition_consumes_once do |owner, member, socket, current, now, ttl, released, expires| qed end
+proof :release_rebases_deadline do |owner, member, socket, current, now, ttl| qed end
