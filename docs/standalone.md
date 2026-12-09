@@ -1018,13 +1018,16 @@ in a clean Python exec; only precisely matching handles are distinguished
 from service-owned descriptors. Native helper checks permit none.
 
 On Darwin arm64, build the same wire client using the installed OpenSSL 3
-headers and libraries, and exercise a fresh prefix on the build host:
+headers and libraries, and exercise a fresh prefix on the build host. Use
+a controller Python linked with OpenSSL and TLS 1.3 support, not the older
+system Python linked with LibreSSL:
 
 ```sh
 openssl_prefix=/opt/homebrew/opt/openssl@3
 cc -O2 -I"$openssl_prefix/include" tests/standalone/ocsp/native/wire_client.c \
     -L"$openssl_prefix/lib" -lssl -lcrypto -o /tmp/ocsp-wire-client
-OPENSSL="$openssl_prefix/bin/openssl" python3 tests/standalone/distribution/phase3.py \
+phase_python=/opt/homebrew/bin/python3
+OPENSSL="$openssl_prefix/bin/openssl" "$phase_python" tests/standalone/distribution/phase3.py \
     "$old_archive" "$old_sha256" "$next_archive" "$next_sha256" \
     --tools "$ca_tools" --wire-client /tmp/ocsp-wire-client
 ```
