@@ -156,18 +156,31 @@ def prepare_openssl_search_paths(repo: Path, env: dict[str, str]) -> None:
             env[key] = os.pathsep.join(combined)
 
 
-def prepare_deterministic_compiler(env: dict[str, str], directory: Path) -> None:
+def prepare_deterministic_compiler(env: dict[str, str], directory: Path, source_stage: Path,
+                                  target: str) -> None:
     real_cc = shutil.which(env.get("GOOSE_CC", "cc"), path=env.get("PATH"))
     if not real_cc:
         raise BuildError("a C compiler is required (set GOOSE_CC or provide cc)")
     env["SILLY_DISTRIBUTION_REAL_CC"] = real_cc
+    env["SILLY_SOURCE_STAGE"] = str(source_stage.resolve())
+    env["SILLY_LINK_NORMALIZATION"] = "-Wl,-no_uuid" if target == "darwin" else "-Wl,--build-id=sha1"
     wrapper = directory / "cc-no-macho-uuid"
     with wrapper.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write(
             "#!/usr/bin/env python3\n"
             "import os, sys\n"
-            "args = [os.environ['SILLY_DISTRIBUTION_REAL_CC'], *sys.argv[1:]]\n"
-            "if '-c' not in sys.argv[1:]: args.append('-Wl,-no_uuid')\n"
+            "args = list(sys.argv[1:])\n"
+            "prefix = os.environ.get('SILLY_SOURCE_STAGE', '').encode()\n"
+            "if prefix:\n"
+            "  for path in args:\n"
+            "    if path.endswith('.c') and os.path.isfile(path):\n"
+            "      with open(path, 'rb+') as source:\n"
+            "        content = source.read()\n"
+            "        normalized = content.replace(prefix, b'@silly-source@')\n"
+            "        if normalized != content:\n"
+            "          source.seek(0); source.write(normalized); source.truncate()\n"
+            "args = [os.environ['SILLY_DISTRIBUTION_REAL_CC'], *args]\n"
+            "if '-c' not in sys.argv[1:]: args.append(os.environ['SILLY_LINK_NORMALIZATION'])\n"
             "os.execv(args[0], args)\n")
     wrapper.chmod(0o755)
     env["GOOSE_CC"] = str(wrapper)
@@ -212,17 +225,79 @@ def replace_identity(stage: Path, version: str, revision: str) -> None:
         stream.write(source)
 
 
-def dependency_report(binary: Path, target: str, repo: Path, env: dict[str, str]) -> tuple[list[str], str | None]:
+def darwin_dependencies(binary: Path, repo: Path, env: dict[str, str]) -> list[dict[str, str]]:
+    def loads(image: Path) -> list[str]:
+        output = run(["otool", "-L", str(image)], cwd=repo, env=env).stdout.splitlines()[1:]
+        return [line.strip().split(" (compatibility version", 1)[0] for line in output]
+
+    def rpaths(image: Path) -> list[str]:
+        output = run(["otool", "-l", str(image)], cwd=repo, env=env).stdout
+        return re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path ([^\s]+)", output)
+
+    def resolve(name: str, image: Path, search_paths: list[str]) -> Path | None:
+        candidates: list[Path] = []
+        if name.startswith("/"):
+            candidates.append(Path(name))
+        elif name.startswith("@loader_path/"):
+            candidates.append(image.parent / name.removeprefix("@loader_path/"))
+        elif name.startswith("@executable_path/"):
+            candidates.append(binary.parent / name.removeprefix("@executable_path/"))
+        elif name.startswith("@rpath/"):
+            suffix = name.removeprefix("@rpath/")
+            for entry in search_paths:
+                if entry.startswith("@loader_path"):
+                    base = image.parent / entry.removeprefix("@loader_path").lstrip("/")
+                elif entry.startswith("@executable_path"):
+                    base = binary.parent / entry.removeprefix("@executable_path").lstrip("/")
+                else:
+                    base = Path(entry)
+                candidates.append(base / suffix)
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate.resolve()
+        return None
+
+    pending: list[tuple[Path, list[str]]] = [(binary.resolve(), [])]
+    seen: set[Path] = set()
+    closure: dict[tuple[str, str], None] = {}
+    while pending:
+        image, inherited = pending.pop()
+        if image in seen:
+            continue
+        seen.add(image)
+        local_rpaths = inherited + rpaths(image)
+        for name in loads(image):
+            resolved = resolve(name, image, local_rpaths)
+            system = name.startswith(("/System/Library/", "/usr/lib/"))
+            if resolved is None and not system:
+                raise BuildError(f"cannot resolve Darwin runtime dependency {name} from {image}")
+            path_text = str(resolved) if resolved else name
+            if str(repo) in path_text or "/silly-release-" in path_text:
+                raise BuildError(f"runtime dependency points into build/source storage: {path_text}")
+            closure[(name, path_text)] = None
+            if resolved is not None and not system:
+                pending.append((resolved, local_rpaths))
+    if not any("libssl" in name or "libcrypto" in name for name, _ in closure):
+        raise BuildError("built image does not declare its OpenSSL runtime dependency")
+    return [{"load_path": name, "resolved_path": resolved} for name, resolved in sorted(closure)]
+
+
+def macos_load_floor(binary: Path, repo: Path, env: dict[str, str]) -> dict[str, str]:
+    output = run(["otool", "-l", str(binary)], cwd=repo, env=env).stdout
+    section = re.search(r"cmd LC_BUILD_VERSION\s+cmdsize \d+\s+platform \w+\s+minos ([^\s]+)\s+sdk ([^\s]+)", output)
+    if section:
+        return {"minimum_os": section.group(1), "sdk": section.group(2)}
+    legacy = re.search(r"cmd LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version ([^\s]+)\s+sdk ([^\s]+)", output)
+    if not legacy:
+        raise BuildError("cannot determine Mach-O minimum macOS and SDK from load commands")
+    return {"minimum_os": legacy.group(1), "sdk": legacy.group(2)}
+
+
+def dependency_report(binary: Path, target: str, repo: Path, env: dict[str, str]) -> tuple[list[object], str | None, str | None]:
     if target == "darwin":
-        result = run(["otool", "-L", str(binary)], cwd=repo, env=env)
-        lines = result.stdout.splitlines()[1:]
-        deps = [line.strip().split(" (compatibility version", 1)[0] for line in lines]
-        if any(str(repo) in dep for dep in deps):
-            raise BuildError("built Mach-O image depends on the source checkout")
-        openssl = next((dep for dep in deps if "libssl" in dep or "libcrypto" in dep), None)
-        if openssl is None:
-            raise BuildError("built image does not declare its OpenSSL runtime dependency")
-        return deps, openssl
+        deps = darwin_dependencies(binary, repo, env)
+        openssl = next((entry["resolved_path"] for entry in deps if "libssl" in entry["load_path"] or "libcrypto" in entry["load_path"]), None)
+        return deps, openssl, None
     result = run(["ldd", str(binary)], cwd=repo, env=env)
     if "not found" in result.stdout:
         raise BuildError(f"unresolved Linux runtime dependency:\n{result.stdout}")
@@ -234,7 +309,7 @@ def dependency_report(binary: Path, target: str, repo: Path, env: dict[str, str]
     readelf = run(["readelf", "--version-info", str(binary)], cwd=repo, env=env).stdout
     versions = re.findall(r"GLIBC_(\d+(?:\.\d+)+)", readelf)
     glibc_floor = max(versions, key=lambda version: tuple(int(part) for part in version.split("."))) if versions else "unknown"
-    return deps, f"glibc >= {glibc_floor}"
+    return deps, next((dep for dep in deps if "libssl.so.3" in dep), None), glibc_floor
 
 
 def write_archive(stage: Path, archive_path: Path, root_name: str, epoch: int) -> None:
@@ -252,7 +327,6 @@ def write_archive(stage: Path, archive_path: Path, root_name: str, epoch: int) -
                     rel = path.relative_to(stage)
                     arcname = f"{root_name}/{rel.as_posix()}"
                     info = tar.gettarinfo(str(path), arcname)
-                    info.uid = info.gid = 0
                     info.uname = info.gname = ""
                     info.mtime = epoch
                     info.pax_headers = {}
@@ -291,11 +365,10 @@ def main() -> int:
             raise BuildError(f"refusing to overwrite existing archive: {archive_path}")
 
         with tempfile.TemporaryDirectory(prefix="silly-release-") as temporary:
-            if target == "darwin":
-                prepare_deterministic_compiler(env, Path(temporary))
-            toolchain = capture_toolchain(repo, env, target)
             stage = Path(temporary) / "source"
             stage.mkdir()
+            prepare_deterministic_compiler(env, Path(temporary), stage, target)
+            toolchain = capture_toolchain(repo, env, target)
             extract_checkout(repo, stage, quill_revision)
             replace_identity(stage, args.version, revision)
             payload = stage / "release"
@@ -306,16 +379,35 @@ def main() -> int:
             command = [shutil.which("goose", path=build_env["PATH"]), "build",
                        "cmd/silly-server/main.goose", "--offline", "-O2", "-o", str(binary)]
             run(command, cwd=stage, env=build_env)
-            deps, openssl_runtime = dependency_report(binary, target, stage, build_env)
+            deps, openssl_runtime, glibc_minimum = dependency_report(binary, target, stage, build_env)
+            binary_digest = sha256(binary)
+            version_report = run([str(binary), "--version"], cwd=stage, env=build_env).stdout
+            tls_version = next((line.removeprefix("TLS library: ") for line in version_report.splitlines()
+                                if line.startswith("TLS library: ")), None)
+            if not tls_version:
+                raise BuildError("silly-server --version did not report the linked TLS runtime")
+            load_floor = macos_load_floor(binary, stage, build_env) if target == "darwin" else None
             for name in EXPECTED_FILES:
                 source = stage / name
                 if not source.is_file():
                     raise BuildError(f"release input is missing: {name}")
-                dest = payload / Path(name).name if name in ("LICENSE", "standalone.md", "install.sh") else payload / name.removeprefix("scripts/distribution/")
+                if name in ("LICENSE", "install.sh") or name == "docs/standalone.md":
+                    dest = payload / Path(name).name
+                else:
+                    dest = payload / name.removeprefix("scripts/distribution/")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, dest)
                 if name.endswith("install.sh"):
                     dest.chmod(0o755)
+            goose_path = shutil.which("goose", path=build_env["PATH"])
+            if not goose_path:
+                raise BuildError("Goose executable disappeared from PATH during packaging")
+            goose_license = Path(goose_path).resolve().parent / "LICENSE"
+            if not goose_license.is_file():
+                raise BuildError(f"Goose distribution license is missing: {goose_license}")
+            notices = payload / "notices"
+            notices.mkdir()
+            shutil.copyfile(goose_license, notices / "GOOSE-LICENSE")
             # Keep the original example hierarchy while exposing it directly in the archive root.
             manifest = {
                 "format": 1,
@@ -327,8 +419,13 @@ def main() -> int:
                 "architecture": arch,
                 "build_epoch": epoch,
                 "toolchain": toolchain,
-                "openssl_runtime": openssl_runtime,
+                "openssl_runtime_load_path": openssl_runtime,
+                "tls_runtime_version": tls_version,
                 "runtime_dependencies": deps,
+                "glibc_minimum": glibc_minimum,
+                "macos_load_floor": load_floor,
+                "notices": ["Goose runtime linked into the executable; notices/GOOSE-LICENSE contains its license.",
+                            "Pinned Quill source is incorporated; its checkout has no separate LICENSE or NOTICE file."],
                 "optional_tools": ["lego 4.26.0 for managed ACME", "atos on macOS or addr2line on Linux for symbolic crash traces"],
                 "build_flags": list(BUILD_FLAGS),
             }
@@ -341,7 +438,7 @@ def main() -> int:
             write_archive(stage / root_name, archive_path, root_name, epoch)
         print(f"archive: {archive_path}")
         print(f"sha256: {sha256(archive_path)}")
-        print(f"payload: {sha256(output_dir / root_name / 'silly-server') if (output_dir / root_name / 'silly-server').exists() else 'see archive listing'}")
+        print(f"payload sha256: {binary_digest}")
         return 0
     except (BuildError, OSError, subprocess.SubprocessError) as error:
         print(f"distribution build: {error}", file=sys.stderr)

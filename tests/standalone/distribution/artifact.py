@@ -62,13 +62,14 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
             tar.extractall(temp)
             root = Path(temp) / expected_name
             binary = root / "silly-server"
-            version_report = run([str(binary), "--version"], cwd=root).stdout
+            runtime_env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": temp, "TMPDIR": temp}
+            version_report = run([str(binary), "--version"], cwd=root, env=runtime_env).stdout
             if f"Release: {version} (" not in version_report:
                 raise RuntimeError("binary --version does not report archive release identity")
-            run([str(binary), "--help"], cwd=root)
-            run([str(binary), "--list-directives"], cwd=root)
+            run([str(binary), "--help"], cwd=root, env=runtime_env)
+            run([str(binary), "--list-directives"], cwd=root, env=runtime_env)
             config = root / "example/silly.conf"
-            run([str(binary), "-t", "-c", str(config)], cwd=root)
+            run([str(binary), "-t", "-c", str(config)], cwd=root, env=runtime_env)
             return digest(binary), version_report
 
 
