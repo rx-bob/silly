@@ -303,6 +303,8 @@ def dependency_report(binary: Path, target: str, repo: Path, env: dict[str, str]
     deps = [re.sub(r"\s+\(0x[0-9a-fA-F]+\)", "", line.strip()) for line in result.stdout.splitlines()]
     if any(str(repo) in dep or "/tmp/" in dep for dep in deps):
         raise BuildError("built ELF image depends on a build or staging directory")
+    if any("libcurl.so" in dep for dep in deps):
+        raise BuildError("built ELF image eagerly loads libcurl before TLS allocator initialization")
     if not any("libssl.so" in dep for dep in deps) or not any("libcrypto.so" in dep for dep in deps):
         raise BuildError("built image does not declare OpenSSL runtime dependencies")
     readelf = run(["readelf", "--version-info", str(binary)], cwd=repo, env=env).stdout
@@ -427,6 +429,7 @@ def main() -> int:
                 "openssl_runtime_load_path": openssl_runtime,
                 "tls_runtime_version": tls_version,
                 "runtime_dependencies": deps,
+                "runtime_late_dependencies": ["libcurl.so.4"] if target == "linux" else [],
                 "glibc_minimum": glibc_minimum,
                 "macos_load_floor": load_floor,
                 "notices": ["Goose runtime linked into the executable; notices/GOOSE-LICENSE contains its license.",

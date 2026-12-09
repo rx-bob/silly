@@ -47,7 +47,9 @@ a POSIX shell, standard filesystem utilities including `file`, and
 symbolizer (`atos` on Darwin or `addr2line` on Linux) improves crash reports;
 lego is only needed for ACME operations. Neither is required for ordinary
 serving. Check archive runtime dependencies with the target tools documented
-in the release report. A digest computed locally identifies bytes but is not a
+in the release report. On Linux, `libcurl.so.4` is declared separately in
+`runtime_late_dependencies` because the client loads it at its first use, after TLS
+allocator initialization. It is not an eager ELF dependency. A digest computed locally identifies bytes but is not a
 signature or proof of publisher identity.
 
 Obtain the expected SHA-256 through a trusted channel separate from the

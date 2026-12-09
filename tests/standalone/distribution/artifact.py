@@ -119,6 +119,9 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
             raise RuntimeError("manifest does not record an OpenSSL 3 runtime")
         if not manifest.get("openssl_runtime_load_path"):
             raise RuntimeError("manifest does not record the linked OpenSSL runtime load path")
+        expected_late = ["libcurl.so.4"] if manifest["os"] == "linux" else []
+        if manifest.get("runtime_late_dependencies") != expected_late:
+            raise RuntimeError("manifest does not record the client provider runtime loading contract")
         for member in members:
             expected_mode = 0o755 if member.isdir() or member.name in (prefix + "silly-server", prefix + "install.sh") else 0o644
             if member.uid != 0 or member.gid != 0 or member.mode != expected_mode:

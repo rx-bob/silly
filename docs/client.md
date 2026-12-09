@@ -7,7 +7,12 @@ import silly_client from "../packages/client";
 ```
 
 `packages/client/client.build` compiles the single native adapter translation unit and links
-`libcurl` and zlib. The core `silly` package does neither. The core consumer executable was
+zlib. On macOS it also links `libcurl`. On Linux it loads `libcurl.so.4` on demand, after
+giving any linked Silly TLS provider an opportunity to install its OpenSSL memory-budget
+allocator. This avoids eager initialization by libcurl's indirect dependencies before
+the allocator is ready. A host that already initialized OpenSSL can still prevent TLS
+budget installation; the TLS provider continues to reject such initialization rather than
+silently removing the budget. The core `silly` package does neither. The core consumer executable was
 built and run on macOS arm64; `otool -L` showed only `libSystem.B.dylib`.
 
 The transport supports arbitrary token methods, buffered and streamed binary uploads,

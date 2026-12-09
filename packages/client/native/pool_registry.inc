@@ -19,6 +19,9 @@ int64_t silly_client_validate_backend(client_bytes url) {
     if (url.len <= (int64_t)authority || copied[authority] == '/') {
         return 0;
     }
+    if (!silly_curl_ready()) {
+        return 0;
+    }
     CURLU *parsed = curl_url();
     if (!parsed) {
         return 0;

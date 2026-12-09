@@ -168,6 +168,38 @@ fn backend_pool_fixture(config: Config&, mode: u8[:]) {
     }
 }
 
+fn tls_client_order_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let source = "tests/client/shared/tls_client_order_fixture.goose";
+    if compile(config, source, mode) {
+        let executable = binary(config, source, mode);
+        for order in["tls-first", "client-first", "validate-first"] {
+            command(config, str("run-tls-client-order-", order, "-", mode),
+                [argument(executable[..]), order, str(directory, "/server.pem"), str(directory, "/server.key")]);
+        }
+    }
+}
+
+fn tls_client_order_shared_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let cache = str("GOOSE_HOME=", config.output, "/cache-", mode);
+    let library = str(config.output, "/libtls-client-order-", mode, ".so");
+    let header = str(config.output, "/tls_client_order.h");
+    let host = str(config.output, "/tls-client-order-host-", mode);
+    let optimization = if mode == "debug" {
+        "-O0"
+    } else {
+        "-O2"
+    };
+    if command(config, str("build-tls-client-order-shared-", mode),
+        ["env", cache, config.goose[..], "build", "tests/client/shared/tls_client_order_fixture.goose",
+        "--offline", "--shared", optimization, "--header", header, "-o", library])
+        && command(config, str("build-tls-client-order-host-", mode),
+        ["cc", "tests/client/shared/tls_client_order_host.c", "-I", config.output,
+        library, "-o", host]) {
+        command(config, str("run-tls-client-order-shared-", mode),
+            [argument(host[..]), "client-first", str(directory, "/server.pem"), str(directory, "/server.key")]);
+    }
+}
+
 fn native_files(config: Config&, mode: u8[:]) {
     let executable = str(config.output, "/native-files-", mode);
     let flag = if mode == "debug" {
@@ -192,7 +224,7 @@ fn client_receipt_exhaustion(config: Config&, mode: u8[:]) {
     };
     if command(config, str("build-client-receipt-exhaustion-", mode),
         ["cc", "-std=c11", flag, "-pthread",
-        "tests/client/shared/receipt_exhaustion.c", "-lcurl", "-lz", "-o", executable]) {
+        "tests/client/shared/receipt_exhaustion.c", "-lcurl", "-lz", "-ldl", "-o", executable]) {
         command(config, str("run-client-receipt-exhaustion-", mode), [argument(executable[..])]);
     }
 }
@@ -399,6 +431,8 @@ fn external_checks(config: Config&, mode: u8[:]) {
                 "tests/integration/general_web/virtual_hosts/virtual_hosts_test.py",
                 binary(config, virtual_hosts, mode)]);
         }
+        tls_client_order_fixture(config, mode, directory);
+        tls_client_order_shared_fixture(config, mode, directory);
         client_fixture(config, mode, true, directory);
     }
     client_fixture(config, mode, false, directory);

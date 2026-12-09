@@ -99,6 +99,7 @@ fn external_fixture(path: u8[:]) -> bool {
         || path == "tests/standalone/ocsp/provider_fixture.goose"
         || path == "tests/standalone/tickets/activity_fixture.goose"
         || path == "tests/standalone/tickets/file_preflight.goose"
+        || ends_with(path, "/tls_client_order_fixture.goose")
         || ends_with(path, "/client_transport_test.goose")
         || ends_with(path, "/client_http_test.goose")
         || path == "tests/client/proxy/backend_pool/wire.goose"

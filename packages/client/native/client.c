@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#include <curl/curl.h>
+#include "curl_loader.h"
 #include <sys/socket.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -1641,6 +1641,9 @@ int64_t silly_client_start(client_ints options, client_bytes ca) {
     char ca_file[CLIENT_URL + 1];
     if (!client_copy_string(ca_file, ca, 1)) {
         return -C_INVALID;
+    }
+    if (!silly_curl_ready()) {
+        return -C_UNSUPPORTED;
     }
     pthread_once(&client_once, client_global_init);
     if (client_global_error) {
