@@ -58,14 +58,30 @@ def running_image(pid, inode, events):
 def configure(port, root, tls=False, server_name=None):
     credentials = ", ssl: {certificate-file: cert.pem, key-file: key.pem}" if tls else ""
     identity = f"server-name: {server_name}\n" if server_name else ""
+    site_header = server_name or "public"
     return f"""listen: {{host: 127.0.0.1, port: {port}{credentials}}}
 pid-file: silly.pid
 error-log: error.log
 {identity}proxy.emit-missing-date-header: OFF
+header.set: "X-Site: {site_header}"
+header.add:
+  - "X-Optional:"
+  - "X-Gone: transient"
+header.setifempty:
+  header: "X-Optional: must-not-replace-present-empty"
+  when: all
+header.unset: [X-Gone, x-obsolete]
 hosts:
   a.test:
+    header.add: "X-Host: a"
     paths:
+      /sequence:
+        - header.add: "X-Sequence: first"
+          file.dir: empty
+        - header.append: "X-Sequence: second"
+          file.dir: {root}
       /:
+        header.merge: "Vary: Origin"
         file.dir: {root}
   b.test:
     paths:
@@ -102,9 +118,22 @@ def wire_response(port, path, expected_status, expected_server, tls=None, header
     finally:
         connection.close()
 
-def identity_cases(port, server_name, expected_body, tls=None):
+def identity_cases(port, server_name, expected_body, tls=None, expected_site="public"):
     headers, body = wire_response(port, "/index.txt", 200, server_name, tls)
     assert body == expected_body, body
+    assert [(name.lower(), value) for name, value in headers if name.lower() == "x-site"] == [
+        ("x-site", expected_site)]
+    assert [value for name, value in headers if name.lower() == "x-optional"] == [""]
+    assert not [value for name, value in headers if name.lower() == "x-gone"]
+    assert [(name.lower(), value) for name, value in headers if name.lower() == "x-host"] == [
+        ("x-host", "a")]
+    vary = [value for name, value in headers if name.lower() == "vary"]
+    assert len(vary) == 1 and "Origin" in [token.strip() for token in vary[0].split(",")], vary
+    sequence_headers, sequence_body = wire_response(port, "/sequence/index.txt", 200,
+                                                    server_name, tls)
+    assert sequence_body == expected_body
+    assert [value for name, value in sequence_headers if name.lower() == "x-sequence"] == [
+        "first, second"]
     last_modified = next(value for name, value in headers if name.lower() == "last-modified")
     _, not_modified = wire_response(port, "/index.txt", 304, server_name, tls,
                                     {"If-Modified-Since": last_modified})
@@ -201,6 +230,7 @@ def run(binary, mode, replacement=None, use_tls=False):
         for name in ("old", "new"):
             (cwd / name).mkdir()
             (cwd / name / "index.txt").write_text(name)
+        (cwd / "empty").mkdir()
         body = b"old generation\n" * (1024 * 1024)
         (cwd / "old" / "large.txt").write_bytes(body)
         with socket.socket() as listener:
@@ -243,6 +273,16 @@ def run(binary, mode, replacement=None, use_tls=False):
             if proc:
                 assert proc.pid == master
             assert get(port, "b.test", tls) == b"new"
+            connection = connect(port, 2, tls)
+            try:
+                connection.request("GET", "/index.txt", headers={"Host": "b.test"})
+                response = connection.getresponse()
+                b_headers = response.getheaders()
+                assert response.status == 200 and response.read() == b"new"
+                assert [value for name, value in b_headers if name.lower() == "x-site"] == ["public"]
+                assert not [value for name, value in b_headers if name.lower() == "x-host"]
+            finally:
+                connection.close()
             if replacement:
                 old_worker = wait_for(lambda: next((pid for pid in children(master)
                                                       if running_image(pid, original_image, events)), None))
@@ -315,7 +355,7 @@ def run(binary, mode, replacement=None, use_tls=False):
                 assert running_image(master, original_image, events)
                 print(f"{mode}: executable inode {original_image} -> {new_image}, worker {old_worker} -> {new_worker}")
 
-            identity_cases(port, "new-edge", b"new", tls)
+            identity_cases(port, "new-edge", b"new", tls, expected_site="new-edge")
             assert [(name, value) for name, value in staged_headers if name.lower() == "server"] == [
                 ("Server", default_server)]
 
@@ -334,6 +374,7 @@ def run(binary, mode, replacement=None, use_tls=False):
                          > prior.count("candidate preparation or handoff failed"))
                 assert get(port, tls=tls) == b"new"
                 assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
+                identity_cases(port, "new-edge", b"new", tls, expected_site="new-edge")
                 if expected_diagnostics:
                     diagnostic = log.read_text()[len(prior):]
                     assert any(message in diagnostic for message in expected_diagnostics), diagnostic
@@ -342,6 +383,11 @@ def run(binary, mode, replacement=None, use_tls=False):
             assert subprocess.run([str(entry), "-t"], cwd=cwd, capture_output=True,
                                   timeout=15).returncode != 0
             rejected()
+            conf.write_text(good.replace("header.set: \"X-Site: public\"",
+                                         "header.set: \"Content-Length: 4\""))
+            assert subprocess.run([str(entry), "-t"], cwd=cwd, capture_output=True,
+                                  timeout=15).returncode != 0
+            rejected("protected", "invalid")
             conf.write_text(good.replace("file.dir: old", "file.dir: missing"))
             rejected()
             alternate_port = port + 1
@@ -429,6 +475,7 @@ def unix_listener(binary):
         for name in ("old", "new"):
             (cwd / name).mkdir()
             (cwd / name / "index.txt").write_text(name)
+        (cwd / "empty").mkdir()
         if os.geteuid() == 0:
             cwd.chmod(0o755)
         path = cwd / "service.sock"
@@ -477,6 +524,7 @@ def replica_exit(binary):
         for name in ("old", "new"):
             (cwd / name).mkdir()
             (cwd / name / "index.txt").write_text(name)
+        (cwd / "empty").mkdir()
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -507,6 +555,7 @@ def descriptor_roles(binary, use_tls=False):
         for name in ("old", "new"):
             (cwd / name).mkdir()
             (cwd / name / "index.txt").write_text(name)
+        (cwd / "empty").mkdir()
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]

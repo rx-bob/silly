@@ -3,6 +3,9 @@ namespace silly;
 import std;
 
 import src.http.response.response_identity;
+import src.policy.header_rewrite;
+import src.policy.response_policy;
+import src.policy.response_policy_types;
 import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_driver;
 import src.runtime.worker.worker_options;
@@ -10,6 +13,7 @@ import src.runtime.worker.worker_options;
 struct LaneReply {
     key: TransferKey,
     informational: bool = false,
+    rewrite_failed: bool = false,
     outcome: ExecutionOutcome = ExecutionOutcome.Completed,
     head: u8[..16384] = [],
     body: u8[..65536] = [],
@@ -54,7 +58,7 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         close_after_reply: work.close_after_reply,
         completion: work.completion,
         host_selection: work.host_selection,
-        response_policy: work.response_policy,
+        response_policy: lane_response_policy(work.response_policy, driver.plan, work.rewrite_leaf),
         ..
     };
     var timing: TimingFacts[1] = [work.timing];
@@ -93,6 +97,7 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
     let outcome = build_lane_response(connection, buffers, options, driver, dispatch, observe, E);
     return LaneReply {
         key: work.key,
+        rewrite_failed: connection.rewrite_failed,
         outcome: outcome,
         head: head[..connection.head_bytes + connection.terminal_bytes],
         body: body[..connection.body_bytes],
@@ -103,6 +108,10 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         timing_pending: connection.timing_pending,
         timing_cap: connection.timing_cap,
     };
+}
+
+fn lane_response_policy<R>(flat: FlatResponsePolicyState, plan: RoutePlan<R>&, leaf: i64) -> ResponsePolicyState {
+    return full_response_policy(flat, plan, leaf);
 }
 
 fn lane_server_options(start: LaneStart) -> ServerOptions {

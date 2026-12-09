@@ -172,6 +172,103 @@ Run `/path/to/silly-server -t` to validate the configuration and then
 curl --fail http://localhost:8080/hello.txt
 ```
 
+## Response header directives
+
+The standalone configuration accepts these directives at the global, host and
+path levels: `header.add`, `header.append`, `header.merge`, `header.set`,
+`header.setifempty`, `header.unset` and `header.unsetunless`. Rules inherit in
+global, host, then path order. Directives at one level run in YAML mapping
+order. A path declared as a sequence of file actions contributes its header
+rules in action order to that path once.
+
+The standalone executable currently serves HTTP/1. The shared rewrite engine's
+HTTP/2 publication path is verified separately by the core wire fixture.
+
+Value directives take `Name: value`. The first colon separates the name from
+the value, and surrounding spaces or tabs on the value are removed. A value
+may be empty or contain more colons. Use a sequence to repeat a directive;
+configuration mappings keep their unique-key rule:
+
+```yaml
+header.add: "X-Site: public"
+header.append:
+  - "X-Trace: edge"
+  - "X-Trace: static"
+header.merge: "Vary: Origin"
+header.set: "X-Mode: production"
+header.setifempty: "X-Optional: default"
+header.unset: [X-Legacy, X-Debug]
+header.unsetunless: [X-Site, X-Trace, Vary]
+hosts:
+  example.test:
+    paths:
+      /:
+        header.merge: "Vary: Accept-Encoding"
+        file.dir: public
+```
+
+`add` appends a field line. `append` adds to the first matching field, joining
+nonempty values with comma-space. `merge` adds a comma-separated member to the
+first matching field only when the complete trimmed member is not already
+present, ignoring ASCII case for that comparison. `set` removes all matching
+lines and adds one at the end. `setifempty` adds a line only when the name is
+absent; an existing empty field still counts as present. Name matching ignores
+ASCII case. Other duplicate lines, including `Set-Cookie`, keep their order.
+
+`unset` takes one name or a sequence of names and removes all matching lines.
+`unsetunless` takes one name or a sequence and retains the listed ordinary
+fields in their original order. An empty `unsetunless` sequence removes all
+ordinary fields. Writer-owned and hop-by-hop fields are protected: directives
+cannot name `Content-Length`, `Transfer-Encoding`, `Connection`, `Trailer`,
+`Upgrade`, `TE`, `Keep-Alive`, `Proxy-Connection`, `HTTP2-Settings`, `Server`
+or `Date`; those fields remain under their existing owners.
+
+The default phase is `final`. A mapping can choose `final`, `early` or `all`;
+`all` applies the rule to both phases. The `header` member accepts the same
+scalar or ordered sequence as the directive itself:
+
+```yaml
+header.add:
+  header:
+    - "Link: </app.css>; rel=preload"
+    - "X-Stage: early"
+  when: early
+header.unset:
+  header: [X-Debug, X-Legacy]
+  when: all
+```
+
+For `unsetunless`, a sequence is one union of retained names, not a series of
+successive filters. Malformed declarations, invalid fields, protected names
+and unsupported phases reject startup or reload with the directive's source
+location. A rejected reload leaves the active configuration in service.
+
+Only status 103 runs the early phase. Status 102 and other eligible
+informational responses keep their existing behavior; automatic 100 and
+upgrade 101 remain protocol-owned. A deferred response can offer one automatic
+103 when an early program is present, subject to the existing informational
+policy and request opt-out. An empty transformed 103 is suppressed. A ready
+synchronous final does not schedule an automatic offer.
+
+The public H2O reference describes extension-level directives, but the pinned
+filter implementation installs only global, host and path rules. Silly
+rejects extension-level header directives for now; reassess at roadmap rank
+60 alongside extension-specific handlers. Fixed emergency wire replies and
+transport failures that do not publish an ordinary response head bypass
+rewrites.
+
+Goose routes use `rewrite_header(operation, name, value, phase)`,
+`remove_header(name, phase)` and `retain_headers(names, phase)`; the default
+phase is `HeaderRewritePhase.Final`. The router owns copied operands and
+compiles inherited phase spans once. Default setup limits permit 128
+declarations and 16384 materialized commands, subject to the router's shared
+1 MiB byte arena and 16384-byte configured line limit. Publication checks
+the active response's count, bytes and line limits on each command. Dynamic
+scratch is used only for joined values: bounded by effective commands
+multiplied by the response header byte limit, plus one temporary join. A
+disabled or empty selected phase does not visit fields or allocate staging.
+
+
 The equivalent JSON flow document is also accepted:
 
 ```json
@@ -316,6 +413,7 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | `max-connections` | global | positive decimal integer, default 16 |
 | `hosts` | global | host map |
 | `paths` | host | prefix map |
+| `header.add`, `header.append`, `header.merge`, `header.set`, `header.setifempty`, `header.unset`, `header.unsetunless` | global, host, path | scalar, sequence, or `header` / `when` mapping |
 | `file.dir` | path | directory path |
 | `file.dirlisting` | global, host, path | ON/OFF, default OFF |
 | `file.custom-handler` | global, host, path | extension map |

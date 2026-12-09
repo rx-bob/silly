@@ -278,23 +278,71 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
     };
 }
 
+fn apply_header_rewrites(router: silly::Router<Route>&, config: Config&, start: i64, count: i64) -> ConfigMark {
+    var failing = ConfigMark {
+    };
+    for offset in count {
+        let rule = config.header_rewrites[start + offset];
+        if rule.operation == silly::HeaderRewrite.UnsetUnless {
+            var names: const u8[:][..] = [];
+            for index in rule.names_count {
+                let operand = config.header_names[rule.names_start + index];
+                names.push(config.header_bytes[operand.start..operand.start + operand.bytes]);
+            }
+            router.retain_headers(names[..], rule.phase);
+        } else {
+            let operand = config.header_names[rule.names_start];
+            let name = config.header_bytes[operand.start..operand.start + operand.bytes];
+            if rule.operation == silly::HeaderRewrite.Unset {
+                router.remove_header(name, rule.phase);
+            } else {
+                let value = config.header_bytes[rule.value_start..rule.value_start + rule.value_bytes];
+                router.rewrite_header(rule.operation, name, value, rule.phase);
+            }
+        }
+        if router.issue.error != silly::RouteError.None {
+            failing = rule.mark;
+            break;
+        }
+    }
+    return failing;
+}
+
 fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
     var failing = ConfigMark {
     };
+    failing = apply_header_rewrites(router, config, config.global_header_start, config.global_header_count);
+    if router.issue.error != silly::RouteError.None {
+        return failing;
+    }
     for index in config.hosts.len {
         let host = config.hosts[index];
         let name = str("site", index);
         router.host(name) {
             scope =>
-            for path in config.paths[host.path_start..host.path_start + host.path_count] {
-                var actions: Route[..64] = [];
-                for index in path.action_count {
-                    actions.push(path.action_start + index);
-                }
-                scope.prefix(path.prefix, actions);
-                if scope.issue.error != silly::RouteError.None {
-                    failing = path.mark;
-                    break;
+            failing = apply_header_rewrites(scope, config, host.header_start, host.header_count);
+            if scope.issue.error == silly::RouteError.None {
+                for path in config.paths[host.path_start..host.path_start + host.path_count] {
+                    var actions: Route[..64] = [];
+                    for index in path.action_count {
+                        actions.push(path.action_start + index);
+                    }
+                    if path.header_count > 0 {
+                        scope.scope(path.prefix) {
+                            path_scope => {
+                                failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
+                                if path_scope.issue.error == silly::RouteError.None {
+                                    path_scope.prefix("", actions);
+                                }
+                            }
+                        }
+                    } else {
+                        scope.prefix(path.prefix, actions);
+                    }
+                    if scope.issue.error != silly::RouteError.None {
+                        failing = path.mark;
+                        break;
+                    }
                 }
             }
         };

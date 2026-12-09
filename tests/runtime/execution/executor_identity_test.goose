@@ -39,7 +39,7 @@ fn reply() -> silly::ExecReply<OwnerTag> {
     };
 }
 
-fn reject_stale(storage: silly::ServerStorage&, config: silly::ServerOptions, owner: silly::ExecutorOwner&) {
+fn reject_stale(storage: silly::ServerStorage&, config: silly::ServerOptions, owner: silly::ExecutorOwner&, plan: silly::RoutePlan<i64>&) {
     for field in 4 {
         var stale = reply();
         if field == 0 {
@@ -54,35 +54,35 @@ fn reject_stale(storage: silly::ServerStorage&, config: silly::ServerOptions, ow
         if field == 3 {
             stale.key.request_generation = 8;
         }
-        assert(!silly::apply_executor_reply(storage, config, owner, stale, 10, silly::default_response_error));
+        assert(!silly::apply_executor_reply(storage, config, owner, stale, 10, plan, silly::default_response_error));
         assert(storage.connections[0].phase == silly::ConnectionPhase.Executing);
         assert(storage.head[0] == 'h');
         assert(storage.body[0] == 'b');
     }
     storage.connections[0].phase = silly::ConnectionPhase.Reading;
-    assert(!silly::apply_executor_reply(storage, config, owner, reply(), 10, silly::default_response_error));
+    assert(!silly::apply_executor_reply(storage, config, owner, reply(), 10, plan, silly::default_response_error));
     storage.connections[0].phase = silly::ConnectionPhase.Executing;
 }
 
-fn adopt_and_reuse(storage: silly::ServerStorage&, config: silly::ServerOptions, owner: silly::ExecutorOwner&) {
+fn adopt_and_reuse(storage: silly::ServerStorage&, config: silly::ServerOptions, owner: silly::ExecutorOwner&, plan: silly::RoutePlan<i64>&) {
     let result = reply();
-    assert(silly::apply_executor_reply(storage, config, owner, result, 10, silly::default_response_error));
+    assert(silly::apply_executor_reply(storage, config, owner, result, 10, plan, silly::default_response_error));
     assert(storage.connections[0].phase == silly::ConnectionPhase.Writing);
     assert(storage.head[..result.head.len] == result.head);
     assert(storage.body[..result.body.len] == result.body);
-    assert(!silly::apply_executor_reply(storage, config, owner, result, 10, silly::default_response_error));
+    assert(!silly::apply_executor_reply(storage, config, owner, result, 10, plan, silly::default_response_error));
     silly::reset_connection(storage.connections[0]);
     assert(storage.connections[0].request_generation == 10);
     storage.connections[0].phase = silly::ConnectionPhase.Executing;
     storage.connections[0].execution_deadline = 100;
-    assert(!silly::apply_executor_reply(storage, config, owner, result, 10, silly::default_response_error));
+    assert(!silly::apply_executor_reply(storage, config, owner, result, 10, plan, silly::default_response_error));
     var next = result;
     next.key.request_generation = 10;
-    assert(silly::apply_executor_reply(storage, config, owner, next, 10, silly::default_response_error));
+    assert(silly::apply_executor_reply(storage, config, owner, next, 10, plan, silly::default_response_error));
     storage.connections[0].generation = 8;
     storage.connections[0].request_generation = 1;
     storage.connections[0].phase = silly::ConnectionPhase.Executing;
-    assert(!silly::apply_executor_reply(storage, config, owner, next, 10, silly::default_response_error));
+    assert(!silly::apply_executor_reply(storage, config, owner, next, 10, plan, silly::default_response_error));
 }
 
 fn run() {
@@ -122,8 +122,18 @@ fn run() {
         ..
     };
     let config = options();
-    reject_stale(storage, config, owner);
-    adopt_and_reuse(storage, config, owner);
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    var plan = silly::prepare(router);
+    reject_stale(storage, config, owner, plan);
+    adopt_and_reuse(storage, config, owner, plan);
 }
 
 fn::main() {

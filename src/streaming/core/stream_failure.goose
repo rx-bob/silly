@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.http.response.response_identity;
+import src.policy.header_rewrite;
 import src.streaming.core.stream_contract;
 
 fn render_owned_stream_failure(selected: StreamFailureResponse&, connection: Connection&,
@@ -18,6 +19,9 @@ fn render_owned_stream_failure(selected: StreamFailureResponse&, connection: Con
     var error = prepare_owned_stream_failure(selected, response);
     if error == ResponseError.None {
         error = apply_response_policy(response, connection.response_policy);
+    }
+    if error == ResponseError.None && !connection.rewrite_failed {
+        error = apply_header_rewrite(response, connection.response_policy.rewrite_final);
     }
     if error == ResponseError.None {
         error = select_response_identity(response, buffers.identity, buffers.date_cache);

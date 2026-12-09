@@ -42,6 +42,8 @@ async function requestHints(path, optout, expected) {
     request.end();
   });
   assert.equal(result.headers[':status'], failed ? 502 : 200);
+  assert.equal(result.headers['x-proxy-rewrite'], 'once');
+  assert.equal(result.headers['x-proxy-early'], undefined);
   if (failed) {
     assert.deepEqual(result.heads.map(head => head[':status']), [103, 103, 102]);
     assert(result.acknowledged);
@@ -65,7 +67,11 @@ async function requestHints(path, optout, expected) {
       assert.equal(result.heads[1].link, '</three>');
       assert.equal(result.heads[2].link, undefined);
     }
-    for (const head of result.heads) assert.equal(head['x-remove'], undefined);
+    for (const head of result.heads) {
+      assert.equal(head['x-remove'], undefined);
+      assert.equal(head['x-proxy-early'], configured && head[':status'] === 103 ? 'once' : undefined);
+      assert.equal(head['x-proxy-rewrite'], undefined);
+    }
   }
   if (gated) assert(result.acknowledged);
 }

@@ -9,6 +9,7 @@ fn publish_lane_reply<Tag>(wake: i32, reply: LaneReply) {
     assert(qput(ExecReply<Tag> {
             key: reply.key,
             informational: reply.informational,
+            rewrite_failed: reply.rewrite_failed,
             outcome: reply.outcome,
             head: reply.head,
             body: reply.body,

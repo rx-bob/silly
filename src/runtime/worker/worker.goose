@@ -74,7 +74,7 @@ fn worker_loop<Tag, D, E, H, O>(storage: ServerStorage&, options: ServerOptions,
             return worker_io_failure(ServerError.Wake, notification);
         }
         let completed = drain_executor_results<Tag>(storage, options, driver, clock.count, E);
-        expire_h2_executions(storage, options, clock.count, E);
+        expire_worker_h2_executions(storage, options, driver, clock.count, E);
         let exhausted = drain_worker_tls_accepts<Tag>(storage.connections, options, clock.count,
             driver_control_epoch(driver), storage.hooks.status_source);
         prepare_poll(storage, silly_transport::Descriptor {

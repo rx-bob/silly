@@ -15,6 +15,245 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
+fn header_ascii_equal_folded(value: const u8[:], upper: const u8[:]) -> bool {
+    if value.len != upper.len {
+        return false;
+    }
+    for index in value.len {
+        var byte = value[index];
+        if byte >= 'a' && byte <= 'z' {
+            byte -= 32;
+        }
+        if byte != upper[index] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn header_name_allowed(name: const u8[:]) -> bool {
+    if !silly::valid_header_name(name) {
+        return false;
+    }
+    for protected in["CONTENT-LENGTH", "TRANSFER-ENCODING", "CONNECTION", "TRAILER", "UPGRADE",
+        "TE", "KEEP-ALIVE", "PROXY-CONNECTION", "HTTP2-SETTINGS", "SERVER", "DATE"] {
+        if header_ascii_equal_folded(name, protected) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn header_operation(name: const u8[:]) -> silly::HeaderRewrite {
+    if name == "header.add" {
+        return silly::HeaderRewrite.Add;
+    }
+    if name == "header.append" {
+        return silly::HeaderRewrite.Append;
+    }
+    if name == "header.merge" {
+        return silly::HeaderRewrite.Merge;
+    }
+    if name == "header.set" {
+        return silly::HeaderRewrite.Set;
+    }
+    if name == "header.setifempty" {
+        return silly::HeaderRewrite.SetIfEmpty;
+    }
+    if name == "header.unset" {
+        return silly::HeaderRewrite.Unset;
+    }
+    return silly::HeaderRewrite.UnsetUnless;
+}
+
+fn header_phase(doc: YamlDocument&, id: i64, phase: silly::HeaderRewritePhase&, result: ConfigResult&) -> bool {
+    if !is_string(doc, id) {
+        return compile_error(result, doc, id, "header when requires final, early or all");
+    }
+    let value = yaml_text(doc, id);
+    if header_ascii_equal_folded(value, "FINAL") {
+        phase = silly::HeaderRewritePhase.Final;
+    } else if header_ascii_equal_folded(value, "EARLY") {
+        phase = silly::HeaderRewritePhase.Early;
+    } else if header_ascii_equal_folded(value, "ALL") {
+        phase = silly::HeaderRewritePhase.All;
+    } else {
+        return compile_error(result, doc, id, "header when requires final, early or all");
+    }
+    return true;
+}
+
+fn append_header_name(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
+    if !is_string(doc, id) {
+        return compile_error(result, doc, id, "header name must be a string");
+    }
+    let name = yaml_text(doc, id);
+    if !header_name_allowed(name) {
+        return compile_error(result, doc, id, "invalid or protected response header name");
+    }
+    if config.header_names.len >= CONFIG_HEADER_REWRITES_MAX || name.len > CONFIG_HEADER_REWRITE_BYTES_MAX
+        || config.header_bytes.len > CONFIG_HEADER_REWRITE_BYTES_MAX - name.len {
+        return compile_error(result, doc, id, "response header rewrite configuration budget exceeded");
+    }
+    let start = config.header_bytes.len;
+    config.header_bytes.append(name);
+    config.header_names.push(HeaderNameConfig {
+            start: start,
+            bytes: name.len
+        });
+    return true;
+}
+
+fn append_header_value(doc: YamlDocument&, id: i64, operation: silly::HeaderRewrite,
+    phase: silly::HeaderRewritePhase, config: Config&, result: ConfigResult&) -> bool {
+    if !is_string(doc, id) {
+        return compile_error(result, doc, id, "header directive operands must be strings");
+    }
+    let operand = yaml_text(doc, id);
+    var name_end: i64 = -1;
+    for index in operand.len {
+        if operand[index] == ':' {
+            name_end = index;
+            break;
+        }
+    }
+    if name_end <= 0 {
+        return compile_error(result, doc, id, "header directive requires Name: value");
+    }
+    let name = operand[..name_end];
+    if !header_name_allowed(name) {
+        return compile_error(result, doc, id, "invalid or protected response header name");
+    }
+    var value_start = name_end + 1;
+    var value_end = operand.len;
+    while value_start < value_end && (operand[value_start] == ' ' || operand[value_start] == '\t') {
+        value_start += 1;
+    }
+    while value_end > value_start && (operand[value_end - 1] == ' ' || operand[value_end - 1] == '\t') {
+        value_end -= 1;
+    }
+    let value = operand[value_start..value_end];
+    if !silly::valid_header_value(value) {
+        return compile_error(result, doc, id, "invalid response header value");
+    }
+    if config.header_rewrites.len >= CONFIG_HEADER_REWRITES_MAX || name.len + value.len > CONFIG_HEADER_REWRITE_BYTES_MAX
+        || config.header_bytes.len > CONFIG_HEADER_REWRITE_BYTES_MAX - name.len - value.len {
+        return compile_error(result, doc, id, "response header rewrite configuration budget exceeded");
+    }
+    let name_start = config.header_bytes.len;
+    config.header_bytes.append(name);
+    let name_index = config.header_names.len;
+    config.header_names.push(HeaderNameConfig {
+            start: name_start,
+            bytes: name.len
+        });
+    let stored_value_start = config.header_bytes.len;
+    config.header_bytes.append(value);
+    config.header_rewrites.push(HeaderRewriteConfig {
+            operation: operation,
+            phase: phase,
+            names_start: name_index,
+            names_count: 1,
+            value_start: stored_value_start,
+            value_bytes: value.len,
+            mark: config_mark(doc, id),
+        });
+    return true;
+}
+
+fn append_header_name_operation(doc: YamlDocument&, id: i64, operation: silly::HeaderRewrite,
+    phase: silly::HeaderRewritePhase, config: Config&, result: ConfigResult&) -> bool {
+    let names_start = config.header_names.len;
+    if is_sequence(doc, id) {
+        var edge = doc.nodes[id].first;
+        while edge >= 0 {
+            let item = doc.edges[edge].value;
+            if !append_header_name(doc, item, config, result) {
+                return false;
+            }
+            edge = doc.edges[edge].next;
+        }
+    } else if !append_header_name(doc, id, config, result) {
+        return false;
+    }
+    let count = config.header_names.len - names_start;
+    if operation == silly::HeaderRewrite.UnsetUnless {
+        if count == 0 && !is_sequence(doc, id) {
+            return compile_error(result, doc, id, "header.unsetunless requires a name or sequence of names");
+        }
+        if config.header_rewrites.len >= CONFIG_HEADER_REWRITES_MAX {
+            return compile_error(result, doc, id, "response header rewrite configuration budget exceeded");
+        }
+        config.header_rewrites.push(HeaderRewriteConfig {
+                operation: operation,
+                phase: phase,
+                names_start: names_start,
+                names_count: count,
+                mark: config_mark(doc, id),
+            });
+    } else {
+        for index in count {
+            if config.header_rewrites.len >= CONFIG_HEADER_REWRITES_MAX {
+                return compile_error(result, doc, id, "response header rewrite configuration budget exceeded");
+            }
+            config.header_rewrites.push(HeaderRewriteConfig {
+                    operation: operation,
+                    phase: phase,
+                    names_start: names_start + index,
+                    names_count: 1,
+                    mark: config_mark(doc, id),
+                });
+        }
+    }
+    return true;
+}
+
+fn read_header_directive(doc: YamlDocument&, key: i64, id: i64, config: Config&, result: ConfigResult&) -> bool {
+    let operation = header_operation(yaml_text(doc, key));
+    var phase = silly::HeaderRewritePhase.Final;
+    var operands = id;
+    if is_mapping(doc, id) {
+        if !allowed_members(doc, id, ["header", "when"]) {
+            return compile_error(result, doc, id, "header mapping accepts only header and when");
+        }
+        operands = member(doc, id, "header");
+        if operands < 0 {
+            return compile_error(result, doc, id, "header mapping requires header");
+        }
+        let when = member(doc, id, "when");
+        if when >= 0 && !header_phase(doc, when, phase, result) {
+            return false;
+        }
+    }
+    if operation == silly::HeaderRewrite.Unset || operation == silly::HeaderRewrite.UnsetUnless {
+        return append_header_name_operation(doc, operands, operation, phase, config, result);
+    }
+    if is_sequence(doc, operands) {
+        var edge = doc.nodes[operands].first;
+        while edge >= 0 {
+            if !append_header_value(doc, doc.edges[edge].value, operation, phase, config, result) {
+                return false;
+            }
+            edge = doc.edges[edge].next;
+        }
+        return true;
+    }
+    return append_header_value(doc, operands, operation, phase, config, result);
+}
+
+fn read_header_rules(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
+    var edge = doc.nodes[id].first;
+    while edge >= 0 {
+        let key = doc.edges[edge].key;
+        let name = yaml_text(doc, key);
+        if starts_with(name, "header.") && !read_header_directive(doc, key, doc.edges[edge].value, config, result) {
+            return false;
+        }
+        edge = doc.edges[edge].next;
+    }
+    return true;
+}
+
 fn ascii_equal_folded(value: const u8[:], expected: const u8[:]) -> bool {
     if value.len != expected.len {
         return false;
@@ -214,6 +453,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     if !read_settings(doc, id, DirectiveScope.Path, settings, result) {
         return false;
     }
+    if !read_header_rules(doc, id, config, result) {
+        return false;
+    }
     var action = ActionConfig {
         mark: config_mark(doc, member(doc, id, "file.dir")),
         directory_policy: settings.listing,
@@ -234,6 +476,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
     var path = PathConfig {
         mark: config_mark(doc, key),
         action_start: config.actions.len,
+        header_start: config.header_rewrites.len,
     };
     if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
         return compile_error(result, doc, key, "invalid path prefix");
@@ -256,6 +499,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         return false;
     }
     path.action_count = config.actions.len - path.action_start;
+    path.header_count = config.header_rewrites.len - path.header_start;
     if path.action_count == 0 {
         return compile_error(result, doc, id, "path requires at least one action");
     }
@@ -269,14 +513,18 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     if !read_settings(doc, id, DirectiveScope.Host, settings, result) {
         return false;
     }
+    var host = HostConfig {
+        mark: config_mark(doc, key),
+        path_start: config.paths.len,
+        header_start: config.header_rewrites.len,
+    };
+    if !read_header_rules(doc, id, config, result) {
+        return false;
+    }
     let listen = member(doc, id, "listen");
     if listen < 0 && !global.has_listener {
         return compile_error(result, doc, id, "host requires a compatible listener");
     }
-    var host = HostConfig {
-        mark: config_mark(doc, key),
-        path_start: config.paths.len,
-    };
     if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
         return compile_error(result, doc, key, "invalid host or host budget exceeded");
     }
@@ -293,6 +541,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     if !is_mapping(doc, paths) || doc.nodes[paths].first < 0 {
         return compile_error(result, doc, id, "host requires nonempty paths");
     }
+    host.header_count = config.header_rewrites.len - host.header_start;
     var edge = doc.nodes[paths].first;
     while edge >= 0 {
         if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
@@ -343,6 +592,11 @@ fn clear_config(config: Config&) {
     config.hosts.clear();
     config.paths.clear();
     config.actions.clear();
+    config.header_rewrites.clear();
+    config.header_names.clear();
+    config.header_bytes.clear();
+    config.global_header_start = 0;
+    config.global_header_count = 0;
     config.extensions.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
@@ -394,6 +648,10 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
         return result;
     }
+    if !read_header_rules(doc, doc.root, config, result) {
+        return result;
+    }
+    config.global_header_count = config.header_rewrites.len;
     if !read_response_identity(doc, config, result)
         || !read_acme(doc, config.acme, result)
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)

@@ -350,6 +350,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
                 bytes: connection.informational_bytes,
                 configured_fields: driver.lifecycle.plan.early_fields,
                 configured_bytes: driver.lifecycle.plan.bytes,
+                rewrite_early: connection.response_policy.rewrite_early,
             };
             let offer: InformationalOffer? = if slot.deferred {
                 interim

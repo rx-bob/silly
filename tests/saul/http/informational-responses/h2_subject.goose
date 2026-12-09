@@ -159,8 +159,18 @@ fn h2_reuse(output: u8[>..]&, storage: silly::ServerStorage&, old: silly::H2Stre
         ..
     };
     reply.head.append([32, 8, 3, '1', '0', '2']);
-    assert(!silly::apply_h2_executor_reply(storage, silly::ServerOptions {
-        }, executor, reply, 0, silly::default_response_error));
+    var empty_entries: silly::RouteEntry<silly::NoState>[>..] = [];
+    var empty_segments: silly::RouteSegment[>..] = [];
+    var empty_bytes: u8[>..] = [];
+    var empty_router = silly::Router<silly::NoState> {
+        entries: empty_entries,
+        segments: empty_segments,
+        bytes: empty_bytes,
+        ..
+    };
+    var empty_plan = silly::prepare(empty_router);
+    assert(!silly::apply_h2_executor_reply<silly::IoOwner0, silly::NoState>(storage, silly::ServerOptions {
+        }, executor, reply, 0, empty_plan, silly::default_response_error));
     assert(silly::h2_stream_current(owner.streams, key));
     assert(owner.requests[key.slot].informational.used == 0);
     offer(output, h2_projection(owner, key, 0, outcome), old.slot_generation as i64, 102, 0, SECOND_H2_BYTES);

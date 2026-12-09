@@ -4,6 +4,8 @@ import src.http.response.response_identity;
 import src.http.response.response_wire_types;
 import src.http2.session.connection;
 import src.http2.session.response.encoding;
+import src.policy.header_rewrite;
+import src.policy.response_policy_headers;
 import src.policy.response_policy_types;
 import src.request.headers.headers;
 import src.response.response;
@@ -11,7 +13,7 @@ import src.streaming.core.stream_driver;
 import src.streaming.metadata.stream_metadata;
 
 fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, session: H2ConnectionState&,
-    owner: H2OwnerStorage&) -> bool {
+    owner: H2OwnerStorage&, response_policy: ResponsePolicyState) -> bool {
     let metadata = slot.producer.continuation.metadata;
     var fields: HeaderField[>..] = [];
     var bytes: u8[>..] = [];
@@ -29,6 +31,9 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
     if restore_stream_headers(slot, response) != ResponseError.None {
         return false;
     }
+    if apply_response_policy(response, response_policy) != ResponseError.None {
+        return false;
+    }
     var options = ResponseWireOptions {
         request_method: slot.request_method,
         stream_length: metadata.representation_length,
@@ -39,6 +44,9 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
     }
     if request.timing.len > 0 && request.policy.server_timing != ServerTiming.Off {
         request.timing[0].proxy = metadata.proxy_timing_early;
+    }
+    if apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None {
+        return false;
     }
     if select_response_identity(response, owner.identity, owner.date_cache, metadata.upstream) != ResponseError.None {
         return false;

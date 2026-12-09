@@ -1,0 +1,281 @@
+namespace silly;
+
+import.header_rewrite_types;
+import src.http.core.http_headers;
+import src.policy.response_policy;
+import src.request.headers.headers;
+import src.response.response;
+import src.routing.router.access_log_declaration;
+import src.routing.types.access_log_plan;
+import src.routing.types.route_types;
+
+fn header_rewrite_protected(name: u8[:]) -> bool {
+    for protected in["Content-Length", "Transfer-Encoding", "Connection", "Trailer",
+        "Upgrade", "TE", "Keep-Alive", "Proxy-Connection", "HTTP2-Settings", "Server", "Date"] {
+        if header_name_equal(name, protected) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn header_rewrite_ready<R>(router: Router<R>&, phase: HeaderRewritePhase) -> bool {
+    if router.issue.error != RouteError.None {
+        return false;
+    }
+    if router.prepared {
+        route_fail(router, RouteError.AlreadyPrepared);
+    } else if !valid_route_limits(router.limits) {
+        route_fail(router, RouteError.InvalidLimits);
+    } else if router.rewrite_declarations.len >= router.limits.header_rewrites_max {
+        route_fail(router, RouteError.PolicyLimit);
+    } else if router.current_access_path_scope < 0 || !literal_policy_prefix(router)
+        || (phase != HeaderRewritePhase.Final && phase != HeaderRewritePhase.Early
+        && phase != HeaderRewritePhase.All) {
+        route_fail(router, RouteError.InvalidPolicy);
+    }
+    return router.issue.error == RouteError.None;
+}
+
+fn header_rewrite_name_valid(name: u8[:]) -> bool {
+    return valid_header_name(name) && !header_rewrite_protected(name);
+}
+
+fn register_header_rewrite<R>(router: Router<R>&, operation: HeaderRewrite,
+    name: u8[:], value: u8[:], phase: HeaderRewritePhase) {
+    if router.bytes.len > router.limits.storage_bytes_max
+        || name.len > router.limits.storage_bytes_max - router.bytes.len
+        || value.len > router.limits.storage_bytes_max - router.bytes.len - name.len {
+        route_fail(router, RouteError.StorageLimit);
+        return;
+    }
+    access_log_scope_root(router);
+    let name_start = router.bytes.len;
+    for byte in name {
+        router.bytes.push(header_lower(byte));
+    }
+    let value_start = router.bytes.len;
+    router.bytes.append(value);
+    router.rewrite_declarations.push(HeaderRewriteDeclaration {
+            command: HeaderRewriteCommand {
+                operation: operation,
+                name_start: name_start,
+                name_bytes: name.len,
+                value_start: value_start,
+                value_bytes: value.len,
+            },
+            phase: phase,
+            scope: router.current_access_path_scope,
+        });
+}
+
+fn rewrite_header<R>(router: Router<R>&, operation: HeaderRewrite, name: u8[:],
+    value: u8[:], phase: HeaderRewritePhase = HeaderRewritePhase.Final) {
+    if !header_rewrite_ready(router, phase) {
+        return;
+    }
+    if (operation != HeaderRewrite.Add && operation != HeaderRewrite.Append
+        && operation != HeaderRewrite.Merge && operation != HeaderRewrite.Set
+        && operation != HeaderRewrite.SetIfEmpty)
+        || !header_rewrite_name_valid(name) || !valid_header_value(value) {
+        route_fail(router, RouteError.InvalidPolicy);
+        return;
+    }
+    let trimmed = trim_http_space(value);
+    let available = router.limits.header_rewrite_line_bytes_max - 4;
+    if name.len > available || trimmed.len > available - name.len {
+        route_fail(router, RouteError.StorageLimit);
+        return;
+    }
+    register_header_rewrite(router, operation, name, trimmed, phase);
+}
+
+fn remove_header<R>(router: Router<R>&, name: u8[:],
+    phase: HeaderRewritePhase = HeaderRewritePhase.Final) {
+    if !header_rewrite_ready(router, phase) {
+        return;
+    }
+    if !header_rewrite_name_valid(name) {
+        route_fail(router, RouteError.InvalidPolicy);
+        return;
+    }
+    if name.len > router.limits.header_rewrite_line_bytes_max - 4 {
+        route_fail(router, RouteError.StorageLimit);
+        return;
+    }
+    register_header_rewrite(router, HeaderRewrite.Unset, name, "", phase);
+}
+
+fn retain_headers<R>(router: Router<R>&, names: const u8[:][:],
+    phase: HeaderRewritePhase = HeaderRewritePhase.Final) {
+    if !header_rewrite_ready(router, phase) {
+        return;
+    }
+    var joined: u8[>..] = [];
+    for index in names.len {
+        let name = names[index];
+        if !header_rewrite_name_valid(name) {
+            route_fail(router, RouteError.InvalidPolicy);
+            return;
+        }
+        if name.len > router.limits.header_rewrite_line_bytes_max - 4 {
+            route_fail(router, RouteError.StorageLimit);
+            return;
+        }
+        let separator = if index > 0 {
+            1
+        } else {
+            0
+        };
+        let available = router.limits.storage_bytes_max - router.bytes.len - joined.len;
+        if separator > available || name.len > available - separator {
+            route_fail(router, RouteError.StorageLimit);
+            return;
+        }
+        if index > 0 {
+            joined.push(',');
+        }
+        joined.append(name);
+    }
+    register_header_rewrite(router, HeaderRewrite.UnsetUnless, joined, "", phase);
+}
+
+fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
+    phase: HeaderRewritePhase) -> HeaderRewriteSpan {
+    let parent = router.access_log_path_scopes[leaf].parent;
+    var has_local = false;
+    for declaration in router.rewrite_declarations {
+        if declaration.scope == leaf
+            && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
+            has_local = true;
+            break;
+        }
+    }
+    if !has_local {
+        if parent < 0 {
+            return HeaderRewriteSpan {
+            };
+        }
+        let inherited = router.rewrite_selections[parent];
+        return if phase == HeaderRewritePhase.Early {
+            inherited.early
+        } else {
+            inherited.final
+        };
+    }
+    var lineage: i64[>..] = [];
+    var current = leaf;
+    while current >= 0 {
+        lineage.push(current);
+        current = router.access_log_path_scopes[current].parent;
+    }
+    let start = router.rewrite_commands.len;
+    var index = lineage.len;
+    while index > 0 {
+        index -= 1;
+        for declaration in router.rewrite_declarations {
+            if declaration.scope == lineage[index]
+                && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
+                if router.rewrite_commands.len >= router.limits.header_rewrite_commands_max {
+                    route_fail(router, RouteError.PolicyLimit);
+                    return HeaderRewriteSpan {
+                    };
+                }
+                router.rewrite_commands.push(declaration.command);
+            }
+        }
+    }
+    return HeaderRewriteSpan {
+        start: start,
+        count: router.rewrite_commands.len - start
+    };
+}
+
+fn prepare_header_rewrites<R>(router: Router<R>&) {
+    if router.rewrite_declarations.len == 0 || router.issue.error != RouteError.None
+        || router.rewrite_selections.len != 0 {
+        return;
+    }
+    if router.access_scope_overflow {
+        route_fail(router, RouteError.PolicyLimit);
+        return;
+    }
+    for leaf in router.access_log_path_scopes.len {
+        let final = prepare_header_rewrite_phase(router, leaf, HeaderRewritePhase.Final);
+        let early = prepare_header_rewrite_phase(router, leaf, HeaderRewritePhase.Early);
+        if router.issue.error != RouteError.None {
+            router.rewrite_commands.clear();
+            router.rewrite_selections.clear();
+            return;
+        }
+        router.rewrite_selections.push(HeaderRewriteSelection {
+                final: final,
+                early: early
+            });
+    }
+}
+
+fn header_rewrite_leaf<R>(plan: RoutePlan<R>, scope: i64, route_id: i64, path: u8[:]) -> i64 {
+    if plan.rewrite_selections.len == 0 {
+        return -1;
+    }
+    if route_id >= 0 && route_id < plan.rewrite_route_scopes.len {
+        return plan.rewrite_route_scopes[route_id];
+    }
+    var selected: i64 = 0;
+    var longest: i64 = -1;
+    for id in plan.rewrite_path_scopes.len {
+        let candidate = plan.rewrite_path_scopes[id];
+        if candidate.host_scope != scope {
+            continue;
+        }
+        let prefix = plan.bytes[candidate.prefix_start..candidate.prefix_start + candidate.prefix_bytes];
+        if candidate.prefix_bytes > longest && access_log_prefix_matches(prefix, path) {
+            selected = id;
+            longest = candidate.prefix_bytes;
+        }
+    }
+    return selected;
+}
+
+fn header_rewrite_program<R>(plan: RoutePlan<R>, leaf: i64, phase: HeaderRewritePhase) -> HeaderRewriteProgram {
+    if leaf < 0 || leaf >= plan.rewrite_selections.len {
+        return HeaderRewriteProgram {
+        };
+    }
+    let selection = plan.rewrite_selections[leaf];
+    let span = if phase == HeaderRewritePhase.Early {
+        selection.early
+    } else {
+        selection.final
+    };
+    if span.count == 0 {
+        return HeaderRewriteProgram {
+        };
+    }
+    return HeaderRewriteProgram {
+        commands: plan.rewrite_commands[span.start..span.start + span.count],
+        bytes: plan.bytes,
+    };
+}
+
+fn global_header_rewrite<R>(plan: RoutePlan<R>, phase: HeaderRewritePhase) -> HeaderRewriteProgram {
+    return header_rewrite_program(plan, 0, phase);
+}
+
+fn global_header_rewrite(driver: NoState&, phase: HeaderRewritePhase) -> HeaderRewriteProgram {
+    return HeaderRewriteProgram {
+    };
+}
+
+fn global_header_rewrite<R, A>(driver: RouteDriver<R, A> & , phase: HeaderRewritePhase) -> HeaderRewriteProgram {
+    return global_header_rewrite(driver.plan, phase);
+}
+
+fn global_header_rewrite<R, A>(driver: LifecycleDriver<R, A> & , phase: HeaderRewritePhase) -> HeaderRewriteProgram {
+    return global_header_rewrite(driver.plan, phase);
+}
+
+fn global_header_rewrite<R, A, S>(driver: StreamDriver<R, A, S> & , phase: HeaderRewritePhase) -> HeaderRewriteProgram {
+    return global_header_rewrite(driver.lifecycle.plan, phase);
+}

@@ -10,10 +10,18 @@ import src.http2.session.admission.permits;
 import src.http2.session.requests;
 import src.http2.session.response.encoding;
 import src.observability.status.counters;
+import src.policy.header_rewrite;
+import src.policy.response_policy;
 import src.request.headers.headers;
 import src.response.response;
 import src.runtime.core.runtime_control;
+import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
+
+fn full_response_policy<R, A, S>(policy: FlatResponsePolicyState, driver: StreamDriver<R, A, S> & ,
+    leaf: i64) -> ResponsePolicyState {
+    return full_response_policy(policy, driver.lifecycle.plan, leaf);
+}
 
 fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, options: ServerOptions, driver: D&) -> bool {
     let head = h2_request_head(request.headers);
@@ -40,8 +48,12 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
     if request.admission.status == 0 && request.expectation == 417 {
         request.admission.status = 417;
     }
-    request.policy = if auth_denied {
+    let response_policy = if auth_denied {
+        let selected_policy = resolve_response_policy(driver, parsed, views, admission);
         ResponsePolicyState {
+            rewrite_leaf: selected_policy.rewrite_leaf,
+            rewrite_final: selected_policy.rewrite_final,
+            rewrite_early: selected_policy.rewrite_early,
             emit_request_errors: global_request_errors(driver),
             server_timing: global_server_timing(driver),
             ..
@@ -49,6 +61,8 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
     } else {
         resolve_response_policy(driver, parsed, views, admission)
     };
+    request.rewrite_leaf = response_policy.rewrite_leaf;
+    request.policy = flat_response_policy(response_policy);
     h2_capture_access(request, connection, driver, parsed, admission);
     request.head_valid = true;
     return true;
@@ -266,9 +280,11 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
     request.informational.bytes_max = turn.options.limits.header_bytes_max;
     request.informational.line_max = turn.options.limits.header_line_bytes_max;
     request.informational.peer_limit = session.settings.max_header_list_size;
+    let response_policy = full_response_policy(request.policy, driver, request.rewrite_leaf);
     var interim = InformationalOffer {
         state: request.informational,
         bytes: h2_informational_payload(owner, app.key.slot),
+        rewrite_early: response_policy.rewrite_early,
     };
     let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
     if !allowed {
@@ -291,11 +307,17 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         E(response, failure);
     }
     let cap = turn.options.response_head_bytes_max;
-    if response_failure(response, driver_streaming(driver)).error != ResponseError.None
-        || apply_response_policy(response, request.policy) != ResponseError.None {
+    let deferred_identity = identity_deferred(driver, response);
+    if response_failure(response, driver_streaming(driver)).error != ResponseError.None {
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
-    if !identity_deferred(driver, response)
+    if !deferred_identity && apply_response_policy(response, response_policy) != ResponseError.None {
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    if !deferred_identity && apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None {
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    if !deferred_identity
         && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None {
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }

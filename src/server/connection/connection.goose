@@ -93,6 +93,7 @@ struct Connection {
     first_request_failure: u8[..40] = [],
     response_policy: ResponsePolicyState = ResponsePolicyState {
     },
+    rewrite_failed: bool = false,
     informational_bytes: u8[:] = EMPTY_INFORMATIONAL_STORAGE,
     informational: InformationalOutput = InformationalOutput {
     },

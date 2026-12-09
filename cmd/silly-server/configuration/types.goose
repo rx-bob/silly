@@ -7,6 +7,8 @@ const CONFIG_EXTENSIONS_MAX = 4096;
 const CONFIG_PATHS_MAX = 1024;
 const CONFIG_EXTENSION_SCOPE_MAX = 128;
 const CONFIG_MATERIALIZED_RULES_MAX = 65536;
+const CONFIG_HEADER_REWRITES_MAX = 4096;
+const CONFIG_HEADER_REWRITE_BYTES_MAX = 65536;
 
 const UNIX_PATH_STORAGE = 255;
 const ACCOUNT_NAME_BYTES_MAX = 255;
@@ -72,6 +74,8 @@ struct HostConfig {
     name: u8[..255] = [],
     path_start: i64 = 0,
     path_count: i64 = 0,
+    header_start: i64 = 0,
+    header_count: i64 = 0,
 }
 
 struct PathConfig {
@@ -80,6 +84,24 @@ struct PathConfig {
     prefix: u8[..8192] = [],
     action_start: i64 = 0,
     action_count: i64 = 0,
+    header_start: i64 = 0,
+    header_count: i64 = 0,
+}
+
+struct HeaderNameConfig {
+    start: i64 = 0,
+    bytes: i64 = 0,
+}
+
+struct HeaderRewriteConfig {
+    operation: silly::HeaderRewrite = silly::HeaderRewrite.Set,
+    phase: silly::HeaderRewritePhase = silly::HeaderRewritePhase.Final,
+    names_start: i64 = 0,
+    names_count: i64 = 0,
+    value_start: i64 = 0,
+    value_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct ActionConfig {

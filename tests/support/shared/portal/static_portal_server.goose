@@ -110,6 +110,7 @@ thread_fn server(listener: i32, wake: i32, executor: silly::FileExecutor, root: 
         bytes: bytes,
         ..
     };
+    router.rewrite_header(silly::HeaderRewrite.Add, "X-Portal-Rewrite", "once");
     router.any("/*path", Route.Static);
     let options = silly::ServerOptions {
         limits: silly::Limits {

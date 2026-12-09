@@ -39,9 +39,28 @@ fn drain_executor_results<Tag, R, A, E>(storage: ServerStorage&, options: Server
         if !reply.informational {
             driver.executor.outstanding -= 1;
         }
-        apply_executor_reply(storage, options, driver.executor, reply, now, E);
+        apply_executor_reply(storage, options, driver.executor, reply, now, driver.plan, E);
     }
     return true;
+}
+
+fn expire_worker_h2_executions<E>(storage: ServerStorage&, options: ServerOptions,
+    driver: NoState&, now: i64) {
+}
+
+fn expire_worker_h2_executions<R, E>(storage: ServerStorage&, options: ServerOptions,
+    driver: RoutePlan<R>&, now: i64) {
+}
+
+fn expire_worker_h2_executions<R, A, E>(storage: ServerStorage&, options: ServerOptions,
+    driver: RouteDriver<R, A> & , now: i64) {
+}
+
+fn expire_worker_h2_executions<R, A, E>(storage: ServerStorage&, options: ServerOptions,
+    driver: LifecycleDriver<R, A> & , now: i64) {
+    if driver.executor.options.lanes > 0 {
+        expire_h2_executions(storage, options, now, driver.plan, E);
+    }
 }
 
 fn execution_key(connection: Connection&, owner: i64) -> TransferKey {
@@ -53,10 +72,10 @@ fn execution_key(connection: Connection&, owner: i64) -> TransferKey {
     };
 }
 
-fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
-    owner: ExecutorOwner&, reply: ExecReply<Tag>, now: i64) -> bool {
+fn apply_executor_reply<Tag, E, R>(storage: ServerStorage&, options: ServerOptions,
+    owner: ExecutorOwner&, reply: ExecReply<Tag>, now: i64, plan: RoutePlan<R>&) -> bool {
     if reply.key.stream_id > 0 {
-        return apply_h2_executor_reply(storage, options, owner, reply, now, E);
+        return apply_h2_executor_reply(storage, options, owner, reply, now, plan, E);
     }
     if reply.key.owner != owner.owner || reply.key.slot < 0 || reply.key.slot >= storage.connections.len {
         return false;
@@ -109,6 +128,7 @@ fn apply_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions,
                     ResponseFailureKind.Admission
                 },
                 status: execution_status(outcome),
+                rewrite_failed: reply.rewrite_failed,
                 ..
             }, E);
         return true;

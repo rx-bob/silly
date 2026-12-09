@@ -1,6 +1,7 @@
 namespace silly;
 
 import.cors_types;
+import.header_rewrite_types;
 
 enum ServerTiming {
     Off,
@@ -28,6 +29,22 @@ struct ResponsePolicyEntry {
 const EMPTY_RESPONSE_POLICIES: ResponsePolicyEntry[0] = [];
 
 struct ResponsePolicyState {
+    rewrite_leaf: i64 = -1,
+    rewrite_final: HeaderRewriteProgram = HeaderRewriteProgram {
+    },
+    rewrite_early: HeaderRewriteProgram = HeaderRewriteProgram {
+    },
+    emit_request_errors: bool = true,
+    server_timing: ServerTiming = ServerTiming.Off,
+    error: ResponseError = ResponseError.None,
+    error_policy: i64 = 0,
+    cors: CorsDecision = CorsDecision {
+    },
+    allow: u8[..512] = [],
+    method_not_allowed: bool = false,
+}
+
+struct FlatResponsePolicyState {
     emit_request_errors: bool = true,
     server_timing: ServerTiming = ServerTiming.Off,
     error: ResponseError = ResponseError.None,

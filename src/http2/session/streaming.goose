@@ -4,6 +4,7 @@ import src.http2.session.connection;
 import src.http2.session.frame_events;
 import src.http2.session.response.stream_head;
 import src.http2.session.responses;
+import src.policy.header_rewrite;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_driver;
@@ -242,6 +243,8 @@ struct H2StreamAdvance {
     now: i64,
     configured_fields: const HeaderField[:],
     configured_bytes: const u8[:],
+    rewrite_early: HeaderRewriteProgram,
+    response_policy: ResponsePolicyState,
 }
 
 fn h2_acknowledge_stream<S>(slot: StreamSlot<S>&, request: H2RequestSlot&) -> bool {
@@ -282,6 +285,7 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
         bytes: h2_informational_payload(owner, key.slot),
         configured_fields: advance.configured_fields,
         configured_bytes: advance.configured_bytes,
+        rewrite_early: advance.rewrite_early,
     };
     offer.state.peer_limit = session.settings.max_header_list_size;
     let pending: InformationalOffer? = if slot.deferred {
@@ -303,7 +307,7 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
         if !producer.continuation.metadata.ready {
             return !terminal(producer.continuation);
         }
-        if !h2_finalize_stream_head(slot, request, session, owner) {
+        if !h2_finalize_stream_head(slot, request, session, owner, advance.response_policy) {
             return false;
         }
     }
@@ -420,6 +424,9 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 now: now,
                 configured_fields: driver.lifecycle.plan.early_fields,
                 configured_bytes: driver.lifecycle.plan.bytes,
+                rewrite_early: header_rewrite_program(driver.lifecycle.plan, request.rewrite_leaf,
+                HeaderRewritePhase.Early),
+                response_policy: full_response_policy(request.policy, driver.lifecycle.plan, request.rewrite_leaf),
             }, F) {
             let before_final = slot.deferred && !request.response_started && !request.header_started;
             cancel_stream_slot(slot, F);

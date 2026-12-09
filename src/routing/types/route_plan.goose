@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.policy.header_rewrite;
 import src.routing.types.access_log_plan;
 import src.routing.types.route_prefix;
 import src.routing.types.route_types;
@@ -96,6 +97,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         }
         router.host_scopes[scope].prefix_count += 1;
     }
+    prepare_header_rewrites(router);
     let access = prepare_access_logs(router);
     sort_host_bindings(router);
     let host_listeners = build_host_listeners(router);
@@ -114,6 +116,10 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         issue: router.issue,
         response_policies: router.response_policies,
         early_fields: router.early_fields,
+        rewrite_commands: router.rewrite_commands,
+        rewrite_selections: router.rewrite_selections,
+        rewrite_path_scopes: router.access_log_path_scopes,
+        rewrite_route_scopes: router.access_log_route_scopes,
         prefix_actions: router.prefix_actions,
         prefix_index: router.prefix_index,
         access_log: access,

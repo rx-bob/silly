@@ -325,6 +325,7 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         bytes: connection.informational_bytes,
         configured_fields: configured_fields,
         configured_bytes: configured_bytes,
+        rewrite_early: connection.response_policy.rewrite_early,
     };
     let pending: InformationalOffer? = if slot.deferred {
         offer

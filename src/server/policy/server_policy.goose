@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.http.response.response_identity;
+import src.policy.header_rewrite;
 import src.server.connection.connection;
 import src.server.core.server_options;
 import src.server.io.server_body;
@@ -64,6 +65,13 @@ fn prepare_preflight(connection: Connection&, buffers: ConnectionBuffers, option
         return;
     }
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
+        report_request_failure(connection, error_destination(options), "serialization", true, 500,
+            RequestFailureCodes {
+            });
+        build_failure(connection, buffers, options, minor);
+        return;
+    }
+    if apply_header_rewrite(response, connection.response_policy.rewrite_final) != ResponseError.None {
         report_request_failure(connection, error_destination(options), "serialization", true, 500,
             RequestFailureCodes {
             });

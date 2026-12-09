@@ -2,6 +2,7 @@ namespace silly;
 
 import src.observability.access_log.types;
 import src.observability.status.options;
+import src.policy.header_rewrite_types;
 
 enum BodyMode {
     Buffered,
@@ -26,6 +27,9 @@ struct RouteLimits {
     compiled_segments_max: i64 = 16384,
     method_bytes_max: i64 = 32,
     response_policies_max: i64 = 128,
+    header_rewrites_max: i64 = 128,
+    header_rewrite_commands_max: i64 = 16384,
+    header_rewrite_line_bytes_max: i64 = 16384,
     host_scopes_max: i64 = 8,
     host_bindings_max: i64 = 16,
     host_bytes_max: i64 = 255,
@@ -206,6 +210,9 @@ root struct Router<R> {
     access_log_path_selections: AccessLogSelection[>..] = [],
     response_policies: ResponsePolicyEntry[>..] = [],
     early_fields: HeaderField[>..] = [],
+    rewrite_declarations: HeaderRewriteDeclaration[>..] = [],
+    rewrite_commands: HeaderRewriteCommand[>..] = [],
+    rewrite_selections: HeaderRewriteSelection[>..] = [],
 }
 struct RoutePlan<R> {
     server_timing_enabled: bool = false,
@@ -218,6 +225,10 @@ struct RoutePlan<R> {
     issue: RouteIssue,
     response_policies: const ResponsePolicyEntry[:] = EMPTY_RESPONSE_POLICIES,
     early_fields: const HeaderField[:] = EMPTY_INFORMATIONAL_FIELDS,
+    rewrite_commands: const HeaderRewriteCommand[:] = EMPTY_HEADER_REWRITE_COMMANDS,
+    rewrite_selections: const HeaderRewriteSelection[:] = EMPTY_HEADER_REWRITE_SELECTIONS,
+    rewrite_path_scopes: const AccessLogPathScope[:] = EMPTY_ACCESS_LOG_PATH_SCOPES,
+    rewrite_route_scopes: const i64[:] = EMPTY_ACCESS_LOG_ROUTE_SCOPES,
     prefix_actions: const R[:],
     prefix_index: const i64[:] = EMPTY_PREFIX_INDEX,
     access_log: AccessLogPlan = AccessLogPlan {
@@ -256,6 +267,8 @@ fn valid_route_limits(limits: RouteLimits) -> bool {
     return limits.routes_max >= 0 && limits.path_bytes_max > 0 && limits.segments_max >= 0
         && limits.captures_max >= 0 && limits.storage_bytes_max >= 0
         && limits.compiled_segments_max >= 0 && limits.method_bytes_max > 0 && limits.response_policies_max >= 0
+        && limits.header_rewrites_max >= 0 && limits.header_rewrite_commands_max >= 0
+        && limits.header_rewrite_line_bytes_max >= 4
         && limits.host_scopes_max >= 0 && limits.host_scopes_max <= HOST_SCOPES_MAX
         && limits.host_bindings_max >= 0 && limits.host_bindings_max <= HOST_BINDINGS_MAX
         && limits.host_bytes_max > 0 && limits.access_logs_max >= 0

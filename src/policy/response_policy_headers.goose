@@ -4,18 +4,21 @@ import.cors;
 import.response_policy_types;
 
 fn apply_response_policy(response: Response&, policy: ResponsePolicyState) -> ResponseError {
+    let method_not_allowed = policy.method_not_allowed;
+    let allow: u8[..512] = policy.allow;
     let error = apply_cors(response, policy.cors);
     if error != ResponseError.None {
         return error;
     }
-    if policy.method_not_allowed && response.status == 405 {
-        let existing = policy_allow_fields(response, policy.allow);
-        if existing < 0 {
-            return fail_response(response, ResponseError.InvalidHeader);
-        }
-        if existing == 0 {
-            return add_header(response, "Allow", policy.allow);
-        }
+    if !method_not_allowed || response.status != 405 {
+        return ResponseError.None;
+    }
+    let existing = policy_allow_fields(response, allow);
+    if existing < 0 {
+        return fail_response(response, ResponseError.InvalidHeader);
+    }
+    if existing == 0 {
+        return add_header(response, "Allow", allow);
     }
     return ResponseError.None;
 }

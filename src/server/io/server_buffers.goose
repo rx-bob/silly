@@ -4,6 +4,7 @@ import std;
 
 import src.http.response.response_identity;
 import src.observability.status.counters;
+import src.policy.header_rewrite;
 import src.server.connection.connection;
 import src.server.core.server_executor;
 import src.server.core.server_loop;
@@ -140,6 +141,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     var interim = InformationalOffer {
         state: connection.informational,
         bytes: buffers.informational,
+        rewrite_early: connection.response_policy.rewrite_early,
     };
     var app = NoState {
     };
@@ -171,14 +173,26 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     if failure.error != ResponseError.None {
         return failure;
     }
-    var policy_error = apply_response_policy(response, connection.response_policy);
-    if policy_error == ResponseError.None && !identity_deferred(driver, response) {
+    let deferred_identity = identity_deferred(driver, response);
+    var policy_error = if deferred_identity {
+        ResponseError.None
+    } else {
+        apply_response_policy(response, connection.response_policy)
+    };
+    var rewrite_failed = false;
+    if policy_error == ResponseError.None && !deferred_identity {
+        policy_error = apply_header_rewrite(response, connection.response_policy.rewrite_final);
+        rewrite_failed = policy_error != ResponseError.None;
+        connection.rewrite_failed = rewrite_failed;
+    }
+    if policy_error == ResponseError.None && !deferred_identity {
         policy_error = Select(driver, response, buffers);
     }
     if policy_error != ResponseError.None {
         return ResponseFailure {
             kind: ResponseFailureKind.Serialization,
             error: policy_error,
+            rewrite_failed: rewrite_failed,
             ..
         };
     }
@@ -234,6 +248,11 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     }
     let minor = wire_options.http_minor;
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
+        build_failure(connection, buffers, options, minor);
+        return;
+    }
+    if !failure.rewrite_failed && !connection.rewrite_failed
+        && apply_header_rewrite(response, connection.response_policy.rewrite_final) != ResponseError.None {
         build_failure(connection, buffers, options, minor);
         return;
     }

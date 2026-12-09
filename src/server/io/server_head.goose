@@ -28,6 +28,7 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
     var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
     let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
     if auth_denied {
+        connection.rewrite_failed = false;
         admission = BodyAdmission {
             status: 421,
             cap: options.body_limits.bytes_max,
@@ -49,7 +50,11 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
     connection.host_selection = admission.host;
     select_access_capture(connection, driver, parsed, index, buffers, admission);
     if auth_denied {
+        let selected_policy = resolve_response_policy(driver, parsed, fields, admission);
         connection.response_policy = ResponsePolicyState {
+            rewrite_leaf: selected_policy.rewrite_leaf,
+            rewrite_final: selected_policy.rewrite_final,
+            rewrite_early: selected_policy.rewrite_early,
             emit_request_errors: global_request_errors(driver),
             server_timing: global_server_timing(driver),
             ..
@@ -62,13 +67,18 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
         return;
     }
     if admission.status == 421 || admission.status == 400 {
+        connection.rewrite_failed = false;
         let policy = resolve_response_policy(driver, parsed, fields, admission);
         connection.response_policy = ResponsePolicyState {
+            rewrite_leaf: policy.rewrite_leaf,
+            rewrite_final: policy.rewrite_final,
+            rewrite_early: policy.rewrite_early,
             emit_request_errors: policy.emit_request_errors,
             server_timing: global_server_timing(driver),
             ..
         };
     } else {
+        connection.rewrite_failed = false;
         connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
         if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off
             && parsed.framing != BodyFraming.Chunked && parsed.content_length <= 0 {

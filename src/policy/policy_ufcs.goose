@@ -16,3 +16,18 @@ fn request_errors<R>(router: silly::Router<R>&, setting: silly::RequestErrorLog)
 fn server_timing<R>(router: silly::Router<R>&, mode: silly::ServerTiming) {
     silly::server_timing(router, mode);
 }
+
+fn rewrite_header<R>(router: silly::Router<R>&, operation: silly::HeaderRewrite,
+    name: u8[:], value: u8[:], phase: silly::HeaderRewritePhase = silly::HeaderRewritePhase.Final) {
+    silly::rewrite_header(router, operation, name, value, phase);
+}
+
+fn remove_header<R>(router: silly::Router<R>&, name: u8[:],
+    phase: silly::HeaderRewritePhase = silly::HeaderRewritePhase.Final) {
+    silly::remove_header(router, name, phase);
+}
+
+fn retain_headers<R>(router: silly::Router<R>&, names: const u8[:][:],
+    phase: silly::HeaderRewritePhase = silly::HeaderRewritePhase.Final) {
+    silly::retain_headers(router, names, phase);
+}

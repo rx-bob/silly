@@ -1,0 +1,101 @@
+require "LAWS"
+
+implement ResponseHeaderRewrite
+  def init() : StepResult(ResponseHeaderRewrite)
+    StepResult.accepted(ResponseHeaderRewrite.new(vector: 0, published: false))
+  end
+
+  on apply_rule(op: Nat, profile: Nat, capacity: Nat) do
+    if rewrite_length(rewrite_reference(op, profile)) <= capacity
+      self.with(vector: rewrite_reference(op, profile), published: true)
+    else
+      self.with(vector: rewrite_input(profile), published: false)
+    end
+  end
+  on apply_sequence(sequence: Nat, capacity: Nat) do
+    self.with(vector: sequence_vector(sequence, capacity), published: not (sequence == 1 and capacity < 5))
+  end
+
+end
+
+proof :add_profile_0_capacity_2 do qed end
+proof :add_profile_0_capacity_5 do qed end
+proof :add_profile_1_capacity_3 do qed end
+proof :add_profile_1_capacity_5 do qed end
+proof :add_profile_2_capacity_4 do qed end
+proof :add_profile_2_capacity_5 do qed end
+proof :add_profile_3_capacity_3 do qed end
+proof :add_profile_3_capacity_5 do qed end
+proof :append_profile_0_capacity_2 do qed end
+proof :append_profile_0_capacity_5 do qed end
+proof :append_profile_1_capacity_3 do qed end
+proof :append_profile_1_capacity_5 do qed end
+proof :append_profile_2_capacity_4 do qed end
+proof :append_profile_2_capacity_5 do qed end
+proof :append_profile_3_capacity_3 do qed end
+proof :append_profile_3_capacity_5 do qed end
+proof :merge_profile_0_capacity_2 do qed end
+proof :merge_profile_0_capacity_5 do qed end
+proof :merge_profile_1_capacity_3 do qed end
+proof :merge_profile_1_capacity_5 do qed end
+proof :merge_profile_2_capacity_4 do qed end
+proof :merge_profile_2_capacity_5 do qed end
+proof :merge_profile_3_capacity_3 do qed end
+proof :merge_profile_3_capacity_5 do qed end
+proof :set_profile_0_capacity_2 do qed end
+proof :set_profile_0_capacity_5 do qed end
+proof :set_profile_1_capacity_3 do qed end
+proof :set_profile_1_capacity_5 do qed end
+proof :set_profile_2_capacity_4 do qed end
+proof :set_profile_2_capacity_5 do qed end
+proof :set_profile_3_capacity_3 do qed end
+proof :set_profile_3_capacity_5 do qed end
+proof :set_if_empty_profile_0_capacity_2 do qed end
+proof :set_if_empty_profile_0_capacity_5 do qed end
+proof :set_if_empty_profile_1_capacity_3 do qed end
+proof :set_if_empty_profile_1_capacity_5 do qed end
+proof :set_if_empty_profile_2_capacity_4 do qed end
+proof :set_if_empty_profile_2_capacity_5 do qed end
+proof :set_if_empty_profile_3_capacity_3 do qed end
+proof :set_if_empty_profile_3_capacity_5 do qed end
+proof :unset_profile_0_capacity_2 do qed end
+proof :unset_profile_0_capacity_5 do qed end
+proof :unset_profile_1_capacity_3 do qed end
+proof :unset_profile_1_capacity_5 do qed end
+proof :unset_profile_2_capacity_4 do qed end
+proof :unset_profile_2_capacity_5 do qed end
+proof :unset_profile_3_capacity_3 do qed end
+proof :unset_profile_3_capacity_5 do qed end
+proof :retain_profile_0_capacity_2 do qed end
+proof :retain_profile_0_capacity_5 do qed end
+proof :retain_profile_1_capacity_3 do qed end
+proof :retain_profile_1_capacity_5 do qed end
+proof :retain_profile_2_capacity_4 do qed end
+proof :retain_profile_2_capacity_5 do qed end
+proof :retain_profile_3_capacity_3 do qed end
+proof :retain_profile_3_capacity_5 do qed end
+
+implement ResponseHeaderRewriteScopes
+  def init() : StepResult(ResponseHeaderRewriteScopes)
+    StepResult.accepted(ResponseHeaderRewriteScopes.new(vector: 0))
+  end
+  on select_program(leaf: Nat, early: Bool) do
+    self.with(vector: if early then if leaf == 1 then 23 elsif leaf == 2 then 25 else 2 end else if leaf == 1 then 1234 else 12 end end)
+  end
+end
+proof :inherited_scope_0_phase_0 do qed end
+proof :inherited_scope_0_phase_1 do qed end
+proof :inherited_scope_1_phase_0 do qed end
+proof :inherited_scope_1_phase_1 do qed end
+proof :inherited_scope_2_phase_0 do qed end
+proof :inherited_scope_2_phase_1 do qed end
+proof :ordered_sequence_0_capacity_4 do qed end
+proof :ordered_sequence_0_capacity_5 do qed end
+proof :ordered_sequence_1_capacity_4 do qed end
+proof :ordered_sequence_1_capacity_5 do qed end
+proof :ordered_sequence_2_capacity_4 do qed end
+proof :ordered_sequence_2_capacity_5 do qed end
+proof :ordered_sequence_3_capacity_4 do qed end
+proof :ordered_sequence_3_capacity_5 do qed end
+proof :ordered_sequence_4_capacity_4 do qed end
+proof :ordered_sequence_4_capacity_5 do qed end

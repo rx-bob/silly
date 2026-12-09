@@ -11,8 +11,8 @@ fn page(ctx: Context&) {
     const fields: silly::HeaderView[1] = [
         silly::HeaderView {
             name: "Link",
-            value: "</app.css>; rel=preload; as=style"
-        }
+            value: "</app.css>; rel=preload; as=style",
+        },
     ];
     ctx.early_hints(fields);
     var scratch: u8[>..] = [];
@@ -50,18 +50,15 @@ fn submit_form<C>(ctx: C&) {
 }
 
 fn unauthorized(ctx: Context&) {
-
     ctx.bytes(401, "Missing token or session", silly::BodyOptions {
         });
 }
 
 fn legacy_json(ctx: Context&, status: i32, payload: u8[:]) {
-
     ctx.json_bytes(status, payload);
 }
 
 fn download(ctx: Context&, archive: u8[:]) {
-
     ctx.attachment(200, archive, silly::Attachment {
             filename: "workspace.zip",
             content_type: "application/zip",
@@ -73,7 +70,6 @@ fn reject_missing_token<C>(ctx: C&) {
     if !authorization.present {
         ctx.reject_text(401, "Missing Authorization header");
     }
-
 }
 
 enum Route {
@@ -88,6 +84,12 @@ enum Route {
 }
 
 fn routes(router: silly::Router<Route>&) {
+    router.rewrite_header(silly::HeaderRewrite.Set, "X-Site", "public");
+    router.scope("/api") {
+        api =>
+        api.rewrite_header(silly::HeaderRewrite.Merge, "Vary", "Origin");
+        api.get("/info", Route.LegacyJson);
+    };
     router.get("/", Route.Page);
     router.get("/input", Route.Input);
     router.post("/submit", Route.Submit);

@@ -29,7 +29,8 @@ fn prefix<R>(router: Router<R>&, path: u8[:], actions: R[:], options: RouteOptio
 }
 
 fn prefix_ready<R>(router: Router<R>&, path: u8[:], actions: R[:], options: RouteOptions) -> bool {
-    if path.len == 0 || path[0] != '/' || !route_prefix_literal(path) {
+    if (path.len == 0 && router.prefix_bytes == 0)
+        || (path.len > 0 && (path[0] != '/' || !route_prefix_literal(path))) {
         route_fail(router, RouteError.InvalidPath);
         return false;
     }

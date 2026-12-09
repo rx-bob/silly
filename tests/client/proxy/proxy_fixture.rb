@@ -212,11 +212,14 @@ module ProxyFixture
   end
 
   def self.exchange(port, path, method = "GET", body = nil, headers = nil, chunks: nil)
-    FixtureHTTP.request(port, method, path, (headers || {}).to_a,
+    result = FixtureHTTP.request(port, method, path, (headers || {}).to_a,
       body: body, chunks: chunks,
       host: "127.0.0.1:#{port}",
       accept_encoding: "identity",
       close: true)
+    rewrite = result[1].select { |name, _| name.casecmp("X-Proxy-Rewrite").zero? }.map(&:last)
+    raise "final rewrite #{path} #{rewrite.inspect}" unless rewrite == ["once"]
+    result
   end
 
   def self.fields(headers)
@@ -609,8 +612,9 @@ module ProxyFixture
                   [103, [["link", "</three>"]]], [102, []]]
         if path == "/hints-configured-gated"
           configured = ["link", "</configured>"]
-          wanted = [[103, [configured]], [103, [configured]]] +
-            wanted.map { |code, headers| [code, code == 103 ? headers + [configured] : headers] }
+          early = ["x-proxy-early", "once"]
+          wanted = [[103, [configured, early]], [103, [configured, early]]] +
+            wanted.map { |code, headers| [code, code == 103 ? headers + [configured, early] : headers] }
         end
         blocks = wanted.length.times.map { hint_head(socket) }
         raise "observed #{blocks.inspect}" unless blocks == wanted
@@ -618,7 +622,9 @@ module ProxyFixture
       end
       code, headers = hint_head(socket)
       raise "unexpected final #{code}, #{headers.inspect}" unless code == (error ? 502 : 200)
-      raise "interim leaked to final" if fields(headers).key?("link")
+      raise "interim leaked to final" if fields(headers).key?("link") || fields(headers).key?("x-proxy-early")
+      rewrite = headers.select { |name, _| name.casecmp("X-Proxy-Rewrite").zero? }.map(&:last)
+      raise "incorrect final rewrite #{rewrite.inspect}" unless rewrite == ["once"]
       return if error
       raise "missing final field" unless fields(headers)["x-final"] == "only"
       if fields(headers)["transfer-encoding"] == "chunked"

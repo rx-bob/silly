@@ -3,6 +3,8 @@ namespace silly;
 import std;
 
 import src.http2.hpack.hpack;
+import src.policy.header_rewrite;
+import src.policy.header_rewrite_fields;
 
 enum SendInformational {
     ExceptH1,
@@ -37,6 +39,7 @@ struct InformationalOutput {
     http2: bool = false,
     checked: bool = false,
     eligible: bool = false,
+    automatic_early_attempted: bool = false,
     peer_limit: i64 = 0,
     ends: i64[INFORMATIONAL_BLOCKS_MAX] = [0; INFORMATIONAL_BLOCKS_MAX],
     list_sizes: i64[INFORMATIONAL_BLOCKS_MAX] = [0; INFORMATIONAL_BLOCKS_MAX],
@@ -59,6 +62,8 @@ struct InformationalOffer {
     bytes: u8[:],
     configured_fields: const HeaderField[:] = EMPTY_INFORMATIONAL_FIELDS,
     configured_bytes: const u8[:] = "",
+    rewrite_early: HeaderRewriteProgram = HeaderRewriteProgram {
+    },
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {
@@ -126,7 +131,8 @@ fn publish_informational(offer: InformationalOffer&, status: i32, fields: Header
     } else {
         0
     };
-    if !target.eligible || (status == 103 && fields.len == 0 && add_count == 0) {
+    let active_early_rewrite = status == 103 && offer.rewrite_early.commands.len > 0;
+    if !target.eligible || (status == 103 && fields.len == 0 && add_count == 0 && !active_early_rewrite) {
         return InformationalResult.Suppressed;
     }
     if target.blocks >= INFORMATIONAL_BLOCKS_MAX || fields.len + add_count > min(count_max, target.count_max) {
@@ -140,6 +146,41 @@ fn publish_informational(offer: InformationalOffer&, status: i32, fields: Header
                 name: offer.configured_bytes[field.name_start..field.name_start + field.name_bytes],
                 value: offer.configured_bytes[field.value_start..field.value_start + field.value_bytes]
             });
+    }
+    if status == 103 && offer.rewrite_early.commands.len > 0 {
+        let program = offer.rewrite_early;
+        let limits = Limits {
+            header_count_max: min(count_max, target.count_max),
+            header_bytes_max: target.bytes_max,
+            header_line_bytes_max: target.line_max,
+            header_section_bytes_max: target.bytes_max,
+            ..
+        };
+        var stage = HeaderRewriteStage {
+            limits: limits,
+            trailer_count: 0,
+            ..
+        };
+        let error = rewrite_informational_stage(stage, combined, program);
+        if error != ResponseError.None {
+            return if error == ResponseError.InvalidHeader {
+                InformationalResult.Invalid
+            } else {
+                InformationalResult.Limit
+            };
+        }
+        var rewritten_views: HeaderView[>..] = [];
+        for index in stage.fields.len {
+            let field = stage.fields[index];
+            rewritten_views.push(HeaderView {
+                    name: stage.bytes[field.name_start..field.name_start + field.name_bytes],
+                    value: stage.bytes[field.value_start..field.value_start + field.value_bytes],
+                });
+        }
+        if rewritten_views.len == 0 {
+            return InformationalResult.Suppressed;
+        }
+        return encode_informational(offer, status, rewritten_views);
     }
     return encode_informational(offer, status, combined);
 }
