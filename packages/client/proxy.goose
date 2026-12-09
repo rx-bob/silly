@@ -18,7 +18,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
     if options.inspection_bytes_max < 0 || options.inspection_bytes_max > 32768
         || options.poll_interval_ms < 1 || options.poll_interval_ms > 1000
         || options.pending_bytes_max < 1 || options.pending_bytes_max > 4096
-        || options.keepalive_timeout_ms < 0 || options.keepalive_timeout_ms > 2147483647 {
+        || options.keepalive_timeout_ms < 0 || options.keepalive_timeout_ms > PROXY_KEEPALIVE_MAX_MS {
         return silly::ResponseError.InvalidLimits;
     }
     let capture_informational = silly::informational_enabled(ctx);

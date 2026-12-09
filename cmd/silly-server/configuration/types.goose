@@ -1,6 +1,9 @@
 namespace standalone;
 
+import client from "../../../packages/client";
 import silly from "../../..";
+
+import client.request;
 
 const CONFIG_ACTIONS_MAX = 4096;
 const CONFIG_EXTENSIONS_MAX = 4096;
@@ -122,7 +125,7 @@ struct ActionConfig {
     pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
     },
-    keepalive_timeout_ms: i64 = 2000,
+    keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     forward_close_connection: bool = false,
     root_path: u8[..4096] = [],
     directory_policy: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
@@ -133,7 +136,7 @@ struct ActionConfig {
 struct Settings {
     has_listener: bool = false,
     listing: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
-    keepalive_timeout_ms: i64 = 2000,
+    keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     forward_close_connection: bool = false,
     extensions: silly::StaticExtension[>..] = [],
 }

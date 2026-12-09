@@ -1,10 +1,12 @@
 namespace standalone;
 
+import client from "../../../packages/client";
 import silly from "../../..";
 
 import std;
 
 import backends.configuration;
+import client.request;
 import config;
 import configuration.acme;
 import configuration.extensions;
@@ -158,7 +160,7 @@ fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResu
 fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: ConfigResult&) -> bool {
     let keepalive = member(doc, id, "proxy.timeout.keepalive");
     if keepalive >= 0 {
-        let value = read_bounded_decimal(doc, keepalive, 2147483647);
+        let value = read_bounded_decimal(doc, keepalive, silly_client::PROXY_KEEPALIVE_MAX_MS);
         if value < 0 {
             return compile_error(result, doc, keepalive,
                 "proxy.timeout.keepalive requires a decimal integer from 0 through 2147483647 milliseconds");

@@ -43,11 +43,15 @@ module ProxyFixture
         fixed("ok".b)
         return
       when "/close-final", "/close-empty", "/close-head"
-        code = path == "/close-empty" ? 204 : 200
-        fixed(code == 204 ? "".b : "ok".b, code, [
+        close_headers = [
           ["Connection", "keep-alive, x-hop"],
           ["cOnNeCtIoN", " \tClOsE \t"],
-          ["X-Hop", "not forwarded"]])
+          ["X-Hop", "not forwarded"]]
+        if path == "/close-empty"
+          fixed("".b, 204, close_headers)
+        else
+          fixed("ok".b, 200, close_headers)
+        end
         exchange.close_connection = true
         return
       when "/silent-close"

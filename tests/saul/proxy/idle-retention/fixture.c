@@ -15,8 +15,12 @@ int64_t silly_idle_replay(IdleFields fields, int64_t event, IdleFields args) {
         .member = v[2] - 1,
         .socket_generation = (uint64_t)v[3],
         .ticket_generation = (uint64_t)v[4],
-        .released_ms = v[0] == SILLY_IDLE_IDLE ? v[5] : -1,
-        .expires_ms = v[0] == SILLY_IDLE_IDLE ? v[6] : -1 };
+        .released_ms = -1,
+        .expires_ms = -1 };
+    if (record.state == SILLY_IDLE_IDLE) {
+        record.released_ms = v[5];
+        record.expires_ms = v[6];
+    }
     const int64_t arities[] = { 3, 5, 6, 2, 1, 1 };
     if (args.len != arities[event]) {
         return -1;
@@ -51,8 +55,14 @@ int64_t silly_idle_replay(IdleFields fields, int64_t event, IdleFields args) {
     v[2] = record.member + 1;
     v[3] = (int64_t)record.socket_generation;
     v[4] = (int64_t)record.ticket_generation;
-    v[5] = record.released_ms < 0 ? 0 : record.released_ms;
-    v[6] = record.expires_ms < 0 ? 0 : record.expires_ms;
+    v[5] = 0;
+    v[6] = 0;
+    if (record.released_ms >= 0) {
+        v[5] = record.released_ms;
+    }
+    if (record.expires_ms >= 0) {
+        v[6] = record.expires_ms;
+    }
     v[7] = accepted;
     return 0;
 }

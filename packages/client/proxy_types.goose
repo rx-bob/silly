@@ -28,7 +28,7 @@ struct ProxyOptions {
     tag: u64 = 0,
     correlation: const u8[:] = "",
     forward_close_connection: bool = false,
-    keepalive_timeout_ms: i64 = 2000,
+    keepalive_timeout_ms: i64 = PROXY_KEEPALIVE_DEFAULT_MS,
 }
 struct ProxyFailure {
     error: ClientError,
