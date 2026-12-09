@@ -47,6 +47,7 @@ def install(release, prefix, env):
     subprocess.run(["sh", str(release / "install.sh"), "--prefix", str(prefix)],
                    check=True, env=env, timeout=30)
     entry = prefix / "bin/silly-server"
+    assert digest(entry) == digest(release / "silly-server")
     print("selected", subprocess.check_output([entry, "--version"], env=env, text=True).strip(),
           "sha256", digest(entry), flush=True)
     return entry
@@ -63,6 +64,7 @@ def unpack(archive, expected, destination):
 
 def limits():
     resource.setrlimit(resource.RLIMIT_NOFILE, (LIMIT, LIMIT))
+    assert resource.getrlimit(resource.RLIMIT_NOFILE) == (LIMIT, LIMIT)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
