@@ -3,7 +3,7 @@ namespace silly;
 import std;
 
 import src.http.response.response_identity;
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy_headers;
 import src.streaming.core.stream_driver;
 

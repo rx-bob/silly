@@ -63,17 +63,7 @@ fn projected(response: silly::Response&) -> i64 {
     return vector;
 }
 
-fn case(output: u8[>..]&, op: i64, profile: i64, capacity: i64) {
-    var entries: silly::RouteEntry<i64>[>..] = [];
-    var segments: silly::RouteSegment[>..] = [];
-    var route_bytes: u8[>..] = [];
-    var router = silly::Router<i64> {
-        entries: entries,
-        segments: segments,
-        bytes: route_bytes,
-        ..
-    };
-    declare(router, op);
+fn apply_rule_case(router: silly::Router<i64>&, profile: i64, capacity: i64) -> i64, bool {
     router.get("/info", 1);
     let plan = silly::prepare(router);
     assert(plan.issue.error == silly::RouteError.None);
@@ -97,6 +87,21 @@ fn case(output: u8[>..]&, op: i64, profile: i64, capacity: i64) {
     let error = silly::apply_header_rewrite(response, policy.rewrite_final);
     let published = error == silly::ResponseError.None;
     let vector = projected(response);
+    return vector, published;
+}
+
+fn case(output: u8[>..]&, op: i64, profile: i64, capacity: i64) {
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    declare(router, op);
+    let vector, published = apply_rule_case(router, profile, capacity);
     let label = if op == 0 && profile == 2 && capacity == 5 {
         "add-order"
     } else if op == 4 && profile == 1 && capacity == 5 {
@@ -198,29 +203,7 @@ fn sequence_case(output: u8[>..]&, sequence: i64, capacity: i64) {
         ..
     };
     sequence_declarations(router, sequence);
-    router.get("/info", 1);
-    let plan = silly::prepare(router);
-    assert(plan.issue.error == silly::RouteError.None);
-    let headers: silly::HeaderView[0] = [];
-    let policy = silly::response_policy(plan, "GET", "/info", headers);
-    var fields: silly::HeaderField[>..] = [];
-    var bytes: u8[>..] = [];
-    var body: u8[>..] = [];
-    var response = silly::Response {
-        limits: silly::Limits {
-            header_count_max: capacity,
-            ..
-        },
-        header_fields: fields,
-        header_bytes: bytes,
-        output: body,
-        ..
-    };
-    assert(silly::begin_response(response, 200) == silly::ResponseError.None);
-    add_inputs(response, 2);
-    let error = silly::apply_header_rewrite(response, policy.rewrite_final);
-    let published = error == silly::ResponseError.None;
-    let vector = projected(response);
+    let vector, published = apply_rule_case(router, 2, capacity);
     format(output, "sequence\t{\"name\":\"apply_sequence\",\"args\":[", sequence, ",", capacity,
         "]}\t{\"status\":\"accepted\",\"state\":{\"vector\":", vector, ",\"published\":", published, "}}\n");
 }

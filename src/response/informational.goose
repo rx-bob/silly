@@ -3,8 +3,8 @@ namespace silly;
 import std;
 
 import src.http2.hpack.hpack;
-import src.policy.header_rewrite;
-import src.policy.header_rewrite_fields;
+import src.policy.header_rewrite.header_rewrite;
+import src.policy.header_rewrite.header_rewrite_fields;
 
 enum SendInformational {
     ExceptH1,

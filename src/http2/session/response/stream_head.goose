@@ -4,7 +4,7 @@ import src.http.response.response_identity;
 import src.http.response.response_wire_types;
 import src.http2.session.connection;
 import src.http2.session.response.encoding;
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy_headers;
 import src.policy.response_policy_types;
 import src.request.headers.headers;

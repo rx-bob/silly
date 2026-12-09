@@ -1,5 +1,9 @@
 import.cors_types;
+import.header_rewrite.header_rewrite;
+import.header_rewrite.header_rewrite_types;
 import.response_policy;
+import.response_policy_types;
+import src.routing.types.route_types;
 
 fn cors<R>(router: silly::Router<R>&, policy: silly::CorsPolicy) {
     silly::cors(router, policy);

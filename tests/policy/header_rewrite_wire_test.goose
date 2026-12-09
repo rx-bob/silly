@@ -110,7 +110,8 @@ fn h1_publication() {
     assert(find(plain, "x-published:") < 0);
     assert(silly_transport::notify(wake.writer).status == silly_transport::IoStatus.Ready);
     let stopped, present = qget<Stopped>(10000);
-    assert(present && stopped.ok);
+    assert(present);
+    assert(stopped.ok);
     assert(thread_wait(worker));
     silly_transport::close(wake.writer);
 }

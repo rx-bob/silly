@@ -2,7 +2,7 @@ namespace silly;
 
 import src.observability.access_log.types;
 import src.observability.status.options;
-import src.policy.header_rewrite_types;
+import src.policy.header_rewrite.header_rewrite_types;
 
 enum BodyMode {
     Buffered,

@@ -1,7 +1,9 @@
 namespace silly;
 
-import.cors;
+import.cors_metadata;
 import.response_policy_types;
+import src.request.headers.headers;
+import src.response.response;
 
 fn apply_response_policy(response: Response&, policy: ResponsePolicyState) -> ResponseError {
     let method_not_allowed = policy.method_not_allowed;

@@ -1,6 +1,6 @@
 namespace silly;
 
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.routing.types.access_log_plan;
 import src.routing.types.route_prefix;
 import src.routing.types.route_types;

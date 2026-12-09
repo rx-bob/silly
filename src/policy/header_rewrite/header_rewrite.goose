@@ -1,13 +1,16 @@
 namespace silly;
 
 import.header_rewrite_types;
+import src.handlers.state;
 import src.http.core.http_headers;
 import src.policy.response_policy;
 import src.request.headers.headers;
-import src.response.response;
 import src.routing.router.access_log_declaration;
+import src.routing.server.route_driver;
 import src.routing.types.access_log_plan;
 import src.routing.types.route_types;
+import src.runtime.lifecycle.lifecycle_driver;
+import src.streaming.core.stream_driver;
 
 fn header_rewrite_protected(name: u8[:]) -> bool {
     for protected in["Content-Length", "Transfer-Encoding", "Connection", "Trailer",
@@ -163,16 +166,22 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
             inherited.final
         };
     }
-    var lineage: i64[>..] = [];
+    var lineage: i64[..] = [..router.access_log_path_scopes.len];
     var current = leaf;
-    while current >= 0 {
+    for step in router.access_log_path_scopes.len {
+        if current < 0 {
+            break;
+        }
+        assert(current < router.access_log_path_scopes.len);
         lineage.push(current);
-        current = router.access_log_path_scopes[current].parent;
+        let parent_scope = router.access_log_path_scopes[current].parent;
+        assert(parent_scope < current);
+        current = parent_scope;
     }
+    assert(current < 0);
     let start = router.rewrite_commands.len;
-    var index = lineage.len;
-    while index > 0 {
-        index -= 1;
+    for step in lineage.len {
+        let index = lineage.len - step - 1;
         for declaration in router.rewrite_declarations {
             if declaration.scope == lineage[index]
                 && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {

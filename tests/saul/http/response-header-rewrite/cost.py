@@ -20,7 +20,7 @@ def inject(path, needle, replacement):
 
 
 def instrument(root):
-    engine = root / "src/policy/header_rewrite_fields.goose"
+    engine = root / "src/policy/header_rewrite/header_rewrite_fields.goose"
     inject(engine, "    if !valid(work.limits)", '    print("HR:stage");\n    if !valid(work.limits)')
     inject(engine, "    for index in fields.len {",
            '    for index in fields.len {\n        print("HR:field");')
@@ -28,8 +28,8 @@ def instrument(root):
            '    for command in commands {\n        print("HR:rule");')
     inject(engine, "    for item in work.fields[..work.live_count] {",
            '    for item in work.fields[..work.live_count] {\n        print("HR:copy");')
-    inject(engine, "        var joined: u8[>..] = [];",
-           '        print("HR:join");\n        var joined: u8[>..] = [];')
+    inject(engine, "        var joined: u8[..] = [..length];",
+           '        print("HR:join");\n        var joined: u8[..] = [..length];')
     routes = root / "src/routing/server/route_server.goose"
     inject(routes, "        publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS",
            '        print("HR:auto");\n        publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS')

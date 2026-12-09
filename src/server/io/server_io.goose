@@ -4,7 +4,7 @@ import std;
 
 import src.http2.session.upgrade.upgrade;
 import src.observability.status.counters;
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
 import src.server.connection.connection;
 import src.server.core.server_access_log;
@@ -71,12 +71,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
         buffers.staging[connection.staged_read..connection.staged_read + count]);
     if count > 0 {
         if connection.input_bytes == 0 {
-            connection.rewrite_failed = false;
-            connection.response_policy.rewrite_leaf = 0;
-            connection.response_policy.rewrite_final = global_header_rewrite(driver, HeaderRewritePhase.Final);
-            connection.response_policy.rewrite_early = global_header_rewrite(driver, HeaderRewritePhase.Early);
-            connection.response_policy.emit_request_errors = global_request_errors(driver);
-            connection.response_policy.server_timing = global_server_timing(driver);
+            consume_request_head_initialize_response_policy(connection, driver);
             if connection.timing.len > 0 {
                 connection.timing[0].accepted_ms = connection.accepted_ms;
                 connection.timing[0].request_ms = if connection.staged_ms >= 0 {

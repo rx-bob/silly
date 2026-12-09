@@ -6,7 +6,7 @@ import src.http2.session.connection;
 import src.http2.session.requests;
 import src.http2.session.responses;
 import src.observability.status.counters;
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
 import src.runtime.execution.executor;
 import src.runtime.execution.executor_response;

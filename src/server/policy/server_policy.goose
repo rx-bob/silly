@@ -1,12 +1,21 @@
 namespace silly;
 
 import src.http.response.response_identity;
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.server.connection.connection;
 import src.server.core.server_options;
 import src.server.io.server_body;
 import src.server.io.server_buffers;
 import src.server.policy.server_request_errors;
+
+fn consume_request_head_initialize_response_policy<D>(connection: Connection&, driver: D&) {
+    connection.rewrite_failed = false;
+    connection.response_policy.rewrite_leaf = 0;
+    connection.response_policy.rewrite_final = global_header_rewrite(driver, HeaderRewritePhase.Final);
+    connection.response_policy.rewrite_early = global_header_rewrite(driver, HeaderRewritePhase.Early);
+    connection.response_policy.emit_request_errors = global_request_errors(driver);
+    connection.response_policy.server_timing = global_server_timing(driver);
+}
 
 fn policy_error<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     status: i32, error: ResponseError = ResponseError.None) {

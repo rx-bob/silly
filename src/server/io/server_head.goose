@@ -49,16 +49,7 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
     connection.completion.selection = admission.selection;
     connection.host_selection = admission.host;
     select_access_capture(connection, driver, parsed, index, buffers, admission);
-    if auth_denied {
-        let selected_policy = resolve_response_policy(driver, parsed, fields, admission);
-        connection.response_policy = ResponsePolicyState {
-            rewrite_leaf: selected_policy.rewrite_leaf,
-            rewrite_final: selected_policy.rewrite_final,
-            rewrite_early: selected_policy.rewrite_early,
-            emit_request_errors: global_request_errors(driver),
-            server_timing: global_server_timing(driver),
-            ..
-        };
+    if begin_http1_body_select_policy(connection, driver, parsed, fields, admission, auth_denied) {
         request_error(connection, buffers, options, ResponseFailure {
                 kind: ResponseFailureKind.Admission,
                 status: 421,
@@ -66,20 +57,7 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
             }, default_response_error);
         return;
     }
-    if admission.status == 421 || admission.status == 400 {
-        connection.rewrite_failed = false;
-        let policy = resolve_response_policy(driver, parsed, fields, admission);
-        connection.response_policy = ResponsePolicyState {
-            rewrite_leaf: policy.rewrite_leaf,
-            rewrite_final: policy.rewrite_final,
-            rewrite_early: policy.rewrite_early,
-            emit_request_errors: policy.emit_request_errors,
-            server_timing: global_server_timing(driver),
-            ..
-        };
-    } else {
-        connection.rewrite_failed = false;
-        connection.response_policy = resolve_response_policy(driver, parsed, fields, admission);
+    if admission.status != 421 && admission.status != 400 {
         if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off
             && parsed.framing != BodyFraming.Chunked && parsed.content_length <= 0 {
             connection.timing[0].body_ms = connection.timing[0].head_ms;
@@ -93,4 +71,36 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
             fields: fields,
             admission: admission,
         }, driver, H, E, O);
+}
+
+fn begin_http1_body_select_policy<D>(connection: Connection&, driver: D&, parsed: ParsedHead,
+    fields: HeaderView[:], admission: BodyAdmission, auth_denied: bool) -> bool {
+    if auth_denied {
+        connection.rewrite_failed = false;
+        let selected_policy = resolve_response_policy(driver, parsed, fields, admission);
+        connection.response_policy = ResponsePolicyState {
+            rewrite_leaf: selected_policy.rewrite_leaf,
+            rewrite_final: selected_policy.rewrite_final,
+            rewrite_early: selected_policy.rewrite_early,
+            emit_request_errors: global_request_errors(driver),
+            server_timing: global_server_timing(driver),
+            ..
+        };
+        return true;
+    }
+    connection.rewrite_failed = false;
+    let policy = resolve_response_policy(driver, parsed, fields, admission);
+    connection.response_policy = if admission.status == 421 || admission.status == 400 {
+        ResponsePolicyState {
+            rewrite_leaf: policy.rewrite_leaf,
+            rewrite_final: policy.rewrite_final,
+            rewrite_early: policy.rewrite_early,
+            emit_request_errors: policy.emit_request_errors,
+            server_timing: global_server_timing(driver),
+            ..
+        }
+    } else {
+        policy
+    };
+    return false;
 }

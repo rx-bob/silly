@@ -1,7 +1,8 @@
 namespace silly;
 
 import.cors_types;
-import.header_rewrite_types;
+import.header_rewrite.header_rewrite_types;
+import src.response.response;
 
 enum ServerTiming {
     Off,

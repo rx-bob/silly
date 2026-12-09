@@ -4,7 +4,7 @@ import std;
 
 import src.http.response.response_identity;
 import src.observability.status.counters;
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.server.connection.connection;
 import src.server.core.server_executor;
 import src.server.core.server_loop;
@@ -125,18 +125,32 @@ fn select_application_response_identity<D>(driver: D&, response: Response&,
     return select_response_identity(response, buffers.identity, buffers.date_cache);
 }
 
-fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
-    options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
-    var fields: HeaderField[>..] = [];
-    var headers: u8[>..] = [];
-    var output: u8[>..] = [];
-    var response = Response {
-        limits: options.limits,
+fn application_reply_response(
+    limits: Limits,
+    fields: HeaderField[>..]&, headers: u8[>..]&, output: u8[>..]&
+) -> Response {
+    return Response {
+        limits: limits,
         header_fields: fields,
         header_bytes: headers,
         output: output,
         ..
     };
+}
+
+fn application_reply_record_generated_status(connection: Connection&, buffers: ConnectionBuffers,
+    response: Response&) {
+    if connection.completion.selection == CompletionSelection.Generated {
+        status_generated(buffers.hooks.status_source, response.status);
+    }
+}
+
+fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
+    var fields: HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = application_reply_response(options.limits, fields, headers, output);
     prepare_application_informational(connection, buffers, options, wire_options);
     var interim = InformationalOffer {
         state: connection.informational,
@@ -173,33 +187,30 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     if failure.error != ResponseError.None {
         return failure;
     }
+    var policy_error = ResponseError.None;
     let deferred_identity = identity_deferred(driver, response);
-    var policy_error = if deferred_identity {
-        ResponseError.None
-    } else {
-        apply_response_policy(response, connection.response_policy)
-    };
-    var rewrite_failed = false;
-    if policy_error == ResponseError.None && !deferred_identity {
-        policy_error = apply_header_rewrite(response, connection.response_policy.rewrite_final);
-        rewrite_failed = policy_error != ResponseError.None;
-        connection.rewrite_failed = rewrite_failed;
-    }
-    if policy_error == ResponseError.None && !deferred_identity {
-        policy_error = Select(driver, response, buffers);
+    if !deferred_identity {
+        policy_error = apply_response_policy(response, connection.response_policy);
+        if policy_error == ResponseError.None {
+            policy_error = apply_header_rewrite(response, connection.response_policy.rewrite_final);
+            connection.rewrite_failed = policy_error != ResponseError.None;
+        }
+        if policy_error == ResponseError.None {
+            policy_error = Select(driver, response, buffers);
+        }
     }
     if policy_error != ResponseError.None {
         return ResponseFailure {
             kind: ResponseFailureKind.Serialization,
             error: policy_error,
-            rewrite_failed: rewrite_failed,
+            rewrite_failed: connection.rewrite_failed,
             ..
         };
     }
     let error = stage_application_reply(driver, connection, buffers, response, wire_options,
         options.response_head_bytes_max);
-    if error == ResponseError.None && connection.completion.selection == CompletionSelection.Generated {
-        status_generated(buffers.hooks.status_source, response.status);
+    if error == ResponseError.None {
+        application_reply_record_generated_status(connection, buffers, response);
     }
     return serialization_failure(error);
 }

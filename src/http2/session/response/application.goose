@@ -1,0 +1,238 @@
+namespace silly;
+
+import std;
+
+import src.http.response.response_identity;
+import src.http.response.response_wire_plan;
+import src.http2.hpack.hpack;
+import src.http2.session.admission.delay;
+import src.http2.session.admission.permits;
+import src.http2.session.requests;
+import src.http2.session.response.encoding;
+import src.observability.status.counters;
+import src.policy.header_rewrite.header_rewrite;
+import src.policy.response_policy;
+import src.request.headers.headers;
+import src.response.response;
+import src.runtime.core.runtime_control;
+import src.streaming.core.stream_driver;
+import src.streaming.stream_flow.stream_stage;
+
+struct H2ApplicationRequest {
+    key: H2StreamKey,
+    request: Request,
+    streaming_input: bool,
+    queued_outcome: ExecutionOutcome,
+}
+
+fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
+    turn: H2Turn&, driver: D&, streaming_input: bool = false) -> bool {
+    let request .= owner.requests[key.slot];
+    if request.stream_dispatched {
+        return true;
+    }
+    status_h2_phase(turn.hooks.status_source, key, StatusPhaseSample {
+            phase: 3,
+            ..
+        });
+    if !h2_reserve_dispatch(owner, session, key, turn, streaming_input) {
+        return true;
+    }
+    let head = h2_request_head(request.headers);
+    let parsed = head.parsed;
+    if !streaming_input && !request.discard_body && head.has_length
+        && parsed.content_length != request.request_received {
+        return false;
+    }
+    var cookie: u8[>..] = [];
+    var views: HeaderView[>..] = [];
+    h2_request_views(request.headers, parsed, cookie, views);
+    let index = h2_request_index(views);
+    let body = h2_request_payload(owner, key.slot);
+    let app_request = Request {
+        server_timing: request.policy.server_timing,
+        listener_id: request.completion.listener_id,
+        host: driver_selected_host(driver, request.admission.host),
+        host_selection: request.admission.host,
+        route_id: request.admission.route_id,
+        raw_suffix_start: request.admission.raw_suffix_start,
+        method: parsed.method,
+        target: parsed.target,
+        headers: views,
+        header_index: index,
+        body_framing: parsed.framing,
+        body_state: if streaming_input {
+            RequestBody.Streamed
+        } else {
+            RequestBody.Buffered {
+                bytes: body[..request.request_count],
+            }
+        },
+    };
+    var queued_outcome = ExecutionOutcome.None;
+    if request.admission.status == 0 && request.policy.error == ResponseError.None
+        && !request.policy.method_not_allowed && request.policy.cors.early_status == 0
+        && request.admission.execution_lane >= 0 {
+        queued_outcome = h2_queue_execution(driver, owner, session, key);
+        request.completion.execution = queued_outcome;
+        if queued_outcome == ExecutionOutcome.Queued {
+            request.stream_dispatched = true;
+            return true;
+        }
+    }
+    let applied = h2_application_reply(owner, session, turn, driver, H2ApplicationRequest {
+            key: key,
+            request: app_request,
+            streaming_input: streaming_input,
+            queued_outcome: queued_outcome,
+        }, H, E, O);
+    if !request.stream_input {
+        h2_release_streaming_permit(session, request);
+        if streaming_input {
+            request.discard_body = true;
+        }
+    }
+    h2_update_stream_credit(session, owner.streams.slots[key.slot], request);
+    return applied;
+}
+
+fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,
+    driver: D&, app: H2ApplicationRequest) -> bool {
+    let request .= owner.requests[app.key.slot];
+    var fields: HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = Response {
+        limits: turn.options.limits,
+        header_fields: fields,
+        header_bytes: headers,
+        output: output,
+    };
+    request.informational.policy = turn.options.send_informational;
+    request.informational.http2 = true;
+    request.informational.cap = turn.options.response_head_bytes_max;
+    request.informational.count_max = turn.options.limits.header_count_max;
+    request.informational.bytes_max = turn.options.limits.header_bytes_max;
+    request.informational.line_max = turn.options.limits.header_line_bytes_max;
+    request.informational.peer_limit = session.settings.max_header_list_size;
+    let response_policy = full_response_policy(request.policy, driver, request.rewrite_leaf);
+    var interim = InformationalOffer {
+        state: request.informational,
+        bytes: h2_informational_payload(owner, app.key.slot),
+        rewrite_early: response_policy.rewrite_early,
+    };
+    let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
+    if !allowed {
+        return false;
+    }
+    if park_h2_prefix_reply(driver, owner, app.key, turn) {
+        return true;
+    }
+    var failure = result;
+    if failure.kind != ResponseFailureKind.None {
+        E(response, h2_application_reply_prepare_recovery(response, request, turn, failure));
+    }
+    let cap = turn.options.response_head_bytes_max;
+    let deferred_identity = identity_deferred(driver, response);
+    if response_failure(response, driver_streaming(driver)).error != ResponseError.None {
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    if !deferred_identity && apply_response_policy(response, response_policy) != ResponseError.None {
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    if !deferred_identity && apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None {
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    if !deferred_identity
+        && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None {
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    let staged = if response.mode == ResponseBodyMode.Stream {
+        h2_stage_stream_response(driver, owner, session, response, H2StreamStage {
+                key: app.key,
+                slot: turn.options.connections_max + app.key.slot,
+                header_limit: cap,
+                method: app.request.method,
+                input: app.streaming_input,
+            })
+    } else {
+        h2_stage_buffered_response(owner, session, app.key, response, app.request.method, H2StageTiming {
+                cap: cap,
+                ..
+            })
+    };
+    if staged {
+        return true;
+    }
+    return h2_minimal_error(owner, session, app.key, turn.options, 500);
+}
+
+fn h2_application_reply_prepare_recovery(response: Response&, request: H2RequestSlot&, turn: H2Turn&,
+    failure: ResponseFailure) -> ResponseFailure {
+    status_generated(turn.hooks.status_source, failure.status);
+    response.phase = ResponsePhase.Empty;
+    response.error = ResponseError.None;
+    response.header_fields.clear();
+    response.trailer_count = 0;
+    response.header_bytes.clear();
+    response.output.clear();
+    failure.method = request.completion.method;
+    failure.target.append(request.completion.target);
+    return failure;
+}
+
+fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, turn: H2Turn&, driver: D&,
+    app: H2ApplicationRequest, interim: InformationalOffer&) -> bool, ResponseFailure {
+    var failure = ResponseFailure {
+    };
+    if request.admission.status != 0 {
+        failure.kind = ResponseFailureKind.Admission;
+        failure.status = request.admission.status;
+    } else if request.policy.error != ResponseError.None {
+        failure.kind = ResponseFailureKind.Serialization;
+        failure.status = 500;
+    } else if request.policy.method_not_allowed {
+        failure.kind = ResponseFailureKind.Admission;
+        failure.status = 405;
+    } else if request.policy.cors.early_status != 0 {
+        begin_response(response, request.policy.cors.early_status);
+        prepare_response(response);
+    } else if app.queued_outcome != ExecutionOutcome.None {
+        failure.kind = ResponseFailureKind.Admission;
+        failure.status = execution_status(app.queued_outcome);
+    } else if request.admission.streamed && !driver_streaming(driver) {
+        failure.kind = ResponseFailureKind.Admission;
+        failure.status = 501;
+    } else {
+        var state = NoState {
+        };
+        var ctx = BufferedContext {
+            request: app.request,
+            response: response,
+            app: state,
+            informational_output: interim,
+            audit: request.completion,
+            logger: turn.options.resolved_logger,
+            status_source: turn.hooks.status_source,
+        };
+        let stage = runtime_control_stage(driver_control_epoch(driver));
+        if stage < 0 || stage >= 2 {
+            return false, failure;
+        }
+        h2_select_stream_slot(driver, turn.options, app.key);
+        H(driver, ctx);
+        if prefix_reply_pending(driver) {
+            return true, failure;
+        }
+        request.completion.status = response.status;
+        request.completion.handler_outcome = handler_outcome(response, RouteSelection.Matched);
+        if request.completion.selection == CompletionSelection.Matched || request.completion.handler_ran {
+            request.completion.handler_ran = true;
+            observe_server(driver, turn.hooks, ServerEvent.HandlerFinished {
+                    completion: request.completion,
+                }, O);
+        }
+        failure = response_failure(response, driver_streaming(driver));
+    }
+    return true, failure;
+}

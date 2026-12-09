@@ -5,6 +5,8 @@ import silly from "../../../..";
 
 import std;
 
+import.fixture_args;
+
 fn disabled(router: silly::Router<i64>&) {
     router.get("/plain", 0);
 }
@@ -35,18 +37,6 @@ fn handle(ctx: silly::Context<silly::NoState, silly::NoStream> & , route: i64) {
     assert(silly::prepare_response(ctx.response) == silly::ResponseError.None);
 }
 
-fn port(value: u8[:]) -> i32 {
-    var port: i32 = 0;
-    for digit in value {
-        assert(digit >= '0');
-        assert(digit <= '9');
-        port = port * 10 + (digit - '0');
-    }
-    assert(port > 0);
-    assert(port < 65536);
-    return port;
-}
-
 fn::main() {
     let argv = args();
     assert(argv.len == 3);
@@ -54,7 +44,7 @@ fn::main() {
         protocols: silly::ListenerProtocols.Http1AndHttp2 {
             ..
         },
-        port: header_rewrite_cost_fixture::port(argv[1]),
+        port: header_rewrite_fixture_args::parse_port(argv[1]),
         ..
     };
     let result = if argv[2] == "enabled" {

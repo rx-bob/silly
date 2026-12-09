@@ -4,7 +4,7 @@ import src.http2.session.connection;
 import src.http2.session.frame_events;
 import src.http2.session.response.stream_head;
 import src.http2.session.responses;
-import src.policy.header_rewrite;
+import src.policy.header_rewrite.header_rewrite;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_driver;

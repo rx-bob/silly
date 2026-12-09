@@ -39,7 +39,12 @@ fn reply() -> silly::ExecReply<OwnerTag> {
     };
 }
 
-fn reject_stale(storage: silly::ServerStorage&, config: silly::ServerOptions, owner: silly::ExecutorOwner&, plan: silly::RoutePlan<i64>&) {
+fn reject_stale(
+    storage: silly::ServerStorage&,
+    config: silly::ServerOptions,
+    owner: silly::ExecutorOwner&,
+    plan: silly::RoutePlan<i64>&
+) {
     for field in 4 {
         var stale = reply();
         if field == 0 {
@@ -64,7 +69,12 @@ fn reject_stale(storage: silly::ServerStorage&, config: silly::ServerOptions, ow
     storage.connections[0].phase = silly::ConnectionPhase.Executing;
 }
 
-fn adopt_and_reuse(storage: silly::ServerStorage&, config: silly::ServerOptions, owner: silly::ExecutorOwner&, plan: silly::RoutePlan<i64>&) {
+fn adopt_and_reuse(
+    storage: silly::ServerStorage&,
+    config: silly::ServerOptions,
+    owner: silly::ExecutorOwner&,
+    plan: silly::RoutePlan<i64>&
+) {
     let result = reply();
     assert(silly::apply_executor_reply(storage, config, owner, result, 10, plan, silly::default_response_error));
     assert(storage.connections[0].phase == silly::ConnectionPhase.Writing);

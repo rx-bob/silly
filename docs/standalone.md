@@ -172,6 +172,37 @@ Run `/path/to/silly-server -t` to validate the configuration and then
 curl --fail http://localhost:8080/hello.txt
 ```
 
+The equivalent JSON flow document is also accepted:
+
+```json
+{
+  "listen": {"port": 8080},
+  "max-connections": 8,
+  "hosts": {"localhost": {"paths": {"/": {"file.dir": "public"}}}}
+}
+```
+
+`-c FILE`, `--conf FILE`, and `--conf=FILE` select the configuration.
+`-m worker` (default) serves; `-m test`, `--mode=test` and `-t/--test`
+validate without resolving names, probing families or binding. Add `--check-bind`
+to explicit test mode to check worker descriptor capacity before preparing
+resources, then check current bind availability; all sockets are released before success is reported. This reserves no port. `-h/--help`, `-v/--version` and
+`--list-directives` report capabilities without reading a configuration.
+The binary uses the source-tree identifier until a release is packaged.
+
+`max-connections` sets one worker-wide connection pool shared by all hosts,
+listeners, protocols and keep-alive clients. It accepts a positive decimal
+integer. Omission keeps the existing 16 slots. The worker pauses accepts while
+all slots are occupied; unadmitted clients may wait in the operating system backlog.
+Startup rejects values that exceed the poll or application buffer capacity,
+before opening site roots or TLS credentials. The process descriptor limit is
+checked separately before worker resources are acquired.
+
+JSON flow requires an unquoted JSON integer. YAML accepts a decimal scalar,
+including a quoted decimal string. The value also follows YAML aliases, merge
+keys and `!env` substitution. `--list-directives` prints it alphabetically
+with the other supported global directives.
+
 ## Response header directives
 
 The standalone configuration accepts these directives at the global, host and
@@ -267,38 +298,6 @@ the active response's count, bytes and line limits on each command. Dynamic
 scratch is used only for joined values: bounded by effective commands
 multiplied by the response header byte limit, plus one temporary join. A
 disabled or empty selected phase does not visit fields or allocate staging.
-
-
-The equivalent JSON flow document is also accepted:
-
-```json
-{
-  "listen": {"port": 8080},
-  "max-connections": 8,
-  "hosts": {"localhost": {"paths": {"/": {"file.dir": "public"}}}}
-}
-```
-
-`-c FILE`, `--conf FILE`, and `--conf=FILE` select the configuration.
-`-m worker` (default) serves; `-m test`, `--mode=test` and `-t/--test`
-validate without resolving names, probing families or binding. Add `--check-bind`
-to explicit test mode to check worker descriptor capacity before preparing
-resources, then check current bind availability; all sockets are released before success is reported. This reserves no port. `-h/--help`, `-v/--version` and
-`--list-directives` report capabilities without reading a configuration.
-The binary uses the source-tree identifier until a release is packaged.
-
-`max-connections` sets one worker-wide connection pool shared by all hosts,
-listeners, protocols and keep-alive clients. It accepts a positive decimal
-integer. Omission keeps the existing 16 slots. The worker pauses accepts while
-all slots are occupied; unadmitted clients may wait in the operating system backlog.
-Startup rejects values that exceed the poll or application buffer capacity,
-before opening site roots or TLS credentials. The process descriptor limit is
-checked separately before worker resources are acquired.
-
-JSON flow requires an unquoted JSON integer. YAML accepts a decimal scalar,
-including a quoted decimal string. The value also follows YAML aliases, merge
-keys and `!env` substitution. `--list-directives` prints it alphabetically
-with the other supported global directives.
 
 ## Configuration profile
 

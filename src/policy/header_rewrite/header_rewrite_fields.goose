@@ -4,10 +4,10 @@ import.header_rewrite;
 import.header_rewrite_types;
 import src.http.core.http_headers;
 import src.http.response.http_writer;
+import src.limits;
 import src.request.headers.headers;
 import src.response.response;
 
-// The informational consumer owns this materialized representation.
 root struct HeaderRewriteStage {
     fields: HeaderField[>..] = [],
     bytes: u8[>..] = [],
@@ -92,8 +92,6 @@ fn rewrite_fits(name: i64, value: i64, available: i64, line_limit: i64) -> bool 
     return name <= available && value <= available - name && name <= line && value <= line - name;
 }
 
-// Validate before creating any field view, including pending trailer values.
-// Keep original trailer descriptors out of the rewrite list.
 fn rewrite_stage_input(work: HeaderRewriteWork&, fields: HeaderField[:], bytes: u8[:]) -> ResponseError {
     if !valid(work.limits) || work.trailer_count < 0 || work.trailer_count > fields.len {
         return ResponseError.InvalidLimits;
@@ -218,7 +216,7 @@ fn rewrite_join(work: HeaderRewriteWork&, sources: HeaderRewriteSources, index: 
     if field.value.bytes == 0 {
         field.value = rewrite_operand(HeaderRewriteSource.Plan, command.value_start, command.value_bytes);
     } else {
-        var joined: u8[>..] = [];
+        var joined: u8[..] = [..length];
         joined.append(rewrite_operand_bytes(sources, work.scratch, field.value));
         joined.append(", ");
         joined.append(sources.plan[command.value_start..command.value_start + command.value_bytes]);
@@ -272,8 +270,6 @@ fn rewrite_run(work: HeaderRewriteWork&, sources: HeaderRewriteSources,
         if !valid_response_offsets(offsets, sources.plan.len) {
             return ResponseError.InvalidHeader;
         }
-        // Only synthesized joins add scratch; each join is bounded by the
-        // configured byte limit, so the arena is at most commands × limit.
         let error = rewrite_step(work, sources, command);
         if error != ResponseError.None {
             return error;
