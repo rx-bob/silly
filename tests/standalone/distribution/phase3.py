@@ -93,7 +93,7 @@ def example_acceptance(release, entry, root, env):
     checked = subprocess.run([entry, "-t", "-c", site / "silly.conf"], cwd=root, env=env,
                              capture_output=True, timeout=20)
     assert checked.returncode == 0, checked.stderr
-    assert not (site / "site.pid").exists()
+    assert not (site / "site.pid").exists() and not (root / "site.pid").exists()
     proc = subprocess.Popen([entry, "-m", "master", "-c", "silly.conf"], cwd=site, env=env,
                             preexec_fn=limits)
     try:
@@ -180,7 +180,8 @@ hosts:
             assert resource.prlimit(worker, resource.RLIMIT_NOFILE) == (LIMIT, LIMIT)
         uid = int(subprocess.check_output(["ps", "-o", "uid=", "-p", str(worker)]))
         assert uid == os.geteuid() != 0
-        print(f"master={master} worker={worker} uid={uid} nofile={LIMIT}/{LIMIT} lease={lease}", flush=True)
+        print(f"master={master} worker={worker} uid={uid} nofile={LIMIT}/{LIMIT} lease={lease} "
+              f"listener={listener} executable_inode={first_inode}", flush=True)
 
         def stage(before, after, action, rejected=False):
             stop = threading.Event()
@@ -252,7 +253,8 @@ hosts:
         assert received == hashlib.sha256(body).hexdigest()
         old.close()
         wait_for(lambda: old_worker not in children(master), DEADLINE)
-        print(f"upgrade workers {old_worker}->{new_worker}; drained {len(body)} bytes sha256={received}",
+        print(f"upgrade workers {old_worker}->{new_worker}, executable inode {first_inode}->{new_inode}; "
+              f"drained {len(body)} bytes sha256={received}",
               flush=True)
 
         def reject():

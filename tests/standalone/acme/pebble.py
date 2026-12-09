@@ -97,6 +97,7 @@ def request_site(tls_port, name, trust):
             reply.begin()
             assert reply.status == 200 and reply.read() == name.encode(), (reply.status, name)
             assert ("DNS", name) in cert["subjectAltName"]
+            assert not cert.get("OCSP"), "Pebble advertises OCSP; verify its actual responder"
             return cert["serialNumber"]
 
 
@@ -178,7 +179,7 @@ def run(binary, tools, root, fail_test):
             return tuple(request_site(tls_port, host, issuing_trust) for host in HOSTS)
         initial = wait(serials, "two validated SNI identities after cold issuance", 65)
         assert len(set(initial)) == 2
-        print("Issued two distinct locally verified SNI certificates", flush=True)
+        print(f"Issued two distinct locally verified SNI certificates: {initial}; no OCSP URI", flush=True)
         def changed(previous):
             current = serials()
             return current if all(a != b for a, b in zip(previous, current)) else None
@@ -186,7 +187,8 @@ def run(binary, tools, root, fail_test):
         assert all(len(fwd.seen[name]) >= 2 for name in HOSTS), [len(v) for v in fwd.seen.values()]
         private_keys = list((root / "state").rglob("*.key"))
         assert private_keys and all(key.stat().st_mode & 0o077 == 0 for key in private_keys)
-        print("Renewed both certificates; Pebble fetched fresh HTTP-01 responses for each host", flush=True)
+        print(f"Renewed both certificates: {renewed}; HTTP-01 token counts "
+              f"{ {host: len(fwd.seen[host]) for host in HOSTS} }", flush=True)
         if fail_test:
             fwd.deny = True
             assert fwd.denied.wait(55), "expected a real failed validation attempt"
@@ -200,7 +202,8 @@ def run(binary, tools, root, fail_test):
             stack.callback(stop_daemon, daemon_pid, lease)
             recovered = wait(lambda: changed(renewed), "new valid set after retry on restart", 55)
             assert all(a != b for a, b in zip(recovered, renewed))
-            print("Denied validation preserved the previous valid identities; cached daemon restart and retry renewed both", flush=True)
+            print("Denied validation preserved the previous valid identities; "
+                  f"cached daemon restart and retry renewed both: {recovered}", flush=True)
 
 
 def main():
