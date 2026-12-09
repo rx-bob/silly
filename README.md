@@ -47,7 +47,8 @@ Ctrl-C or SIGTERM stops the foreground worker. Use `--version`,
 
 Standalone releases target native macOS arm64 or Linux x86_64 with glibc. They
 require a preinstalled OpenSSL 3 runtime compatible with the archive's recorded
-ABI; no compiler or network access is needed to install or serve. Verify the
+ABI, plus standard OS tools including `file` and a SHA-256 hash utility; no
+compiler or network access is needed to install or serve. Verify the
 archive against a trusted digest obtained separately before extracting or
 running anything:
 

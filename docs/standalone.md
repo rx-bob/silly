@@ -21,16 +21,29 @@ the core Silly package does not require OpenSSL or import the standalone main.
 ## Local installable release
 
 The local release builder takes a bounded release version and output directory.
-It requires clean committed source, the pinned Quill checkout, Goose v2026.5
-and a pre-populated Goose cache; it performs no dependency download:
+It requires clean committed source, the pinned Quill checkout, Goose v2026.5,
+a C compiler, Python 3 and OpenSSL 3 development headers and libraries
+discoverable through pkg-config. The Goose cache directory may be empty.
+The builder performs no dependency download:
 
 ```sh
+# Linux with the system OpenSSL 3 development package:
 python3 scripts/distribution/build.py 1.2.3 ./release-output
+# Darwin with Homebrew OpenSSL 3, when other OpenSSL versions are installed:
+PKG_CONFIG_PATH=/opt/homebrew/opt/openssl@3/lib/pkgconfig \
+    python3 scripts/distribution/build.py 1.2.3 ./release-output
 ```
+
+It uses the source commit's Unix timestamp as the fixed build epoch unless
+a nonnegative integer `SOURCE_DATE_EPOCH` is supplied. Keep that value,
+source and Quill revisions, version, toolchain and ABI identical when
+comparing independent builds.
 
 The first targets are native Darwin arm64 and Linux x86_64 glibc. The archive
 records OS, architecture, ABI/runtime floor, TLS provider, toolchain and source
-identities. Install requires a compatible preinstalled OpenSSL 3 runtime. A
+identities. Install requires a compatible preinstalled OpenSSL 3 runtime,
+a POSIX shell, standard filesystem utilities including `file`, and
+`sha256sum` or `shasum`. A
 symbolizer (`atos` on Darwin or `addr2line` on Linux) improves crash reports;
 lego is only needed for ACME operations. Neither is required for ordinary
 serving. Check archive runtime dependencies with the target tools documented
