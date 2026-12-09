@@ -27,6 +27,7 @@ struct ProxyOptions {
     pending_bytes_max: i64 = 4096,
     tag: u64 = 0,
     correlation: const u8[:] = "",
+    forward_close_connection: bool = false,
 }
 struct ProxyFailure {
     error: ClientError,
@@ -62,6 +63,8 @@ struct ProxyTransfer {
     head: ClientResponse = ClientResponse {
     },
     head_ready: bool = false,
+    forward_close_connection: bool = false,
+    upstream_close: bool = false,
     published: bool = false,
     inspected: bool = false,
     trailers_done: bool = false,

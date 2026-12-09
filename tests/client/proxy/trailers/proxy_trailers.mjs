@@ -43,6 +43,19 @@ try {
     assert.equal(result.trailers['x-backend-trailer'], expected, path);
     assert.equal(result.trailers['x-hop'], undefined, path);
   }
+  let goaway = false;
+  session.on('goaway', () => { goaway = true; });
+  const coupled = await collect(session, { ':path': '/coupled/connection-trailers' }, 2);
+  const sibling = await collect(session, { ':path': '/coupled/health' }, 7);
+  assert.equal(coupled.headers[':status'], 200);
+  assert.equal(coupled.headers.connection, undefined);
+  assert.equal(coupled.body, 'ok');
+  assert.equal(coupled.trailers['x-backend-trailer'], 'bar');
+  assert.equal(sibling.body, 'healthy');
+  assert.equal(sibling.headers[':status'], 200);
+  const afterClose = await collect(session, { ':path': '/health' }, 7);
+  assert.equal(afterClose.body, 'healthy');
+  assert.equal(goaway, false);
   const timed = await collect(session, { ':path': '/timing' }, 9);
   assert.equal(timed.headers[':status'], 200);
   assert.equal(timed.body, 'firstlast');

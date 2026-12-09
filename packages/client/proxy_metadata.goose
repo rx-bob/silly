@@ -47,6 +47,14 @@ fn proxy_prepare<F, I>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly
     } else if state.body.len == 0 && !state.head.bodyless && latest.status != ClientStatus.Complete {
         return proxy_wait(state);
     }
+    if state.forward_close_connection {
+        let original = forward_response_headers(state.head);
+        if original.error != ClientError.None {
+            state.failure.error = original.error;
+            return proxy_failure(state, out, F);
+        }
+        state.upstream_close = original.connection_close;
+    }
     let inspected = I(ProxyInspection {
             status_code: state.head.status_code,
             tag: state.tag,
@@ -111,7 +119,7 @@ fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError
     metadata.header_fields = forwarded.fields;
     metadata.header_bytes = forwarded.bytes;
     metadata.replace_headers = true;
-    metadata.close = state.input_enabled && !state.input_ended;
+    metadata.close = (state.input_enabled && !state.input_ended) || state.upstream_close;
     metadata.representation_length = -1;
     metadata.proxy_timing_early = if state.capture_timing {
         state.proxy_timing

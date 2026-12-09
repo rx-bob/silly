@@ -41,6 +41,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
         poll_interval_ms: options.poll_interval_ms,
         inspection_bytes_max: options.inspection_bytes_max,
         capture_timing: capture_timing,
+        forward_close_connection: options.forward_close_connection,
         ..
     };
     if ctx.request.method.len > state.method.cap {

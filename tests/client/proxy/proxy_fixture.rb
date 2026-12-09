@@ -42,6 +42,25 @@ module ProxyFixture
         HINT_GATE.push(true)
         fixed("ok".b)
         return
+      when "/close-final", "/close-empty", "/close-head"
+        code = path == "/close-empty" ? 204 : 200
+        fixed(code == 204 ? "".b : "ok".b, code, [
+          ["Connection", "keep-alive, x-hop"],
+          ["cOnNeCtIoN", " \tClOsE \t"],
+          ["X-Hop", "not forwarded"]])
+        exchange.close_connection = true
+        return
+      when "/silent-close"
+        fixed("ok".b)
+        exchange.close_connection = true
+        return
+      when "/close-enough"
+        fixed("ok".b, 200, [["Connection", "close-enough"]])
+        return
+      when "/interim-close"
+        exchange.raw("HTTP/1.1 103 Early Hints\r\nConnection: close\r\n\r\n")
+        fixed("ok".b)
+        return
       when "/stall-header"
         sleep 2
         fixed("late".b)
@@ -466,6 +485,50 @@ module ProxyFixture
     end
   end
 
+  def self.coupled_close_cases(port)
+    cases = {
+      "/close-final" => [false, "GET", 200, "ok"],
+      "/coupled/close-final" => [true, "GET", 200, "ok"],
+      "/coupled/close-empty" => [true, "GET", 204, ""],
+      "/coupled/close-head" => [true, "HEAD", 200, ""],
+      "/coupled/close-final-inspect" => [true, "GET", 200, "ok"],
+      "/coupled/close-injected" => [false, "GET", 200, "healthy"],
+      "/coupled/close-enough" => [false, "GET", 200, "ok"],
+      "/coupled/silent-close" => [false, "GET", 200, "ok"],
+      "/coupled/interim-close" => [false, "GET", 200, "ok"],
+      "/coupled/connection-trailers" => [true, "GET", 200, "ok"],
+      "/coupled/health" => [false, "GET", 200, "healthy"]
+    }
+    cases.each do |path, (close, method, expected_status, expected_body)|
+      Timeout.timeout(5) do
+        socket = TCPSocket.new("127.0.0.1", port)
+        socket.write("#{method} #{path} HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        code, headers = FixtureHTTP.read_head(socket)
+        while code < 200
+          code, headers = FixtureHTTP.read_head(socket)
+        end
+        if path == "/coupled/connection-trailers"
+          body, trailers = read_chunked_trailers(socket)
+          raise "missing coupled trailer: #{trailers.inspect}" unless trailers.include?(["X-Backend-Trailer", "bar"])
+        else
+          body = FixtureHTTP.read_body(socket, code, headers, method)
+        end
+        raise "#{path} status #{code} body #{body.inspect}" unless code == expected_status && body == expected_body
+        actual = fields(headers)["connection"].to_s.downcase == "close"
+        raise "#{path} expected close=#{close}: #{headers.inspect}" unless actual == close
+        if close
+          raise "missing downstream EOF for #{path}" unless socket.read(1).nil?
+        else
+          socket.write("GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+          status, head = FixtureHTTP.read_head(socket)
+          raise "frontend not reusable after #{path}" unless status == 200 && FixtureHTTP.read_body(socket, status, head, "GET") == "healthy"
+        end
+      ensure
+        socket&.close
+      end
+    end
+  end
+
   def self.timing_case(port, path = "/timing", enabled = true, method = "GET", body = "")
     socket = TCPSocket.new("127.0.0.1", port)
     request = "#{method} #{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
@@ -709,6 +772,7 @@ module ProxyFixture
         echo_cases(port, server.port)
         response_cases(port)
         trailer_cases(port)
+        coupled_close_cases(port)
         first_connection = timing_case(port)
         reused_connection = timing_case(port)
         raise "upstream timed connection was not reused" unless first_connection == reused_connection

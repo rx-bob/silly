@@ -79,11 +79,24 @@ fn responses() {
     var result = silly_client::forward_response_headers(response);
     assert(result.error == silly_client::ClientError.None);
     assert(result.fields.len == 3);
+    assert(!result.connection_close);
     assert(silly_client::forward_header(result, 0).value == "a=1");
     assert(silly_client::forward_header(result, 1).value == "b=2");
     assert(silly_client::forward_header(result, 2).value == "gzip");
     response.fields[0].name_start = -1;
     assert(silly_client::forward_response_headers(response).error == silly_client::ClientError.Invalid);
+}
+
+fn close_tokens() {
+    var response = silly_client::parse_client_response(
+        "HTTP/1.1 204 No Content\r\nConnection: x-close, keep-alive\r\nconnection: x-hop, \tClOsE \t\r\nX-Hop: hidden\r\nX-Safe: yes\r\n\r\n", 204);
+    let forwarded = silly_client::forward_response_headers(response);
+    assert(forwarded.error == silly_client::ClientError.None);
+    assert(forwarded.connection_close);
+    assert(forwarded.fields.len == 1);
+    response = silly_client::parse_client_response(
+        "HTTP/1.1 200 OK\r\nConnection: x-close, close-enough\r\nContent-Length: 0\r\n\r\n", 200);
+    assert(!silly_client::forward_response_headers(response).connection_close);
 }
 
 fn invalid_and_limits() {
@@ -139,6 +152,7 @@ fn targets() {
 fn::main() {
     proxy_headers_test::requests();
     proxy_headers_test::responses();
+    proxy_headers_test::close_tokens();
     proxy_headers_test::invalid_and_limits();
     proxy_headers_test::targets();
     print("proxy header policies, hop filtering and target composition passed");

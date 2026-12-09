@@ -29,6 +29,7 @@ struct ForwardPolicy {
 }
 struct ForwardHeaders {
     error: ClientError = ClientError.None,
+    connection_close: bool = false,
     fields: silly::HeaderField[..128] = [],
     bytes: u8[..16384] = [],
 }
@@ -177,6 +178,7 @@ fn forward_response_headers(head: ClientResponse&) -> ForwardHeaders {
         out.error = tokens.error;
         return out;
     }
+    out.connection_close = connection_token(tokens, "close");
     for field in incoming {
         if !hop_header(field.name) && !connection_token(tokens, field.name)
             && !append_forward_header(out, field.name, field.value) {
