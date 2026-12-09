@@ -416,8 +416,6 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
     return true;
 }
 
-// Only precommit failures may replace the final. If policy fields alone do not
-// fit, publish a bounded status-only representation or let the caller reset.
 fn h2_minimal_error(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     options: ServerOptions, status: i32) -> bool {
     let request .= owner.requests[key.slot];

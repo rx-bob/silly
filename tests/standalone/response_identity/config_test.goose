@@ -1,7 +1,7 @@
-import cli from "../../cmd/silly-server";
-import quill from "../../vendors/quill";
-import silly from "../..";
-import tls from "../../packages/tls";
+import cli from "../../../cmd/silly-server";
+import quill from "../../../vendors/quill";
+import silly from "../../..";
+import tls from "../../../packages/tls";
 
 import std;
 

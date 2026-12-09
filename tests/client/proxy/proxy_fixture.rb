@@ -402,7 +402,7 @@ module ProxyFixture
                     else
                       "off"
                     end
-    raise "HTTP/2 identity fixture failed" unless system("node", File.join(__dir__, "identity.mjs"), port.to_s,
+    raise "HTTP/2 identity fixture failed" unless system("node", File.join(__dir__, "identity", "client.mjs"), port.to_s,
       mode, missing_value)
   end
 
