@@ -15,16 +15,35 @@ fn tls_files(config: Config&, directory: u8[:], mode: u8[:]) -> bool {
     }
     let ca_key = str(directory, "/ca.key");
     let ca = str(directory, "/ca.pem");
+    let ca_config = str(directory, "/ca.cnf");
     let key = str(directory, "/server.key");
     let request = str(directory, "/server.csr");
     let certificate = str(directory, "/server.pem");
     let extensions = str(directory, "/extensions");
-    if !write_file(extensions, "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n") {
+    let ca_extensions = """
+        [req]
+        distinguished_name=dn
+        [dn]
+        [ca_cert]
+        basicConstraints=critical,CA:TRUE
+        keyUsage=critical,keyCertSign,cRLSign
+        subjectKeyIdentifier=hash
+        """;
+    let leaf_extensions = """
+        basicConstraints=critical,CA:FALSE
+        keyUsage=critical,digitalSignature,keyEncipherment
+        subjectKeyIdentifier=hash
+        authorityKeyIdentifier=keyid:always
+        subjectAltName=DNS:localhost
+        extendedKeyUsage=serverAuth
+        """;
+    if !write_file(ca_config, ca_extensions) || !write_file(extensions, leaf_extensions) {
         report(config, str("tls-extensions-", mode), false);
         return false;
     }
     return command(config, str("tls-ca-", mode), ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", ca_key, "-out", ca, "-days", "1", "-subj", "/CN=silly-disposable-test-ca"])
+        "-keyout", ca_key, "-out", ca, "-days", "1", "-subj", "/CN=silly-disposable-test-ca",
+        "-config", ca_config, "-extensions", "ca_cert"])
         && command(config, str("tls-request-", mode), ["openssl", "req", "-newkey", "rsa:2048", "-nodes",
         "-keyout", key, "-out", request, "-subj", "/CN=localhost"])
         && command(config, str("tls-certificate-", mode), ["openssl", "x509", "-req", "-in", request,
