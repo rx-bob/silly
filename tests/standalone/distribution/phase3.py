@@ -29,7 +29,10 @@ def digest(path):
 
 def image(pid):
     if sys.platform.startswith("linux"):
-        return Path(f"/proc/{pid}/exe").stat().st_ino
+        # The executable mapping also identifies the native guest image when a
+        # Linux runtime is executing under an architecture translator.
+        rows = Path(f"/proc/{pid}/maps").read_text().splitlines()
+        return {int(row.split()[4]) for row in rows if row.split()[1] == "r-xp"}
     output = subprocess.check_output(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fi"],
                                      text=True)
     return {int(line[1:]) for line in output.splitlines() if line.startswith("i")}
