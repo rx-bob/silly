@@ -1,1 +1,1 @@
-c_sources = ["promptnook_proxy_fixture.c", "../../../support/client_support/client_fixture.c"];
+c_sources = ["promptnook_proxy_fixture.c", "../../../support/client_support/client_fixture.c", "../../../runtime/fixtures/native_state_fixture.c"];

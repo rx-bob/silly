@@ -1,5 +1,6 @@
 namespace standalone;
 
+import client from "../../packages/client";
 import quill from "../../vendors/quill";
 import silly from "../..";
 
@@ -7,6 +8,11 @@ import os;
 import std;
 
 import activation;
+import backends.handler;
+import backends.resources;
+import backends.transfer;
+import client.proxy_step;
+import client.proxy_types;
 import crash_report;
 import managed.supervisor;
 import ocsp.updater;
@@ -182,6 +188,11 @@ fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
     for index in prepared.app.mounts.len {
         prepared.app.mounts[index].executor = started.executor;
     }
+    if !start_proxy_client(prepared) {
+        worker_error(path, "backend client startup failed");
+        finish_executor(started.executor);
+        return false;
+    }
     if prepared.ocsp_count == 0 && prepared.ocsp_gate.fd >= 0 {
         managed_send(prepared.ocsp_gate, 'N');
         silly_transport::close(prepared.ocsp_gate);
@@ -191,11 +202,12 @@ fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
     } else {
         serve_worker(path, prepared, plan, activation, token, control)
     };
+    let client_finished = finish_proxy_client(prepared.app);
     let finished = finish_executor(started.executor);
     if !finished {
         worker_error(path, "file executor shutdown failed");
     }
-    return served && finished;
+    return served && finished && client_finished;
 }
 
 fn serve_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
@@ -290,9 +302,25 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         return silly::static_file_step_with_media(state, event, out,
             silly::default_file_validator, silly::default_static_policy, site_media);
     }
-    let result = silly::run_controlled_stream_server_set<Route, SiteApp, silly::StaticTransfer>(
-        options, activation.listeners, wake, managed, plan, prepared.app,
-        handle_site, site_file_step, site_lifecycle);
+    let result = if prepared.app.pools.len == 0 {
+        silly::run_controlled_stream_server_set<Route, SiteApp, silly::StaticTransfer>(
+            options, activation.listeners, wake, managed, plan, prepared.app,
+            handle_site, site_file_step, site_lifecycle)
+    } else if prepared.app.mounts.len == 0 {
+        silly::run_controlled_stream_server_set<Route, SiteApp, silly_client::ProxyTransfer>(
+            options, activation.listeners, wake, managed, plan, prepared.app,
+            handle_pool_site, silly_client::proxy_step, site_lifecycle)
+    } else {
+        fn mixed_step(state: SiteTransfer&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> silly::StreamStep {
+            if state.proxy {
+                return silly_client::proxy_step(state.upstream, event, out);
+            }
+            return site_file_step(state.file, event, out);
+        }
+        silly::run_controlled_stream_server_set<Route, SiteApp, SiteTransfer>(
+            options, activation.listeners, wake, managed, plan, prepared.app,
+            handle_mixed_site, mixed_step, site_lifecycle)
+    };
     if !result.ok {
         worker_error(path, result.message, result.system_error);
     }

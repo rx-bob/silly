@@ -1,7 +1,7 @@
 # Standalone server
 
 Build the optional executable with Goose v2026.5, a C compiler, the pinned
-Quill dependency and OpenSSL development headers and libraries:
+Quill dependency and the OpenSSL 3, libcurl and zlib development headers and libraries:
 
 ```sh
 goose build cmd/silly-server/main.goose --offline -O2 -o ./silly-server
@@ -22,7 +22,7 @@ the core Silly package does not require OpenSSL or import the standalone main.
 
 The local release builder takes a bounded release version and output directory.
 It requires clean committed source, the pinned Quill checkout, Goose v2026.5,
-a C compiler, Python 3 and OpenSSL 3 development headers and libraries
+a C compiler, Python 3 and the OpenSSL 3, libcurl and zlib development headers and libraries
 discoverable through pkg-config. The Goose cache directory may be empty.
 The builder performs no dependency download:
 
@@ -41,13 +41,15 @@ comparing independent builds.
 
 The first targets are native Darwin arm64 and Linux x86_64 glibc. The archive
 records OS, architecture, ABI/runtime floor, TLS provider, toolchain and source
-identities. Install requires a compatible preinstalled OpenSSL 3 runtime,
+identities. Install requires compatible OpenSSL 3, libcurl (7.85 or newer with SSL and asynchronous DNS) and zlib runtimes,
 a POSIX shell, standard filesystem utilities including `file`, and
 `sha256sum` or `shasum`. A
 symbolizer (`atos` on Darwin or `addr2line` on Linux) improves crash reports;
 lego is only needed for ACME operations. Neither is required for ordinary
 serving. Check archive runtime dependencies with the target tools documented
-in the release report. A digest computed locally identifies bytes but is not a
+in the release report. On Linux, `libcurl.so.4` is declared separately in
+`runtime_late_dependencies` because the client loads it at its first use, after TLS
+allocator initialization. It is not an eager ELF dependency. A digest computed locally identifies bytes but is not a
 signature or proof of publisher identity.
 
 Obtain the expected SHA-256 through a trusted channel separate from the
@@ -711,12 +713,78 @@ exercises denied validation and recovery.
 python3 tests/standalone/acme/pebble.py /path/to/silly-server --tools /path/to/test-tools
 ```
 
+## Reverse proxy routes
+
+A path can forward requests to a single application URL or a weighted set of
+backends. A global named pool lets multiple paths or hosts share connections
+and balancing state. For example, the following route forwards
+`/api/items?sort=name` to `/v1/items?sort=name` on its first backend.
+
+```yaml
+listen: {host: 127.0.0.1, port: 18080}
+proxy.pools:
+  api:
+    backends:
+      - http://127.0.0.1:8001/v1
+      - url: http://127.0.0.1:8002/other
+        weight: 2
+hosts:
+  example.test:
+    paths:
+      /api:
+        proxy.reverse.url: {pool: api}
+```
+
+For one route, set `proxy.reverse.url` directly to a URL, a sequence of
+URLs or weighted members, or a mapping with `backends` and optional
+`balancer`. Each inline declaration owns an independent pool. The default
+balancer is `round-robin`. Fresh connections consume each member’s integer
+weight consecutively in declaration order. The default weight is 1 and the
+largest weight is 256. Set `balancer: least-conn` to choose the smallest
+number of active and connecting leases divided by weight, with ties going to
+the first declared member. A reusable idle connection takes precedence over
+either scheduling rule. A named pool runs independently in each worker.
+
+A worker can declare 64 pools, 64 members per pool and 1,024 members in total.
+Names allow up to 64 bytes. Combined configured names and URLs allow 256 KiB,
+and each complete outgoing URL allows 4,096 bytes. The `-t` check validates
+the configuration locally. The worker starts its outbound client when a route
+uses a pool. Its default capacity is four active upstream transfers with
+sixteen queue slots. Across all pools, the provider caps live upstream sockets at
+three times the active-transfer limit, including idle connections and parallel
+connection attempts. At the default settings, descriptor preflight reserves
+20 descriptors for the client. This covers 12 upstream sockets, the client
+notification and multi-wakeup pairs, and four resolver descriptors. OS resolver
+implementations can require additional process descriptors.
+
+The worker resolves route references during preparation and indexes the
+configured pool directly for each request. File-only and proxy-only sites
+allocate stream state for their single action type. Sites with both action
+types allocate room for both in each stream slot to support file fallback.
+Pool registration and URL validation run during setup.
+
+A failed DNS lookup or connection attempt can advance to an untried backend
+within the original connect and total deadlines. Once an upstream connection
+has permission to send HTTP, its response, close, timeout or reset ends that
+attempt. A streamed POST reaches at most one backend. TLS verification remains
+enabled and a TLS handshake failure ends the request. The upstream transport
+uses HTTP/1.1. During managed reload, accepted work retains the previous
+worker’s pool until drain completes.
+
+List a file action followed by a proxy action to serve existing files locally.
+Bodyless GET and HEAD requests try the file. Other methods and requests with positive or
+unknown body lengths go directly to the later proxy action. The default proxy forwards
+the selected backend authority, strips hop-by-hop fields and incoming
+authorization, and preserves the raw suffix and query. The repository’s client guide describes the embedded API and upload limits.
+
 ## HTTPS and ownership
 
 For HTTPS, use `listen.ssl` with `certificate-file` and `key-file`,
 containing a PEM certificate chain and matching private key. Both modes
-verify all roots and the TLS identity before activation. HTTP/1 is the
-standalone protocol; HTTP/2 and advanced TLS policy remain library-only.
+verify all roots and the TLS identity before activation. File-only sites use HTTP/1.
+A site with a reverse-proxy action also serves HTTP/2 through ALPN on HTTPS and
+prior knowledge or upgrade on cleartext listeners. Advanced TLS policy is available
+through the library API.
 The version report describes linked provider groups, not extra enabled
 configuration directives.
 
@@ -1160,7 +1228,7 @@ sh tests/standalone/distribution/linux-phase3.sh \
     "$ca_tools" /tmp/ocsp-wire-client
 ```
 
-The runtime image has Ubuntu 24.04, the OpenSSL 3 runtime, Python and local
+The runtime image has Ubuntu 24.04, the OpenSSL 3, curl and zlib runtimes, Python and local
 diagnostic/client utilities only. It runs as UID 65534 with networking disabled.
 The controller supplies selected fixture files, the prebuilt wire client,
 the local CA tools, and the two archives through a read-only input mount;

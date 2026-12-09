@@ -17,6 +17,11 @@ let HOST_BYTES_MAX = 255;
 let SERVER_NAME_BYTES_MAX = 255;
 
 root struct Config {
+    backend_pools: BackendPoolConfig[>..] = [],
+    backend_members: BackendMemberConfig[>..] = [],
+    backend_bytes: u8[>..] = [],
+    backend_name_bytes: i64 = 0,
+    proxy_actions: i64 = 0,
     acme: AcmeConfig = AcmeConfig {
     },
     listen_kind: ListenKind = ListenKind.Tcp,

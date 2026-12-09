@@ -1,10 +1,19 @@
 #define _POSIX_C_SOURCE 200809L
-#include <curl/curl.h>
+#include "curl_loader.h"
+#include <sys/socket.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include "pool_lease.h"
+#include "pool_failure.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
+#ifdef SILLY_CLIENT_POOL_METRICS
+#include <stdatomic.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -79,7 +88,50 @@ struct client_informational {
     uint8_t bytes[];
 };
 
+struct backend_pool {
+    char *name;
+    int64_t count;
+    int64_t mode;
+    int64_t cursor;
+    int64_t remaining;
+    int64_t revision;
+    char *urls;
+    size_t *offsets;
+    size_t *lengths;
+    size_t *authorities;
+    int64_t *weights;
+    int64_t *leases;
+    CURLSH *share;
+    int sockets;
+    int leased;
+};
+
+struct backend_ticket {
+    struct backend_pool *pool;
+    int64_t member;
+    curl_socket_t socket;
+    uint64_t generation;
+};
+
+struct backend_socket {
+    struct backend_pool *pool;
+    curl_socket_t socket;
+    uint64_t generation;
+};
+
 struct client_slot {
+    struct backend_pool *backend;
+    char *suffix;
+    SillyPoolLease lease;
+    int selection_needed;
+    int selection_ready;
+    int reuse_only;
+    int reuse_failed;
+    int64_t last_provider_code;
+    curl_socket_t expected_socket;
+    uint64_t expected_generation;
+    int capacity_blocked;
+
     int log_claimed;
     int log_proxy_owned;
     struct client_receipt *receipt;
@@ -162,11 +214,34 @@ struct client_pool {
     int notification[2];
     char ca_file[CLIENT_URL + 1];
     CURLM *multi;
+    struct backend_pool *backends[64];
+    size_t backend_count;
+    size_t backend_members;
+    size_t backend_bytes;
+    char *suffix_storage;
+    struct backend_ticket tickets[3 * CLIENT_SLOTS];
+    struct backend_socket backend_sockets[3 * CLIENT_SLOTS];
+    uint64_t socket_generation;
+    int backend_socket_count;
     pthread_t worker;
+#ifdef SILLY_CLIENT_POOL_METRICS
+    int64_t metrics_validations;
+    int64_t metrics_names;
+    int64_t metrics_fresh;
+    int64_t metrics_idle;
+    int64_t metrics_events;
+    int64_t metrics_peak_upload;
+    int64_t metrics_grants;
+    int64_t metrics_pregrant_retry;
+    int64_t metrics_postgrant_failure;
+    int64_t metrics_idle_miss;
+    _Atomic int metrics_sockets;
+#endif
     struct client_slot slots[CLIENT_SLOTS];
 };
 
 static void client_clear_informational(struct client_slot *slot);
+static int client_expired(struct client_slot *slot, int64_t now);
 
 static struct client_pool client_pool;
 static pthread_mutex_t client_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -714,7 +789,7 @@ static size_t client_upload_read(char *out, size_t size, size_t count, void *opa
     }
     size_t capacity = size * count;
     pthread_mutex_lock(&client_lock);
-    if (slot->cancelled || slot->error) {
+    if (slot->cancelled || slot->error || (slot->backend && !slot->lease.grants)) {
         pthread_mutex_unlock(&client_lock);
         return CURL_READFUNC_ABORT;
     }
@@ -764,6 +839,9 @@ static int client_debug(CURL *easy, curl_infotype type, char *data, size_t lengt
     return 0;
 }
 
+#include "pool_selection.inc"
+#include "pool_provider.inc"
+
 static int client_prereq(void *opaque, char *primary, char *local, int port, int local_port) {
     (void)primary;
     (void)local;
@@ -771,6 +849,30 @@ static int client_prereq(void *opaque, char *primary, char *local, int port, int
     (void)local_port;
     struct client_slot *slot = opaque;
     pthread_mutex_lock(&client_lock);
+    if (slot->backend) {
+        int allowed =
+            !slot->cancelled && !client_pool.stopping && !client_expired(slot, client_now()) &&
+            (!slot->reuse_only || (slot->expected_socket != CURL_SOCKET_BAD &&
+                                      backend_generation(slot->backend, slot->expected_socket) ==
+                                          slot->expected_generation &&
+                                      backend_socket_matches(slot->expected_socket,
+                                          (struct backend_endpoint){ local, local_port, 0 }) &&
+                                      backend_socket_matches(slot->expected_socket,
+                                          (struct backend_endpoint){ primary, port, 1 })));
+        if (!allowed || !silly_pool_grant(&slot->lease)) {
+            if (slot->reuse_only && !slot->lease.grants) {
+                slot->reuse_failed = 1;
+            }
+            pthread_mutex_unlock(&client_lock);
+            return CURL_PREREQFUNC_ABORT;
+        }
+#ifdef SILLY_CLIENT_POOL_METRICS
+        ++client_pool.metrics_grants;
+        if (slot->reuse_only) {
+            ++client_pool.metrics_idle;
+        }
+#endif
+    }
     slot->phase = P_RESPONSE;
     if (slot->body_mode && !slot->upload_done) {
         slot->phase = P_UPLOAD;
@@ -793,6 +895,12 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
     code = curl_easy_setopt(easy, CURLOPT_URL, slot->url);
     if (code != CURLE_OK) {
         return code;
+    }
+    if (slot->backend) {
+        code = backend_configure_transport(slot);
+        if (code != CURLE_OK) {
+            return code;
+        }
     }
     code = curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
     if (code != CURLE_OK) {
@@ -836,7 +944,15 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
             return code;
         }
     }
-    code = curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, (long)client_pool.options[5]);
+    long connect_timeout = (long)client_pool.options[5];
+    if (slot->backend) {
+        int64_t remaining = client_pool.options[5] - (client_now() - slot->phase_ms);
+        connect_timeout = 1L;
+        if (remaining > 0) {
+            connect_timeout = (long)remaining;
+        }
+    }
+    code = curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, connect_timeout);
     if (code != CURLE_OK) {
         return code;
     }
@@ -1003,9 +1119,23 @@ static CURLcode client_configure(struct client_slot *slot) {
     return code;
 }
 
+static void client_drop_easy(struct client_slot *slot) {
+    if (slot->easy) {
+        curl_multi_remove_handle(client_pool.multi, slot->easy);
+        curl_easy_cleanup(slot->easy);
+        slot->easy = NULL;
+        curl_slist_free_all(slot->custom_headers);
+        slot->custom_headers = NULL;
+    }
+}
+
 static void client_complete(struct client_slot *slot, int error, CURLcode code) {
     long status = 0;
     long connects = 0;
+    if (slot->backend && slot->network_done && !slot->easy) {
+        status = slot->http_status;
+        connects = (long)slot->connects;
+    }
     int64_t completion_ms = -1;
     if (!error && slot->capture_timing && slot->timing_complete_ms < 0) {
         completion_ms = client_now();
@@ -1013,11 +1143,13 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
     if (slot->easy) {
         curl_easy_getinfo(slot->easy, CURLINFO_RESPONSE_CODE, &status);
         curl_easy_getinfo(slot->easy, CURLINFO_NUM_CONNECTS, &connects);
-        curl_multi_remove_handle(client_pool.multi, slot->easy);
-        curl_easy_cleanup(slot->easy);
-        slot->easy = NULL;
-        curl_slist_free_all(slot->custom_headers);
-        slot->custom_headers = NULL;
+        pthread_mutex_lock(&client_lock);
+        int remember = !error && !slot->cancelled && !slot->error && slot->backend;
+        pthread_mutex_unlock(&client_lock);
+        if (remember) {
+            backend_remember(slot);
+        }
+        client_drop_easy(slot);
     }
     if (slot->inflater_started) {
         inflateEnd(&slot->inflater);
@@ -1033,6 +1165,7 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
     if (slot->error && error != C_CANCELLED) {
         error = slot->error;
     }
+    backend_finish_slot(slot, error);
     slot->error = error;
     slot->native_code = code;
     slot->status = C_COMPLETED;
@@ -1103,6 +1236,31 @@ static void client_activate(struct client_slot *slot) {
     ++client_pool.active;
 }
 
+static void client_start_attempt(struct client_slot *slot) {
+    if (slot->backend) {
+        if (!backend_url(slot)) {
+            client_complete(slot, C_LIMIT, CURLE_OK);
+            return;
+        }
+        if (!backend_share_prepare(slot)) {
+            client_complete(slot, C_INTERNAL, CURLE_FAILED_INIT);
+            return;
+        }
+    }
+    slot->easy = curl_easy_init();
+    CURLcode code = CURLE_OUT_OF_MEMORY;
+    if (slot->easy) {
+        code = client_configure(slot);
+    }
+    if (code != CURLE_OK || curl_multi_add_handle(client_pool.multi, slot->easy) != CURLM_OK) {
+        int error = client_curl_error(code);
+        if (!error) {
+            error = C_INTERNAL;
+        }
+        client_complete(slot, error, code);
+    }
+}
+
 static void client_admit_queued(void) {
     for (int turn = 0; turn < client_pool.capacity; ++turn) {
         pthread_mutex_lock(&client_lock);
@@ -1115,6 +1273,9 @@ static void client_admit_queued(void) {
         int expired = client_expired(next, client_now());
         if (!cancel && !expired) {
             client_activate(next);
+            if (next->backend) {
+                backend_plan(next);
+            }
         }
         pthread_mutex_unlock(&client_lock);
         if (cancel || expired) {
@@ -1125,18 +1286,22 @@ static void client_admit_queued(void) {
             client_complete(next, error, CURLE_OK);
             continue;
         }
-        next->easy = curl_easy_init();
-        CURLcode code = CURLE_OUT_OF_MEMORY;
-        if (next->easy) {
-            code = client_configure(next);
+        if (!next->backend) {
+            client_start_attempt(next);
         }
-        if (code != CURLE_OK || curl_multi_add_handle(client_pool.multi, next->easy) != CURLM_OK) {
-            int error = client_curl_error(code);
-            if (!error) {
-                error = C_INTERNAL;
-            }
-            client_complete(next, error, code);
+    }
+}
+
+static void backend_start_selected(struct client_slot *slot) {
+    if (slot->lease.member < 0) {
+        CURLcode prior = (CURLcode)slot->last_provider_code;
+        int error = C_CONNECT;
+        if (prior) {
+            error = client_curl_error(prior);
         }
+        client_complete(slot, error, prior);
+    } else {
+        client_start_attempt(slot);
     }
 }
 
@@ -1170,6 +1335,10 @@ static void client_turn_slots(void) {
                 slot->send_paused = 0;
             }
         }
+        int selected = live && slot->backend && slot->selection_ready;
+        if (selected) {
+            slot->selection_ready = 0;
+        }
         int mask = 0;
         if (slot->paused) {
             mask |= CURLPAUSE_RECV;
@@ -1186,6 +1355,10 @@ static void client_turn_slots(void) {
             client_complete(slot, error, CURLE_OK);
             continue;
         }
+        if (selected) {
+            backend_start_selected(slot);
+            continue;
+        }
         if (decode_error || decoded_done) {
             int error = 0;
             if (decode_error) {
@@ -1194,7 +1367,7 @@ static void client_turn_slots(void) {
             client_complete(slot, error, CURLE_OK);
             continue;
         }
-        if (resume) {
+        if (resume && slot->easy) {
             CURLcode code = curl_easy_pause(slot->easy, mask);
             if (code != CURLE_OK) {
                 client_complete(slot, client_curl_error(code), code);
@@ -1210,6 +1383,99 @@ static void client_record_network_completion(struct client_slot *slot) {
     }
 }
 
+static int backend_retry(struct client_slot *slot, CURLcode code) {
+    if (!slot->backend) {
+        return 0;
+    }
+    pthread_mutex_lock(&client_lock);
+    enum silly_pool_failure_kind kind =
+        silly_pool_failure_kind(code, (SillyPoolAttempt){
+            .reuse_only = slot->reuse_only,
+            .reuse_failed = slot->reuse_failed,
+            .capacity_blocked = slot->capacity_blocked });
+    int reuse_miss = kind == SILLY_POOL_IDLE_MISS;
+    int fresh_failed = kind == SILLY_POOL_FRESH_FAILURE;
+    int retry = !slot->lease.grants && !slot->error && !slot->cancelled && !client_pool.stopping &&
+                !client_expired(slot, client_now()) && (reuse_miss || fresh_failed);
+#ifdef SILLY_CLIENT_POOL_METRICS
+    if (retry && fresh_failed) {
+        ++client_pool.metrics_pregrant_retry;
+    }
+    if (retry && reuse_miss) {
+        ++client_pool.metrics_idle_miss;
+    }
+    if (slot->lease.grants && code != CURLE_OK) {
+        ++client_pool.metrics_postgrant_failure;
+    }
+#endif
+    if (retry) {
+        backend_release_lease(slot, 0);
+        if (fresh_failed) {
+            slot->last_provider_code = (int64_t)code;
+        }
+        slot->reuse_only = 0;
+        slot->reuse_failed = 0;
+    }
+    pthread_mutex_unlock(&client_lock);
+    if (!retry) {
+        return 0;
+    }
+    client_drop_easy(slot);
+    pthread_mutex_lock(&client_lock);
+    int cancelled = slot->cancelled || client_pool.stopping;
+    int expired = client_expired(slot, client_now());
+    if (!cancelled && !expired) {
+        backend_plan(slot);
+    }
+    pthread_mutex_unlock(&client_lock);
+    if (cancelled || expired) {
+        int error = C_TIMEOUT;
+        if (cancelled) {
+            error = C_CANCELLED;
+        }
+        client_complete(slot, error, CURLE_OK);
+    }
+    return 1;
+}
+
+static void backend_network_complete(struct client_slot *slot) {
+    long status = 0;
+    long connects = 0;
+    curl_easy_getinfo(slot->easy, CURLINFO_RESPONSE_CODE, &status);
+    curl_easy_getinfo(slot->easy, CURLINFO_NUM_CONNECTS, &connects);
+    backend_remember(slot);
+    client_drop_easy(slot);
+    pthread_mutex_lock(&client_lock);
+    slot->http_status = status;
+    slot->connects = connects;
+    backend_release_lease(slot, 1);
+    pthread_mutex_unlock(&client_lock);
+}
+
+static void client_finish_message(struct client_slot *slot, CURLcode result) {
+    if (backend_retry(slot, result)) {
+        return;
+    }
+    pthread_mutex_lock(&client_lock);
+    int deferred = result == CURLE_OK && slot->decoded;
+    if (deferred) {
+        slot->network_done = 1;
+        client_record_network_completion(slot);
+        client_notify();
+    }
+    pthread_mutex_unlock(&client_lock);
+    if (deferred && slot->backend) {
+        backend_network_complete(slot);
+    }
+    if (!deferred) {
+        int error = client_curl_error(result);
+        if (slot->capacity_blocked) {
+            error = C_LIMIT;
+        }
+        client_complete(slot, error, result);
+    }
+}
+
 static void client_messages(void) {
     int count;
     CURLMsg *message;
@@ -1220,18 +1486,7 @@ static void client_messages(void) {
         struct client_slot *slot = NULL;
         curl_easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, &slot);
         if (slot) {
-            pthread_mutex_lock(&client_lock);
-            int deferred = message->data.result == CURLE_OK && slot->decoded;
-            if (deferred) {
-                slot->network_done = 1;
-                client_record_network_completion(slot);
-                client_notify();
-            }
-            pthread_mutex_unlock(&client_lock);
-            if (!deferred) {
-                client_complete(
-                    slot, client_curl_error(message->data.result), message->data.result);
-            }
+            client_finish_message(slot, message->data.result);
         }
     }
 }
@@ -1387,6 +1642,9 @@ int64_t silly_client_start(client_ints options, client_bytes ca) {
     if (!client_copy_string(ca_file, ca, 1)) {
         return -C_INVALID;
     }
+    if (!silly_curl_ready()) {
+        return -C_UNSUPPORTED;
+    }
     pthread_once(&client_once, client_global_init);
     if (client_global_error) {
         return -C_INTERNAL;
@@ -1406,6 +1664,9 @@ int64_t silly_client_start(client_ints options, client_bytes ca) {
         return -C_LIMIT;
     }
     memset(&client_pool, 0, sizeof client_pool);
+#ifdef SILLY_CLIENT_POOL_METRICS
+    atomic_init(&client_pool.metrics_sockets, 0);
+#endif
     memcpy(client_pool.options, options.data, (size_t)options.len * sizeof(int64_t));
     if (options.len == 10) {
         client_pool.options[10] = CLIENT_HEADERS;
@@ -1519,7 +1780,9 @@ static int client_request_headers(client_bytes headers, int decode) {
     return 1;
 }
 
-int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes method,
+#include "pool_registry.inc"
+
+static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, client_bytes method,
     client_bytes headers, client_bytes body, client_ints options) {
     if (!options.data || options.len < 5 || options.len > 133 || options.data[0] < 0 ||
         options.data[0] > 2 || options.data[1] < -1 || options.data[2] < 0 || options.data[2] > 1 ||
@@ -1551,14 +1814,19 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
         return -C_INVALID;
     }
     char copied[CLIENT_URL + 1];
-    if (!client_copy_string(copied, url, 0) ||
-        (strncasecmp(copied, "http://", 7) != 0 && strncasecmp(copied, "https://", 8) != 0)) {
+    if (!client_copy_string(copied, url, pool_id != 0) ||
+        (!pool_id && strncasecmp(copied, "http://", 7) != 0 &&
+            strncasecmp(copied, "https://", 8) != 0)) {
         return -C_INVALID;
     }
     pthread_mutex_lock(&client_lock);
     if (!epoch || epoch != client_pool.epoch || client_pool.stopping) {
         pthread_mutex_unlock(&client_lock);
         return -C_STALE;
+    }
+    if (pool_id < 0 || pool_id > (int64_t)client_pool.backend_count) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_INVALID;
     }
     if (headers.len > client_pool.options[10] || body.len > client_pool.options[11] ||
         (mode == 2 && options.data[1] > client_pool.options[11])) {
@@ -1578,6 +1846,11 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
         return -C_LIMIT;
     }
     struct client_slot *slot = &client_pool.slots[index];
+    char *suffix = NULL;
+    if (pool_id) {
+        suffix = client_pool.suffix_storage + (size_t)index * (CLIENT_URL + 1);
+        memcpy(suffix, copied, (size_t)url.len + 1);
+    }
     struct client_receipt *receipt = NULL;
     if (options.data[4] % CLIENT_LOG_MODES == CLIENT_LOG_RECEIPT &&
         client_receipt_count < CLIENT_RECEIPTS) {
@@ -1587,6 +1860,11 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
         ++client_receipt_count;
     }
     memset(slot, 0, sizeof *slot);
+    slot->suffix = suffix;
+    if (pool_id) {
+        slot->backend = client_pool.backends[pool_id - 1];
+        silly_pool_lease_init(&slot->lease);
+    }
     slot->status = C_QUEUED;
     slot->phase = P_QUEUE;
     slot->token = ++client_token_counter;
@@ -1634,6 +1912,19 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
     return token;
 }
 
+int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes method,
+    client_bytes headers, client_bytes body, client_ints options) {
+    return client_request(epoch, 0, url, method, headers, body, options);
+}
+
+int64_t silly_client_pool_request(client_ints owner, client_bytes suffix, client_bytes method,
+    client_bytes headers, client_bytes body, client_ints options) {
+    if (!owner.data || owner.len != 2 || owner.data[1] <= 0) {
+        return -C_INVALID;
+    }
+    return client_request(owner.data[0], owner.data[1], suffix, method, headers, body, options);
+}
+
 int64_t silly_client_submit(int64_t epoch, client_bytes url) {
     int64_t values[5] = { 0, -1, 0, 0, 0 };
     return silly_client_request(epoch, url, (client_bytes){ (uint8_t *)"GET", 3 },
@@ -1676,6 +1967,11 @@ int64_t silly_client_upload(int64_t epoch, int64_t token, client_bytes bytes) {
         slot->upload_count = remaining + amount;
         slot->upload_taken = 0;
         slot->upload_total += (int64_t)amount;
+#ifdef SILLY_CLIENT_POOL_METRICS
+        if (slot->backend && (int64_t)slot->upload_count > client_pool.metrics_peak_upload) {
+            client_pool.metrics_peak_upload = (int64_t)slot->upload_count;
+        }
+#endif
         slot->activity_ms = client_now();
         client_wakeup();
     }
@@ -2120,6 +2416,10 @@ int64_t silly_client_finish(int64_t epoch) {
         receipt->next = client_receipts;
         client_receipts = receipt;
     }
+    for (size_t i = 0; i < client_pool.backend_count; ++i) {
+        backend_destroy(client_pool.backends[i]);
+    }
+    free(client_pool.suffix_storage);
     close(client_pool.notification[0]);
     close(client_pool.notification[1]);
     memset(&client_pool, 0, sizeof client_pool);

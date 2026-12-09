@@ -104,7 +104,22 @@ struct HeaderRewriteConfig {
     },
 }
 
+struct BackendMemberConfig {
+    start: i64,
+    length: i64,
+    weight: i64,
+}
+
+struct BackendPoolConfig {
+    name: u8[..64] = [],
+    first: i64 = 0,
+    count: i64 = 0,
+    least: bool = false,
+    anonymous: bool = false,
+}
+
 struct ActionConfig {
+    pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
     },
     root_path: u8[..4096] = [],

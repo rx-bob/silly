@@ -1,6 +1,7 @@
 namespace standalone_header_rewrite_test;
 
 import cli from "../../../cmd/silly-server";
+import client from "../../../packages/client";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 

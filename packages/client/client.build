@@ -1,2 +1,4 @@
 c_sources = ["native/client.c"];
-c_libs = ["curl", "z"];
+c_libs = ["z"];
+c_libs_linux = ["dl"];
+c_libs_macos = ["curl"];

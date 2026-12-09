@@ -2,6 +2,7 @@ namespace silly_client;
 
 import silly from "../..";
 
+import.backend_pool;
 import.header_forwarding;
 import.request;
 import.response;
@@ -12,7 +13,8 @@ const EMPTY_PROXY_HEADERS: RequestHeader[0] = [];
 
 struct ProxyOptions {
     client: Client,
-    target_url: const u8[:],
+    target_url: const u8[:] = "",
+    pool: BackendPool? = null,
     headers: const RequestHeader[:] = EMPTY_PROXY_HEADERS,
     authorization: ProxyAuthorization = ProxyAuthorization.None,
     authorization_value: const u8[:] = "",

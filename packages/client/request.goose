@@ -7,6 +7,7 @@ import std;
 
 import.errors;
 import.native;
+import.pool_scheduler;
 import.transport;
 import.types;
 
@@ -100,12 +101,12 @@ fn submit_request(client: Client, url: u8[:], options: RequestOptions = RequestO
 }
 
 fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
-    capture_proxy_timing: bool) -> ClientSubmitResult {
-    return submit_request_hop(client, url, options, 0, capture_proxy_timing);
+    capture_proxy_timing: bool, pool: i64 = 0) -> ClientSubmitResult {
+    return submit_request_hop(client, url, options, 0, capture_proxy_timing, pool);
 }
 
 fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops: i64,
-    capture_proxy_timing: bool) -> ClientSubmitResult {
+    capture_proxy_timing: bool, pool: i64 = 0) -> ClientSubmitResult {
     if options.method.len > 32 || !request_token(options.method) || options.body_length < - 1
         || options.correlation.len > 128 {
         outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
@@ -133,11 +134,25 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops:
             ..
         };
     }
-    return submit_native(client, url, options, headers, hops, capture_proxy_timing);
+    return submit_native(client, url, options, headers,
+        NativeSubmitOptions {
+            hops: hops,
+            capture_proxy_timing: capture_proxy_timing,
+            pool: pool
+        });
 }
 
-fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u8[:], hops: i64,
-    capture_proxy_timing: bool) -> ClientSubmitResult {
+struct NativeSubmitOptions {
+    hops: i64,
+    capture_proxy_timing: bool,
+    pool: i64,
+}
+
+fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u8[:],
+    admission: NativeSubmitOptions) -> ClientSubmitResult {
+    let hops = admission.hops;
+    let capture_proxy_timing = admission.capture_proxy_timing;
+    let pool = admission.pool;
     let mode: i64 = match options.body_mode {
         None => 0,
         Buffered => 1,
@@ -165,10 +180,18 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
     for byte in options.correlation {
         settings.push(byte);
     }
-    let result = silly_client_request(client.epoch, url, options.method, headers, options.body, settings);
+    let result = if pool != 0 {
+        silly_client_pool_request([client.epoch, pool], url, options.method, headers, options.body, settings)
+    } else {
+        silly_client_request(client.epoch, url, options.method, headers, options.body, settings)
+    };
     if result < 0 {
         outbound_failure(client, -result, hops, options.correlation);
     }
+    return native_submission(client, result, hops, pool);
+}
+
+fn native_submission(client: Client, result: i64, hops: i64, pool: i64) -> ClientSubmitResult {
     var submitted = ClientSubmitResult {
         ok: result > 0,
         request: ClientRequest {
@@ -191,6 +214,10 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
         },
     };
     if result > 0 {
+        submitted.request.pool_owned = pool != 0;
+        if pool != 0 {
+            service_pool_selection(client.epoch);
+        }
         submitted.request.logger = client.logger;
         submitted.request.has_logger = client.has_logger;
         submitted.request.proxy_owned = client.proxy_owned;

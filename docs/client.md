@@ -7,7 +7,12 @@ import silly_client from "../packages/client";
 ```
 
 `packages/client/client.build` compiles the single native adapter translation unit and links
-`libcurl` and zlib. The core `silly` package does neither. The core consumer executable was
+zlib. On macOS it also links `libcurl`. On Linux it loads `libcurl.so.4` on demand, after
+giving any linked Silly TLS provider an opportunity to install its OpenSSL memory-budget
+allocator. This avoids eager initialization by libcurl's indirect dependencies before
+the allocator is ready. A host that already initialized OpenSSL can still prevent TLS
+budget installation; the TLS provider continues to reject such initialization rather than
+silently removing the budget. The core `silly` package does neither. The core consumer executable was
 built and run on macOS arm64; `otool -L` showed only `libSystem.B.dylib`.
 
 The transport supports arbitrary token methods, buffered and streamed binary uploads,
@@ -440,3 +445,78 @@ including duplicate extension fields, on eligible downstream HTTP/1.1 and
 HTTP/2 responses. Connection-specific and connection-nominated fields are
 omitted. Transformation can invalidate integrity fields, so decoded responses
 conservatively preserve only explicitly understood completion metadata.
+
+### Named backend pools
+
+Register an owned origin pool at startup and keep its epoch-scoped handle in the
+application. The registration result is typed; a failure does not publish a
+partial declaration. The default balancer is consecutive weighted round robin:
+
+```goose
+const origins = [
+    silly_client::Backend { url: "http://127.0.0.1:8001/v1", .. },
+    silly_client::Backend { url: "http://127.0.0.1:8002/other", weight: 2 },
+];
+let api = silly_client::register_backend_pool(client, "api", origins);
+```
+
+Bind the successful `api.pool` handle to a streamed prefix route and call
+`proxy_response(ctx, silly_client::ProxyOptions { client: ctx.app.client,
+pool: ctx.app.api, .. })`. The configured origin path joins the raw suffix of
+the selected route and retains the original query delimiter and bytes. For
+ordinary non-prefix routes the entire raw request path is used. Specify exactly
+one of `pool` and `target_url`. Explicit targets and ordinary
+`submit_request` do not use pool scheduling.
+
+Weights are integers 1 through 256. `BackendBalancer.LeastConn` compares
+leased connections divided by weight, with declaration order breaking ties.
+Idle tickets belong to the named pool and member and only become a reused
+connection after the provider verifies the actual socket identity. A verified
+idle acquisition does not advance round robin. Fresh connection choices advance
+the cursor; for weights 1 and 2 the cold sequence is A, B, B, A, B, B.
+
+The native worker retains the one admitted slot and upload window across known
+DNS/TCP failures that happened before the pre-request grant. TLS failures,
+HTTP responses, timeouts and errors after the grant do not select another
+member. No delivery retry is allowed after a grant, irrespective of method.
+The existing deadline and bounded streaming contracts apply.
+
+Setup bounds: 64 names per client, 64 members per pool, 1024 members total,
+64 name bytes, 4096 bytes per base and 256 KiB combined copied name/URL bytes.
+Registration validates HTTP(S) authorities and ports and rejects embedded
+credentials and base queries/fragments. Pool handles expire when their client
+epoch ends. Different named pools, even with overlapping origins, have isolated
+provider connection caches. At most three times the configured concurrency
+pooled TCP sockets may be retained (including simultaneous dial candidates);
+idle tickets are bounded by that same provider socket cap. Before a fresh connection when the
+pooled socket allowance is under pressure, a wholly idle cache can be evicted.
+
+Provider identity is checked by a generation-tagged socket and both numeric
+endpoints at the pre-request callback. A cache miss consumes the stale hint
+before any HTTP permission or fresh balancing. The minimum libcurl version
+remains 7.85. The selected member prefix and raw suffix are composed per
+attempt; the native selector carries primitive weights and leases, not URLs
+or route tables.
+
+The bounded selector uses at most 64 member visits per fresh choice and at
+most 64 distinct fresh attempts per admitted request. Normal round robin
+visits one member; idle cache work is bounded by the provider socket cap.
+Ordinary explicit-target requests never probe the pool cache.
+
+On the tested arm64 macOS provider, the uninstrumented native slot grows
+from 139,936 to 140,040 bytes and the process-wide native client state from
+8,960,152 to 8,978,120 bytes. Fully populated registration storage is bounded
+by 311,360 requested bytes: 262,144 declaration bytes, at most 1,088
+terminators, 64 × 112-byte pool records and five 8-byte arrays for at most
+1,024 members. Allocator and opaque curl provider overhead are additional.
+A suffix slab is allocated only for a client with a registered pool, at
+4,097 bytes per admitted slot (262,208 maximum). Ordinary streaming retains
+the existing 16 KiB native upload window, not a replay buffer.
+
+Rank 30 does not include upstream idle lifetime/removal or frontend-close
+propagation (rank 31), Unix origins (rank 32), forwarding metadata, redirect
+rewriting, upstream HTTP/2 stream limits or tunnel shutdown. Those remain
+separate roadmap work. At rank 40, the full phase 4 integration should
+exercise weighted pools, origin removal before connection, survivor reuse,
+one non-replayable upload delivery, external redirects/forwarding metadata,
+HTTP/2 limits and tunnel shutdown together.

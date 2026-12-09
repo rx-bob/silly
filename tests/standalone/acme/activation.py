@@ -94,9 +94,9 @@ def ticket_handoff(port_number, name, trust, master):
         session, reused = ticket_session(port_number, name, context)
         assert session.has_ticket and not reused
         saved.append((context, session))
-    original = set(owned_processes(master))
+    original = owned_process_ids(master)
     os.kill(master, signal.SIGHUP)
-    eventually(lambda: bool(set(owned_processes(master)) - original))
+    eventually(lambda: bool(owned_process_ids(master) - original))
     time.sleep(0.8)
     for context, session in saved:
         assert ticket_session(port_number, name, context, session)[1]
@@ -179,7 +179,7 @@ def descriptor_counts(pid):
     return len(list(Path(f"/proc/{pid}/fd").iterdir()))
 
 
-def owned_processes(pid):
+def owned_process_ids(pid):
     output = subprocess.check_output(["ps", "-axo", "pid=,ppid="], text=True)
     pairs = [tuple(map(int, line.split())) for line in output.splitlines()]
     owned = {pid}
@@ -188,7 +188,11 @@ def owned_processes(pid):
         if children <= owned:
             break
         owned |= children
-    return {child: descriptor_counts(child) for child in owned}
+    return owned
+
+
+def owned_processes(pid):
+    return {child: descriptor_counts(child) for child in owned_process_ids(pid)}
 
 
 def request_workload(port_number, name, trust, pid, events, label):

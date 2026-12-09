@@ -15,7 +15,7 @@ import tls.tls;
 
 fn prepare_acme_credentials(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
     for action in config.actions {
-        if silly_acme_state_overlaps(config.acme.state_dir, action.root_path) != 0 {
+        if action.pool < 0 && silly_acme_state_overlaps(config.acme.state_dir, action.root_path) != 0 {
             return prepare_failure_at(config, config.acme.mark,
                 "acme state-dir must be separate from application file.dir roots");
         }

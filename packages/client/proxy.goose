@@ -2,6 +2,9 @@ namespace silly_client;
 
 import silly from "../..";
 
+import std;
+
+import.backend_pool;
 import.header_forwarding;
 import.proxy_step;
 import.proxy_target;
@@ -106,9 +109,49 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             return ClientError.Invalid;
         },
     }
-    let admitted = submit_proxy_request(client, options.target_url, outgoing, state.capture_timing);
+    let admitted = proxy_destination(client, request, options, outgoing, state.capture_timing);
     if admitted.ok {
         state.upstream = admitted.request;
     }
     return admitted.error;
+}
+
+fn proxy_destination(client: Client, request: silly::Request, options: ProxyOptions,
+    outgoing: RequestOptions, capture_timing: bool) -> ClientSubmitResult {
+    let pool = options.pool;
+    if pool {
+        if options.target_url.len > 0 || pool.epoch != client.epoch || pool.id <= 0 {
+            return ClientSubmitResult {
+                ok: false,
+                error: ClientError.Invalid,
+                ..
+            };
+        }
+        var start = request.raw_suffix_start;
+        if start < 0 {
+            start = 0;
+        }
+        let query_start = find(request.target, "?");
+        let path_end = if query_start < 0 {
+            request.target.len
+        } else {
+            query_start
+        };
+        if request.target.len == 0 || request.target[0] != '/' || start > path_end {
+            return ClientSubmitResult {
+                ok: false,
+                error: ClientError.Invalid,
+                ..
+            };
+        }
+        return submit_proxy_request(client, request.target[start..], outgoing, capture_timing, pool.id);
+    }
+    if options.target_url.len == 0 {
+        return ClientSubmitResult {
+            ok: false,
+            error: ClientError.Invalid,
+            ..
+        };
+    }
+    return submit_proxy_request(client, options.target_url, outgoing, capture_timing);
 }

@@ -1,11 +1,27 @@
 namespace standalone;
 
+import client from "../../packages/client";
 import quill from "../../vendors/quill";
 import silly from "../..";
 
+import client.backend_pool;
+import client.types;
+
 type Route = i64;
 
+struct SiteAction {
+    mount: i64 = -1,
+    pool: i64 = -1,
+    proxy_fallback: bool = false,
+}
+
+const EMPTY_SITE_ACTIONS: SiteAction[0] = [];
+
 struct SiteApp {
+    client: silly_client::Client = silly_client::Client {
+    },
+    pools: silly_client::BackendPool[..64] = [],
+    actions: const SiteAction[:] = EMPTY_SITE_ACTIONS,
     mounts: silly::FileMount[>..] = [],
 }
 

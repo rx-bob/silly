@@ -129,6 +129,8 @@ def cli_checks(binary, cwd, helper):
         "paths",
         "pid-file",
         "proxy.emit-missing-date-header",
+        "proxy.pools",
+        "proxy.reverse.url",
         "send-server-name",
         "server-name",
         "silly.file",

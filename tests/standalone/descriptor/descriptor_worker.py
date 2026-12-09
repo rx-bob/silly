@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import select
 import signal
@@ -336,12 +337,22 @@ def hard_rejection_checks(binary, cwd, path, library, event_fd, event_path, list
     reset_events(event_fd, event_path, listener_path)
     result = run_limited(binary, ["-c", str(path)], cwd, soft, hard, env, (event_fd,))
     assert result.returncode != 0 and "insufficient hard limit" in result.stderr, result
+    file_budget = int(re.search(r"additional descriptors (\d+)", result.stderr)[1])
     assert b"b" not in listener_path.read_bytes(), listener_path.read_bytes()
     observed = rows(event_path)
     assert len([row for row in observed if row[-1] == "g"]) == 1, observed
     assert not [row for row in observed if row[-1] == "s"], observed
     with socket.socket() as reuse:
         reuse.bind(("127.0.0.1", port))
+
+    proxy = config(port, maximum=8)
+    proxy["hosts"]["localhost"]["paths"]["/"] = {"proxy.reverse.url": "http://127.0.0.1:8081/app"}
+    write_config(path, proxy)
+    reset_events(event_fd, event_path, listener_path)
+    result = run_limited(binary, ["-t", "--check-bind", "-c", str(path)], cwd, soft, hard, env, (event_fd,))
+    assert result.returncode != 0 and "insufficient hard limit" in result.stderr, result
+    assert int(re.search(r"additional descriptors (\d+)", result.stderr)[1]) == file_budget - 1 + 20
+    assert b"b" not in listener_path.read_bytes()
 
     include_path = Path(str(path) + ".max-connections")
     include_path.write_text("8\n", encoding="utf-8")
@@ -585,6 +596,8 @@ def run(binary, credentials):
                 "paths",
                 "pid-file",
                 "proxy.emit-missing-date-header",
+                "proxy.pools",
+                "proxy.reverse.url",
                 "send-server-name",
                 "server-name",
                 "silly.file",

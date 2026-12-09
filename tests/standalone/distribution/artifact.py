@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import hashlib
 import email.utils
 import http.client
@@ -118,6 +119,18 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
             raise RuntimeError("manifest does not record an OpenSSL 3 runtime")
         if not manifest.get("openssl_runtime_load_path"):
             raise RuntimeError("manifest does not record the linked OpenSSL runtime load path")
+        archive_target = expected_name.removeprefix(f"silly-server-{version}-")
+        targets = {
+            "darwin-arm64": ("darwin", "arm64", []),
+            "linux-glibc-x86_64": ("linux-glibc", "x86_64", ["libcurl.so.4"]),
+        }
+        if archive_target not in targets:
+            raise RuntimeError(f"unexpected archive target: {archive_target}")
+        expected_os, expected_arch, expected_late = targets[archive_target]
+        if manifest.get("os") != expected_os or manifest.get("architecture") != expected_arch:
+            raise RuntimeError("manifest platform differs from archive target")
+        if manifest.get("runtime_late_dependencies") != expected_late:
+            raise RuntimeError("manifest does not record the client provider runtime loading contract")
         for member in members:
             expected_mode = 0o755 if member.isdir() or member.name in (prefix + "silly-server", prefix + "install.sh") else 0o644
             if member.uid != 0 or member.gid != 0 or member.mode != expected_mode:
@@ -141,6 +154,11 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
             config = root / "example/silly.conf"
             run([str(binary), "-t", "-c", str(config)], cwd=root, env=runtime_env)
             live_release_identity(binary, root, version, runtime_env)
+            fixture = Path(__file__).resolve().parents[1] / "backends/worker.py"
+            spec = importlib.util.spec_from_file_location("backend_worker", fixture)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.staged_proxy(binary, runtime_env)
             return digest(binary), version_report
 
 

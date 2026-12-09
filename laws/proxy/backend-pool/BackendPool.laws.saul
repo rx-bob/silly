@@ -1,0 +1,416 @@
+# Finite representative selector projection. Members are numbered 1..3;
+# zero denotes no selection. Member weights are A=1, B=2, C=1. The next
+# weighted RR unit is indexed into A,B,B (two members) or A,B,B,C.
+# Each bit of the mask records a distinct attempted fresh member.
+# The idle identity is trusted only after provider verification. The owner
+# serializes selection and reservations within one immutable generation.
+
+def untried(mask: Nat, member: Nat) : Bool
+  if member == 1 then mask == 0 or mask == 2 or mask == 4 or mask == 6
+  elsif member == 2 then mask == 0 or mask == 1 or mask == 4 or mask == 5
+  elsif member == 3 then mask < 4
+  else false end
+end
+
+def rr_member(position: Nat) : Nat
+  if position == 0 then 1 elsif position < 3 then 2 else 3 end
+end
+
+def rr_next(count: Nat, position: Nat) : Nat
+  if position == count then 0 else position + 1 end
+end
+
+def rr_third(count: Nat, position: Nat) : Nat
+  rr_next(count, rr_next(count, position))
+end
+
+def rr_fourth(count: Nat, position: Nat) : Nat
+  rr_next(count, rr_third(count, position))
+end
+
+def rr_position(count: Nat, position: Nat, mask: Nat) : Nat
+  if untried(mask, rr_member(position)) then position
+  elsif untried(mask, rr_member(rr_next(count, position))) then rr_next(count, position)
+  elsif untried(mask, rr_member(rr_third(count, position))) then rr_third(count, position)
+  elsif count == 3 and untried(mask, rr_member(rr_fourth(count, position))) then rr_fourth(count, position)
+  else 4 end
+end
+
+def third_eligible(count: Nat, mask: Nat) : Bool
+  count == 3 and untried(mask, 3)
+end
+
+def least_member(count: Nat, mask: Nat, a: Nat, b: Nat, c: Nat) : Nat
+  if untried(mask, 1) and (not untried(mask, 2) or a * 2 <= b) and (not third_eligible(count, mask) or a <= c) then 1
+  elsif untried(mask, 2) and (not third_eligible(count, mask) or b <= c * 2) then 2
+  elsif third_eligible(count, mask) then 3
+  else 0 end
+end
+
+def reuse_eligible(count: Nat, mask: Nat, idle: Nat, valid: Bool) : Bool
+  valid and idle > 0 and idle <= count and untried(mask, idle)
+end
+
+machine BackendPool
+  field selected: Nat
+  field next_rr: Nat
+  field reused: Bool
+  init()
+  action choose(mode: Nat, count: Nat, position: Nat, mask: Nat, a: Nat, b: Nat, c: Nat, idle: Nat, valid: Bool)
+end
+
+law :rr_first do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 0, 0, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 1 and n.next_rr == 1 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_second do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 1, 0, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 2 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_third do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 2, 0, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_skip_a do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 0, 1, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 2 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_skip_b do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 1, 2, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 1 and n.next_rr == 1 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_exhausted do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 1, 3, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 0 and n.next_rr == 1 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_three_last do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 3, 3, 0, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 3 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_three_skip do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 3, 0, 3, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 3 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :rr_three_exhausted do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 3, 2, 7, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 0 and n.next_rr == 2 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_empty_tie do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 2, 0, 0, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 1 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_held_a do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 2, 0, 0, 1, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_held_b do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 2, 0, 0, 0, 1, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 1 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_weighted_tie do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 2, 0, 0, 1, 2, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 1 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_weighted_b do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 2, 0, 0, 1, 1, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_third_idle do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 3, 0, 0, 1, 1, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 3 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_tried_a do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 2, 0, 1, 0, 1, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_exhausted do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 3, 0, 7, 0, 0, 0, 0, false)
+  when StepResult.accepted(n) then n.selected == 0 and n.next_rr == 0 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :reuse_preserves_window do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 1, 0, 1, 0, 0, 2, true)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 1 and n.reused == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :stale_hint_fresh do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 2, 1, 0, 0, 0, 0, 1, false)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 2 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :least_idle_bypass do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(1, 3, 0, 0, 0, 0, 0, 3, true)
+  when StepResult.accepted(n) then n.selected == 3 and n.next_rr == 0 and n.reused == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :tried_idle_ineligible do
+  case BackendPool.new(selected: 0, next_rr: 0, reused: false).choose(0, 3, 0, 1, 0, 0, 0, 1, true)
+  when StepResult.accepted(n) then n.selected == 2 and n.next_rr == 2 and n.reused == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+# Two owner-serialized logical slots. A member identity remains reserved
+# during connect or delivery. Mask/dials count distinct fresh attempts only.
+# Terminal: 0=live, 1=success, 2=failure, 3=cancelled, 4=exhausted.
+# An event 0 may return a reservation to selection only before the grant.
+
+def member_bit(member: Nat) : Nat
+  if member == 1 then 1 elsif member == 2 then 2 else 4 end
+end
+
+def acquire_count(count: Nat, selected: Nat, member: Nat) : Nat
+  if selected == member then count + 1 else count end
+end
+
+def release_count(count: Nat, selected: Nat, member: Nat) : Nat
+  if selected == member then count - 1 else count end
+end
+
+def attempted(mask: Nat, member: Nat, fresh: Bool) : Nat
+  if fresh then mask + member_bit(member) else mask end
+end
+
+def dial_increment(dials: Nat, fresh: Bool) : Nat
+  if fresh then dials + 1 else dials end
+end
+
+def reserve_allowed(member: Nat, mask: Nat, selected: Nat, gate: Nat, terminal: Nat, fresh: Bool) : Bool
+  member > 0 and member <= 3 and selected == 0 and gate == 0 and terminal == 0 and untried(mask, member)
+end
+
+def terminal_after(event: Nat, gate: Nat) : Nat
+  if event == 0 and gate > 0 then 2 else event end
+end
+
+machine BackendPoolLease
+  field lease_a: Nat
+  field lease_b: Nat
+  field lease_c: Nat
+  field member0: Nat
+  field member1: Nat
+  field mask0: Nat
+  field mask1: Nat
+  field dials0: Nat
+  field dials1: Nat
+  field grants0: Nat
+  field grants1: Nat
+  field terminal0: Nat
+  field terminal1: Nat
+  field accepted: Bool
+  init()
+  action reserve(slot: Nat, member: Nat, fresh: Bool)
+  action grant(slot: Nat)
+  action finish(slot: Nat, event: Nat)
+  action recycle(slot: Nat)
+end
+
+law :reserve_first_fresh do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 0, mask1: 0, dials0: 0, dials1: 0, grants0: 0, grants1: 0, terminal0: 0, terminal1: 0, accepted: false).reserve(0, 2, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 1 and n.lease_c == 0 and n.member0 == 2 and n.member1 == 0 and n.mask0 == 2 and n.mask1 == 0 and n.dials0 == 1 and n.dials1 == 0 and n.grants0 == 0 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 0 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :reserve_second_fresh do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 1, lease_c: 0, member0: 2, member1: 0, mask0: 2, mask1: 0, dials0: 1, dials1: 0, grants0: 0, grants1: 0, terminal0: 0, terminal1: 0, accepted: true).reserve(1, 2, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 2 and n.lease_c == 0 and n.member0 == 2 and n.member1 == 2 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 0 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 0 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :duplicate_reservation do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 2, lease_c: 0, member0: 2, member1: 2, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 0, grants1: 0, terminal0: 0, terminal1: 0, accepted: true).reserve(0, 1, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 2 and n.lease_c == 0 and n.member0 == 2 and n.member1 == 2 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 0 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 0 and n.accepted == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :grant_first do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 2, lease_c: 0, member0: 2, member1: 2, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 0, grants1: 0, terminal0: 0, terminal1: 0, accepted: false).grant(0)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 2 and n.lease_c == 0 and n.member0 == 2 and n.member1 == 2 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 0 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :duplicate_grant do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 2, lease_c: 0, member0: 2, member1: 2, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 1, grants1: 0, terminal0: 0, terminal1: 0, accepted: true).grant(0)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 2 and n.lease_c == 0 and n.member0 == 2 and n.member1 == 2 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 0 and n.accepted == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :postgrant_failure do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 2, lease_c: 0, member0: 2, member1: 2, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 1, grants1: 0, terminal0: 0, terminal1: 0, accepted: false).finish(0, 0)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 1 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 2 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 0 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :selection_after_grant do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 1, lease_c: 0, member0: 0, member1: 2, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 1, grants1: 0, terminal0: 2, terminal1: 0, accepted: true).reserve(0, 1, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 1 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 2 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 0 and n.accepted == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :duplicate_terminal_release do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 1, lease_c: 0, member0: 0, member1: 2, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 1, grants1: 0, terminal0: 2, terminal1: 0, accepted: false).finish(0, 2)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 1 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 2 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 0 and n.accepted == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :pregrant_release do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 1, lease_c: 0, member0: 0, member1: 2, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 1, grants1: 0, terminal0: 2, terminal1: 0, accepted: false).finish(1, 0)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 0 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :tried_member_rejected do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 1, grants1: 0, terminal0: 2, terminal1: 0, accepted: true).reserve(1, 2, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 2 and n.mask1 == 2 and n.dials0 == 1 and n.dials1 == 1 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 0 and n.accepted == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retry_distinct_member do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 2, mask1: 2, dials0: 1, dials1: 1, grants0: 1, grants1: 0, terminal0: 2, terminal1: 0, accepted: false).reserve(1, 1, true)
+  when StepResult.accepted(n) then n.lease_a == 1 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 1 and n.mask0 == 2 and n.mask1 == 3 and n.dials0 == 1 and n.dials1 == 2 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 0 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :cancel_releases do
+  case BackendPoolLease.new(lease_a: 1, lease_b: 0, lease_c: 0, member0: 0, member1: 1, mask0: 2, mask1: 3, dials0: 1, dials1: 2, grants0: 1, grants1: 0, terminal0: 2, terminal1: 0, accepted: true).finish(1, 3)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 2 and n.mask1 == 3 and n.dials0 == 1 and n.dials1 == 2 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 3 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :selection_after_cancel do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 2, mask1: 3, dials0: 1, dials1: 2, grants0: 1, grants1: 0, terminal0: 2, terminal1: 3, accepted: true).reserve(1, 3, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 2 and n.mask1 == 3 and n.dials0 == 1 and n.dials1 == 2 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 2 and n.terminal1 == 3 and n.accepted == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :recycle_first do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 2, mask1: 3, dials0: 1, dials1: 2, grants0: 1, grants1: 0, terminal0: 2, terminal1: 3, accepted: false).recycle(0)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 0 and n.mask1 == 3 and n.dials0 == 0 and n.dials1 == 2 and n.grants0 == 0 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 3 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :reserve_idle do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 0, mask1: 3, dials0: 0, dials1: 2, grants0: 0, grants1: 0, terminal0: 0, terminal1: 3, accepted: true).reserve(0, 3, false)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 1 and n.member0 == 3 and n.member1 == 0 and n.mask0 == 0 and n.mask1 == 3 and n.dials0 == 0 and n.dials1 == 2 and n.grants0 == 0 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 3 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :stale_idle_release do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 1, member0: 3, member1: 0, mask0: 0, mask1: 3, dials0: 0, dials1: 2, grants0: 0, grants1: 0, terminal0: 0, terminal1: 3, accepted: true).finish(0, 0)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 0 and n.mask1 == 3 and n.dials0 == 0 and n.dials1 == 2 and n.grants0 == 0 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 3 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :fresh_after_stale do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 0, mask1: 3, dials0: 0, dials1: 2, grants0: 0, grants1: 0, terminal0: 0, terminal1: 3, accepted: true).reserve(0, 3, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 1 and n.member0 == 3 and n.member1 == 0 and n.mask0 == 4 and n.mask1 == 3 and n.dials0 == 1 and n.dials1 == 2 and n.grants0 == 0 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 3 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :grant_after_stale do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 1, member0: 3, member1: 0, mask0: 4, mask1: 3, dials0: 1, dials1: 2, grants0: 0, grants1: 0, terminal0: 0, terminal1: 3, accepted: true).grant(0)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 1 and n.member0 == 3 and n.member1 == 0 and n.mask0 == 4 and n.mask1 == 3 and n.dials0 == 1 and n.dials1 == 2 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 0 and n.terminal1 == 3 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :finish_success do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 1, member0: 3, member1: 0, mask0: 4, mask1: 3, dials0: 1, dials1: 2, grants0: 1, grants1: 0, terminal0: 0, terminal1: 3, accepted: true).finish(0, 1)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 4 and n.mask1 == 3 and n.dials0 == 1 and n.dials1 == 2 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 1 and n.terminal1 == 3 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :recycle_second do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 4, mask1: 3, dials0: 1, dials1: 2, grants0: 1, grants1: 0, terminal0: 1, terminal1: 3, accepted: true).recycle(1)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 4 and n.mask1 == 0 and n.dials0 == 1 and n.dials1 == 0 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 1 and n.terminal1 == 0 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :exhaustion_terminal do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 4, mask1: 0, dials0: 1, dials1: 0, grants0: 1, grants1: 0, terminal0: 1, terminal1: 0, accepted: true).finish(1, 4)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 4 and n.mask1 == 0 and n.dials0 == 1 and n.dials1 == 0 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 1 and n.terminal1 == 4 and n.accepted == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :reserve_after_exhaustion do
+  case BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 4, mask1: 0, dials0: 1, dials1: 0, grants0: 1, grants1: 0, terminal0: 1, terminal1: 4, accepted: true).reserve(1, 1, true)
+  when StepResult.accepted(n) then n.lease_a == 0 and n.lease_b == 0 and n.lease_c == 0 and n.member0 == 0 and n.member1 == 0 and n.mask0 == 4 and n.mask1 == 0 and n.dials0 == 1 and n.dials1 == 0 and n.grants0 == 1 and n.grants1 == 0 and n.terminal0 == 1 and n.terminal1 == 4 and n.accepted == false
+  when StepResult.rejected(_) then false
+  end
+end

@@ -58,6 +58,7 @@ struct Client {
     proxy_owned: bool = false,
 }
 struct ClientRequest {
+    pool_owned: bool = false,
     epoch: i64 = 0,
     token: i64 = 0,
     redirect_hops: i64 = 0,

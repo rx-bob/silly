@@ -46,3 +46,15 @@ extern fn silly_client_redirect_url(epoch: i64, token: i64, output: u8[:]) -> i6
 extern fn silly_client_abandon(epoch: i64, token: i64) -> i64;
 
 extern fn silly_client_take_informational(epoch: i64, token: i64, output: u8[:]) -> i64;
+
+extern fn silly_client_validate_backend(url: const u8[:]) -> i64;
+
+extern fn silly_client_register_pool(epoch: i64, name: const u8[:], urls: const u8[:], fields: const i64[:]) -> i64;
+
+extern fn silly_client_pool_request(owner: const i64[:], suffix: const u8[:], method: const u8[:],
+    headers: const u8[:], body: const u8[:], options: const i64[:]) -> i64;
+
+extern fn silly_client_pool_selection(epoch: i64, fields: i64[:], weights: i64[:],
+    leases: i64[:], tried: u64[:]) -> i64;
+
+extern fn silly_client_pool_selected(epoch: i64, token: i64, fields: const i64[:]) -> i64;

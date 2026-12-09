@@ -15,16 +15,35 @@ fn tls_files(config: Config&, directory: u8[:], mode: u8[:]) -> bool {
     }
     let ca_key = str(directory, "/ca.key");
     let ca = str(directory, "/ca.pem");
+    let ca_config = str(directory, "/ca.cnf");
     let key = str(directory, "/server.key");
     let request = str(directory, "/server.csr");
     let certificate = str(directory, "/server.pem");
     let extensions = str(directory, "/extensions");
-    if !write_file(extensions, "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n") {
+    let ca_extensions = """
+        [req]
+        distinguished_name=dn
+        [dn]
+        [ca_cert]
+        basicConstraints=critical,CA:TRUE
+        keyUsage=critical,keyCertSign,cRLSign
+        subjectKeyIdentifier=hash
+        """;
+    let leaf_extensions = """
+        basicConstraints=critical,CA:FALSE
+        keyUsage=critical,digitalSignature,keyEncipherment
+        subjectKeyIdentifier=hash
+        authorityKeyIdentifier=keyid:always
+        subjectAltName=DNS:localhost
+        extendedKeyUsage=serverAuth
+        """;
+    if !write_file(ca_config, ca_extensions) || !write_file(extensions, leaf_extensions) {
         report(config, str("tls-extensions-", mode), false);
         return false;
     }
     return command(config, str("tls-ca-", mode), ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", ca_key, "-out", ca, "-days", "1", "-subj", "/CN=silly-disposable-test-ca"])
+        "-keyout", ca_key, "-out", ca, "-days", "1", "-subj", "/CN=silly-disposable-test-ca",
+        "-config", ca_config, "-extensions", "ca_cert"])
         && command(config, str("tls-request-", mode), ["openssl", "req", "-newkey", "rsa:2048", "-nodes",
         "-keyout", key, "-out", request, "-subj", "/CN=localhost"])
         && command(config, str("tls-certificate-", mode), ["openssl", "x509", "-req", "-in", request,
@@ -141,6 +160,46 @@ fn proxy_fixture(config: Config&, mode: u8[:], consumer: bool, directory: u8[:])
     }
 }
 
+fn backend_pool_fixture(config: Config&, mode: u8[:]) {
+    let source = "tests/client/proxy/backend_pool/wire.goose";
+    if compile(config, source, mode) {
+        command(config, str("run-backend-pool-", mode), [argument(config.ruby[..]),
+            "tests/client/proxy/backend_pool/wire.rb", binary(config, source, mode)]);
+    }
+}
+
+fn tls_client_order_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let source = "tests/client/shared/tls_client_order_fixture.goose";
+    if compile(config, source, mode) {
+        let executable = binary(config, source, mode);
+        for order in["tls-first", "client-first", "validate-first"] {
+            command(config, str("run-tls-client-order-", order, "-", mode),
+                [argument(executable[..]), order, str(directory, "/server.pem"), str(directory, "/server.key")]);
+        }
+    }
+}
+
+fn tls_client_order_shared_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
+    let cache = str("GOOSE_HOME=", config.output, "/cache-", mode);
+    let library = str(config.output, "/libtls-client-order-", mode, ".so");
+    let header = str(config.output, "/tls_client_order.h");
+    let host = str(config.output, "/tls-client-order-host-", mode);
+    let optimization = if mode == "debug" {
+        "-O0"
+    } else {
+        "-O2"
+    };
+    if command(config, str("build-tls-client-order-shared-", mode),
+        ["env", cache, config.goose[..], "build", "tests/client/shared/tls_client_order_fixture.goose",
+        "--offline", "--shared", optimization, "--header", header, "-o", library])
+        && command(config, str("build-tls-client-order-host-", mode),
+        ["cc", "tests/client/shared/tls_client_order_host.c", "-I", config.output,
+        library, "-o", host]) {
+        command(config, str("run-tls-client-order-shared-", mode),
+            [argument(host[..]), "client-first", str(directory, "/server.pem"), str(directory, "/server.key")]);
+    }
+}
+
 fn native_files(config: Config&, mode: u8[:]) {
     let executable = str(config.output, "/native-files-", mode);
     let flag = if mode == "debug" {
@@ -165,7 +224,7 @@ fn client_receipt_exhaustion(config: Config&, mode: u8[:]) {
     };
     if command(config, str("build-client-receipt-exhaustion-", mode),
         ["cc", "-std=c11", flag, "-pthread",
-        "tests/client/shared/receipt_exhaustion.c", "-lcurl", "-lz", "-o", executable]) {
+        "tests/client/shared/receipt_exhaustion.c", "-lcurl", "-lz", "-ldl", "-o", executable]) {
         command(config, str("run-client-receipt-exhaustion-", mode), [argument(executable[..])]);
     }
 }
@@ -271,6 +330,7 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
+        run_binary(config, "tests/standalone/backends/lifecycle_test.goose", mode);
         run_binary(config, "tests/standalone/tickets/config_test.goose", mode);
         run_binary(config, "tests/standalone/ocsp/config_test.goose", mode);
         let cap_fixture = "tests/standalone/ocsp/cap_fixture.goose";
@@ -309,6 +369,8 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
             "tests/standalone/process/reload.py", binary(config, source, mode), "--tls"]);
         command(config, str("run-managed-daemon-tls-", mode), [argument(python[..]),
             "tests/standalone/process/daemon.py", binary(config, source, mode), "--tls"]);
+        command(config, str("run-backend-pool-standalone-", mode), [argument(python[..]),
+            "tests/standalone/backends/worker.py", binary(config, source, mode), directory]);
         command(config, str("run-pid-file-", mode), [argument(python[..]),
             "tests/standalone/process/pid_file.py", binary(config, source, mode)]);
         command(config, str("run-crash-report-", mode), [argument(python[..]),
@@ -369,10 +431,13 @@ fn external_checks(config: Config&, mode: u8[:]) {
                 "tests/integration/general_web/virtual_hosts/virtual_hosts_test.py",
                 binary(config, virtual_hosts, mode)]);
         }
+        tls_client_order_fixture(config, mode, directory);
+        tls_client_order_shared_fixture(config, mode, directory);
         client_fixture(config, mode, true, directory);
     }
     client_fixture(config, mode, false, directory);
     proxy_fixture(config, mode, false, directory);
+    backend_pool_fixture(config, mode);
     if tls {
         proxy_fixture(config, mode, true, directory);
     }

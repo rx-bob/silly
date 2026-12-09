@@ -1,0 +1,124 @@
+namespace standalone;
+
+import client from "../../../packages/client";
+import silly from "../../..";
+
+import backends.transfer;
+import client.proxy;
+import client.proxy_types;
+import silly.src.http.core.http_headers;
+import site;
+
+fn file_request(request: silly::Request) -> bool {
+    if request.method != "GET" && request.method != "HEAD" {
+        return false;
+    }
+    if request.body_framing == silly::BodyFraming.None {
+        return true;
+    }
+    if request.body_framing != silly::BodyFraming.Fixed {
+        return false;
+    }
+    var framing = silly::FramingFields {
+    };
+    let length = silly::header(request, "Content-Length");
+    return length.present && silly::parse_content_lengths(framing, length.value) == silly::HeadResult.Complete
+        && framing.length == 0;
+}
+
+fn handle_mixed_site(ctx: silly::Context<SiteApp, SiteTransfer> & , route: Route) {
+    let action = ctx.app.actions[route];
+    if action.pool >= 0 {
+        start_site_proxy(ctx, action.pool);
+        return;
+    }
+    if action.proxy_fallback && !file_request(ctx.request) {
+        silly::decline(ctx);
+        return;
+    }
+    start_site_file(ctx, action);
+}
+
+fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAction) {
+    let sink = ctx.stream_start;
+    guard sink else {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    var request: silly::Request = ctx.request;
+    if action.proxy_fallback {
+        request.body_state = silly::RequestBody.Buffered {
+            bytes: ""
+        };
+    }
+    var pending = silly::StreamStart<silly::StaticTransfer> {
+    };
+    var leaf = silly::Context<SiteApp, silly::StaticTransfer> {
+        request: request,
+        response: ctx.response,
+        app: ctx.app,
+        informational_output: ctx.informational_output,
+        stream_start: pending,
+        audit: ctx.audit,
+        logger: ctx.logger,
+        prefix_attempt: ctx.prefix_attempt,
+        prefix_suffix_start: ctx.prefix_suffix_start,
+        ..
+    };
+    silly::endpoint(leaf, action.mount, handle_site);
+    ctx.attempt_disposition = leaf.attempt_disposition;
+    if pending.prefix_pending {
+        sink.prefix_file = pending.prefix_file;
+        sink.prefix_pending = true;
+        sink.pending_bytes_max = pending.pending_bytes_max;
+        sink.state.file = pending.state;
+        sink.state.proxy = false;
+    }
+}
+
+fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , route: Route) {
+    prepare_pool_response(ctx, ctx.app.actions[route].pool);
+}
+
+fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , pool: i64) {
+    let result = silly_client::proxy_response(ctx, silly_client::ProxyOptions {
+            client: ctx.app.client,
+            pool: ctx.app.pools[pool],
+            ..
+        });
+    if result != silly::ResponseError.None {
+        silly::fail_response(ctx.response, result);
+    }
+}
+
+fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , pool: i64) {
+    let sink = ctx.stream_start;
+    guard sink else {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    var pending = silly::StreamStart<silly_client::ProxyTransfer> {
+    };
+    var leaf = silly::Context<SiteApp, silly_client::ProxyTransfer> {
+        request: ctx.request,
+        response: ctx.response,
+        app: ctx.app,
+        informational_output: ctx.informational_output,
+        stream_start: pending,
+        audit: ctx.audit,
+        logger: ctx.logger,
+        prefix_attempt: ctx.prefix_attempt,
+        prefix_suffix_start: ctx.prefix_suffix_start,
+        ..
+    };
+    prepare_pool_response(leaf, pool);
+    if pending.selected {
+        sink.state.upstream = pending.state;
+        sink.state.proxy = true;
+        sink.selected = true;
+        sink.input = pending.input;
+        sink.duplex = pending.duplex;
+        sink.defer_headers = pending.defer_headers;
+        sink.pending_bytes_max = pending.pending_bytes_max;
+    }
+}
