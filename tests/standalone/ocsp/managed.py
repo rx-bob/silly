@@ -57,9 +57,6 @@ hosts:
 {hosts}""")
 
 
-# Guest-runtime handles are not service-owned descriptors. Measure them in a
-# separate clean Python exec, rather than relaxing the helper's descriptor
-# contract when running Linux x86_64 under Docker Desktop Rosetta.
 DESCRIPTOR_SNAPSHOT = """def descriptor_identity(descriptor):
     information = os.fstat(descriptor)
     return (os.readlink('/proc/self/fd/' + str(descriptor)),

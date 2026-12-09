@@ -1,5 +1,4 @@
 #!/bin/sh
-# Install or remove a verified local standalone release. No network or build tools.
 set -eu
 
 usage() {
@@ -43,7 +42,6 @@ case $prefix in
     /*) ;;
     *) prefix=$(pwd)/$prefix ;;
 esac
-# Remove trailing slashes except for root.
 while [ "$prefix" != / ] && [ "${prefix%/}" != "$prefix" ]; do prefix=${prefix%/}; done
 [ "$prefix" != / ] || { echo "install: refusing prefix /" >&2; exit 1; }
 
@@ -82,8 +80,6 @@ validate_native_binary() {
 
 fail() { echo "install: $*" >&2; exit 1; }
 
-# Reject symlinked/colliding managed directories. Existing ordinary directories
-# are retained, including unrelated entries they contain.
 ensure_dir() {
     ed_path=$1
     if [ -L "$ed_path" ]; then fail "managed path is a symlink: $ed_path"; fi
@@ -125,18 +121,17 @@ pkg=$prefix/libexec/silly-server
 bin=$prefix/bin
 lock=$prefix/.silly-server-install.lock
 
-if [ "$mode" = uninstall ]; then
-    [ -d "$prefix" ] && [ ! -L "$prefix" ] || fail "prefix is missing or not a real directory: $prefix"
+acquire_install_lock() {
     if mkdir "$lock" 2>/dev/null; then
         trap 'rmdir "$lock" 2>/dev/null || :' 0
         trap 'exit 1' HUP INT TERM
     else
         fail "another install/uninstall is active, or stale lock exists: $lock (inspect prefix, then remove lock directory if no operation is running)"
     fi
-    [ ! -L "$prefix/bin" ] || fail "bin directory is a symlink: $prefix/bin"
-    [ ! -L "$prefix/libexec" ] || fail "libexec directory is a symlink: $prefix/libexec"
-    [ ! -L "$pkg" ] || fail "package directory is a symlink: $pkg"
-    [ ! -L "$bin/silly-server" ] || {
+}
+
+verify_launch_entry() {
+    if [ -L "$bin/silly-server" ]; then
         active=$(readlink "$bin/silly-server") || fail "cannot inspect launch link"
         case $active in
             ../libexec/silly-server/*/silly-server) ;;
@@ -146,9 +141,21 @@ if [ "$mode" = uninstall ]; then
         active_id=${active_id%/silly-server}
         valid_release_id "$active_id" || fail "launch entry has an unsafe release path"
         verify_owned_release "$pkg/$active_id" "$active_id" || fail "launch entry target is not a verified package release"
+    elif [ -e "$bin/silly-server" ]; then
+        fail "launch entry is foreign content; preserving it"
+    fi
+}
+
+if [ "$mode" = uninstall ]; then
+    [ -d "$prefix" ] && [ ! -L "$prefix" ] || fail "prefix is missing or not a real directory: $prefix"
+    acquire_install_lock
+    [ ! -L "$prefix/bin" ] || fail "bin directory is a symlink: $prefix/bin"
+    [ ! -L "$prefix/libexec" ] || fail "libexec directory is a symlink: $prefix/libexec"
+    [ ! -L "$pkg" ] || fail "package directory is a symlink: $pkg"
+    verify_launch_entry
+    if [ -L "$bin/silly-server" ]; then
         rm "$bin/silly-server" || fail "cannot remove launch entry"
-    }
-    if [ -e "$bin/silly-server" ]; then fail "launch entry is foreign content; preserving it"; fi
+    fi
     if [ -d "$pkg" ]; then
         for dir in "$pkg"/*; do
             [ -e "$dir" ] || continue
@@ -177,7 +184,6 @@ release_id=$(printf '%s\n' "$version_output" | sed -n 's/^Release: \([A-Za-z0-9]
 valid_release_id "$release_id" || fail "unsafe release identity"
 source_digest=$(hash_file "$script_dir/silly-server") || fail "cannot hash candidate"
 
-# Resolve and validate prefix before acquiring a package lock.
 if [ -e "$prefix" ]; then
     [ -d "$prefix" ] && [ ! -L "$prefix" ] || fail "prefix is not a real directory: $prefix"
 else
@@ -186,27 +192,8 @@ fi
 ensure_dir "$bin"
 ensure_dir "$prefix/libexec"
 ensure_dir "$pkg"
-if mkdir "$lock" 2>/dev/null; then
-    trap 'rmdir "$lock" 2>/dev/null || :' 0
-trap 'exit 1' HUP INT TERM
-else
-    fail "another install/uninstall is active, or stale lock exists: $lock (inspect prefix, then remove lock directory if no operation is running)"
-fi
-
-# Existing launch entry must be ours and point at a verified retained release.
-if [ -L "$bin/silly-server" ]; then
-    active=$(readlink "$bin/silly-server") || fail "cannot inspect existing launch link"
-    case $active in
-        ../libexec/silly-server/*/silly-server) ;;
-        *) fail "existing launch entry is a foreign symlink; preserving it" ;;
-    esac
-    active_id=${active#../libexec/silly-server/}
-    active_id=${active_id%/silly-server}
-    valid_release_id "$active_id" || fail "launch entry has an unsafe release path"
-    verify_owned_release "$pkg/$active_id" "$active_id" || fail "existing launch entry target is not a verified package release"
-elif [ -e "$bin/silly-server" ]; then
-    fail "existing launch entry is foreign content; preserving it"
-fi
+acquire_install_lock
+verify_launch_entry
 
 release_dir=$pkg/$release_id
 if [ -e "$release_dir" ] || [ -L "$release_dir" ]; then
@@ -230,8 +217,6 @@ else
     mv "$stage" "$release_dir" || fail "cannot publish immutable release"
 fi
 
-# Publish a relative, same-filesystem symlink using rename. argv[0] spelling
-# remains PREFIX/bin/silly-server, as required by the managed master.
 tmp_link=$bin/.silly-server-link-$$
 [ ! -e "$tmp_link" ] && [ ! -L "$tmp_link" ] || fail "temporary launch link already exists"
 ln -s "../libexec/silly-server/$release_id/silly-server" "$tmp_link" || fail "cannot create temporary launch link"

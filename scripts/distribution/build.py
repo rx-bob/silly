@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import io
 import json
 import os
 import platform
@@ -191,7 +192,6 @@ def extract_checkout(repo: Path, destination: Path, quill_revision: str) -> None
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if raw.returncode:
         raise BuildError(raw.stderr.decode("utf-8", "replace"))
-    import io
     with tarfile.open(fileobj=io.BytesIO(raw.stdout), mode="r:") as tar:
         tar.extractall(destination)
     quill_target = destination / "vendors/quill"
@@ -203,7 +203,6 @@ def extract_checkout(repo: Path, destination: Path, quill_revision: str) -> None
                                stderr=subprocess.PIPE)
     if raw_quill.returncode:
         raise BuildError(raw_quill.stderr.decode("utf-8", "replace"))
-    import io
     with tarfile.open(fileobj=io.BytesIO(raw_quill.stdout), mode="r:") as tar:
         tar.extractall(quill_target)
 
@@ -415,7 +414,6 @@ def main() -> int:
             notices = payload / "notices"
             notices.mkdir()
             shutil.copyfile(goose_license, notices / "GOOSE-LICENSE")
-            # Keep the original example hierarchy while exposing it directly in the archive root.
             manifest = {
                 "format": 1,
                 "version": args.version,
@@ -437,7 +435,6 @@ def main() -> int:
                 "build_flags": list(BUILD_FLAGS),
             }
             (payload / "RELEASE.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-            # Normalize regular-file permissions; preserve executable bit for binary and installer.
             for path in payload.rglob("*"):
                 if path.is_file():
                     path.chmod(0o755 if path.name in ("silly-server", "install.sh") else 0o644)

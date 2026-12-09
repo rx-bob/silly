@@ -32,8 +32,6 @@ def digest(path):
 
 def image(pid):
     if sys.platform.startswith("linux"):
-        # The executable mapping also identifies the native guest image when a
-        # Linux runtime is executing under an architecture translator.
         rows = Path(f"/proc/{pid}/maps").read_text().splitlines()
         return {int(row.split()[4]) for row in rows if row.split()[1] == "r-xp"}
     output = subprocess.check_output(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fi"],
@@ -317,8 +315,6 @@ hosts: {{a.test: {{paths: {{/: {{file.dir: one-a.test}}}}}}}}
     raw = exercise(str(empty_path))
     print("symbolized crash:", annotated.decode(errors="replace"), flush=True)
     print("raw crash:", raw.decode(errors="replace"), flush=True)
-    # A real packaged executable should expose at least one named function,
-    # beyond the original bounded frame/image metadata.
     def annotations(report):
         prefixes = (b"fatal signal", b"frame ", b"image ", b"trace ", b"end crash report")
         return [line for line in report[report.index(b"fatal signal"):].splitlines()
@@ -333,8 +329,6 @@ def signed_ocsp(entry, root, env, client):
     from updater import ca_fixture, port, write_config, stop, await_observation
     directory = root / "signed-ocsp"
     directory.mkdir()
-    # The local fixture's CA omits public networks; the custom updater receives
-    # only the public chain and returns the freshly signed exact test DER.
     ca_dir = directory / "ca"
     chain, key, ca, response = ca_fixture(ca_dir, port())
     public = directory / "public"

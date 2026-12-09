@@ -1,6 +1,4 @@
 #!/bin/sh
-# Supply a prebuilt x86_64 wire client and target-specific local CA tools.
-# No source checkout or build cache is mounted into the runtime.
 set -eu
 if [ "$#" -ne 6 ]; then
     echo "usage: $0 FIRST_ARCHIVE FIRST_SHA256 SECOND_ARCHIVE SECOND_SHA256 TOOLS WIRE_CLIENT" >&2

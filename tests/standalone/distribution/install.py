@@ -88,7 +88,7 @@ def main():
         install(new, prefixes)
         assert run([str(entry), "--version"]).stdout.find("Release: 1.1.0") >= 0
         assert (prefixes / "libexec/silly-server/1.0.0/silly-server").exists()
-        install(old, prefixes)  # explicit rollback from retained trusted archive
+        install(old, prefixes)
         assert run([str(entry), "--version"]).stdout.find("Release: 1.0.0") >= 0
 
         invalid = make_release(base, "2.0.0", "bad", runnable=False)
@@ -96,13 +96,11 @@ def main():
         install(invalid, prefixes, ok=False)
         assert run([str(entry), "--version"]).stdout.find("Release: 1.0.0") >= 0
 
-        # Same release ID with changed bytes is refused without changing selection.
         changed = make_release(base, "1.0.0", "changed")
         shutil.copy2(INSTALLER, changed / "install.sh")
         install(changed, prefixes, ok=False)
         assert run([str(entry), "--version"]).stdout.find("Release: 1.0.0") >= 0
 
-        # Competing installs serialize or refuse; either outcome leaves one whole image.
         releases = [make_release(base, "3.0.0", "three"), make_release(base, "4.0.0", "four")]
         for release in releases:
             shutil.copy2(INSTALLER, release / "install.sh")
@@ -119,20 +117,20 @@ def main():
         selected = run([str(entry), "--version"]).stdout
         assert ("Release: 3.0.0" in selected) ^ ("Release: 4.0.0" in selected), selected
 
-        # A foreign regular file or symlink is never replaced or removed.
         foreign_prefix = base / "foreign"
         (foreign_prefix / "bin").mkdir(parents=True)
         foreign_entry = foreign_prefix / "bin/silly-server"
         foreign_entry.write_text("foreign")
         install(old, foreign_prefix, ok=False)
+        run(["sh", str(old_installer), "--uninstall", "--prefix", str(foreign_prefix)], ok=False)
         assert foreign_entry.read_text() == "foreign"
         foreign_link_prefix = base / "foreign link"
         (foreign_link_prefix / "bin").mkdir(parents=True)
         os.symlink("operator-tool", foreign_link_prefix / "bin/silly-server")
         install(old, foreign_link_prefix, ok=False)
+        run(["sh", str(old_installer), "--uninstall", "--prefix", str(foreign_link_prefix)], ok=False)
         assert os.readlink(foreign_link_prefix / "bin/silly-server") == "operator-tool"
 
-        # Uninstall removes only verified package files and the owned launch link.
         run(["sh", str(old / "install.sh"), "--uninstall", "--prefix", str(prefixes)])
         assert not entry.exists() and not entry.is_symlink()
         assert (prefixes / "bin/operator-tool").read_text() == "keep"
