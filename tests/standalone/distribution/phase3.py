@@ -84,10 +84,33 @@ def listener_identity(pid, port):
     return devices
 
 
+def example_acceptance(release, entry, root, env):
+    site = root / "example-site"
+    shutil.copytree(release / "example", site)
+    checked = subprocess.run([entry, "-t", "-c", site / "silly.conf"], cwd=root, env=env,
+                             capture_output=True, timeout=20)
+    assert checked.returncode == 0, checked.stderr
+    assert not (site / "site.pid").exists()
+    proc = subprocess.Popen([entry, "-m", "master", "-c", "silly.conf"], cwd=site, env=env,
+                            preexec_fn=limits)
+    try:
+        expected = tuple((site / host[0] / "index.txt").read_bytes() for host in HOSTS)
+        assert expected[0] != expected[1]
+        wait_for(lambda: tuple(get(18080, host) for host in HOSTS) == expected, DEADLINE)
+        assert int((site / "site.pid").read_text()) == proc.pid
+        print("unchanged archive example: two distinct Host responses from the stable installed entry",
+              flush=True)
+    finally:
+        proc.terminate()
+        assert proc.wait(timeout=DEADLINE) == 0
+    assert not (site / "site.pid").exists()
+
+
 def lifecycle(first, second, root, env):
     prefix = root / "installed prefix"
     entry = install(first, prefix, env)
     first_inode = entry.stat().st_ino
+    example_acceptance(first, entry, root, env)
     site = root / "site"
     site.mkdir()
     markers = {}
@@ -365,6 +388,16 @@ def main():
             signed_ocsp(entry, root, env, args.wire_client.resolve())
         else:
             print("ACME, tickets and OCSP not run: supply --tools", flush=True)
+        prefix = entry.parent.parent
+        unrelated = entry.with_name("operator-file")
+        unrelated.write_bytes(b"preserve operator file")
+        sample = root / "example-site" / "silly.conf"
+        before = sample.read_bytes()
+        subprocess.run(["sh", first / "install.sh", "--uninstall", "--prefix", prefix],
+                       check=True, env=env, timeout=30)
+        assert not entry.is_symlink() and not entry.exists()
+        assert unrelated.read_bytes() == b"preserve operator file" and sample.read_bytes() == before
+        print("verified archive uninstall preserved the separate site and shared bin file", flush=True)
 
 
 if __name__ == "__main__":
