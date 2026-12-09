@@ -76,8 +76,8 @@ def listener_identity(pid, port):
         assert len(matches) == 1, (inodes, owned)
         return matches
     output = subprocess.check_output(["lsof", "-a", "-p", str(pid), "-iTCP:" + str(port),
-                                      "-sTCP:LISTEN", "-FD"], text=True)
-    devices = {line for line in output.splitlines() if line.startswith("D")}
+                                      "-sTCP:LISTEN", "-Fd"], text=True)
+    devices = {line for line in output.splitlines() if line.startswith("d")}
     assert devices, output
     return devices
 
