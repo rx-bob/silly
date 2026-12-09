@@ -1,6 +1,7 @@
 namespace ticket_activity;
 
 import cli from "../../../cmd/silly-server";
+import client from "../../../packages/client";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 import tls from "../../../packages/tls";

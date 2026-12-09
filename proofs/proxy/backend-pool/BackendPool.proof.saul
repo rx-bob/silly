@@ -1,0 +1,105 @@
+require "LAWS"
+
+implement BackendPool
+  def init() : StepResult(BackendPool)
+    StepResult.accepted(BackendPool.new(selected: 0, next_rr: 0, reused: false))
+  end
+  on choose(mode: Nat, count: Nat, position: Nat, mask: Nat, a: Nat, b: Nat, c: Nat, idle: Nat, valid: Bool) do
+    if reuse_eligible(count, mask, idle, valid)
+      self.with(selected: idle, next_rr: position, reused: true)
+    elsif mode == 1
+      self.with(selected: least_member(count, mask, a, b, c), next_rr: position, reused: false)
+    else
+      if rr_position(count, position, mask) == 4
+        self.with(selected: 0, next_rr: position, reused: false)
+      else
+        self.with(selected: rr_member(rr_position(count, position, mask)), next_rr: rr_next(count, rr_position(count, position, mask)), reused: false)
+      end
+    end
+  end
+end
+proof :rr_first do qed end
+proof :rr_second do qed end
+proof :rr_third do qed end
+proof :rr_skip_a do qed end
+proof :rr_skip_b do qed end
+proof :rr_exhausted do qed end
+proof :rr_three_last do qed end
+proof :rr_three_skip do qed end
+proof :rr_three_exhausted do qed end
+proof :least_empty_tie do qed end
+proof :least_held_a do qed end
+proof :least_held_b do qed end
+proof :least_weighted_tie do qed end
+proof :least_weighted_b do qed end
+proof :least_third_idle do qed end
+proof :least_tried_a do qed end
+proof :least_exhausted do qed end
+proof :reuse_preserves_window do qed end
+proof :stale_hint_fresh do qed end
+proof :least_idle_bypass do qed end
+proof :tried_idle_ineligible do qed end
+
+implement BackendPoolLease
+  def init() : StepResult(BackendPoolLease)
+    StepResult.accepted(BackendPoolLease.new(lease_a: 0, lease_b: 0, lease_c: 0, member0: 0, member1: 0, mask0: 0, mask1: 0, dials0: 0, dials1: 0, grants0: 0, grants1: 0, terminal0: 0, terminal1: 0, accepted: false))
+  end
+  on reserve(slot: Nat, member: Nat, fresh: Bool) do
+    if slot == 0 and reserve_allowed(member, self.mask0, self.member0, self.grants0, self.terminal0, fresh)
+      self.with(lease_a: acquire_count(self.lease_a, member, 1), lease_b: acquire_count(self.lease_b, member, 2), lease_c: acquire_count(self.lease_c, member, 3), member0: member, mask0: attempted(self.mask0, member, fresh), dials0: dial_increment(self.dials0, fresh), accepted: true)
+    elsif slot == 1 and reserve_allowed(member, self.mask1, self.member1, self.grants1, self.terminal1, fresh)
+      self.with(lease_a: acquire_count(self.lease_a, member, 1), lease_b: acquire_count(self.lease_b, member, 2), lease_c: acquire_count(self.lease_c, member, 3), member1: member, mask1: attempted(self.mask1, member, fresh), dials1: dial_increment(self.dials1, fresh), accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on grant(slot: Nat) do
+    if slot == 0 and self.member0 > 0 and self.grants0 == 0 and self.terminal0 == 0
+      self.with(grants0: 1, accepted: true)
+    elsif slot == 1 and self.member1 > 0 and self.grants1 == 0 and self.terminal1 == 0
+      self.with(grants1: 1, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on finish(slot: Nat, event: Nat) do
+    if slot == 0 and self.terminal0 == 0 and (self.member0 > 0 or event > 0)
+      self.with(lease_a: release_count(self.lease_a, self.member0, 1), lease_b: release_count(self.lease_b, self.member0, 2), lease_c: release_count(self.lease_c, self.member0, 3), member0: 0, terminal0: terminal_after(event, self.grants0), accepted: true)
+    elsif slot == 1 and self.terminal1 == 0 and (self.member1 > 0 or event > 0)
+      self.with(lease_a: release_count(self.lease_a, self.member1, 1), lease_b: release_count(self.lease_b, self.member1, 2), lease_c: release_count(self.lease_c, self.member1, 3), member1: 0, terminal1: terminal_after(event, self.grants1), accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on recycle(slot: Nat) do
+    if slot == 0 and self.terminal0 > 0
+      self.with(member0: 0, mask0: 0, dials0: 0, grants0: 0, terminal0: 0, accepted: true)
+    elsif slot == 1 and self.terminal1 > 0
+      self.with(member1: 0, mask1: 0, dials1: 0, grants1: 0, terminal1: 0, accepted: true)
+    else
+      self.with(accepted: false)
+    end
+  end
+end
+proof :reserve_first_fresh do qed end
+proof :reserve_second_fresh do qed end
+proof :duplicate_reservation do qed end
+proof :grant_first do qed end
+proof :duplicate_grant do qed end
+proof :postgrant_failure do qed end
+proof :selection_after_grant do qed end
+proof :duplicate_terminal_release do qed end
+proof :pregrant_release do qed end
+proof :tried_member_rejected do qed end
+proof :retry_distinct_member do qed end
+proof :cancel_releases do qed end
+proof :selection_after_cancel do qed end
+proof :recycle_first do qed end
+proof :reserve_idle do qed end
+proof :stale_idle_release do qed end
+proof :fresh_after_stale do qed end
+proof :grant_after_stale do qed end
+proof :finish_success do qed end
+proof :recycle_second do qed end
+proof :exhaustion_terminal do qed end
+proof :reserve_after_exhaustion do qed end

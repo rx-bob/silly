@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import hashlib
 import email.utils
 import http.client
@@ -141,6 +142,11 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
             config = root / "example/silly.conf"
             run([str(binary), "-t", "-c", str(config)], cwd=root, env=runtime_env)
             live_release_identity(binary, root, version, runtime_env)
+            fixture = Path(__file__).resolve().parents[1] / "backends/worker.py"
+            spec = importlib.util.spec_from_file_location("backend_worker", fixture)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.staged_proxy(binary, runtime_env)
             return digest(binary), version_report
 
 

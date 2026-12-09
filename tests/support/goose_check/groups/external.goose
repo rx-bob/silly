@@ -141,6 +141,14 @@ fn proxy_fixture(config: Config&, mode: u8[:], consumer: bool, directory: u8[:])
     }
 }
 
+fn backend_pool_fixture(config: Config&, mode: u8[:]) {
+    let source = "tests/client/proxy/backend_pool/wire.goose";
+    if compile(config, source, mode) {
+        command(config, str("run-backend-pool-", mode), [argument(config.ruby[..]),
+            "tests/client/proxy/backend_pool/wire.rb", binary(config, source, mode)]);
+    }
+}
+
 fn native_files(config: Config&, mode: u8[:]) {
     let executable = str(config.output, "/native-files-", mode);
     let flag = if mode == "debug" {
@@ -271,6 +279,7 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
+        run_binary(config, "tests/standalone/backends/lifecycle_test.goose", mode);
         run_binary(config, "tests/standalone/tickets/config_test.goose", mode);
         run_binary(config, "tests/standalone/ocsp/config_test.goose", mode);
         let cap_fixture = "tests/standalone/ocsp/cap_fixture.goose";
@@ -309,6 +318,8 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
             "tests/standalone/process/reload.py", binary(config, source, mode), "--tls"]);
         command(config, str("run-managed-daemon-tls-", mode), [argument(python[..]),
             "tests/standalone/process/daemon.py", binary(config, source, mode), "--tls"]);
+        command(config, str("run-backend-pool-standalone-", mode), [argument(python[..]),
+            "tests/standalone/backends/worker.py", binary(config, source, mode), directory]);
         command(config, str("run-pid-file-", mode), [argument(python[..]),
             "tests/standalone/process/pid_file.py", binary(config, source, mode)]);
         command(config, str("run-crash-report-", mode), [argument(python[..]),
@@ -373,6 +384,7 @@ fn external_checks(config: Config&, mode: u8[:]) {
     }
     client_fixture(config, mode, false, directory);
     proxy_fixture(config, mode, false, directory);
+    backend_pool_fixture(config, mode);
     if tls {
         proxy_fixture(config, mode, true, directory);
     }

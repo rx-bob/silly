@@ -5,6 +5,7 @@ import silly from "../..";
 
 import.errors;
 import.native;
+import.pool_scheduler;
 import.request;
 import.types;
 
@@ -91,6 +92,9 @@ fn claim_outbound(epoch: i64, token: i64, cancel: bool, logger: const quill::Log
 }
 
 fn snapshot(request: ClientRequest) -> ClientSnapshot {
+    if request.pool_owned {
+        service_pool_selection(request.epoch);
+    }
     var fields: i64[10] = [0; 10];
     let result = silly_client_poll(request.epoch, request.token, fields);
     return snapshot_result(request, fields, result);
@@ -99,6 +103,9 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
 fn snapshot(request: ClientRequest, capture_timing: bool) -> ClientSnapshot {
     if !capture_timing {
         return snapshot(request);
+    }
+    if request.pool_owned {
+        service_pool_selection(request.epoch);
     }
     var fields: i64[15] = [0; 15];
     let result = silly_client_poll(request.epoch, request.token, fields);

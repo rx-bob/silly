@@ -7,6 +7,7 @@ import tls from "../../packages/tls";
 import std;
 
 import acme.prepare;
+import backends.resources;
 import config;
 import configuration.ocsp;
 import configuration.types;
@@ -20,6 +21,11 @@ import tls.ocsp;
 import tls.tls;
 
 root struct PreparedSite {
+    site_actions: SiteAction[>..] = [],
+    backend_pools: BackendPoolConfig[>..] = [],
+    backend_members: BackendMemberConfig[>..] = [],
+    backend_bytes: u8[>..] = [],
+    proxy_actions: i64 = 0,
     tickets: TicketSettings = TicketSettings {
     },
     ocsp_gate: silly_transport::Descriptor = silly_transport::Descriptor {
@@ -143,7 +149,7 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
     if prepared.max_connections < accepts_per_turn {
         accepts_per_turn = prepared.max_connections;
     }
-    return silly::ServerOptions {
+    var options = silly::ServerOptions {
         response_identity: prepared.response_identity,
         tls_provider: if prepared.tls_context.handle != 0 {
             silly_tls::dispatch()
@@ -157,6 +163,22 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
         accepts_per_turn: accepts_per_turn,
         ..
     };
+    configure_site_protocols(options, prepared.proxy_actions > 0, prepared.tls_context.handle != 0);
+    return options;
+}
+
+fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure: bool) {
+    if proxy {
+        options.tls_provider = 0;
+        options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
+            tls_provider: if secure {
+                silly_tls::dispatch_http2()
+            } else {
+                0
+            },
+            ..
+        };
+    }
 }
 
 fn site_options_valid_for_listeners(prepared: PreparedSite&, listener_count: i64) -> bool {
@@ -175,6 +197,7 @@ fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::Serve
     if config.tls_enabled {
         options.tls_provider = silly_tls::dispatch();
         options.tls_context = 1;
+        configure_site_protocols(options, prepared.proxy_actions > 0, true);
     }
     return options;
 }
@@ -198,9 +221,11 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     inherited: i64 = 0) -> PrepareResult {
     let unix = config.listen_kind == ListenKind.Unix;
     let listeners = listener_budget(unix, config.has_address, config.address);
-    var budget = configured_descriptor_budget(static_site_options(prepared, config), config.actions.len,
+    let roots = config.actions.len - config.proxy_actions;
+    var budget = configured_descriptor_budget(static_site_options(prepared, config), roots,
         listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0)
-        + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters));
+        + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
+        + backend_descriptor_count(config));
     if inherited > 0 {
         budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
             prepared.ticket_inherited);
@@ -227,7 +252,16 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
 }
 
 fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
+    if config.proxy_actions > 0 {
+        prepare_proxy_routes(prepared, config);
+        prepared.backend_pools.append(config.backend_pools);
+        prepared.backend_members.append(config.backend_members);
+        prepared.backend_bytes.append(config.backend_bytes);
+    }
     for action in config.actions {
+        if action.pool >= 0 {
+            continue;
+        }
         let opened = silly::open_file_root(action.root_path);
         if !opened.ok {
             return prepare_failure_at(config, action.mark, "cannot open file.dir as a directory", opened.error);
@@ -280,6 +314,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
 }
 
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {
+    prepared.proxy_actions = config.proxy_actions;
     prepared.response_identity = prepared_response_identity(config);
     prepared.tickets = config.tickets;
     if config.tls_enabled && config.tickets.enabled && config.tickets.store_file {

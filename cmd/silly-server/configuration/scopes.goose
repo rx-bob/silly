@@ -4,6 +4,7 @@ import silly from "../../..";
 
 import std;
 
+import backends.configuration;
 import config;
 import configuration.acme;
 import configuration.extensions;
@@ -202,6 +203,10 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     if !read_header_rules(doc, id, config, result) {
         return false;
     }
+    let proxy = member(doc, id, "proxy.reverse.url");
+    if proxy >= 0 {
+        return compile_proxy_action(doc, id, proxy, config, result);
+    }
     var action = ActionConfig {
         mark: config_mark(doc, member(doc, id, "file.dir")),
         directory_policy: settings.listing,
@@ -338,6 +343,7 @@ fn clear_config(config: Config&) {
     config.hosts.clear();
     config.paths.clear();
     config.actions.clear();
+    clear_backend_config(config);
     config.header_rewrites.clear();
     config.header_names.clear();
     config.header_bytes.clear();
@@ -402,7 +408,8 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
         return result;
     }
     config.global_header_count = config.header_rewrites.len;
-    if !read_response_identity(doc, config, result)
+    if !read_named_pools(doc, config, result)
+        || !read_response_identity(doc, config, result)
         || !read_acme(doc, config.acme, result)
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)
         || !read_ticket_settings(doc, config.tickets, result)
