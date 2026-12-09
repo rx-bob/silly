@@ -5,6 +5,7 @@ import tls from "../../packages/tls";
 import os;
 import std;
 
+import release_identity;
 import tls.provider;
 
 fn version_report() -> bool {
@@ -16,10 +17,11 @@ fn version_report() -> bool {
         write_stderr("silly-server: linked TLS provider capability query failed\n");
         return false;
     }
-    write_stdout("silly-server source-tree (rank 15)\n");
+    write_stdout("silly-server\n");
+    standalone::write_release_identity();
     write_stdout(str("TLS library: ", version[..version_size], "\n"));
-    write_stdout("Features: HTTP/1, TLS, static files, foreground worker, offline config test\n");
-    write_stdout("Library-only: HTTP/2 and advanced TLS policy; not enabled by standalone config\n");
+    write_stdout("Features: HTTP/1, HTTP/2, TLS, static files, managed worker lifecycle, offline config test\n");
+    write_stdout("Managed TLS: ACME HTTP-01, OCSP stapling, session tickets (provider-dependent)\n");
     let scope = silly_tls::silly_tls_key_exchanges_scope();
     if scope == 1 {
         write_stdout("TLS key exchanges (implemented provider groups):\n");

@@ -218,10 +218,10 @@ Their capture semantics remain unchanged. Use prefix declarations alone for
 configuration-driven paths. Prefix chains share one route's options.
 
 Rank 17 can compile ordered YAML path declarations into these same typed actions.
-The Phase 3 release gate remains rank 27: install a release artifact on a clean
-target, validate two hosts, reload under traffic (including a failed reload),
-verify old-generation drain/new-generation admission, and renew a certificate
-against a test CA.
+The installed Phase 3 release gate (rank 27) covers clean release installation,
+two-host validation, reload under traffic (including a failed reload),
+old-generation drain/new-generation admission, and renewal against a local
+test CA. See the standalone guide for the runtime acceptance command.
 
 The production-path cost fixture prepares the plan once. It selects and dispatches
 32 unchanged and 32 rewritten paths, half immediate hits and half two-action

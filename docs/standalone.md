@@ -18,6 +18,129 @@ export LIBRARY_PATH="$(brew --prefix openssl@3)/lib"
 The executable is independent of the native-quality CMake targets. Importing
 the core Silly package does not require OpenSSL or import the standalone main.
 
+## Local installable release
+
+The local release builder takes a bounded release version and output directory.
+It requires clean committed source, the pinned Quill checkout, Goose v2026.5,
+a C compiler, Python 3 and OpenSSL 3 development headers and libraries
+discoverable through pkg-config. The Goose cache directory may be empty.
+The builder performs no dependency download:
+
+```sh
+# Linux with the system OpenSSL 3 development package:
+python3 scripts/distribution/build.py 1.2.3 ./release-output
+# Darwin with Homebrew OpenSSL 3, when other OpenSSL versions are installed:
+PKG_CONFIG_PATH=/opt/homebrew/opt/openssl@3/lib/pkgconfig \
+    python3 scripts/distribution/build.py 1.2.3 ./release-output
+```
+
+It uses the source commit's Unix timestamp as the fixed build epoch unless
+a nonnegative integer `SOURCE_DATE_EPOCH` is supplied. Keep that value,
+source and Quill revisions, version, toolchain and ABI identical when
+comparing independent builds.
+
+The first targets are native Darwin arm64 and Linux x86_64 glibc. The archive
+records OS, architecture, ABI/runtime floor, TLS provider, toolchain and source
+identities. Install requires a compatible preinstalled OpenSSL 3 runtime,
+a POSIX shell, standard filesystem utilities including `file`, and
+`sha256sum` or `shasum`. A
+symbolizer (`atos` on Darwin or `addr2line` on Linux) improves crash reports;
+lego is only needed for ACME operations. Neither is required for ordinary
+serving. Check archive runtime dependencies with the target tools documented
+in the release report. A digest computed locally identifies bytes but is not a
+signature or proof of publisher identity.
+
+Obtain the expected SHA-256 through a trusted channel separate from the
+archive. Check it before extraction or executing any archive member:
+
+```sh
+# Set this from the separately trusted channel, not from the archive.
+expected_sha256='<trusted 64-character SHA-256>'
+# macOS archive:
+archive=silly-server-1.2.3-darwin-arm64.tar.gz
+actual_sha256=$(shasum -a 256 "$archive" | awk '{print $1}')
+# Linux archive instead:
+# archive=silly-server-1.2.3-linux-glibc-x86_64.tar.gz
+# actual_sha256=$(sha256sum "$archive" | awk '{print $1}')
+test "$actual_sha256" = "$expected_sha256" || exit 1
+# Only after the comparison succeeds:
+tar -tzf "$archive"
+tar -xzf "$archive"
+```
+
+After checking and extracting, set `release` to the extracted directory and
+`prefix` to a trusted user-writable prefix. These commands work from any
+working directory and do not need sudo:
+
+```sh
+release="$PWD/silly-server-1.2.3-darwin-arm64" # Linux: silly-server-1.2.3-linux-glibc-x86_64
+prefix="$HOME/.local"
+sh "$release/install.sh" --prefix "$prefix"
+cp -R "$release/example" ./site
+"$prefix/bin/silly-server" -t -c ./site/silly.conf
+```
+
+The script stages a verified executable under
+`PREFIX/libexec/silly-server/<release-id>/` and atomically renames a temporary
+symlink over `PREFIX/bin/silly-server`. Retained release directories support
+explicit rollback. Reinstalling identical release bytes is safe. A release ID
+cannot be reused for different bytes. Install and uninstall use a lock
+directory; if a process is interrupted and leaves
+`PREFIX/.silly-server-install.lock`, inspect that no installer remains active,
+then remove that empty lock directory before retrying. Do not remove it while
+an operation is running. Foreign launch entries and unexpected managed paths
+cause refusal; shared `bin` content is preserved.
+
+A site directory stays outside release storage so edits survive upgrades and
+uninstall. The bundled example binds only to loopback port 18080, serves
+`a.test` and `b.test` from separate roots with distinct `index.txt` bodies, and
+writes optional `site.pid` relative to the launch working directory. From a
+separate directory, run the following; no resolver entry or privileged port
+is needed:
+
+```sh
+"$prefix/bin/silly-server" -t -c ./site/silly.conf
+(cd ./site && "$prefix/bin/silly-server" -m master -c silly.conf)
+curl --fail -H 'Host: a.test' http://127.0.0.1:18080/index.txt
+curl --fail -H 'Host: b.test' http://127.0.0.1:18080/index.txt
+```
+
+For a compatible upgrade, first install the new verified archive and validate
+the actual site config offline through the selected entry. Then signal the
+master PID from the launch working directory and wait for both host requests
+to return their expected new content before treating the worker as ready:
+
+```sh
+sh "$next/install.sh" --prefix "$prefix"
+"$prefix/bin/silly-server" -t -c ./site/silly.conf
+kill -HUP "$(cat ./site/site.pid)"
+curl --fail -H 'Host: a.test' http://127.0.0.1:18080/index.txt
+curl --fail -H 'Host: b.test' http://127.0.0.1:18080/index.txt
+```
+
+Atomic selection changes the executable used for the next worker; it does not
+replace the running master image or worker immediately. HUP makes the existing
+master attempt a handoff. If that handoff fails, restore the valid config and
+select the retained old archive, then validate again before another HUP. For
+incompatible private protocol or master-owned configuration changes, stop the
+master with TERM, select and validate the intended release, then start a new
+master. To roll back, run the old verified archive's `install.sh`, validate,
+then HUP or restart as appropriate. Stop the service before uninstalling:
+
+```sh
+kill -TERM "$(cat ./site/site.pid)"
+sh "$release/install.sh" --uninstall --prefix "$prefix"
+```
+
+Uninstall accepts an explicit prefix, removes verified package-owned launch
+links and release files, and removes only empty package directories. Site
+configuration, content, logs, PID files, ACME state, unrelated prefix files,
+and foreign replacements remain under operator control.
+
+Release instructions intentionally cover local archives only. Port-manager
+feeds, public uploads, installer daemons, Homebrew/RPM repositories, FreeBSD
+packages, and published container images remain follow-on distribution work.
+
 ## Serve a site
 
 From your site directory:
@@ -216,9 +339,9 @@ retirement the worker preserves replacement entries and reports a retained
 pathname if it cannot unlink its own socket. It never restores old rights or
 changes administrator directory permissions.
 
-Phase 3 (rank 27) will verify clean release installation, two-host reload
-under traffic (including failed reload), old request draining, generation
-selection, and renewal with a test CA. The privilege and resource ownership
+The installed Phase 3 acceptance gate (rank 27) exercises clean release
+installation, two-host reload under traffic (including failed reload), old
+request draining, generation selection, and renewal with a local test CA. The privilege and resource ownership
 boundary must remain intact throughout those checks.
 
 There is one logical listener, shared by every host. Host-local
@@ -864,19 +987,77 @@ The models rely on compatible operator-selected binaries, private ordered
 channels, truthful acknowledgements, and stable managed directories; they do
 not establish OS process, socket or TLS behavior.
 
-The rank 27 installed-artifact gate must additionally check the bundled
-symbol handling on a clean target and exercise the specified descriptor limit.
+The rank 27 installed-artifact gate also checks bundled symbol handling on
+a clean target and exercises the specified descriptor limit.
 
-## Pending Phase 3 release check
+## Installed Phase 3 release check
 
-Rank 19: Unix sockets (not part of the TCP listener expansion).
-Rank 24: certificate renewal. Rank 50: ordered index file lookup.
+The acceptance controller checks two independently trusted, distinguishable
+release archives on the target. It installs the unchanged example and checks
+both Host responses, then exercises a separate layered site under continuous
+traffic. It records the master PID and PID lease, worker image, fixed listener,
+finite descriptor limits, admitted response hash, rejected candidate and
+rollback. It also exercises the installed symbolic and raw crash reporter,
+real local ACME issuance and renewal, managed TLS ticket overlap and expiry,
+and signed OCSP stapling. All test CA and HTTP-01 DNS traffic stays local.
 
-Rank 27 must still install the release artifact on a clean target, validate
-a two-host configuration, reload it under traffic, attempt a failing reload,
-observe in-flight requests draining and new clients using the selected
-generation, then renew a certificate against a test CA. This phase check is
-pending.
+For Linux x86_64, build the existing test-only OCSP wire client on a builder
+with OpenSSL 3 development headers:
+
+```sh
+cc -O2 tests/standalone/ocsp/native/wire_client.c -o /tmp/ocsp-wire-client \
+    -lssl -lcrypto
+```
+
+Copy the builder output to the test controller if needed. Preposition the
+target-specific lego 4.26.0, Pebble 2.10.3, and pebble-challtestsrv 2.10.3.
+Run the gate in a fresh Linux runtime container (Docker, amd64):
+
+```sh
+sh tests/standalone/distribution/linux-phase3.sh \
+    "$old_archive" "$old_sha256" "$next_archive" "$next_sha256" \
+    "$ca_tools" /tmp/ocsp-wire-client
+```
+
+The runtime image has Ubuntu 24.04, the OpenSSL 3 runtime, Python and local
+diagnostic/client utilities only. It runs as UID 65534 with networking disabled.
+The controller supplies selected fixture files, the prebuilt wire client,
+the local CA tools, and the two archives through a read-only input mount;
+the source checkout, compilers, headers and build caches are absent.
+On Darwin arm64 hosts with Docker Desktop Rosetta, the Linux test uses actual
+x86_64 guest executable images but is not a bare-metal x86_64 hardware test.
+The managed OCSP fixture separately observes translator-private descriptors
+in a clean Python exec; only precisely matching handles are distinguished
+from service-owned descriptors. Native helper checks permit none.
+
+On Darwin arm64, build the same wire client using the installed OpenSSL 3
+headers and libraries, and exercise a fresh prefix on the build host. Use
+a controller Python linked with OpenSSL and TLS 1.3 support, not the older
+system Python linked with LibreSSL:
+
+```sh
+openssl_prefix=/opt/homebrew/opt/openssl@3
+cc -O2 -I"$openssl_prefix/include" tests/standalone/ocsp/native/wire_client.c \
+    -L"$openssl_prefix/lib" -lssl -lcrypto -o /tmp/ocsp-wire-client
+phase_python=/opt/homebrew/bin/python3
+OPENSSL="$openssl_prefix/bin/openssl" "$phase_python" tests/standalone/distribution/phase3.py \
+    "$old_archive" "$old_sha256" "$next_archive" "$next_sha256" \
+    --tools "$ca_tools" --wire-client /tmp/ocsp-wire-client
+```
+
+This is clean-prefix isolation, not a separate Darwin runtime system. The
+controller sets a fresh HOME and a restricted PATH and excludes build and
+loader environment variables from service processes. The Linux image records
+its OS and runtime versions separately. Retain the complete controller output,
+trusted archive digests, dependency closure and independent build hashes as
+local evidence. Only mark the gate passed after the entire run, including the
+default denied-validation path, succeeds on the verified installed binary.
+
+The instrumented build-environment reload and descriptor fixture remains
+separate: run `tests/standalone/process/reload.py` with the built server and a
+distinguishable compatible replacement, and repeat with `--tls`. It tests the
+32 persistent and 32 fresh connections per generation without additional
+setup/control events. No throughput or latency claim follows from this gate.
 
 ### OCSP certificate status
 

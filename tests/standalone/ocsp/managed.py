@@ -1,4 +1,5 @@
 import hashlib
+import ast
 import os
 from pathlib import Path
 import shutil
@@ -56,16 +57,52 @@ hosts:
 {hosts}""")
 
 
+DESCRIPTOR_SNAPSHOT = """def descriptor_identity(descriptor):
+    information = os.fstat(descriptor)
+    return (os.readlink('/proc/self/fd/' + str(descriptor)),
+            fcntl.fcntl(descriptor, fcntl.F_GETFD),
+            fcntl.fcntl(descriptor, fcntl.F_GETFL),
+            information.st_dev, information.st_ino)
+"""
+
+
+def translator_descriptors():
+    if not sys.platform.startswith("linux"):
+        return {}
+    code = "import os, fcntl\n" + DESCRIPTOR_SNAPSHOT + """
+descriptors = {}
+for descriptor in range(3, 1024):
+    try:
+        descriptors[descriptor] = descriptor_identity(descriptor)
+    except OSError:
+        continue
+print(repr(descriptors))
+"""
+    observed = ast.literal_eval(subprocess.check_output([sys.executable, "-c", code],
+                                                        text=True, close_fds=True))
+    if not observed:
+        return {}
+    targets = {identity[0] for identity in observed.values()}
+    rosetta = "/run/rosetta/rosetta"
+    assert rosetta in targets and targets <= {os.path.realpath(sys.executable), rosetta}, observed
+    print(f"OCSP helper control: isolated translated Python handles {observed}", flush=True)
+    return observed
+
+
 def helper(root):
     path = root / "fetch.py"
     path.write_text(f"""#!{sys.executable}
 import hashlib, pathlib, sys, time, os, fcntl
+{DESCRIPTOR_SNAPSHOT}
+translated = {translator_descriptors()!r}
 assert len(sys.argv) == 1
 assert os.getuid() == os.geteuid() == {os.geteuid()}
 for descriptor in range(3, 1024):
     try:
         fcntl.fcntl(descriptor, fcntl.F_GETFD)
     except OSError:
+        continue
+    if descriptor in translated and descriptor_identity(descriptor) == translated[descriptor]:
         continue
     raise RuntimeError(f'unexpected inherited descriptor {{descriptor}}')
 root=pathlib.Path({str(root)!r})
