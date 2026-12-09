@@ -429,7 +429,7 @@ def main() -> int:
                 "openssl_runtime_load_path": openssl_runtime,
                 "tls_runtime_version": tls_version,
                 "runtime_dependencies": deps,
-                "runtime_late_dependencies": ["libcurl.so.4"] if target == "linux" else [],
+                "runtime_late_dependencies": ["libcurl.so.4"] if target == "linux-glibc" else [],
                 "glibc_minimum": glibc_minimum,
                 "macos_load_floor": load_floor,
                 "notices": ["Goose runtime linked into the executable; notices/GOOSE-LICENSE contains its license.",
