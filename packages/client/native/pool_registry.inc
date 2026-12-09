@@ -1,0 +1,209 @@
+int64_t silly_client_validate_backend(client_bytes url) {
+#ifdef SILLY_CLIENT_POOL_METRICS
+    pthread_mutex_lock(&client_lock);
+    if (client_pool.epoch) {
+        ++client_pool.metrics_validations;
+    }
+    pthread_mutex_unlock(&client_lock);
+#endif
+    char copied[CLIENT_URL + 1];
+    if (!client_copy_string(copied, url, 0) ||
+        (strncmp(copied, "http://", 7) != 0 && strncmp(copied, "https://", 8) != 0) ||
+        strpbrk(copied, "?#\\ ")) {
+        return 0;
+    }
+    size_t authority = 7;
+    if (copied[4] == 's') {
+        authority = 8;
+    }
+    if (url.len <= (int64_t)authority || copied[authority] == '/') {
+        return 0;
+    }
+    CURLU *parsed = curl_url();
+    if (!parsed) {
+        return 0;
+    }
+    CURLUcode result = curl_url_set(parsed, CURLUPART_URL, copied, CURLU_DISALLOW_USER);
+    char *host = NULL;
+    int valid = result == CURLUE_OK &&
+                curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK && host && host[0];
+    curl_free(host);
+    curl_url_cleanup(parsed);
+    return valid;
+}
+
+static void backend_destroy(struct backend_pool *pool) {
+    if (!pool) {
+        return;
+    }
+    if (pool->share) {
+        curl_share_cleanup(pool->share);
+    }
+    free(pool->urls);
+    free(pool->offsets);
+    free(pool->name);
+    free(pool->lengths);
+    free(pool->authorities);
+    free(pool->weights);
+    free(pool->leases);
+    free(pool);
+}
+
+static struct backend_pool *backend_allocate(
+    client_bytes name, client_bytes urls, client_ints fields, int64_t count) {
+    struct backend_pool *pool = calloc(1, sizeof *pool);
+    if (!pool) {
+        return NULL;
+    }
+    pool->count = count;
+    pool->mode = fields.data[0];
+    pool->name = calloc((size_t)name.len + 1, 1);
+    pool->urls = calloc((size_t)(urls.len + count), 1);
+    pool->offsets = calloc((size_t)count, sizeof *pool->offsets);
+    pool->lengths = calloc((size_t)count, sizeof *pool->lengths);
+    pool->authorities = calloc((size_t)count, sizeof *pool->authorities);
+    pool->weights = calloc((size_t)count, sizeof *pool->weights);
+    pool->leases = calloc((size_t)count, sizeof *pool->leases);
+    if (!pool->name || !pool->urls || !pool->offsets || !pool->lengths || !pool->authorities ||
+        !pool->weights || !pool->leases) {
+        backend_destroy(pool);
+        return NULL;
+    }
+    memcpy(pool->name, name.data, (size_t)name.len);
+    size_t source = 0;
+    size_t target = 0;
+    for (int64_t i = 0; i < count; ++i) {
+        size_t length = (size_t)fields.data[1 + 2 * i];
+        char *url = pool->urls + target;
+        memcpy(url, urls.data + source, length);
+        pool->offsets[i] = target;
+        pool->lengths[i] = length;
+        size_t scheme_length = 7;
+        if (url[4] == 's') {
+            scheme_length = 8;
+        }
+        const char *path = strchr(url + scheme_length, '/');
+        pool->authorities[i] = length;
+        if (path) {
+            pool->authorities[i] = (size_t)(path - url);
+        }
+        pool->weights[i] = fields.data[2 + 2 * i];
+        source += length;
+        target += length + 1;
+    }
+    return pool;
+}
+
+static int64_t backend_spec_count(client_bytes name, client_bytes urls, client_ints fields) {
+    if (!name.data || name.len < 1 || name.len > 64 || !urls.data || urls.len < 1 ||
+        urls.len > 262144 || !fields.data || fields.len < 3 || fields.len > 129 ||
+        fields.len % 2 == 0 || fields.data[0] < 0 || fields.data[0] > 1) {
+        return -C_INVALID;
+    }
+    int64_t count = (fields.len - 1) / 2;
+    int64_t offset = 0;
+    for (int64_t i = 0; i < count; ++i) {
+        int64_t length = fields.data[1 + 2 * i];
+        int64_t weight = fields.data[2 + 2 * i];
+        if (length < 8 || length > CLIENT_URL || length > urls.len - offset || weight < 1 ||
+            weight > 256) {
+            return -C_INVALID;
+        }
+        const uint8_t *url = urls.data + offset;
+        if (memcmp(url, "http://", 7) != 0 && (length < 9 || memcmp(url, "https://", 8) != 0)) {
+            return -C_INVALID;
+        }
+        offset += length;
+    }
+    if (offset != urls.len) {
+        return -C_INVALID;
+    }
+    return count;
+}
+
+int64_t silly_client_register_pool(
+    int64_t epoch, client_bytes name, client_bytes urls, client_ints fields) {
+    int64_t count = backend_spec_count(name, urls, fields);
+    if (count < 0) {
+        return count;
+    }
+    pthread_mutex_lock(&client_lock);
+    if (!epoch || epoch != client_pool.epoch || client_pool.stopping) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_STALE;
+    }
+    if (client_pool.backend_count >= 64 || (size_t)count > 1024 - client_pool.backend_members ||
+        (size_t)(name.len + urls.len) > 262144 - client_pool.backend_bytes) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_LIMIT;
+    }
+    for (size_t i = 0; i < client_pool.backend_count; ++i) {
+#ifdef SILLY_CLIENT_POOL_METRICS
+        ++client_pool.metrics_names;
+#endif
+        if (strlen(client_pool.backends[i]->name) == (size_t)name.len &&
+            !memcmp(client_pool.backends[i]->name, name.data, (size_t)name.len)) {
+            pthread_mutex_unlock(&client_lock);
+            return -C_INVALID;
+        }
+    }
+    struct backend_pool *pool = backend_allocate(name, urls, fields, count);
+    if (!pool) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_INTERNAL;
+    }
+    if (!client_pool.suffix_storage) {
+        client_pool.suffix_storage = calloc((size_t)client_pool.capacity, CLIENT_URL + 1);
+        if (!client_pool.suffix_storage) {
+            backend_destroy(pool);
+            pthread_mutex_unlock(&client_lock);
+            return -C_INTERNAL;
+        }
+    }
+    client_pool.backends[client_pool.backend_count++] = pool;
+    client_pool.backend_members += (size_t)count;
+    client_pool.backend_bytes += (size_t)(name.len + urls.len);
+    int64_t id = (int64_t)client_pool.backend_count;
+    pthread_mutex_unlock(&client_lock);
+    return id;
+}
+
+int64_t silly_client_pool_test_metrics(int64_t epoch, client_ints output) {
+#ifdef SILLY_CLIENT_POOL_METRICS
+    if (!output.data || output.len < 12) {
+        return -C_INVALID;
+    }
+    pthread_mutex_lock(&client_lock);
+    if (!epoch || epoch != client_pool.epoch) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_STALE;
+    }
+    output.data[0] = (int64_t)client_pool.backend_count;
+    output.data[1] = (int64_t)client_pool.backend_bytes;
+    output.data[2] = client_pool.metrics_validations;
+    output.data[3] = client_pool.metrics_names;
+    output.data[4] = client_pool.metrics_fresh;
+    output.data[5] = client_pool.metrics_idle;
+    output.data[6] = client_pool.metrics_events;
+    output.data[7] = client_pool.metrics_peak_upload;
+    output.data[8] = sizeof(struct client_slot);
+    output.data[9] = sizeof(struct client_pool);
+    output.data[10] = 0;
+    if (client_pool.suffix_storage) {
+        output.data[10] = client_pool.capacity * (CLIENT_URL + 1);
+    }
+    output.data[11] = atomic_load(&client_pool.metrics_sockets);
+    if (output.len >= 16) {
+        output.data[12] = client_pool.metrics_grants;
+        output.data[13] = client_pool.metrics_pregrant_retry;
+        output.data[14] = client_pool.metrics_postgrant_failure;
+        output.data[15] = client_pool.metrics_idle_miss;
+    }
+    pthread_mutex_unlock(&client_lock);
+    return 1;
+#else
+    (void)epoch;
+    (void)output;
+    return -1;
+#endif
+}

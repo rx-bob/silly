@@ -2,6 +2,8 @@ namespace silly_client;
 
 import std;
 
+import.native;
+
 struct PoolCursor {
     member: i64 = 0,
     remaining: i64 = 0,
@@ -76,11 +78,6 @@ fn pool_choose(mode: i64, weights: const i64[:], leases: const i64[:], tried: u6
     }
     return pool_round_robin(weights, tried, cursor);
 }
-
-extern fn silly_client_pool_selection(epoch: i64, fields: i64[:], weights: i64[:],
-    leases: i64[:], tried: u64[:]) -> i64;
-
-extern fn silly_client_pool_selected(epoch: i64, token: i64, fields: const i64[:]) -> i64;
 
 fn service_pool_selection(epoch: i64) {
     var fields: i64[5] = [0; 5];
