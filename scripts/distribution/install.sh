@@ -8,7 +8,7 @@ Usage:
   sh install.sh --prefix PREFIX
   sh install.sh --uninstall --prefix PREFIX
 
-Run from a trusted, digest-verified release directory. See docs/standalone.md.
+Run from a trusted, digest-verified release directory. See standalone.md.
 USAGE
 }
 
