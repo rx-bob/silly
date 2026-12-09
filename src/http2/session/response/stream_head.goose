@@ -1,7 +1,12 @@
 namespace silly;
 
+import src.http.response.response_identity;
+import src.http.response.response_wire_types;
 import src.http2.session.connection;
 import src.http2.session.response.encoding;
+import src.policy.response_policy_types;
+import src.request.headers.headers;
+import src.response.response;
 import src.streaming.core.stream_driver;
 import src.streaming.metadata.stream_metadata;
 

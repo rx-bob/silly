@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.http.response.response_identity;
+import src.http.response.response_identity_options;
 import src.server.connection.connection;
 import src.server.core.server_options;
 

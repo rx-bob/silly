@@ -5,6 +5,7 @@ import quill from "../../../vendors/quill";
 import src.http.response.response_identity_options;
 import src.http2.session.streams;
 import src.observability.status.options;
+import src.request.headers.headers;
 import src.server.connection.server_errors;
 import src.server.core.server_diagnostics;
 import src.server.core.server_http2_options;

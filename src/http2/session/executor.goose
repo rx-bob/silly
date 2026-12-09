@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.http.response.response_identity;
 import src.http2.hpack.hpack;
 import src.http2.session.connection;
 import src.http2.session.requests;

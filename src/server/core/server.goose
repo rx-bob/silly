@@ -4,6 +4,7 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.http.response.response_identity;
 import src.http2.session.connection;
 import src.http2.session.driver;
 import src.observability.status.counters;

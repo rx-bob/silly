@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.http.response.response_identity;
 import src.streaming.core.stream_contract;
 
 fn render_owned_stream_failure(selected: StreamFailureResponse&, connection: Connection&,

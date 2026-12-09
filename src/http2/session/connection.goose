@@ -4,6 +4,8 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.http.response.response_identity;
+import src.http.response.response_identity_options;
 import src.http2.hpack.hpack;
 import src.http2.session.admission.delay;
 import src.http2.session.drain.types;

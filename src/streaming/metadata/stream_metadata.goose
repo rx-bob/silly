@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.http.response.response_identity;
 import src.streaming.core.stream_driver;
 
 fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,

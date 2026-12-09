@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.http.response.response_identity;
 import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_driver;
 import src.runtime.worker.worker_options;

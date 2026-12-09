@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.http.response.response_identity;
 import src.server.connection.connection;
 import src.server.core.server_options;
 import src.server.io.server_body;
