@@ -14,6 +14,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fixture_support.directives import expected_directives
+
 
 def reserve_port():
     with socket.socket() as listener:
@@ -573,41 +576,7 @@ def run(binary, credentials):
             directives = subprocess.run([str(binary), "--list-directives"], cwd=cwd,
                                         capture_output=True, text=True, timeout=10)
             assert directives.returncode == 0, directives
-            expected_directives = [
-                "acme",
-                "crash-handler",
-                "crash-handler.wait-pipe-close",
-                "error-log",
-                "extension",
-                "file.custom-handler",
-                "file.dir",
-                "file.dirlisting",
-                "header.add",
-                "header.append",
-                "header.merge",
-                "header.set",
-                "header.setifempty",
-                "header.unset",
-                "header.unsetunless",
-                "hosts",
-                "listen",
-                "max-connections",
-                "num-ocsp-updaters",
-                "paths",
-                "pid-file",
-                "proxy.emit-missing-date-header",
-                "proxy.pools",
-                "proxy.reverse.url",
-                "send-server-name",
-                "server-name",
-                "silly.file",
-                "ssl-session-resumption",
-                "stash",
-                "user",
-            ]
-            if sys.platform.startswith("linux"):
-                expected_directives.insert(1, "capabilities")
-            assert directives.stdout.splitlines() == expected_directives
+            assert directives.stdout.splitlines() == expected_directives()
             port = reserve_port()
             config_resolution_checks(str(binary), cwd, path)
             uninstrumented_raise(str(binary), cwd, path, port)
