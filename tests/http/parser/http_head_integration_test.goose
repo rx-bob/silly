@@ -72,7 +72,7 @@ fn now() -> i64 {
     return result.count;
 }
 
-fn ready(socket: silly_transport::Descriptor, interest: i32, deadline: i64) {
+fn ready(socket: silly_transport::Descriptor, interest: i32, deadline: i64, operation: u8[:]) {
     let fds: i32[1] = [socket.fd];
     let interests: i32[1] = [interest];
     var events: i32[1] = [0];
@@ -84,6 +84,8 @@ fn ready(socket: silly_transport::Descriptor, interest: i32, deadline: i64) {
             return;
         }
     }
+    print(str("head integration readiness timed out: ", operation, " descriptor=", socket.fd, " interest=", interest));
+    flush_stdout();
     abort("head integration readiness timed out");
 }
 
@@ -92,7 +94,7 @@ fn connect(port: i32) -> silly_transport::Descriptor {
     assert(result.status == silly_transport::IoStatus.Ready
         || result.status == silly_transport::IoStatus.WouldBlock);
     if result.status == silly_transport::IoStatus.WouldBlock {
-        ready(result.descriptor, silly_transport::WRITE, now() + DEADLINE_MS);
+        ready(result.descriptor, silly_transport::WRITE, now() + DEADLINE_MS, "connect");
         assert(silly_transport::finish_connect(result.descriptor).status == silly_transport::IoStatus.Ready);
     }
     return result.descriptor;
@@ -110,7 +112,7 @@ fn send_bytes(socket: silly_transport::Descriptor, bytes: u8[:]) {
                 offset += result.count;
             },
             WouldBlock => {
-                ready(socket, silly_transport::WRITE, deadline);
+                ready(socket, silly_transport::WRITE, deadline, "send");
             },
             Interrupted => {
             },
@@ -121,7 +123,7 @@ fn send_bytes(socket: silly_transport::Descriptor, bytes: u8[:]) {
     }
 }
 
-fn receive_closed(socket: silly_transport::Descriptor) -> u8[>..] {
+fn receive_closed(socket: silly_transport::Descriptor, stage: u8[:]) -> u8[>..] {
     var output: u8[>..] = [];
     var bytes: u8[1024] = [0; 1024];
     let deadline = now() + DEADLINE_MS;
@@ -136,7 +138,7 @@ fn receive_closed(socket: silly_transport::Descriptor) -> u8[>..] {
                 return output;
             },
             WouldBlock => {
-                ready(socket, silly_transport::READ, deadline);
+                ready(socket, silly_transport::READ, deadline, stage);
             },
             Interrupted => {
             },
@@ -151,7 +153,7 @@ fn receive_closed(socket: silly_transport::Descriptor) -> u8[>..] {
 fn rejected(port: i32, request: u8[:], status: i32) {
     var client = connect(port);
     send_bytes(client, request);
-    let response = receive_closed(client);
+    let response = receive_closed(client, str("rejected response expected status ", status));
 
     let prefix = str("HTTP/1.1 ", status, " ");
     if response.len < prefix.len {
@@ -175,7 +177,7 @@ fn valid_fragments(port: i32, expected: i64) {
     for index in request.len {
         send_bytes(client, request[index..index + 1]);
     }
-    let response = receive_closed(client);
+    let response = receive_closed(client, str("valid response number ", expected));
     assert(starts_with(response, "HTTP/1.1 200 "));
     assert(find(response, "Content-Length: 2\r\n") >= 0);
     let separator = find(response, "\r\n\r\n");

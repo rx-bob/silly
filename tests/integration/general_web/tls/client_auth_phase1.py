@@ -86,8 +86,8 @@ def expect_handshake_rejection(port, server_ca, hostname, version, client):
                 assert 'unexpected eof' in detail or 'eof occurred' in detail, detail
                 print(f'TLS 1.3 rejection ended without a client alert: {detail}')
         return
-    except ConnectionResetError as error:
-        print(f'TLS rejection reset the client connection: {error}')
+    except (ConnectionResetError, BrokenPipeError) as error:
+        print(f'TLS rejection terminated the client connection: {error}')
         return
     raise AssertionError(f'client credentials unexpectedly accepted for {hostname}')
 
