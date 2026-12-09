@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Build and inspect two independent offline release archives."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+
+def run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None,
+        ok: bool = True) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    if ok and result.returncode:
+        raise RuntimeError(f"command failed: {' '.join(command)}\n{result.stdout}{result.stderr}")
+    return result
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def checkout(source: Path, destination: Path) -> None:
+    run(["git", "clone", "--quiet", "--shared", str(source), str(destination)], cwd=source)
+    run(["git", "-C", str(destination), "checkout", "--quiet", "--detach", "HEAD"], cwd=source)
+    quill = destination / "vendors/quill"
+    if quill.exists():
+        shutil.rmtree(quill)
+    run(["git", "clone", "--quiet", "--shared", str(source / "vendors/quill"), str(quill)], cwd=source)
+    expected = run(["git", "-C", str(destination), "ls-tree", "HEAD", "vendors/quill"], cwd=source).stdout.split()[2]
+    run(["git", "-C", str(quill), "checkout", "--quiet", "--detach", expected], cwd=source)
+
+
+def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[str, str]:
+    with tarfile.open(archive, "r:gz") as tar:
+        members = tar.getmembers()
+        prefix = expected_name + "/"
+        names = {member.name for member in members}
+        for required in ("silly-server", "LICENSE", "standalone.md", "install.sh",
+                         "RELEASE.json", "example/silly.conf", "example/a/index.txt",
+                         "example/b/index.txt"):
+            if prefix + required not in names:
+                raise RuntimeError(f"archive missing {required}")
+        binary_member = next(member for member in members if member.name == prefix + "silly-server")
+        installer_member = next(member for member in members if member.name == prefix + "install.sh")
+        if binary_member.mode & 0o111 == 0 or installer_member.mode & 0o111 == 0:
+            raise RuntimeError("binary and installer must be executable")
+        import json
+        manifest = json.load(tar.extractfile(prefix + "RELEASE.json"))
+        if manifest["version"] != version:
+            raise RuntimeError("manifest release version differs from archive name")
+        if any("silly-release-" in str(value) or "/Users/" in str(value) for value in manifest.values()):
+            raise RuntimeError("manifest contains a staging path or user directory")
+        with tempfile.TemporaryDirectory(prefix="silly-artifact-inspect-") as temp:
+            tar.extractall(temp)
+            root = Path(temp) / expected_name
+            binary = root / "silly-server"
+            version_report = run([str(binary), "--version"], cwd=root).stdout
+            if f"Release: {version} (" not in version_report:
+                raise RuntimeError("binary --version does not report archive release identity")
+            run([str(binary), "--help"], cwd=root)
+            run([str(binary), "--list-directives"], cwd=root)
+            config = root / "example/silly.conf"
+            run([str(binary), "-t", "-c", str(config)], cwd=root)
+            return digest(binary), version_report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[3])
+    args = parser.parse_args()
+    source = args.source.resolve()
+    build = source / "scripts/distribution/build.py"
+    if not build.is_file():
+        parser.error(f"not a source checkout: {source}")
+    try:
+        with tempfile.TemporaryDirectory(prefix="silly-artifact-test-") as temp:
+            work = Path(temp)
+            invalid = run([sys.executable, str(build), "../escape", str(work / "invalid")],
+                          cwd=source, ok=False)
+            if invalid.returncode == 0:
+                raise RuntimeError("unsafe version was accepted")
+            clones = [work / "checkout-one", work / "checkout-two"]
+            for clone in clones:
+                checkout(source, clone)
+            goose_home = [work / "goose-one", work / "goose-two"]
+            for cache in goose_home:
+                cache.mkdir()
+            outputs = [work / "output-one", work / "output-two"]
+            for clone, cache, output in zip(clones, goose_home, outputs):
+                output.mkdir()
+                env = os.environ.copy()
+                env["GOOSE_HOME"] = str(cache)
+                command = [sys.executable, str(clone / "scripts/distribution/build.py"), args.version, str(output)]
+                run(command, cwd=clone, env=env)
+            archives = [next(output.glob("*.tar.gz")) for output in outputs]
+            if archives[0].name != archives[1].name or digest(archives[0]) != digest(archives[1]):
+                raise RuntimeError("independent build archives are not byte-identical")
+            expected_name = archives[0].name.removesuffix(".tar.gz")
+            binary_digests = [inspect_archive(archive, expected_name, args.version)[0] for archive in archives]
+            if binary_digests[0] != binary_digests[1]:
+                raise RuntimeError("independent payload executable digests differ")
+            print(f"artifact reproducibility passed: {archives[0].name}")
+            print(f"archive sha256: {digest(archives[0])}")
+            print(f"payload sha256: {binary_digests[0]}")
+        return 0
+    except (OSError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as error:
+        print(f"distribution artifact test: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
