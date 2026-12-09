@@ -276,3 +276,92 @@ fn acme_roles(data: u8[>..]&) {
         }
     }
 }
+
+fn ticket_roles(data: u8[>..]&) {
+    let spec = Case {
+        soft: 10,
+        hard: 50
+    };
+    for listeners in[1, 2, 4] {
+        for pid in[false, true] {
+            let ownership = if pid {
+                3
+            } else {
+                0
+            };
+            row(data, "init", "[]", standalone::DescriptorBudget {
+                }, Snapshot {
+                });
+            let master = standalone::master_descriptor_budget(listeners, false, pid, 0, true);
+            row(data, "ticket-master", str("{\"name\":\"master_ticket_budget\",\"args\":[",
+                listeners, ",", ownership, "]}"), master, Snapshot {
+                });
+            var master_spec = spec;
+            if listeners == 1 && !pid {
+                master_spec.name = "ticket_master_exact";
+            }
+            trace_decision(data, master_spec, master);
+            row(data, "init", "[]", standalone::DescriptorBudget {
+                }, Snapshot {
+                });
+            var prepared = standalone::PreparedSite {
+                max_connections: spec.connections
+            };
+            let options = standalone::site_options(prepared);
+            let executor = prepared.executor_options;
+            let application = standalone::server_options_valid_for_listeners(options, listeners);
+            let budget = standalone::configured_descriptor_budget(options, spec.roots, listeners, false,
+                executor, standalone::process_descriptor_count(pid));
+            let managed = standalone::managed_worker_descriptor_budget(budget, listeners, false, pid, true);
+            row(data, "ticket-worker", str("{\"name\":\"managed_ticket_budget\",\"args\":[", spec.roots,
+                ",", spec.connections, ",", listeners, ",", executor.capacity, ",", executor.workers, ",",
+                application, "]}"), managed, Snapshot {
+                });
+            var worker_spec = spec;
+            worker_spec.inherited = listeners + 2;
+            trace_decision(data, worker_spec, managed);
+        }
+    }
+}
+
+fn acme_ticket_roles(data: u8[>..]&) {
+    let spec = Case {
+        soft: 10,
+        hard: 50
+    };
+    for listeners in[1, 2, 4] {
+        for pid in[false, true] {
+            let ownership = if pid {
+                3
+            } else {
+                0
+            };
+            row(data, "init", "[]", standalone::DescriptorBudget {
+                }, Snapshot {
+                });
+            let master = standalone::master_descriptor_budget(listeners, false, pid, listeners, true);
+            row(data, "acme-ticket", str("{\"name\":\"master_acme_ticket_budget\",\"args\":[",
+                listeners, ",", ownership, ",", listeners, "]}"), master, Snapshot {
+                });
+            trace_decision(data, spec, master);
+        }
+    }
+}
+
+fn ticket_candidate_roles(data: u8[>..]&) {
+    for listeners in[1, 2, 4] {
+        var spec = Case {
+            soft: 10,
+            hard: 50,
+            inherited: listeners + 2
+        };
+        row(data, "init", "[]", standalone::DescriptorBudget {
+            }, Snapshot {
+            });
+        let budget = standalone::ticket_candidate_descriptor_budget(listeners);
+        row(data, "ticket-candidate", str("{\"name\":\"ticket_candidate_budget\",\"args\":[", listeners, "]}"),
+            budget, Snapshot {
+            });
+        trace_decision(data, spec, budget);
+    }
+}

@@ -146,6 +146,9 @@ fn::main() {
         descriptor_subject::trace(data, spec);
     }
     descriptor_subject::managed_roles(data);
+    descriptor_subject::ticket_roles(data);
+    descriptor_subject::acme_ticket_roles(data);
+    descriptor_subject::ticket_candidate_roles(data);
     descriptor_subject::acme_roles(data);
     let spec = observations::ReplaySpec {
         machine: "DescriptorBudget",
@@ -159,7 +162,17 @@ fn::main() {
     let bundle = observations::open_bundle(spec);
     defer saul::bundle_free(bundle);
     let count = observations::replay_observations(bundle, spec, data, false);
-    assert(count == 228);
+    assert(count == 312);
     assert(observations::replay_observations(bundle, spec, data, true) == 2);
+    let ticket_spec = observations::ReplaySpec {
+        machine: "DescriptorBudget",
+        contract: "transport/descriptor-budget/DescriptorBudget",
+        control_label: "ticket_master_exact",
+        control_field: "required",
+        control_expected: "12",
+        control_replacement: "11",
+        control_name: "ticket_master_required_descriptor_mismatch",
+    };
+    assert(observations::replay_observations(bundle, ticket_spec, data, true) > 2);
     print("DescriptorBudget production replay passed ", count, " rows");
 }

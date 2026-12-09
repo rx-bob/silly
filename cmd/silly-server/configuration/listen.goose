@@ -10,7 +10,11 @@ import configuration.unix_listener;
 import yaml.reader;
 
 fn read_port(doc: YamlDocument&, id: i64) -> i32 {
-    return read_bounded_decimal(doc, id, 65535)as i32;
+    let number = read_bounded_decimal(doc, id, 65535);
+    if number < 0 {
+        return 0;
+    }
+    return number as i32;
 }
 
 fn read_resource<Buffer>(doc: YamlDocument&, id: i64, output: Buffer&) -> bool {
@@ -63,19 +67,30 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigRes
     }
     config.tls_enabled = true;
     config.tls_mark = config_mark(doc, tls);
-    if is_mapping(doc, tls) && doc.nodes[tls].first < 0 {
+    if !allowed_members(doc, tls, ["certificate-file", "key-file", "max-tickets"]) {
+        return compile_error(result, doc, tls, "listen.ssl requires a supported TLS mapping");
+    }
+    let cap = member(doc, tls, "max-tickets");
+    if cap >= 0 {
+        config.max_tickets = read_bounded_decimal(doc, cap, 16);
+        if config.max_tickets < 0 {
+            return compile_error(result, doc, cap, "listen.ssl.max-tickets requires an integer from 0 through 16");
+        }
+    }
+    let chain = member(doc, tls, "certificate-file");
+    let key = member(doc, tls, "key-file");
+    if chain < 0 && key < 0 {
         return true;
     }
-    let valid = allowed_members(doc, tls, ["certificate-file", "key-file"])
-        && read_resource(doc, member(doc, tls, "certificate-file"), config.tls_chain_path)
-        && read_resource(doc, member(doc, tls, "key-file"), config.tls_key_path);
+    let valid = read_resource(doc, chain, config.tls_chain_path)
+        && read_resource(doc, key, config.tls_key_path);
     return valid || compile_error(result, doc, tls, "listen.ssl requires certificate-file and key-file");
 }
 
 fn equivalent_listener(a: Config&, b: Config&) -> bool {
     return a.listen_kind == b.listen_kind && a.unix_path == b.unix_path && a.unix_owner == b.unix_owner
         && a.unix_group == b.unix_group && a.unix_permission == b.unix_permission && a.address == b.address
-        && a.port == b.port && a.tls_enabled == b.tls_enabled
+        && a.port == b.port && a.tls_enabled == b.tls_enabled && a.max_tickets == b.max_tickets
         && (a.acme.mark.source >= 0 || (a.tls_chain_path == b.tls_chain_path && a.tls_key_path == b.tls_key_path));
 }
 
@@ -118,6 +133,7 @@ fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig
     config.address = candidate.address;
     config.port = candidate.port;
     config.tls_enabled = candidate.tls_enabled;
+    config.max_tickets = candidate.max_tickets;
     config.tls_mark = candidate.tls_mark;
     config.tls_chain_path = candidate.tls_chain_path;
     config.tls_key_path = candidate.tls_key_path;

@@ -16,9 +16,11 @@ On a mixed-policy listener, the TLS provider authenticates the peer during
 the handshake. Silly checks the routed HTTP scope against the verified policy
 before dispatch, including subsequent requests on a persistent connection.
 Application handlers need no per-request certificate configuration. TLS
-resumption is disabled for listeners with client-auth policies. Client
-raw public keys and operator-configurable session resumption are outside
-this feature.
+resumption is disabled listener-wide whenever an effective scope requires
+client authentication, including public sibling scopes. The public ticket
+policy does not override this guard; a trusted client still completes a fresh
+handshake and the existing routed-scope authorization check. Client raw public
+keys are outside this feature.
 
 ## Phase 1 release verification
 

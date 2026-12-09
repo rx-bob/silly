@@ -24,9 +24,39 @@ implement DescriptorBudget
     end
   end
 
+  on master_ticket_budget(listeners: Nat, ownership: Nat) do
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if listeners > 0 and listeners <= 4
+      base.with(valid: true, additional: listeners + listeners + ownership + 7)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+
+  on ticket_candidate_budget(listeners: Nat) do
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if listeners > 0 and listeners <= 4
+      base.with(valid: true, additional: listeners + 5)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+
   on master_acme_budget(listeners: Nat, ownership: Nat, challenge: Nat) do
     base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
     worker = listeners + listeners + ownership + 8
+    bootstrap = listeners + challenge + challenge + ownership + 5
+    if listeners > 0 and listeners <= 4 and challenge > 0 and challenge <= 4
+      master = if worker <= bootstrap then bootstrap else worker end
+      child = challenge + 19
+      base.with(valid: true, additional: if master <= child then child else master end)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+  on master_acme_ticket_budget(listeners: Nat, ownership: Nat, challenge: Nat) do
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    worker = listeners + listeners + ownership + 10
     bootstrap = listeners + challenge + challenge + ownership + 5
     if listeners > 0 and listeners <= 4 and challenge > 0 and challenge <= 4
       master = if worker <= bootstrap then bootstrap else worker end
@@ -41,6 +71,16 @@ implement DescriptorBudget
   end
   on managed_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool) do
     total = roots + connections + slots + workers + workers + 3
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if application and connections > 0 and listeners > 0 and listeners <= 4 and connections + listeners + 1 <= 1024 and slots > 0 and workers > 0 and total <= 2147483648
+      base.with(valid: true, additional: total)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
+
+  on managed_ticket_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool) do
+    total = roots + connections + slots + workers + workers + 2
     base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
     if application and connections > 0 and listeners > 0 and listeners <= 4 and connections + listeners + 1 <= 1024 and slots > 0 and workers > 0 and total <= 2147483648
       base.with(valid: true, additional: total)
@@ -94,3 +134,10 @@ proof :confirmation_failure_denies do |s,raised,verified,soft,hard| qed end
 proof :master_acme_inventory do |s,listeners,ownership,challenge| qed end
 
 proof :acme_challenge_inventory do |s| qed end
+
+proof :master_ticket_inventory do |s,listeners,ownership| qed end
+proof :managed_ticket_inventory do |s,roots,connections,listeners,slots,workers,application| qed end
+
+proof :master_acme_ticket_inventory do |s,listeners,ownership,challenge| qed end
+
+proof :ticket_candidate_inventory do |s,listeners| qed end

@@ -54,6 +54,42 @@ fn check_map_paths(cert_path: const u8[:], key_path: const u8[:]) {
     silly_tls::free_context(ok_mapped);
 }
 
+fn check_ticket_policy(cert_path: const u8[:], key_path: const u8[:]) {
+    let off, off_error = silly_tls::prepare_with_policy(cert_path, key_path, silly_tls::Policy {
+            tickets: silly_tls::Tickets.Off
+        });
+    assert(off.handle != 0);
+    assert(off_error.field == silly_tls::PolicyField.None);
+    silly_tls::free_context(off);
+    for lifetime in[1, 604800] {
+        let context, error = silly_tls::prepare_with_policy(cert_path, key_path, silly_tls::Policy {
+                tickets: silly_tls::Tickets.Internal {
+                    lifetime_seconds: lifetime
+                },
+                max_tickets: 0
+            });
+        assert(context.handle != 0);
+        assert(error.field == silly_tls::PolicyField.None);
+        silly_tls::free_context(context);
+    }
+    for lifetime in[0, 604801] {
+        let context, error = silly_tls::prepare_with_policy(cert_path, key_path, silly_tls::Policy {
+                tickets: silly_tls::Tickets.Internal {
+                    lifetime_seconds: lifetime
+                }
+            });
+        assert(context.handle == 0);
+        assert(error.field == silly_tls::PolicyField.Tickets);
+    }
+    for cap in[-1, 17] {
+        let context, error = silly_tls::prepare_with_policy(cert_path, key_path, silly_tls::Policy {
+                max_tickets: cap
+            });
+        assert(context.handle == 0);
+        assert(error.field == silly_tls::PolicyField.Tickets);
+    }
+}
+
 fn::main() {
     let c = silly_tls::prepare("", "");
     assert(c.handle == 0);
@@ -71,6 +107,7 @@ fn::main() {
     assert(write_file(cert_path, smoke_cert));
     assert(write_file(key_path, smoke_key));
     tls_smoke::check_map_paths(cert_path, key_path);
+    tls_smoke::check_ticket_policy(cert_path, key_path);
     assert(delete_file(cert_path));
     assert(delete_file(key_path));
 }

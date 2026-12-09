@@ -1,6 +1,7 @@
 #include <openssl/ssl.h>
 #include "session_budget.h"
 #include "session_internal.h"
+#include "tickets.h"
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
 #include <openssl/pem.h>
@@ -131,21 +132,21 @@ static int h2_mode_slot(void) {
     return h2_mode_index;
 }
 
-static bool h2_mode_enabled(SSL *ssl) {
+bool tls_h2_mode_enabled(SSL *ssl) {
     int slot = h2_mode_slot();
     return slot >= 0 && SSL_get_ex_data(ssl, slot) != NULL;
 }
 
 static void h2_apply_options(SSL *ssl) {
-    if (h2_mode_enabled(ssl)) {
+    if (tls_h2_mode_enabled(ssl)) {
         SSL_set_options(ssl, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
     }
 }
 
-static int select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outlen,
+int tls_select_alpn(SSL *ssl, const unsigned char **out, unsigned char *outlen,
     const unsigned char *in, unsigned int len, void *arg) {
     (void)arg;
-    bool enabled = h2_mode_enabled(ssl);
+    bool enabled = tls_h2_mode_enabled(ssl);
     const unsigned char *http1 = NULL;
     const unsigned char *http2 = NULL;
     for (unsigned int i = 0; i < len;) {
@@ -190,6 +191,9 @@ typedef struct {
     char *client_ca_file;
     int64_t client_ca_file_length;
     X509_STORE *client_ca_store;
+    int64_t tickets_enabled;
+    int64_t ticket_lifetime;
+    int64_t ticket_maximum;
 } tls_policy;
 
 static int tls_context_auth_set(SSL_CTX *ctx, const tls_policy *source);
@@ -242,7 +246,7 @@ fail:
     return NULL;
 }
 
-static int disable_client_auth_resumption(SSL_CTX *ctx) {
+static int disable_resumption(SSL_CTX *ctx) {
     SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
     uint64_t options = SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
     return (options & SSL_OP_NO_TICKET) != 0 && SSL_CTX_set_num_tickets(ctx, 0) == 1;
@@ -268,7 +272,7 @@ static int configure_client_auth(SSL_CTX *ctx, tls_policy *policy) {
         return 0;
     }
     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
-    return disable_client_auth_resumption(ctx);
+    return disable_resumption(ctx);
 }
 
 #define POLICY_FIELD_NONE 0
@@ -282,7 +286,13 @@ static int configure_client_auth(SSL_CTX *ctx, tls_policy *policy) {
 #define GROUP_RESOLVE_INTERNAL (-2)
 
 int64_t silly_tls_policy_new(void) {
-    return (int64_t)(intptr_t)calloc(1, sizeof(tls_policy));
+    tls_policy *policy = calloc(1, sizeof(tls_policy));
+    if (policy) {
+        policy->tickets_enabled = 1;
+        policy->ticket_lifetime = 3600;
+        policy->ticket_maximum = 4;
+    }
+    return (int64_t)(intptr_t)policy;
 }
 
 void silly_tls_policy_free(int64_t handle) {
@@ -296,6 +306,83 @@ void silly_tls_policy_free(int64_t handle) {
     free(policy->client_ca_file);
     X509_STORE_free(policy->client_ca_store);
     free(policy);
+}
+
+void silly_tls_policy_tickets(int64_t handle, int64_t enabled, int64_t lifetime, int64_t maximum) {
+    tls_policy *policy = (tls_policy *)(intptr_t)handle;
+    if (policy) {
+        policy->tickets_enabled = enabled;
+        policy->ticket_lifetime = lifetime;
+        policy->ticket_maximum = maximum;
+    }
+}
+
+static int ticket_policy_digest(const tls_policy *policy, unsigned char *digest) {
+    int64_t values[] = {
+        policy ? policy->minimum : 0,
+        policy ? policy->maximum : 0,
+        policy ? policy->ciphers12_supplied : 0,
+        policy ? policy->ciphers13_supplied : 0,
+        policy ? policy->groups_supplied : 0,
+        policy ? policy->preference : 0,
+        policy ? policy->ciphers12_length : 0,
+        policy ? policy->ciphers13_length : 0,
+        policy ? policy->groups_length : 0,
+        policy ? policy->ticket_lifetime : 3600,
+        policy ? policy->ticket_maximum : 4,
+        policy ? policy->client_auth_mode : SILLY_TLS_CLIENT_AUTH_INHERIT,
+    };
+    EVP_MD_CTX *hash = EVP_MD_CTX_new();
+    unsigned int length = 0;
+    int ok = hash && EVP_DigestInit_ex(hash, EVP_sha256(), NULL) == 1 &&
+             EVP_DigestUpdate(hash, values, sizeof(values)) == 1;
+    if (ok && policy) {
+        ok = (!policy->ciphers12_length || EVP_DigestUpdate(hash, policy->ciphers12,
+                                               (size_t)policy->ciphers12_length) == 1) &&
+             (!policy->ciphers13_length || EVP_DigestUpdate(hash, policy->ciphers13,
+                                               (size_t)policy->ciphers13_length) == 1) &&
+             (!policy->groups_length ||
+                 EVP_DigestUpdate(hash, policy->groups, (size_t)policy->groups_length) == 1);
+    }
+    ok = ok && EVP_DigestFinal_ex(hash, digest, &length) == 1 && length == 32;
+    EVP_MD_CTX_free(hash);
+    return ok;
+}
+
+static int configure_tickets(
+    SSL_CTX *ctx, const tls_policy *policy, int raw_public_key, int allow_tickets) {
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    if (SSL_CTX_set_max_early_data(ctx, 0) != 1) {
+        return 0;
+    }
+    if (!allow_tickets || raw_public_key ||
+        (policy && (!policy->tickets_enabled ||
+                       policy->client_auth_mode == SILLY_TLS_CLIENT_AUTH_REQUIRE))) {
+        return disable_resumption(ctx);
+    }
+    int64_t lifetime = policy ? policy->ticket_lifetime : 3600;
+    int64_t maximum = policy ? policy->ticket_maximum : 4;
+    if (lifetime < 1 || lifetime > 604800 || maximum < 0 || maximum > 16) {
+        return 0;
+    }
+    if (SSL_CTX_clear_options(ctx, SSL_OP_NO_TICKET) & SSL_OP_NO_TICKET) {
+        return 0;
+    }
+    SSL_CTX_set_timeout(ctx, (long)lifetime);
+    if (SSL_CTX_get_timeout(ctx) != lifetime) {
+        return 0;
+    }
+    if (SSL_CTX_set_num_tickets(ctx, maximum > 2 ? 2 : (size_t)maximum) != 1) {
+        return 0;
+    }
+    unsigned char policy_digest[32];
+    if (!ticket_policy_digest(policy, policy_digest) || !tls_ticket_owner_attach(ctx, lifetime) ||
+        !tls_ticket_bind_admin_scope(ctx, (tls_bytes){ policy_digest, sizeof(policy_digest) }) ||
+        !tls_ticket_configure_wire(ctx, maximum)) {
+        return 0;
+    }
+    SSL_CTX_set_client_hello_cb(ctx, tls_ticket_set_scope, NULL);
+    return 1;
 }
 
 void silly_tls_policy_versions(int64_t handle, int64_t minimum, int64_t maximum) {
@@ -666,8 +753,8 @@ static int64_t missing_group(SSL_CTX *ctx, const char *list, int64_t length) {
 }
 #endif
 
-static int64_t tls_context_create_credential(
-    int64_t handle, tls_bytes chain, tls_bytes key, int raw_public_key, tls_policy_error *error) {
+static int64_t tls_context_create_credential(int64_t handle, tls_bytes chain, tls_bytes key,
+    int raw_public_key, int allow_tickets, tls_policy_error *error) {
     tls_policy *policy = (tls_policy *)(intptr_t)handle;
     int64_t maximum_provider = provider_maximum();
     int64_t minimum = policy_minimum(policy);
@@ -832,9 +919,12 @@ static int64_t tls_context_create_credential(
         field = POLICY_FIELD_CREDENTIAL;
         goto fail;
     }
-    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+    if (!configure_tickets(ctx, policy, raw_public_key, allow_tickets)) {
+        field = SILLY_TLS_FIELD_TICKETS;
+        goto fail;
+    }
     SSL_CTX_set_options(ctx, SSL_OP_NO_RENEGOTIATION);
-    SSL_CTX_set_alpn_select_cb(ctx, select_alpn, NULL);
+    SSL_CTX_set_alpn_select_cb(ctx, tls_select_alpn, NULL);
     return (int64_t)(intptr_t)ctx;
 fail:
     if (error) {
@@ -846,7 +936,7 @@ fail:
 
 int64_t silly_tls_context_create_policy(
     int64_t handle, tls_bytes chain, tls_bytes key, tls_policy_error *error) {
-    return tls_context_create_credential(handle, chain, key, 0, error);
+    return tls_context_create_credential(handle, chain, key, 0, 1, error);
 }
 
 int64_t silly_tls_rpk_supported(void) {
@@ -859,7 +949,7 @@ int64_t silly_tls_rpk_supported(void) {
 }
 
 int64_t silly_tls_context_create_rpk(int64_t handle, tls_bytes key, tls_policy_error *error) {
-    return tls_context_create_credential(handle, (tls_bytes){ NULL, 0 }, key, 1, error);
+    return tls_context_create_credential(handle, (tls_bytes){ NULL, 0 }, key, 1, 0, error);
 }
 
 int64_t silly_tls_context_create(tls_bytes chain, tls_bytes key) {
@@ -922,6 +1012,11 @@ typedef struct {
     int64_t next_auth_token;
     int64_t auth_enabled;
     int64_t has_fallback_policy;
+    int64_t tickets_enabled;
+    int64_t ticket_lifetime;
+    int64_t ticket_maximum;
+    int has_rpk;
+    unsigned char ticket_policy_scope[32];
     tls_auth_policy fallback_policy;
     tls_scope_policy scope_policies[SILLY_TLS_SCOPES_MAX];
     int64_t ca_stores;
@@ -930,6 +1025,28 @@ typedef struct {
     tls_identity_set identity_sets[SILLY_TLS_CERTIFICATES_MAX];
     tls_name_binding table[SILLY_TLS_BINDINGS_MAX];
 } tls_cert_map;
+
+static void map_ticket_profile(tls_cert_map *map, const tls_policy *policy, int eligible) {
+    unsigned char digest[32];
+    int64_t enabled = policy ? policy->tickets_enabled : 1;
+    int64_t lifetime = policy ? policy->ticket_lifetime : 3600;
+    int64_t maximum = policy ? policy->ticket_maximum : 4;
+    if (!eligible || !enabled ||
+        (policy && policy->client_auth_mode == SILLY_TLS_CLIENT_AUTH_REQUIRE) ||
+        !ticket_policy_digest(policy, digest)) {
+        map->tickets_enabled = 0;
+        return;
+    }
+    if (!map->count) {
+        map->tickets_enabled = 1;
+        map->ticket_lifetime = lifetime;
+        map->ticket_maximum = maximum;
+        memcpy(map->ticket_policy_scope, digest, sizeof(digest));
+    } else if (lifetime != map->ticket_lifetime || maximum != map->ticket_maximum ||
+               CRYPTO_memcmp(map->ticket_policy_scope, digest, sizeof(digest)) != 0) {
+        map->tickets_enabled = 0;
+    }
+}
 
 static int tls_map_auth_copy(tls_auth_policy *target, const tls_policy *source) {
     if (!target || !source || source->client_auth_mode < SILLY_TLS_CLIENT_AUTH_INHERIT ||
@@ -1492,71 +1609,61 @@ static int tls_map_apply_choice(SSL *ssl, const tls_cert_map *map, const uint8_t
     return 1;
 }
 
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) &&                  \
-    !defined(OPENSSL_NO_RPK)
+static int apply_hello_choice(
+    SSL *ssl, const tls_cert_map *map, const uint8_t *name, size_t length, int *alert) {
+    if (!tls_map_apply_choice(ssl, map, name, length, alert, map->has_rpk)) {
+        return SSL_CLIENT_HELLO_ERROR;
+    }
+    if (!map->tickets_enabled) {
+        return SSL_CLIENT_HELLO_SUCCESS;
+    }
+    intptr_t selection = 3;
+    if (name) {
+        selection = 2;
+        if (length && length <= 254) {
+            char normalized[254];
+            int64_t size = silly_tls_normalize_name((tls_bytes){ (uint8_t *)name, (int64_t)length },
+                (tls_bytes){ (uint8_t *)normalized, sizeof(normalized) });
+            if (size >= 0 && tls_map_find(map, normalized, size) >= 0) {
+                selection = 1;
+            }
+        }
+    }
+    return tls_ticket_set_scope(ssl, alert, (void *)selection);
+}
+
 static int select_sni_client_hello(SSL *ssl, int *alert, void *arg) {
-    const tls_cert_map *map = (const tls_cert_map *)arg;
+    const tls_cert_map *map = arg;
     if (!map) {
         if (alert) {
             *alert = SSL_AD_INTERNAL_ERROR;
         }
         return SSL_CLIENT_HELLO_ERROR;
     }
-    const unsigned char *extension = NULL;
-    size_t extension_length = 0;
-    int present =
-        SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_server_name, &extension, &extension_length);
-    if (!present) {
-        if (tls_map_apply_choice(ssl, map, NULL, 0, alert, 1)) {
-            return SSL_CLIENT_HELLO_SUCCESS;
+    const unsigned char *hostname = NULL;
+    size_t length = 0;
+    if (tls_ticket_client_hello_hostname(ssl, &hostname, &length) < 0) {
+        if (alert) {
+            *alert = SSL_AD_DECODE_ERROR;
         }
         return SSL_CLIENT_HELLO_ERROR;
     }
-    if (!extension || extension_length < 2) {
-        goto malformed;
-    }
-    size_t list_length = ((size_t)extension[0] << 8) | extension[1];
-    if (list_length == 0 || list_length != extension_length - 2) {
-        goto malformed;
-    }
-    const unsigned char *hostname = NULL;
-    size_t hostname_length = 0;
-    size_t cursor = 2;
-    while (cursor < extension_length) {
-        if (extension_length - cursor < 3) {
-            goto malformed;
-        }
-        unsigned char name_type = extension[cursor++];
-        size_t name_length = ((size_t)extension[cursor] << 8) | extension[cursor + 1];
-        cursor += 2;
-        if (name_length == 0 || name_length > extension_length - cursor) {
-            goto malformed;
-        }
-        if (name_type == TLSEXT_NAMETYPE_host_name) {
-            if (hostname) {
-                goto malformed;
-            }
-            hostname = extension + cursor;
-            hostname_length = name_length;
-        }
-        cursor += name_length;
-    }
-    if (tls_map_apply_choice(ssl, map, hostname, hostname_length, alert, 1)) {
-        return SSL_CLIENT_HELLO_SUCCESS;
-    }
-    return SSL_CLIENT_HELLO_ERROR;
-
-malformed:
-    if (alert) {
-        *alert = SSL_AD_DECODE_ERROR;
-    }
-    return SSL_CLIENT_HELLO_ERROR;
+    return apply_hello_choice(ssl, map, hostname, length, alert);
 }
-#endif
 
 static int select_sni(SSL *ssl, int *al, void *arg) {
     const tls_cert_map *map = (const tls_cert_map *)arg;
     if (!map) {
+        if (al) {
+            *al = SSL_AD_INTERNAL_ERROR;
+        }
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    if (map->tickets_enabled) {
+        int slot = tls_ssl_selected_policy_slot();
+        if (slot >= 0 && SSL_get_ex_data(ssl, slot)) {
+            return SSL_TLSEXT_ERR_OK;
+        }
         if (al) {
             *al = SSL_AD_INTERNAL_ERROR;
         }
@@ -1646,7 +1753,7 @@ static int64_t tls_map_add_credential(int64_t handle, int64_t policy, tls_bytes 
         return 0;
     }
     tls_policy_error prepared = { POLICY_FIELD_NONE, -1 };
-    int64_t context = silly_tls_context_create_policy(policy, chain, key, &prepared);
+    int64_t context = tls_context_create_credential(policy, chain, key, 0, 0, &prepared);
     if (!context) {
         if (error) {
             error->field = prepared.field;
@@ -1673,6 +1780,7 @@ static int64_t tls_map_add_credential(int64_t handle, int64_t policy, tls_bytes 
         map->identity_sets[map->count].members = 1;
         map->identity_sets[map->count].requires_alternate = 1;
     }
+    map_ticket_profile(map, (tls_policy *)(intptr_t)policy, !identity_member);
     map->contexts[map->count++] = (SSL_CTX *)(intptr_t)context;
     return map->count;
 }
@@ -1835,6 +1943,8 @@ int64_t silly_tls_map_add_rpk(int64_t handle, int64_t policy, tls_bytes key, tls
         }
         return 0;
     }
+    map->tickets_enabled = 0;
+    map->has_rpk = 1;
     map->contexts[map->count++] = (SSL_CTX *)(intptr_t)context;
     return map->count;
 }
@@ -1981,15 +2091,25 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
     if (!tls_map_assign_tokens(map, error)) {
         return 0;
     }
-    if (map->auth_enabled) {
-        for (int64_t i = 0; i < map->count; ++i) {
-            if (!disable_client_auth_resumption(map->contexts[i])) {
-                if (error) {
-                    error->field = SILLY_TLS_FIELD_CLIENT_CA;
-                    error->index = i;
-                }
-                return 0;
+    if (map->auth_enabled || map->has_rpk) {
+        map->tickets_enabled = 0;
+    }
+    for (int64_t i = 0; i < map->count; ++i) {
+        if (SSL_CTX_get_verify_mode(map->contexts[i]) & SSL_VERIFY_PEER) {
+            map->tickets_enabled = 0;
+        }
+    }
+    tls_policy ticket_profile = { 0 };
+    ticket_profile.tickets_enabled = map->tickets_enabled;
+    ticket_profile.ticket_lifetime = map->ticket_lifetime;
+    ticket_profile.ticket_maximum = map->ticket_maximum;
+    for (int64_t i = 0; i < map->count; ++i) {
+        if (!configure_tickets(map->contexts[i], &ticket_profile, 0, map->tickets_enabled)) {
+            if (error) {
+                error->field = SILLY_TLS_FIELD_TICKETS;
+                error->index = i;
             }
+            return 0;
         }
     }
     map->fallback = default_certificate;
@@ -1998,6 +2118,19 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
         published_index = 0;
     }
     SSL_CTX *published = map->contexts[published_index];
+    if (map->tickets_enabled) {
+        for (int64_t i = 0; i < map->count; ++i) {
+            if (!tls_ticket_owner_share(map->contexts[i], published) ||
+                !tls_ticket_bind_admin_scope(map->contexts[i],
+                    (tls_bytes){ map->ticket_policy_scope, sizeof(map->ticket_policy_scope) })) {
+                if (error) {
+                    error->field = SILLY_TLS_FIELD_TICKETS;
+                    error->index = i;
+                }
+                return 0;
+            }
+        }
+    }
     int slot = tls_map_slot();
     if (slot < 0 || SSL_CTX_set_ex_data(published, slot, map) != 1) {
         map->fallback = -1;
@@ -2006,24 +2139,11 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
         }
         return 0;
     }
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) &&                  \
-    !defined(OPENSSL_NO_RPK)
-    int has_rpk = 0;
     for (int64_t i = 0; i < map->count; ++i) {
         SSL_CTX *ctx = map->contexts[i];
-        if (!SSL_CTX_get0_certificate(ctx)) {
-            has_rpk = 1;
-        }
-    }
-#endif
-    for (int64_t i = 0; i < map->count; ++i) {
-        SSL_CTX *ctx = map->contexts[i];
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) &&                  \
-    !defined(OPENSSL_NO_RPK)
-        if (has_rpk) {
+        if (map->has_rpk || map->tickets_enabled) {
             SSL_CTX_set_client_hello_cb(ctx, select_sni_client_hello, map);
         }
-#endif
         if (SSL_CTX_set_tlsext_servername_callback(ctx, select_sni) != 1 ||
             SSL_CTX_set_tlsext_servername_arg(ctx, map) != 1) {
             SSL_CTX_set_ex_data(published, slot, NULL);
@@ -2038,6 +2158,23 @@ int64_t silly_tls_map_seal(int64_t handle, int64_t default_certificate, tls_map_
     map->sealed = 1;
     map->refs++;
     return (int64_t)(intptr_t)published;
+}
+
+int64_t silly_tls_ticket_attach_shared(int64_t context, int32_t fd, tls_bytes scope) {
+    SSL_CTX *published = (SSL_CTX *)(intptr_t)context;
+    tls_cert_map *map = tls_map_of(context);
+    if (!tls_ticket_attach_shared_context(published, fd, scope)) {
+        return 0;
+    }
+    if (map) {
+        for (int64_t i = 0; i < map->count; ++i) {
+            SSL_CTX *target = map->contexts[i];
+            if (target != published && !tls_ticket_bind_admin_scope(target, scope)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
 }
 
 int64_t silly_tls_map_certificate_count(int64_t context) {
@@ -2153,9 +2290,14 @@ static int bio_write_socket(BIO *b, const char *in, int len) {
 }
 
 static long bio_control(BIO *b, int command, long number, void *ptr) {
-    (void)b;
     (void)number;
-    (void)ptr;
+    if (command == BIO_C_GET_FD) {
+        int fd = (int)(intptr_t)BIO_get_data(b);
+        if (ptr) {
+            *(int *)ptr = fd;
+        }
+        return fd;
+    }
     if (command == BIO_CTRL_FLUSH) {
         return 1;
     }
@@ -2561,7 +2703,7 @@ int64_t silly_tls_dispatch(void) {
     static const struct silly_tls_dispatch table = { silly_tls_session_create,
         silly_tls_session_free, silly_tls_handshake, table_read, table_write, silly_tls_pending,
         table_protocol, silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
-        silly_tls_session_scope_guard };
+        silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate };
     return (int64_t)(intptr_t)&table;
 }
 
@@ -2569,6 +2711,6 @@ int64_t silly_tls_dispatch_http2(void) {
     static const struct silly_tls_dispatch table = { session_create_http2, silly_tls_session_free,
         silly_tls_handshake, table_read, table_write, silly_tls_pending, table_protocol,
         silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
-        silly_tls_session_scope_guard };
+        silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate };
     return (int64_t)(intptr_t)&table;
 }

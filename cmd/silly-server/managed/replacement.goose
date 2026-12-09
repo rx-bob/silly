@@ -9,6 +9,8 @@ import acme.store;
 import activation;
 import managed.generation;
 import managed.supervisor;
+import managed.ticket_stage;
+import managed.tickets;
 import prepare;
 
 struct ManagedReplacement {
@@ -18,15 +20,15 @@ struct ManagedReplacement {
     transaction: bool,
 }
 
-fn managed_resume_owner(active: Generation&) -> bool {
+fn managed_resume_owner(active: Generation&, prepared: PreparedSite&) -> bool {
     if silly_managed_stopping() != 0 {
         return false;
     }
     var restored = false;
     if managed_send(active.control, 'U') {
-        var reply = managed_receive(active.control, 15000);
+        var reply = managed_ticket_receive(prepared, active.control);
         if reply == 'Q' {
-            reply = managed_receive(active.control, 15000);
+            reply = managed_ticket_receive(prepared, active.control);
         }
         restored = reply == 'A';
     }
@@ -37,17 +39,25 @@ fn managed_resume_owner(active: Generation&) -> bool {
     return restored;
 }
 
-fn managed_retire_owner(active: Generation&, draining: Generation&) {
+fn managed_retire_owner(active: Generation&, draining: Generation&, prepared: PreparedSite&) {
     draining = active;
-    settle_paused_owner();
+    settle_paused_owner(prepared);
     managed_send(draining.control, 'D');
     silly_transport::close(draining.control);
     draining.retirement_deadline = silly_transport::monotonic_ms().count + 35000;
 }
 
-fn settle_paused_owner() {
-    let deadline = silly_transport::monotonic_ms().count + 500;
-    while silly_managed_stopping() == 0 && silly_transport::monotonic_ms().count < deadline {
+fn settle_paused_owner(prepared: PreparedSite&) {
+    let deadline = managed_deadline_after(500);
+    if deadline < 0 {
+        return;
+    }
+    while silly_managed_stopping() == 0 {
+        let now = managed_clock_now();
+        if now < 0 || now >= deadline {
+            break;
+        }
+        managed_ticket_maintain(prepared);
         sleep_ms(10);
     }
 }
@@ -70,16 +80,19 @@ fn managed_replace_transaction(request: ManagedReplacement, prepared: PreparedSi
     active: Generation&, draining: Generation&, selected: AcmeSelection&) -> AcmeActivationResult {
     var candidate = Generation {
     };
+    var next = PreparedSite {
+    };
     fn prepare() -> bool {
-        return managed_start(request.entry, request.path, prepared, activation, candidate);
+        return stage_ticket_candidate(request.path, prepared, next, activation)
+            && managed_start(request.entry, request.path, next, activation, candidate);
     }
 
     fn pause() -> bool {
-        return managed_send(active.control, 'P') && managed_wait(active.control, 'Q');
+        return managed_send(active.control, 'P') && managed_ticket_wait(next, active.control, 'Q');
     }
 
     fn grant() -> bool {
-        return managed_send(candidate.control, 'G') && managed_wait(candidate.control, 'A');
+        return managed_send(candidate.control, 'G') && managed_ticket_wait(next, candidate.control, 'A');
     }
 
     fn abort() {
@@ -88,11 +101,11 @@ fn managed_replace_transaction(request: ManagedReplacement, prepared: PreparedSi
     }
 
     fn resume() -> bool {
-        return managed_resume_owner(active);
+        return managed_resume_owner(active, next);
     }
 
     fn retire() {
-        managed_retire_owner(active, draining);
+        managed_retire_owner(active, draining, next);
     }
 
     fn persist(version: i64) -> bool {
@@ -119,7 +132,10 @@ fn managed_replace_transaction(request: ManagedReplacement, prepared: PreparedSi
         AcmeActivationResult.GrantFailed
     };
     if result == AcmeActivationResult.Activated {
+        commit_ticket_candidate(prepared, next, draining);
         active = candidate;
+    } else {
+        abort_ticket_candidate(prepared, next);
     }
     return result;
 }

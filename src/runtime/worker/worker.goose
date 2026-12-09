@@ -151,7 +151,7 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
                 silly_transport::close(socket);
                 continue;
             }
-            session = silly_transport::silly_native_tls_create(provider,
+            session = silly_transport::create_tls_session(provider,
                 options.listener_tls_context[message.listener_id], socket.fd);
             if session == 0 {
                 status_failed_handshake(status);

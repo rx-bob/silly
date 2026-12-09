@@ -14,7 +14,10 @@ def make_ca_and_leaves(tmp):
     ca_cert = os.path.join(tmp, 'ca.pem')
     subprocess.run(
         ['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-         '-keyout', ca_key, '-out', ca_cert, '-days', '1', '-subj', '/CN=SillySNITestCA'],
+         '-keyout', ca_key, '-out', ca_cert, '-days', '1', '-subj', '/CN=SillySNITestCA',
+         '-addext', 'basicConstraints=critical,CA:TRUE',
+         '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
+         '-addext', 'subjectKeyIdentifier=hash'],
         check=True, capture_output=True, timeout=10,
     )
 
@@ -29,7 +32,9 @@ def make_ca_and_leaves(tmp):
             check=True, capture_output=True, timeout=10,
         )
         with open(l_ext, 'w', encoding='utf-8') as f:
-            f.write('basicConstraints=CA:FALSE\n')
+            f.write('basicConstraints=critical,CA:FALSE\n')
+            f.write('subjectKeyIdentifier=hash\n')
+            f.write('authorityKeyIdentifier=keyid,issuer\n')
             f.write('keyUsage=digitalSignature,keyEncipherment\n')
             f.write('extendedKeyUsage=serverAuth\n')
             f.write(f'subjectAltName={sans}\n')
@@ -82,6 +87,34 @@ def request_once(address, ca_cert, sni, path, host_header, check_hostname=True):
             assert response.startswith('HTTP/1.1 200 '), response
             assert response.endswith(path), response
             return fp, alpn
+
+
+def resume_same_name(address, ca_cert, name, expected_fp):
+    for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+        if version == ssl.TLSVersion.TLSv1_3 and not ssl.HAS_TLSv1_3:
+            continue
+        ctx = ssl.create_default_context(cafile=ca_cert)
+        ctx.minimum_version = version
+        ctx.maximum_version = version
+        ctx.set_alpn_protocols(['http/1.1'])
+        session = None
+        for attempt in range(2):
+            with socket.create_connection(address, timeout=5) as raw:
+                with ctx.wrap_socket(raw, server_hostname=name, session=session) as tls:
+                    assert hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest() == expected_fp
+                    assert tls.session_reused == (attempt == 1)
+                    request = f'GET /resume HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n'
+                    tls.sendall(request.encode('ascii'))
+                    chunks = []
+                    while True:
+                        chunk = tls.recv(4096)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    response = b''.join(chunks)
+                    assert response.startswith(b'HTTP/1.1 200 ') and response.endswith(b'/resume')
+                    session = tls.session
+                    assert session.has_ticket
 
 
 def concurrent_handshakes(address, ca_cert, fp0, fp1):
@@ -179,6 +212,9 @@ def main(binary):
             except ssl.SSLCertVerificationError:
                 pass
 
+            resume_same_name(address, ca_cert, 'api.example.com', fp0)
+            resume_same_name(address, ca_cert, 'alt.example.com', fp0)
+            resume_same_name(address, ca_cert, 'web.example.com', fp1)
             concurrent_handshakes(address, ca_cert, fp0, fp1)
         finally:
             app.terminate()

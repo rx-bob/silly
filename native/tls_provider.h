@@ -9,6 +9,12 @@
 #define SILLY_TLS_SCOPE_GUARD_DENY 0
 #define SILLY_TLS_SCOPE_GUARD_ALLOW 1
 
+struct silly_ticket_rotation {
+    int64_t now;
+    int64_t start;
+    int64_t lifetime;
+};
+
 struct silly_tls_dispatch {
     int64_t (*create)(int64_t context, int32_t fd);
     void (*release)(int64_t session);
@@ -22,6 +28,9 @@ struct silly_tls_dispatch {
     void (*context_release)(int64_t context);
     int (*inventory_fits)(int64_t slots);
     int64_t (*scope_guard)(int64_t session, int64_t listener_id, const uint8_t *scope, int64_t len);
+    int64_t (*ticket_state)(int64_t context, struct silly_ticket_rotation *state);
+    int64_t (*ticket_rotate)(
+        int64_t context, int64_t expected, int64_t start, int64_t issue_end, int64_t accept_end);
 };
 
 typedef struct {
@@ -50,6 +59,7 @@ void silly_tls_policy_ciphers(int64_t policy, tls_bytes ciphers12, int64_t suppl
 void silly_tls_policy_groups(int64_t policy, tls_bytes groups, int64_t supplied);
 
 void silly_tls_policy_preference(int64_t policy, int64_t preference);
+void silly_tls_policy_tickets(int64_t policy, int64_t enabled, int64_t lifetime, int64_t maximum);
 void silly_tls_policy_client_auth(int64_t policy, int64_t mode, tls_bytes ca_file);
 
 #define SILLY_TLS_FIELD_NAME 7
@@ -57,6 +67,7 @@ void silly_tls_policy_client_auth(int64_t policy, int64_t mode, tls_bytes ca_fil
 #define SILLY_TLS_FIELD_LIMIT 9
 #define SILLY_TLS_FIELD_UNSUPPORTED 10
 #define SILLY_TLS_FIELD_CLIENT_CA 11
+#define SILLY_TLS_FIELD_TICKETS 12
 #define SILLY_TLS_CLIENT_AUTH_INHERIT 0
 #define SILLY_TLS_CLIENT_AUTH_DISABLED 1
 #define SILLY_TLS_CLIENT_AUTH_REQUIRE 2
@@ -103,4 +114,17 @@ int64_t silly_tls_session_scope_guard(
     int64_t session, int64_t listener_id, const uint8_t *scope, int64_t len);
 int64_t silly_tls_session_client_policy(int64_t session);
 int64_t silly_tls_session_selected_client_policy(int64_t session);
+int64_t silly_tls_ticket_file_set_new(void);
+int64_t silly_tls_ticket_file_set_add(
+    int64_t handle, tls_bytes name, tls_bytes material, int64_t not_before, int64_t not_after);
+void silly_tls_ticket_file_set_free(int64_t handle);
+int64_t silly_tls_ticket_shared_new(int64_t lifetime);
+int32_t silly_tls_ticket_shared_fd(int64_t handle);
+int64_t silly_tls_ticket_shared_state(int64_t handle, struct silly_ticket_rotation *state);
+int64_t silly_tls_ticket_shared_rotate(
+    int64_t handle, int64_t expected, int64_t start, int64_t issue_end, int64_t accept_end);
+int64_t silly_tls_ticket_shared_file(int64_t handle, int64_t staged_handle);
+int64_t silly_tls_ticket_shared_tick_clock(int64_t handle);
+void silly_tls_ticket_shared_free(int64_t handle);
+int64_t silly_tls_ticket_attach_shared(int64_t context, int32_t fd, tls_bytes scope);
 #endif

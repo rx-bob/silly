@@ -1,0 +1,111 @@
+# Epoch names and secrets are opaque provider values. Clocks and provider
+# success are authentic observations; a single serialized writer owns changes.
+# Arithmetic witnesses express the quarter-lifetime alignment without
+# requiring a division operator in Saul. Cryptography and mappings are
+# independently exercised by integration fixtures.
+
+machine TicketRotation
+  field due: Bool
+  field start: Nat
+  field issue_end: Nat
+  field accept_end: Nat
+  field count: Nat
+  field version: Nat
+  field latest: Nat
+  field latest_issue_end: Nat
+  field latest_accept_end: Nat
+  field committed: Bool
+  field decision: Nat
+  field tickets: Nat
+  field metadata_allowed: Bool
+  init()
+  action plan(now: Nat, prior: Bool, previous: Nat, lifetime: Nat(1000..604800000), delta: Nat(1..151200000), candidate: Nat, steps: Nat)
+  action decline()
+  action publish(expected: Nat, candidate: Nat, issue_end: Nat, accept_end: Nat, retained: Nat(0..7), provider_ok: Bool, admissible: Bool)
+  action select(now: Nat, present: Bool, key_start: Nat, key_end: Nat, current: Bool, current_start: Nat, issuing: Bool)
+  action count_tickets(cap: Nat(0..16), requested: Nat(0..255), resumed: Bool, available: Bool)
+  action metadata(scope_equal: Bool, clock_ok: Bool, now: Int, issued: Int, lifetime: Int)
+
+  invariant :bounded_ring do |s: TicketRotation|
+    s.count <= 8
+  end
+  law :window_endpoints do |s: TicketRotation, now: Nat, prior: Bool, previous: Nat, lifetime: Nat(1000..604800000), delta: Nat(1..151200000), candidate: Nat, steps: Nat|
+    case s.plan(now,prior,previous,lifetime,delta,candidate,steps)
+    when StepResult.accepted(n) then n.due and n.start == candidate and n.issue_end == candidate + delta and n.accept_end == candidate + delta + lifetime
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :decline_clears_plan do |s: TicketRotation|
+    case s.decline()
+    when StepResult.accepted(n) then not n.due and n.start == 0 and n.issue_end == 0 and n.accept_end == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :publication_failure_preserves_epoch do |s: TicketRotation, expected: Nat, candidate: Nat, issue_end: Nat, accept_end: Nat, retained: Nat(0..7), provider_ok: Bool, admissible: Bool|
+    case s.publish(expected,candidate,issue_end,accept_end,retained,provider_ok,admissible)
+    when StepResult.accepted(n) then implies not n.committed, n.version == s.version and n.count == s.count and n.latest == s.latest and n.latest_issue_end == s.latest_issue_end and n.latest_accept_end == s.latest_accept_end
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :publication_advances_once do |s: TicketRotation, expected: Nat, candidate: Nat, issue_end: Nat, accept_end: Nat, retained: Nat(0..7), provider_ok: Bool, admissible: Bool|
+    case s.publish(expected,candidate,issue_end,accept_end,retained,provider_ok,admissible)
+    when StepResult.accepted(n) then implies n.committed, n.version == s.version + 1 and n.count == retained + 1 and n.latest == candidate
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :selection_exact do |s: TicketRotation, now: Nat, present: Bool, key_start: Nat, key_end: Nat, current: Bool, current_start: Nat, issuing: Bool|
+    case s.select(now,present,key_start,key_end,current,current_start,issuing)
+    when StepResult.accepted(n) then n.decision == (if not current then 0 elsif issuing then 1 elsif present and key_start <= now and now != key_end and now < key_end then (if key_start == current_start then 1 else 2 end) else 0 end)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :expired_key_declines do |s: TicketRotation, end_time: Nat, start_time: Nat, current_start: Nat|
+    case s.select(end_time,true,start_time,end_time,true,current_start,false)
+    when StepResult.accepted(n) then n.decision == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :no_issuer_declines do |s: TicketRotation, now: Nat, present: Bool, key_start: Nat, key_end: Nat, current_start: Nat, issuing: Bool|
+    case s.select(now,present,key_start,key_end,false,current_start,issuing)
+    when StepResult.accepted(n) then n.decision == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :count_exact do |s: TicketRotation, cap: Nat(0..16), requested: Nat(0..255), resumed: Bool, available: Bool|
+    case s.count_tickets(cap,requested,resumed,available)
+    when StepResult.accepted(n) then n.tickets == (if not available then 0 elsif resumed and (if cap <= requested then cap else requested end) > 1 then 1 else (if cap <= requested then cap else requested end) end)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :no_ticket_without_issuer do |s: TicketRotation, cap: Nat(0..16), requested: Nat(0..255), resumed: Bool|
+    case s.count_tickets(cap,requested,resumed,false)
+    when StepResult.accepted(n) then n.tickets == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :authenticated_metadata_exact do |s: TicketRotation, scope_equal: Bool, clock_ok: Bool, now: Int, issued: Int, lifetime: Int|
+    case s.metadata(scope_equal,clock_ok,now,issued,lifetime)
+    when StepResult.accepted(n) then n.metadata_allowed == (scope_equal and clock_ok and now >= 0 and lifetime > 0 and issued >= 0 and issued <= now and now != issued + lifetime and now < issued + lifetime)
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :scope_mismatch_declines do |s: TicketRotation, clock_ok: Bool, now: Int, issued: Int, lifetime: Int|
+    case s.metadata(false,clock_ok,now,issued,lifetime)
+    when StepResult.accepted(n) then not n.metadata_allowed
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :unknown_clock_declines do |s: TicketRotation, scope_equal: Bool, now: Int, issued: Int, lifetime: Int|
+    case s.metadata(scope_equal,false,now,issued,lifetime)
+    when StepResult.accepted(n) then not n.metadata_allowed
+    when StepResult.rejected(_) then false
+    end
+  end
+  law :exclusive_session_age do |s: TicketRotation, issued: Int, lifetime: Int|
+    case s.metadata(true,true,issued + lifetime,issued,lifetime)
+    when StepResult.accepted(n) then not n.metadata_allowed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+end

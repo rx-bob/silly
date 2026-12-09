@@ -1,0 +1,70 @@
+require "LAWS"
+
+implement TicketRotation
+  def init() : StepResult(TicketRotation)
+    StepResult.accepted(TicketRotation.new(due: false, start: 0, issue_end: 0, accept_end: 0, count: 0, version: 0, latest: 0, latest_issue_end: 0, latest_accept_end: 0, committed: false, decision: 0, tickets: 0, metadata_allowed: false))
+  end
+  on plan(now: Nat, prior: Bool, previous: Nat, lifetime: Nat(1000..604800000), delta: Nat(1..151200000), candidate: Nat, steps: Nat) do
+    guard delta + delta + delta + delta >= lifetime and delta + delta + delta + delta < lifetime + 4, :interval
+    guard (not prior and candidate == now) or (prior and previous <= now and ((now < previous + delta and candidate == previous + delta and steps == 1) or (previous + delta <= now and candidate == previous + steps * delta and candidate <= now and now < candidate + delta))), :alignment
+    guard candidate + delta + lifetime <= 9223372036854775807, :overflow
+    self.with(due: true, start: candidate, issue_end: candidate + delta, accept_end: candidate + delta + lifetime)
+  end
+  on decline() do
+    self.with(due: false, start: 0, issue_end: 0, accept_end: 0)
+  end
+  on publish(expected: Nat, candidate: Nat, issue_end: Nat, accept_end: Nat, retained: Nat(0..7), provider_ok: Bool, admissible: Bool) do
+    if provider_ok and admissible and expected == self.latest and retained <= self.count and retained + 1 <= 8 and (self.count == 0 or candidate > self.latest)
+      self.with(version: self.version + 1, count: retained + 1, latest: candidate, latest_issue_end: issue_end, latest_accept_end: accept_end, committed: true)
+    else
+      self.with(committed: false)
+    end
+  end
+  on select(now: Nat, present: Bool, key_start: Nat, key_end: Nat, current: Bool, current_start: Nat, issuing: Bool) do
+    if not current
+      self.with(decision: 0)
+    elsif issuing
+      self.with(decision: 1)
+    elsif present and key_start <= now and now != key_end and now < key_end
+      self.with(decision: if key_start == current_start then 1 else 2 end)
+    else
+      self.with(decision: 0)
+    end
+  end
+  on count_tickets(cap: Nat(0..16), requested: Nat(0..255), resumed: Bool, available: Bool) do
+    limit = if cap <= requested then cap else requested end
+    self.with(tickets: if not available then 0 elsif resumed and limit > 1 then 1 else limit end)
+  end
+  on metadata(scope_equal: Bool, clock_ok: Bool, now: Int, issued: Int, lifetime: Int) do
+    self.with(metadata_allowed: scope_equal and clock_ok and now >= 0 and lifetime > 0 and issued >= 0 and issued <= now and now != issued + lifetime and now < issued + lifetime)
+  end
+
+end
+
+proof :window_endpoints do |s,now,prior,previous,lifetime,delta,candidate,steps| qed end
+proof :decline_clears_plan do |s| qed end
+proof :publication_failure_preserves_epoch do |s,expected,candidate,issue_end,accept_end,retained,provider_ok,admissible| qed end
+proof :publication_advances_once do |s,expected,candidate,issue_end,accept_end,retained,provider_ok,admissible| qed end
+proof :selection_exact do |s,now,present,key_start,key_end,current,current_start,issuing| qed end
+proof :expired_key_declines do |s,end_time,start_time,current_start| qed end
+proof :no_issuer_declines do |s,now,present,key_start,key_end,current_start,issuing| qed end
+proof :count_exact do |s,cap,requested,resumed,available| qed end
+proof :no_ticket_without_issuer do |s,cap,requested,resumed| qed end
+proof :bounded_ring do
+  init do qed end
+  step do |s, act, ih|
+    case act
+    when TicketRotationAction.plan(now,prior,previous,lifetime,delta,candidate,steps) then qed
+    when TicketRotationAction.decline then qed
+    when TicketRotationAction.publish(expected,candidate,issue_end,accept_end,retained,provider_ok,admissible) then qed
+    when TicketRotationAction.select(now,present,key_start,key_end,current,current_start,issuing) then qed
+    when TicketRotationAction.count_tickets(cap,requested,resumed,available) then qed
+    when TicketRotationAction.metadata(scope_equal,clock_ok,now,issued,lifetime) then qed
+    end
+  end
+end
+
+proof :authenticated_metadata_exact do |s,scope_equal,clock_ok,now,issued,lifetime| qed end
+proof :scope_mismatch_declines do |s,clock_ok,now,issued,lifetime| qed end
+proof :unknown_clock_declines do |s,scope_equal,now,issued,lifetime| qed end
+proof :exclusive_session_age do |s,issued,lifetime| qed end

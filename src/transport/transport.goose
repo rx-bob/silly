@@ -1,5 +1,7 @@
 namespace silly_transport;
 
+import src.transport.ticket_rotation;
+
 let READ = 1;
 let WRITE = 2;
 let CLOSED = 4;
@@ -209,6 +211,28 @@ fn decoded(raw: i64) -> IoResult {
 }
 
 extern fn silly_native_tls_create(provider: i64, context: i64, fd: i32) -> i64;
+
+extern fn silly_native_tls_ticket_state(provider: i64, context: i64,
+    state: silly_ticket_rotation::RotationState&) -> i64;
+
+extern fn silly_native_tls_ticket_rotate(provider: i64, context: i64, expected: i64, start: i64,
+    issue_end: i64, accept_end: i64) -> i64;
+
+fn create_tls_session(provider: i64, context: i64, fd: i32) -> i64 {
+    for attempt in 2 {
+        var state = silly_ticket_rotation::RotationState {
+        };
+        if silly_native_tls_ticket_state(provider, context, state) == 0 {
+            break;
+        }
+        let window = silly_ticket_rotation::next_window(state);
+        if !window.due || silly_native_tls_ticket_rotate(provider, context, state.start, window.start,
+            window.issue_end, window.accept_end) == 0 {
+            break;
+        }
+    }
+    return silly_native_tls_create(provider, context, fd);
+}
 
 extern fn silly_native_tls_release(provider: i64, session: i64);
 

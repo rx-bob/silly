@@ -17,9 +17,13 @@ machine DescriptorBudget
   init()
   action budget(roots: Nat, connections: Nat, listeners: Nat, parent: Nat, slots: Nat, workers: Nat, process: Nat, application: Bool)
   action master_budget(listeners: Nat, ownership: Nat)
+  action master_ticket_budget(listeners: Nat, ownership: Nat)
+  action ticket_candidate_budget(listeners: Nat)
   action master_acme_budget(listeners: Nat, ownership: Nat, challenge: Nat)
+  action master_acme_ticket_budget(listeners: Nat, ownership: Nat, challenge: Nat)
   action acme_challenge_budget()
   action managed_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool)
+  action managed_ticket_budget(roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool)
   action inspect(occupied: Nat, soft: Nat, hard: Nat(0..2147483648), queried: Bool, inventoried: Bool)
   action confirm(raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648))
 
@@ -41,9 +45,33 @@ machine DescriptorBudget
     when StepResult.rejected(_) then true
     end
   end
+  law :master_ticket_inventory do |s: DescriptorBudget, listeners: Nat, ownership: Nat|
+    case s.master_ticket_budget(listeners,ownership)
+    when StepResult.accepted(n) then implies n.valid, n.additional == listeners + listeners + ownership + 7 and not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :ticket_candidate_inventory do |s: DescriptorBudget, listeners: Nat|
+    case s.ticket_candidate_budget(listeners)
+    when StepResult.accepted(n) then implies n.valid, n.additional == listeners + 5 and not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :managed_ticket_inventory do |s: DescriptorBudget, roots: Nat, connections: Nat, listeners: Nat, slots: Nat, workers: Nat, application: Bool|
+    case s.managed_ticket_budget(roots,connections,listeners,slots,workers,application)
+    when StepResult.accepted(n) then implies n.valid, n.additional == roots + connections + slots + workers + workers + 2 and not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
   law :master_acme_inventory do |s: DescriptorBudget, listeners: Nat, ownership: Nat, challenge: Nat|
     case s.master_acme_budget(listeners,ownership,challenge)
     when StepResult.accepted(n) then implies n.valid, n.additional == (if (if listeners + listeners + ownership + 8 <= listeners + challenge + challenge + ownership + 5 then listeners + challenge + challenge + ownership + 5 else listeners + listeners + ownership + 8 end) <= challenge + 19 then challenge + 19 else (if listeners + listeners + ownership + 8 <= listeners + challenge + challenge + ownership + 5 then listeners + challenge + challenge + ownership + 5 else listeners + listeners + ownership + 8 end) end) and not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :master_acme_ticket_inventory do |s: DescriptorBudget, listeners: Nat, ownership: Nat, challenge: Nat|
+    case s.master_acme_ticket_budget(listeners,ownership,challenge)
+    when StepResult.accepted(n) then implies n.valid, n.additional == (if (if listeners + listeners + ownership + 10 <= listeners + challenge + challenge + ownership + 5 then listeners + challenge + challenge + ownership + 5 else listeners + listeners + ownership + 10 end) <= challenge + 19 then challenge + 19 else (if listeners + listeners + ownership + 10 <= listeners + challenge + challenge + ownership + 5 then listeners + challenge + challenge + ownership + 5 else listeners + listeners + ownership + 10 end) end) and not n.eligible
     when StepResult.rejected(_) then true
     end
   end

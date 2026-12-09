@@ -151,6 +151,33 @@ without `http/1.1` fails with `no_application_protocol`. This listener does not
 negotiate HTTP/2. Handshake slots and the absolute timeout are per owner; size
 `buffer_bytes_max` for the TLS allocation allowance as well as HTTP slabs.
 
+## TLS session tickets
+
+Eligible public X.509 contexts use stateless session tickets by default.
+The optional TLS package owns a bounded rotating key set; OpenSSL performs
+the ticket cryptography. The default ticket lifetime is 3600 seconds and the
+maximum requested TLS 1.3 ticket count is 4. Valid lifetimes are 1–604800
+seconds and valid counts are 0–16. A zero count suppresses TLS 1.3 ticket
+issuance but preserves TLS 1.2 ticket behavior.
+
+To select the default policy explicitly, prepare a context as usual:
+
+```goose
+let context, error = silly_tls::prepare_with_policy(chain, key, silly_tls::Policy {
+    tickets: silly_tls::Tickets.Internal {},
+});
+```
+
+Use `Tickets.Off` for fresh handshakes only. A listener with any required
+client-auth scope, any raw-public-key credential, or an unsupported alternate
+credential identity set suppresses ticket issuance, regardless of the public
+policy. Eligible X.509 maps share one ring and bind tickets before resumption
+to the selected certificate material, actual normalized SNI, exact or fallback
+selection, local endpoint and effective TLS/ALPN policy. Early data and the
+stateful session-ID cache are disabled. A context-local library key set does
+not survive context replacement. Managed worker continuity and protected
+operator key files are described in [Standalone server](standalone.md).
+
 ## Startup TLS policy
 
 `prepare_with_policy(chain, key, policy)` prepares the same context under an

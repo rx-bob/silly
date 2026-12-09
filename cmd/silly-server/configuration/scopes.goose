@@ -9,6 +9,7 @@ import configuration.acme;
 import configuration.extensions;
 import configuration.listen;
 import configuration.members;
+import configuration.tickets;
 import configuration.types;
 import directives;
 import yaml.reader;
@@ -277,6 +278,9 @@ fn clear_config(config: Config&) {
     config.extensions.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
+    config.tickets = TicketSettings {
+    };
+    config.max_tickets = 4;
     config.tls_mark = ConfigMark {
     };
     config.tls_chain_path.clear();
@@ -310,7 +314,8 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
         return result;
     }
     if !read_acme(doc, config.acme, result)
-        || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result) {
+        || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)
+        || !read_ticket_settings(doc, config.tickets, result) {
         return result;
     }
     let listener = member(doc, doc.root, "listen");

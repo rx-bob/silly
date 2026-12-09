@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[17] = [
+const DIRECTIVES: DirectiveEntry[18] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -98,6 +98,11 @@ const DIRECTIVES: DirectiveEntry[17] = [
         name: "silly.file",
         scopes: [DirectiveScope.Extension],
         shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "ssl-session-resumption",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "stash",

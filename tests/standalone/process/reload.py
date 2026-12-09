@@ -398,7 +398,7 @@ def replica_exit(binary):
                 proc.wait(timeout=40)
 
 
-def descriptor_roles(binary):
+def descriptor_roles(binary, use_tls=False):
     with tempfile.TemporaryDirectory(prefix="silly-managed-budget-") as directory:
         cwd = pathlib.Path(directory)
         if os.geteuid() == 0:
@@ -410,7 +410,16 @@ def descriptor_roles(binary):
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         conf = cwd / "silly.conf"
-        text = configure(port, "old") + "max-connections: 8\n"
+        tls = None
+        if use_tls:
+            openssl = os.environ.get("OPENSSL", "openssl")
+            subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                            "-days", "1", "-subj", "/CN=localhost",
+                            "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-keyout", str(cwd / "key.pem"), "-out", str(cwd / "cert.pem")],
+                           check=True, capture_output=True, timeout=20)
+            tls = ssl.create_default_context(cafile=str(cwd / "cert.pem"))
+        text = configure(port, "old", use_tls) + "max-connections: 8\n"
         conf.write_text(text)
         log = cwd / "error.log"
         def limits(hard):
@@ -430,17 +439,17 @@ def descriptor_roles(binary):
         log.unlink()
         proc = subprocess.Popen([binary, "-m", "master"], cwd=cwd, preexec_fn=limits(target))
         try:
-            wait_for(lambda: get(port) == b"old")
+            wait_for(lambda: get(port, tls=tls) == b"old")
             conf.write_text(text.replace("max-connections: 8", "max-connections: 9")
                             .replace("file.dir: old", "file.dir: new"))
             proc.send_signal(signal.SIGHUP)
             wait_for(lambda: "candidate preparation or handoff failed" in (cwd / "error.log").read_text())
-            assert get(port) == b"old"
+            assert get(port, tls=tls) == b"old"
             assert re.search(rf"insufficient hard limit.*required/minimum target {target + 1}\b", log.read_text())
             conf.write_text(text.replace("file.dir: old", "file.dir: new"))
             proc.send_signal(signal.SIGHUP)
-            wait_for(lambda: get(port) == b"new")
-            print(f"managed worker hard nofile={target} permits exact target, rejects one-below replacement")
+            wait_for(lambda: get(port, tls=tls) == b"new")
+            print(f"managed worker ({'TLS tickets' if use_tls else 'plain'}) hard nofile={target} permits exact target, rejects one-below replacement")
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -450,7 +459,9 @@ if __name__ == "__main__":
     arguments = [arg for arg in sys.argv[1:] if arg != "--tls"]
     run(os.path.abspath(arguments[0]), "master", arguments[1] if len(arguments) > 1 else None,
         use_tls="--tls" in sys.argv)
-    if "--tls" not in sys.argv:
+    if "--tls" in sys.argv:
+        descriptor_roles(os.path.abspath(arguments[0]), use_tls=True)
+    else:
         unix_listener(os.path.abspath(arguments[0]))
         descriptor_roles(os.path.abspath(arguments[0]))
         replica_exit(os.path.abspath(arguments[0]))

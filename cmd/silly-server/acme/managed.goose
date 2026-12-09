@@ -5,11 +5,13 @@ import silly from "../../..";
 import std;
 
 import acme.activation;
+import acme.prepare;
 import acme.store;
 import activation;
 import config;
 import managed.replacement;
 import managed.supervisor;
+import managed.tickets;
 import prepare;
 
 fn acme_start_helper(entry: const u8[:], path: const u8[:], listeners: const silly_transport::Descriptor[:],
@@ -30,7 +32,7 @@ fn acme_start_helper(entry: const u8[:], path: const u8[:], listeners: const sil
     }
     helper.pid = pid as i32;
     helper.control = pair.reader;
-    let settings = managed_settings(prepared);
+    let settings = managed_settings(prepared, false);
     let sent = silly_transport::write_parts(helper.control, settings, "");
     if sent.status != silly_transport::IoStatus.Ready || sent.count != settings.len
         || !managed_send(helper.control, 0) {
@@ -90,6 +92,9 @@ struct AcmeRuntime {
 fn acme_managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&, config: Config&,
     activation: SiteActivation&, startup: silly_transport::Descriptor&) -> bool {
     let directory = acme_namespace(config.acme);
+    if !acme_ticket_preflight_file(prepared, config) {
+        return false;
+    }
     for action in config.actions {
         if silly_acme_state_overlaps(config.acme.state_dir, action.root_path) != 0 {
             write_stderr("silly-server: acme state-dir must be separate from file.dir roots\n");
@@ -128,7 +133,8 @@ fn acme_managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSi
         acme_valid_set(directory, config.hosts, state.selected.version));
     if recovered > 0 {
         prepared.acme_version = state.selected.version;
-        if !managed_replace(entry, path, prepared, activation, state.active, state.draining) {
+        if !acme_ticket_start(prepared, config, directory, recovered)
+            || !managed_replace(entry, path, prepared, activation, state.active, state.draining) {
             return false;
         }
     }
@@ -215,6 +221,12 @@ fn acme_refresh_generation(entry: const u8[:], path: const u8[:], prepared: Prep
     }
     let old = state.selected.version;
     prepared.acme_version = version;
+    let new_owner = prepared.ticket_enabled && prepared.ticket_owner == 0;
+    if !acme_ticket_start(prepared, config, directory, version) {
+        prepared.acme_version = state.selected.version;
+        acme_remove_set(directory, config.hosts, version);
+        return true;
+    }
     let request = ManagedReplacement {
         entry: entry,
         path: path,
@@ -228,6 +240,9 @@ fn acme_refresh_generation(entry: const u8[:], path: const u8[:], prepared: Prep
         state.previous_version = old;
         write_stderr(str("silly-server: ACME active version ", version, "\n"));
         return true;
+    }
+    if new_owner {
+        managed_ticket_owner_close(prepared);
     }
     if result == AcmeActivationResult.RollbackFailed {
         write_stderr("silly-server: permanent ACME state rollback failure; retaining staged files\n");
@@ -246,6 +261,7 @@ fn acme_run_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     let directory = acme_namespace(config.acme);
     var healthy = true;
     while silly_managed_stopping() == 0 {
+        managed_ticket_maintain(prepared);
         let notice = silly_managed_notice();
         if notice == 2 {
             break;

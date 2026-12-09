@@ -456,6 +456,88 @@ standalone protocol; HTTP/2 and advanced TLS policy remain library-only.
 The version report describes linked provider groups, not extra enabled
 configuration directives.
 
+For ordinary public X.509 HTTPS listeners, the provider's context-local
+stateless tickets are configurable with the global `ssl-session-resumption`
+mapping. The settings do not enable TLS by themselves.
+
+```yaml
+ssl-session-resumption:
+  mode: ticket
+  lifetime: 3600
+  ticket-store: internal
+listen:
+  host: 127.0.0.1
+  port: 8443
+  ssl:
+    certificate-file: ./cert.pem
+    key-file: ./key.pem
+    max-tickets: 4
+hosts:
+  www.example.test:
+    paths:
+      /: {file.dir: ./public}
+```
+
+The default mode is `ticket`, lifetime 3600 seconds (accepted range 1 through
+604800) and internal provider store. Mode `off` requests fresh handshakes.
+The parser permits the fixed protection profile names `ticket-cipher:
+aes-256-cbc` and `ticket-hash: sha256` (also `sha-256`) irrespective of
+letter case. Stateful cache/all modes and remote key stores are not supported at present.
+The file adapter is available in managed mode. The `max-tickets` listener setting defaults
+to 4, accepts 0 through 16, limits new TLS 1.3 tickets, and does not
+disable TLS 1.2 tickets when set to zero. Without the RFC 9149 ticket
+request extension, full TLS 1.3 handshakes issue at most two tickets and
+resumed handshakes at most one. With the extension, the server caps the
+request for the selected handshake kind and advertises the expected count
+in EncryptedExtensions. OpenSSL limits resumed handshakes to one ticket
+even when the client requests more. A disabled ticket policy registers
+neither ticket-request nor key callbacks. All declarations of a compatible host-level listener
+must agree on the cap; an ACME host may specify the cap without supplying
+its own credential paths.
+
+The internal store rotates independent bounded key epochs. A managed
+master owns the publication and workers receive a read-only descriptor
+during private versioned startup, closing it after mapping. Ordinary
+compatible HUP replacement retains the master domain, including compatible
+ACME credential activation; the affected certificate scope changes when its
+credential material changes. ACME challenge and loader helpers receive no
+ticket publication descriptor. Cold restart creates a new internal domain. A candidate whose ticket mode, lifetime,
+cap or store path differs stages a distinct publication. The master
+commits it only after successful worker admission and retains the old
+owner through the draining generation; a rejected candidate preserves
+the original publication and service. Foreground ordinary HTTPS uses a
+private context-local rotating store. Eligible X.509 credential maps with
+one credential pair per identity and a consistent public TLS policy share
+one bounded ring. Required client-auth, raw-public-key or mixed maps,
+and maps with alternate credential pairs require fresh handshakes. Tickets
+carry authenticated session scope and age metadata; the scope distinguishes
+the local endpoint, normalized SNI, exact/fallback selection, selected
+certificate material and negotiated ALPN policy. The provider session-ID
+cache and early data remain disabled.
+
+The private file adapter resolves `ticket-file` relative to the source
+declaring it. It reads at most 16 KiB from a regular file owned by the
+service or its invoking identity, with no group/other permission bits;
+a terminal symbolic link is refused. Input must use a block list of at
+most eight records, with one scalar field per line: `name` (32 hex
+characters), `cipher` (`aes-256-cbc`), `hash` (`sha256` or `sha-256`),
+`key` (128 or 192 hex characters), `not_before` and `not_after`
+(decimal Unix epoch milliseconds). The disk window includes both
+endpoints. Each name and start time must be unique; a usable issuer is
+required at validation time. Quoted and unquoted simple values are
+accepted, but YAML tags, aliases, includes, substitutions, comments,
+flow collections and unknown fields are not. The adapter does not
+expose secret values or file contents in diagnostics. A stale,
+unreadable, non-private or malformed file is rejected at startup.
+Supply `ticket-store: file` and `ticket-file: ./private-tickets.yaml`
+under the global mapping; foreground worker mode requires the internal
+store. Test mode validates a local file without creating a shared
+publication. In managed mode the master rereads the bounded file on a
+one-second control timer. Write a protected replacement and rename it
+atomically; a valid update contains exactly the desired valid keys,
+including any predecessors to retain. Invalid refreshes preserve the
+last valid publication subject to its original validity windows.
+
 The parser, graph resolution and compiler are Goose startup operations;
 no native YAML library is linked. Typed actions
 carry indices into the prepared mount and extension storage. Route

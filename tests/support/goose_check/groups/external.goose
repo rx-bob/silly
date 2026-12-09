@@ -187,6 +187,10 @@ fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         && command(config, str("build-tls-provider-", mode),
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
         "tests/transport/tls_provider_fixture.c", "packages/tls/native/server_tls.c",
+        "packages/tls/native/ticket/owner.c",
+        "packages/tls/native/ticket/shared.c", "packages/tls/native/ticket/wire.c",
+        "packages/tls/native/ticket/identity.c", "packages/tls/native/ticket/clock.c",
+        "packages/tls/native/ticket/request.c",
         "packages/tls/native/test_accessors.c",
         "-lssl", "-lcrypto", "-o", executable])
         && command(config, str("build-tls-policy-client-", mode),
@@ -252,6 +256,26 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/provider_groups.c",
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
+        run_binary(config, "tests/standalone/tickets/config_test.goose", mode);
+        let private_file = "tests/standalone/tickets/file_preflight.goose";
+        if compile(config, private_file, mode) {
+            command(config, str("run-ticket-file-preflight-", mode), [argument(python[..]),
+                "tests/standalone/tickets/file_preflight.py", binary(config, private_file, mode)]);
+        }
+        let wire_client = str(config.output, "/ticket-wire-client-", mode);
+        if command(config, str("build-ticket-wire-client-", mode),
+            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "tests/standalone/tickets/wire_client.c",
+            "-lssl", "-lcrypto", "-o", wire_client]) {
+            command(config, str("run-ticket-provider-policy-", mode), [argument(python[..]),
+                "tests/standalone/tickets/provider_policy.py", binary(config, source, mode), wire_client]);
+        }
+        command(config, str("run-ticket-managed-policy-", mode), [argument(python[..]),
+            "tests/standalone/tickets/managed_policy.py", binary(config, source, mode)]);
+        let activity = "tests/standalone/tickets/activity_fixture.goose";
+        if compile(config, activity, mode) {
+            command(config, str("run-ticket-activity-", mode), [argument(python[..]),
+                "tests/standalone/tickets/activity.py", binary(config, activity, mode)]);
+        }
         command(config, str("run-acme-activation-", mode), [argument(python[..]),
             "tests/standalone/acme/activation.py", binary(config, source, mode)]);
         command(config, str("run-managed-reload-", mode), [argument(python[..]),

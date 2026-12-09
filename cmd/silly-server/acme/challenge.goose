@@ -78,7 +78,7 @@ fn acme_challenge_service(path: const u8[:], count: i64, control: silly_transpor
     prepare_settings(prepared, config);
     let directory = acme_namespace(config.acme);
     prepared.acme_version = silly_acme_read_version(directory);
-    if prepared.acme_version < 0 || !managed_candidate_settings(prepared, control) {
+    if prepared.acme_version < 0 || !managed_candidate_settings(prepared, control, false) {
         write_stderr("silly-server: ACME challenge configuration changed; restart required\n");
         return false;
     }
