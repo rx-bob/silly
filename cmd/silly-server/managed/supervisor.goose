@@ -7,15 +7,22 @@ import os;
 import std;
 
 import acme.managed;
+import acme.prepare;
+import acme.store;
 import activation;
 import config;
+import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
 import managed.replacement;
+import managed.spawn;
 import managed.tickets;
+import ocsp.publication;
 import pid_file;
 import prepare;
+import tls.ocsp;
 import tls.shared_tickets;
+import tls.tls;
 
 extern fn silly_managed_detach() -> i64;
 
@@ -44,6 +51,8 @@ extern fn silly_managed_socket(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
 extern fn silly_managed_validate_control(fd: i32) -> i64;
 
 struct Generation {
+    ocsp_gate: silly_transport::Descriptor = silly_transport::Descriptor {
+    },
     retired_ticket_owner: i64 = 0,
     pid: i32 = -1,
     retirement_deadline: i64 = 0,
@@ -74,6 +83,13 @@ fn managed_settings(prepared: PreparedSite&, include_tickets: bool = true) -> u8
         bytes.append(str("tickets-v2:", prepared.tickets.lifetime_seconds, ":", prepared.max_tickets, ":",
             prepared.tickets.store_file, ":", prepared.tickets.service_uid, ":",
             prepared.tickets.file_path.len, ":", prepared.tickets.file_path, "\n"));
+    }
+    if include_tickets {
+        bytes.append(str("ocsp-v1:", prepared.ocsp_updaters, ":", prepared.ocsp_policies.len, "\n"));
+        for settings in prepared.ocsp_policies {
+            bytes.append(str(settings.interval_seconds, ":", settings.max_failures, ":", settings.command.len,
+                ":", settings.command, "\n"));
+        }
     }
     return bytes;
 }
@@ -224,62 +240,6 @@ fn managed_candidate_version(control: silly_transport::Descriptor) -> i64 {
     return -1;
 }
 
-fn managed_start(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
-    activation: SiteActivation&, generation: Generation&) -> bool {
-    var pair = silly_transport::wake_pair();
-    if pair.status != silly_transport::IoStatus.Ready {
-        return false;
-    }
-    var fds: i32[..6] = [];
-    fds.push(pair.writer.fd);
-    for listener in activation.listeners {
-        fds.push(listener.fd);
-    }
-    var mode: const u8[:] = "--internal-managed-worker-v1";
-    if prepared.ticket_owner != 0 {
-        let fd = silly_tls::silly_tls_ticket_shared_fd(prepared.ticket_owner);
-        if fd < 0 {
-            silly_transport::close(pair.writer);
-            silly_transport::close(pair.reader);
-            return false;
-        }
-        fds.push(fd);
-        mode = "--internal-managed-worker-ticket-v2";
-    }
-    let pid = silly_managed_spawn(entry, path, fds, mode);
-    silly_transport::close(pair.writer);
-    if pid < 0 {
-        silly_transport::close(pair.reader);
-        write_stderr(str("silly-server: replacement spawn failed (system error ", -pid, ")\n"));
-        return false;
-    }
-    generation.pid = pid as i32;
-    generation.control = pair.reader;
-    if prepared.acme.enabled {
-        let version = str(prepared.acme_version);
-        let version_sent = silly_transport::write_parts(generation.control, version, "");
-        if version_sent.status != silly_transport::IoStatus.Ready || version_sent.count != version.len
-            || !managed_send(generation.control, 0) {
-            return false;
-        }
-    }
-    let settings = managed_settings(prepared);
-    let sent = silly_transport::write_parts(generation.control, settings, "");
-    if sent.status != silly_transport::IoStatus.Ready || sent.count != settings.len {
-        write_stderr("silly-server: candidate settings send failed\n");
-        return false;
-    }
-    if !managed_send(generation.control, 0) {
-        write_stderr("silly-server: candidate settings terminator failed\n");
-        return false;
-    }
-    if !managed_ticket_wait(prepared, generation.control, 'R') {
-        write_stderr("silly-server: invalid candidate readiness\n");
-        return false;
-    }
-    return true;
-}
-
 fn managed_reap(generation: Generation&) -> bool {
     if generation.pid < 0 {
         return true;
@@ -290,6 +250,9 @@ fn managed_reap(generation: Generation&) -> bool {
     if generation.control.fd >= 0 {
         silly_transport::close(generation.control);
     }
+    if generation.ocsp_gate.fd >= 0 {
+        silly_transport::close(generation.ocsp_gate);
+    }
     generation.pid = -1;
     if generation.retired_ticket_owner != 0 {
         silly_tls::silly_tls_ticket_shared_free(generation.retired_ticket_owner);
@@ -299,6 +262,11 @@ fn managed_reap(generation: Generation&) -> bool {
 }
 
 fn managed_discard(generation: Generation&) {
+    if generation.ocsp_gate.fd >= 0 {
+        managed_send(generation.ocsp_gate, 'P');
+        ocsp_gate_ack(generation.ocsp_gate, 'Q', 1000);
+        silly_transport::close(generation.ocsp_gate);
+    }
     if generation.pid > 0 {
         silly_managed_kill(generation.pid);
         while !managed_reap(generation) {
@@ -361,6 +329,9 @@ fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
 
 fn managed_stop_generations(active: Generation&, draining: Generation&) -> bool {
     if active.pid > 0 {
+        if active.ocsp_gate.fd >= 0 {
+            silly_transport::close(active.ocsp_gate);
+        }
         managed_send(active.control, 'X');
         silly_transport::close(active.control);
     }

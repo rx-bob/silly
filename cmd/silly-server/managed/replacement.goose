@@ -7,10 +7,13 @@ import std;
 import acme.activation;
 import acme.store;
 import activation;
+import configuration.ocsp;
 import managed.generation;
+import managed.spawn;
 import managed.supervisor;
 import managed.ticket_stage;
 import managed.tickets;
+import ocsp.publication;
 import prepare;
 
 struct ManagedReplacement {
@@ -36,11 +39,17 @@ fn managed_resume_owner(active: Generation&, prepared: PreparedSite&) -> bool {
         write_stderr("silly-server: old worker did not resume; no viable accepting generation\n");
         managed_discard(active);
     }
+    if restored && !managed_ocsp_activate(active) {
+        write_stderr("silly-server: OCSP updater could not resume; cached status will expire\n");
+    }
     return restored;
 }
 
 fn managed_retire_owner(active: Generation&, draining: Generation&, prepared: PreparedSite&) {
     draining = active;
+    if draining.ocsp_gate.fd >= 0 {
+        silly_transport::close(draining.ocsp_gate);
+    }
     settle_paused_owner(prepared);
     managed_send(draining.control, 'D');
     silly_transport::close(draining.control);
@@ -88,11 +97,17 @@ fn managed_replace_transaction(request: ManagedReplacement, prepared: PreparedSi
     }
 
     fn pause() -> bool {
-        return managed_send(active.control, 'P') && managed_ticket_wait(next, active.control, 'Q');
+        return managed_send(active.control, 'P') && managed_ticket_wait(next, active.control, 'Q')
+            && managed_ocsp_pause(active);
     }
 
     fn grant() -> bool {
-        return managed_send(candidate.control, 'G') && managed_ticket_wait(next, candidate.control, 'A');
+        if active.ocsp_gate.fd >= 0 && candidate.ocsp_gate.fd >= 0 &&
+        managed_ocsp_policies_equal(prepared, next) && !managed_ocsp_copy(active.ocsp_gate, candidate.ocsp_gate) {
+            return false;
+        }
+        return managed_send(candidate.control, 'G') && managed_ticket_wait(next, candidate.control, 'A') &&
+        managed_ocsp_activate(candidate);
     }
 
     fn abort() {
@@ -138,4 +153,26 @@ fn managed_replace_transaction(request: ManagedReplacement, prepared: PreparedSi
         abort_ticket_candidate(prepared, next);
     }
     return result;
+}
+
+fn managed_ocsp_policies_equal(a: PreparedSite&, b: PreparedSite&) -> bool {
+    if a.ocsp_policies.len != b.ocsp_policies.len {
+        return false;
+    }
+    for index in a.ocsp_policies.len {
+        if !ocsp_policy_equal(a.ocsp_policies[index], b.ocsp_policies[index]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn managed_ocsp_pause(generation: Generation&) -> bool {
+    return generation.ocsp_gate.fd < 0 || (managed_send(generation.ocsp_gate, 'P')
+        && managed_receive(generation.ocsp_gate, 5000) == 'Q');
+}
+
+fn managed_ocsp_activate(generation: Generation&) -> bool {
+    return generation.ocsp_gate.fd < 0 || (managed_send(generation.ocsp_gate, 'G')
+        && ocsp_gate_ack(generation.ocsp_gate, 'A', 5000));
 }

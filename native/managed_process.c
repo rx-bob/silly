@@ -192,14 +192,18 @@ int64_t silly_managed_spawn(
     char flag[4096];
     char count[4];
     if (copy_text(executable, path) || copy_text(config, conf) || copy_text(mode, flag) ||
-        originals.len < 1 || originals.len > 6) {
+        originals.len < 1 || originals.len > 7) {
         return -EINVAL;
     }
-    const int ticket = strcmp(flag, "--internal-managed-worker-ticket-v2") == 0;
-    if ((ticket && originals.len < 3) || (!ticket && originals.len > 5)) {
+    const int ticket = strcmp(flag, "--internal-managed-worker-ticket-v2") == 0 ||
+        strcmp(flag, "--internal-managed-worker-ticket-ocsp-v3") == 0;
+    const int ocsp = strcmp(flag, "--internal-managed-worker-ocsp-v3") == 0 ||
+        strcmp(flag, "--internal-managed-worker-ticket-ocsp-v3") == 0;
+    if (originals.len < 1 + ticket + ocsp || originals.len > 5 + ticket + ocsp ||
+        ((ticket || ocsp) && originals.len < 2 + ticket + ocsp)) {
         return -EINVAL;
     }
-    int listeners = (int)originals.len - 1 - ticket;
+    int listeners = (int)originals.len - 1 - ticket - ocsp;
     snprintf(count, sizeof count, "%d", listeners);
     char *argv[] = { path, flag, conf, count, NULL };
     posix_spawn_file_actions_t actions;
@@ -218,9 +222,9 @@ int64_t silly_managed_spawn(
         err = posix_spawn_file_actions_addinherit_np(&actions, fd);
     }
 #endif
-    int copies[6] = { -1, -1, -1, -1, -1, -1 };
+    int copies[7] = { -1, -1, -1, -1, -1, -1, -1 };
     for (int i = 0; i < originals.len && !err; ++i) {
-        copies[i] = fcntl(originals.data[i], F_DUPFD_CLOEXEC, ticket ? 9 : 8);
+        copies[i] = fcntl(originals.data[i], F_DUPFD_CLOEXEC, 8 + ticket + ocsp);
         if (copies[i] < 0) {
             err = errno;
         } else {

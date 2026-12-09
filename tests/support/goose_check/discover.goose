@@ -94,6 +94,9 @@ fn external_fixture(path: u8[:]) -> bool {
         || ends_with(path, "/general_web/virtual_hosts/virtual_hosts_fixture.goose")
         || ends_with(path, "/streaming/tls/pressure.goose") || ends_with(path, "/tls_close_fixture.goose")
         || ends_with(path, "/tls_buffered_fixture.goose") || ends_with(path, "/tls_sni_fixture.goose")
+        || path == "tests/standalone/ocsp/provider_fixture.goose"
+        || path == "tests/standalone/ocsp/cap_fixture.goose"
+        || path == "tests/standalone/ocsp/provider_fixture.goose"
         || path == "tests/standalone/tickets/activity_fixture.goose"
         || path == "tests/standalone/tickets/file_preflight.goose"
         || ends_with(path, "/client_transport_test.goose")

@@ -365,3 +365,29 @@ fn ticket_candidate_roles(data: u8[>..]&) {
         trace_decision(data, spec, budget);
     }
 }
+
+fn ocsp_roles(data: u8[>..]&) {
+    for eligible in[0, 1, 4] {
+        for cap in[1, 2, 10] {
+            row(data, "init", "[]", standalone::DescriptorBudget {
+                }, Snapshot {
+                });
+            let budget = standalone::DescriptorBudget {
+                valid: true,
+                additional: standalone::ocsp_descriptor_count(eligible, cap),
+            };
+            row(data, "ocsp-updater", str("{\"name\":\"ocsp_budget\",\"args\":[", eligible, ",", cap, "]}"),
+                budget, Snapshot {
+                });
+        }
+    }
+    for listeners in[1, 2, 4] {
+        row(data, "init", "[]", standalone::DescriptorBudget {
+            }, Snapshot {
+            });
+        let budget = standalone::ocsp_candidate_descriptor_budget(listeners);
+        row(data, "ocsp-candidate", str("{\"name\":\"ocsp_candidate_budget\",\"args\":[", listeners, "]}"),
+            budget, Snapshot {
+            });
+    }
+}

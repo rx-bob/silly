@@ -19,6 +19,8 @@ machine DescriptorBudget
   action master_budget(listeners: Nat, ownership: Nat)
   action master_ticket_budget(listeners: Nat, ownership: Nat)
   action ticket_candidate_budget(listeners: Nat)
+  action ocsp_budget(eligible: Nat, cap: Nat)
+  action ocsp_candidate_budget(listeners: Nat)
   action master_acme_budget(listeners: Nat, ownership: Nat, challenge: Nat)
   action master_acme_ticket_budget(listeners: Nat, ownership: Nat, challenge: Nat)
   action acme_challenge_budget()
@@ -120,6 +122,18 @@ machine DescriptorBudget
   law :confirmation_failure_denies do |s: DescriptorBudget, raised: Bool, verified: Bool, soft: Nat, hard: Nat(0..2147483648)|
     case s.confirm(raised,verified,soft,hard)
     when StepResult.accepted(n) then implies not (s.valid and raised and verified and s.required <= soft and s.required <= hard and hard == s.hard), not n.eligible
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :ocsp_disabled_no_overhead do |s: DescriptorBudget, cap: Nat|
+    case s.ocsp_budget(0,cap)
+    when StepResult.accepted(n) then n.additional == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :ocsp_candidate_inventory do |s: DescriptorBudget, listeners: Nat|
+    case s.ocsp_candidate_budget(listeners)
+    when StepResult.accepted(n) then implies n.valid, n.additional == listeners + 7
     when StepResult.rejected(_) then true
     end
   end

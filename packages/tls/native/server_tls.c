@@ -2,6 +2,7 @@
 #include "session_budget.h"
 #include "session_internal.h"
 #include "tickets.h"
+#include "ocsp/ocsp.h"
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
 #include <openssl/pem.h>
@@ -1016,6 +1017,9 @@ typedef struct {
     int64_t ticket_lifetime;
     int64_t ticket_maximum;
     int has_rpk;
+    tls_ocsp_store *ocsp_store;
+    X509 *ocsp_leaves[SILLY_TLS_CERTIFICATES_MAX][SILLY_TLS_CREDENTIAL_MEMBERS_MAX];
+    X509 *ocsp_issuers[SILLY_TLS_CERTIFICATES_MAX][SILLY_TLS_CREDENTIAL_MEMBERS_MAX];
     unsigned char ticket_policy_scope[32];
     tls_auth_policy fallback_policy;
     tls_scope_policy scope_policies[SILLY_TLS_SCOPES_MAX];
@@ -1245,6 +1249,13 @@ static void tls_map_free_storage(tls_cert_map *map) {
         tls_map_auth_clear(&map->scope_policies[i].policy);
     }
     tls_map_clear_ca_stores(map);
+    tls_ocsp_store_free(map->ocsp_store);
+    for (int64_t i = 0; i < SILLY_TLS_CERTIFICATES_MAX; ++i) {
+        for (int64_t j = 0; j < SILLY_TLS_CREDENTIAL_MEMBERS_MAX; ++j) {
+            X509_free(map->ocsp_leaves[i][j]);
+            X509_free(map->ocsp_issuers[i][j]);
+        }
+    }
     free(map);
 }
 
@@ -1318,6 +1329,134 @@ static tls_cert_map *tls_map_of(int64_t context) {
         return NULL;
     }
     return (tls_cert_map *)SSL_CTX_get_ex_data(ctx, index);
+}
+
+static CRYPTO_ONCE tls_ocsp_context_once = CRYPTO_ONCE_STATIC_INIT;
+static int tls_ocsp_context_index = -1;
+static void tls_ocsp_context_free(void *parent, void *item, CRYPTO_EX_DATA *ad, int index, long argl, void *argp) {
+    (void)parent; (void)ad; (void)index; (void)argl; (void)argp;
+    tls_ocsp_store_free((tls_ocsp_store *)item);
+}
+static void tls_ocsp_context_init(void) {
+    tls_ocsp_context_index = SSL_CTX_get_ex_new_index(0, NULL, NULL, NULL, tls_ocsp_context_free);
+}
+
+static int64_t tls_ocsp_prepare_map(tls_cert_map *map, tls_i64s flags) {
+    if (flags.len != map->count) {
+        return -1;
+    }
+    if (map->ocsp_store) {
+        return tls_ocsp_store_count(map->ocsp_store);
+    }
+    int any = 0;
+    for (int64_t i = 0; i < flags.len; ++i) {
+        if (flags.data[i] < 0 || flags.data[i] > 2) {
+            return -1;
+        }
+        if (flags.data[i] > 0) {
+            any = 1;
+        }
+    }
+    if (!any) {
+        return 0;
+    }
+    tls_ocsp_store *store = tls_ocsp_store_new();
+    if (!store) {
+        return -1;
+    }
+    int enabled[SILLY_TLS_CERTIFICATES_MAX] = { 0 };
+    int64_t members = 0;
+    for (int64_t i = 0; i < map->count; ++i) {
+        if (flags.data[i] == 0) {
+            continue;
+        }
+        for (int64_t j = 0; j < SILLY_TLS_CREDENTIAL_MEMBERS_MAX; ++j) {
+            X509 *leaf = map->ocsp_leaves[i][j];
+            X509 *issuer = map->ocsp_issuers[i][j];
+            if (!leaf || !issuer) {
+                continue;
+            }
+            int64_t added = tls_ocsp_store_add_cert(store, leaf, issuer, flags.data[i] == 2, i);
+            if (added < 0) {
+                tls_ocsp_store_free(store);
+                return -1;
+            }
+            if (added > 0) {
+                enabled[i] = 1;
+                members += added;
+            }
+        }
+    }
+    if (members == 0) {
+        tls_ocsp_store_free(store);
+        return 0;
+    }
+    for (int64_t i = 0; i < map->count; ++i) {
+        if (enabled[i]) {
+            SSL_CTX_set_tlsext_status_cb(map->contexts[i], tls_ocsp_status_callback);
+            SSL_CTX_set_tlsext_status_arg(map->contexts[i], store);
+        }
+    }
+    map->ocsp_store = store;
+    return members;
+}
+
+int64_t silly_tls_ocsp_context_prepare_policies(int64_t context, tls_i64s flags) {
+    SSL_CTX *ctx = (SSL_CTX *)(intptr_t)context;
+    if (!ctx || !flags.data) {
+        return -1;
+    }
+    tls_cert_map *map = tls_map_of(context);
+    if (map) {
+        return tls_ocsp_prepare_map(map, flags);
+    }
+    if (flags.len != 1 || flags.data[0] < 0 || flags.data[0] > 2) {
+        return -1;
+    }
+    if (flags.data[0] == 0) {
+        return 0;
+    }
+    if (!CRYPTO_THREAD_run_once(&tls_ocsp_context_once, tls_ocsp_context_init) ||
+        tls_ocsp_context_index < 0) {
+        return -1;
+    }
+    tls_ocsp_store *existing = SSL_CTX_get_ex_data(ctx, tls_ocsp_context_index);
+    if (existing) {
+        return tls_ocsp_store_count(existing);
+    }
+    tls_ocsp_store *store = NULL;
+    SSL_CTX *contexts[1] = { ctx };
+    int64_t count = tls_ocsp_store_prepare(&store, contexts, 1, flags.data[0] == 2);
+    if (count <= 0) {
+        return count;
+    }
+    if (SSL_CTX_set_ex_data(ctx, tls_ocsp_context_index, store) != 1) {
+        SSL_CTX_set_tlsext_status_cb(ctx, NULL);
+        SSL_CTX_set_tlsext_status_arg(ctx, NULL);
+        tls_ocsp_store_free(store);
+        return -1;
+    }
+    return count;
+}
+
+int64_t silly_tls_ocsp_context_prepare(int64_t context, int64_t custom) {
+    int64_t flags[SILLY_TLS_CERTIFICATES_MAX] = { 0 };
+    tls_cert_map *map = tls_map_of(context);
+    int64_t count = map ? map->count : 1;
+    for (int64_t i = 0; i < count; ++i) {
+        flags[i] = custom ? 2 : 1;
+    }
+    return silly_tls_ocsp_context_prepare_policies(context, (tls_i64s){ flags, count });
+}
+
+int64_t silly_tls_ocsp_context_member(int64_t context, int64_t index) {
+    SSL_CTX *ctx = (SSL_CTX *)(intptr_t)context;
+    if (!ctx || index < 0) return 0;
+    tls_cert_map *map = tls_map_of(context);
+    tls_ocsp_store *store = map ? map->ocsp_store : NULL;
+    if (!store && CRYPTO_THREAD_run_once(&tls_ocsp_context_once, tls_ocsp_context_init) && tls_ocsp_context_index >= 0)
+        store = SSL_CTX_get_ex_data(ctx, tls_ocsp_context_index);
+    return tls_ocsp_store_member(store, index);
 }
 
 static void tls_map_release(tls_cert_map *map) {
@@ -1727,6 +1866,21 @@ int64_t silly_tls_map_bind(
     return 1;
 }
 
+static int tls_ocsp_capture_member(tls_cert_map *map, int64_t certificate, int64_t member, SSL_CTX *ctx) {
+    if (!map || !ctx || certificate < 0 || certificate >= SILLY_TLS_CERTIFICATES_MAX ||
+        member < 0 || member >= SILLY_TLS_CREDENTIAL_MEMBERS_MAX) return 0;
+    X509 *leaf = SSL_CTX_get0_certificate(ctx);
+    STACK_OF(X509) *chain = NULL;
+    X509 *issuer = NULL;
+    if (leaf && SSL_CTX_get0_chain_certs(ctx, &chain) == 1 && chain && sk_X509_num(chain) > 0)
+        issuer = sk_X509_value(chain, 0);
+    if (leaf && X509_up_ref(leaf) != 1) return 0;
+    if (issuer && X509_up_ref(issuer) != 1) { X509_free(leaf); return 0; }
+    map->ocsp_leaves[certificate][member] = leaf;
+    map->ocsp_issuers[certificate][member] = issuer;
+    return leaf != NULL;
+}
+
 static int64_t tls_map_add_credential(int64_t handle, int64_t policy, tls_bytes chain,
     tls_bytes key, tls_map_error *error, int identity_member) {
     tls_cert_map *map = (tls_cert_map *)(intptr_t)handle;
@@ -1779,6 +1933,12 @@ static int64_t tls_map_add_credential(int64_t handle, int64_t policy, tls_bytes 
         map->identity_sets[map->count].family_mask = family;
         map->identity_sets[map->count].members = 1;
         map->identity_sets[map->count].requires_alternate = 1;
+    }
+    int64_t certificate_index = map->count;
+    if (!tls_ocsp_capture_member(map, certificate_index, 0, (SSL_CTX *)(intptr_t)context)) {
+        SSL_CTX_free((SSL_CTX *)(intptr_t)context);
+        if (error) { error->field = POLICY_FIELD_INTERNAL; error->index = certificate_index; }
+        return 0;
     }
     map_ticket_profile(map, (tls_policy *)(intptr_t)policy, !identity_member);
     map->contexts[map->count++] = (SSL_CTX *)(intptr_t)context;
@@ -1906,6 +2066,12 @@ int64_t silly_tls_map_add_alternate(int64_t handle, int64_t policy, int64_t cert
             error->index = certificate;
             error->detail = set->members;
         }
+        return 0;
+    }
+    if (!tls_ocsp_capture_member(map, certificate, set->members, temporary)) {
+        SSL_CTX_free(temporary);
+        tls_identity_set_fail(set, POLICY_FIELD_INTERNAL, set->members);
+        if (error) { error->field = POLICY_FIELD_INTERNAL; error->index = certificate; error->detail = set->members; }
         return 0;
     }
     set->family_mask |= family;

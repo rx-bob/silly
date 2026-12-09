@@ -98,6 +98,9 @@ fn commit_ticket_candidate(active: PreparedSite&, next: PreparedSite&, draining:
     active.tickets = next.tickets;
     active.max_tickets = next.max_tickets;
     active.ticket_enabled = next.ticket_enabled;
+    active.ocsp = next.ocsp;
+    active.ocsp_policies = next.ocsp_policies;
+    active.ocsp_updaters = next.ocsp_updaters;
     active.ticket_owner = next.ticket_owner;
     active.ticket_next_file_check = next.ticket_next_file_check;
     next.ticket_owner = 0;

@@ -8,6 +8,8 @@ import std;
 
 import activation;
 import crash_report;
+import managed.supervisor;
+import ocsp.updater;
 import pid_file;
 import prepare;
 import privilege;
@@ -180,18 +182,62 @@ fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
     for index in prepared.app.mounts.len {
         prepared.app.mounts[index].executor = started.executor;
     }
-    let served = if control.fd >= 0 {
-        let channel = control;
-        control.fd = -1;
-        serve_site(path, prepared, plan, activation, channel, true)
+    if prepared.ocsp_count == 0 && prepared.ocsp_gate.fd >= 0 {
+        managed_send(prepared.ocsp_gate, 'N');
+        silly_transport::close(prepared.ocsp_gate);
+    }
+    let served = if prepared.ocsp_count > 0 {
+        run_ocsp_worker(path, prepared, plan, activation, token, control)
     } else {
-        with_signals(path, prepared, plan, activation, token)
+        serve_worker(path, prepared, plan, activation, token, control)
     };
     let finished = finish_executor(started.executor);
     if !finished {
         worker_error(path, "file executor shutdown failed");
     }
     return served && finished;
+}
+
+fn serve_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, token: i64, control: silly_transport::Descriptor&) -> bool {
+    return if control.fd >= 0 {
+        let channel = control;
+        control.fd = -1;
+        serve_site(path, prepared, plan, activation, channel, true)
+    } else {
+        with_signals(path, prepared, plan, activation, token)
+    };
+}
+
+fn run_ocsp_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, token: i64, control: silly_transport::Descriptor&) -> bool {
+    var program: u8[..4096] = [];
+    var builtin = false;
+    for settings in prepared.ocsp_policies {
+        builtin = builtin || (settings.interval_seconds > 0 && settings.command.len == 0);
+    }
+    if builtin {
+        var entry: u8[4096] = [0; 4096];
+        let argv = args();
+        let length = silly_managed_entry(argv[0], entry);
+        if length <= 0 {
+            worker_error(path, "OCSP updater entry resolution failed");
+            return false;
+        }
+        program.append(entry[..length]);
+    }
+    var stop = silly_transport::wake_pair();
+    if stop.status != silly_transport::IoStatus.Ready {
+        return false;
+    }
+    let gate_fd = prepared.ocsp_gate.fd;
+    prepared.ocsp_gate.fd = -1;
+    let coordinator = thread_spawn(ocsp_coordinator, prepared.tls_context.handle, prepared.ocsp_count,
+        prepared.ocsp_updaters, prepared.ocsp_policies, stop.reader.fd, gate_fd, program);
+    let served = serve_worker(path, prepared, plan, activation, token, control);
+    let closed = silly_transport::close(stop.writer);
+    let joined = thread_wait(coordinator);
+    return served && joined && closed.status == silly_transport::IoStatus.Ready;
 }
 
 fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,

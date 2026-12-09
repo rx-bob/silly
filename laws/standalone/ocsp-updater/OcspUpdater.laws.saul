@@ -1,0 +1,46 @@
+# One lease per prepared identity. Reaped outcome and monotonic time are
+# trusted observations. The coordinator supplies its count of live leases.
+# A finite prepared set and eventual completion or forced reap of each owned
+# command group are assumed for progress through the round-robin queue.
+machine OcspUpdater
+  field token: Nat
+  field next_ms: Nat
+  field failures: Nat
+  field stopped: Bool
+  field clear: Bool
+  field released: Bool
+  init()
+  action admit(now: Nat, token: Nat, active: Nat, cap: Nat)
+  action complete(token: Nat, outcome: Nat(0..2), now: Nat, interval: Nat, tolerated: Nat)
+
+  law :bounded_unique_admission do |s: OcspUpdater, now: Nat, token: Nat, active: Nat, cap: Nat|
+    case s.admit(now,token,active,cap)
+    when StepResult.accepted(n) then implies not (active < cap), n.token == s.token
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :deduplicated_admission do |s: OcspUpdater, now: Nat, token: Nat, active: Nat, cap: Nat|
+    case s.admit(now,token,active,cap)
+    when StepResult.accepted(n) then implies s.token != 0, n.token == s.token
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :release_matches_token do |s: OcspUpdater, token: Nat, outcome: Nat(0..2), now: Nat, interval: Nat, tolerated: Nat|
+    case s.complete(token,outcome,now,interval,tolerated)
+    when StepResult.accepted(n) then implies n.released, token > 0 and token == s.token and n.token == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :first_disallowed_failure do |s: OcspUpdater, token: Nat, now: Nat, interval: Nat, tolerated: Nat|
+    case s.complete(token,1,now,interval,tolerated)
+    when StepResult.accepted(n) then implies n.released and n.failures > tolerated, n.clear
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :permanent_stop do |s: OcspUpdater, token: Nat, now: Nat, interval: Nat, tolerated: Nat|
+    case s.complete(token,2,now,interval,tolerated)
+    when StepResult.accepted(n) then implies n.released, n.stopped and n.clear
+    when StepResult.rejected(_) then true
+    end
+  end
+end

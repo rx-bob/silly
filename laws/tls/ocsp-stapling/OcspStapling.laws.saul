@@ -1,0 +1,41 @@
+# The provider authenticates an observation only against its prepared leaf and
+# issuer. A nonzero identity denotes a successful native binding. Clock values
+# come from the trusted wall clock. The scheduler's failure threshold is proved
+# separately in OcspUpdater. Nat models the representable nonnegative domain.
+machine OcspStapling
+  field enabled: Bool
+  field revision: Nat
+  field observed: Bool
+  field newest: Nat
+  field status: Nat(0..2)
+  field expiry: Nat
+  field outcome: Nat(0..3)
+  field deliverable: Bool
+  init(enabled: Bool, revision: Nat)
+  action observe(revision: Nat, authenticated: Bool, identity: Nat, status: Nat(0..2), start: Nat, finish: Nat, certificate: Nat, now: Nat)
+  action select(revision: Nat, now: Nat)
+  law :wrong_revision_preserves do |s: OcspStapling, revision: Nat, authenticated: Bool, identity: Nat, status: Nat(0..2), start: Nat, finish: Nat, certificate: Nat, now: Nat|
+    case s.observe(revision,authenticated,identity,status,start,finish,certificate,now)
+    when StepResult.accepted(n) then implies revision != s.revision, n.newest == s.newest and n.status == s.status
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :expiry_exclusive do |s: OcspStapling, revision: Nat|
+    case s.select(revision,s.expiry)
+    when StepResult.accepted(n) then not n.deliverable
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :disabled_never_delivers do |s: OcspStapling, revision: Nat, now: Nat|
+    case s.select(revision,now)
+    when StepResult.accepted(n) then implies not s.enabled, not n.deliverable
+    when StepResult.rejected(_) then true
+    end
+  end
+  law :signed_withdrawal do |s: OcspStapling, revision: Nat, identity: Nat, status: Nat(0..2), start: Nat, finish: Nat, certificate: Nat, now: Nat|
+    case s.observe(revision,true,identity,status,start,finish,certificate,now)
+    when StepResult.accepted(n) then implies n.outcome == 1, n.expiry == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+end

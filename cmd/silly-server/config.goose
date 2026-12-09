@@ -49,6 +49,9 @@ root struct Config {
     tls_enabled: bool = false,
     tickets: TicketSettings = TicketSettings {
     },
+    ocsp_updaters: i64 = 10,
+    ocsp: OcspSettings = OcspSettings {
+    },
     max_tickets: i64 = 4,
     tls_mark: ConfigMark = ConfigMark {
     },

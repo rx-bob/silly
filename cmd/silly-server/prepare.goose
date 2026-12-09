@@ -8,15 +8,26 @@ import std;
 
 import acme.prepare;
 import config;
+import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
 import managed.supervisor;
 import site;
 import ticket_file;
+import tls.ocsp;
 import tls.tls;
 
 root struct PreparedSite {
     tickets: TicketSettings = TicketSettings {
+    },
+    ocsp_gate: silly_transport::Descriptor = silly_transport::Descriptor {
+    },
+    ocsp_policies: OcspSettings[..8] = [],
+    ocsp_count: i64 = 0,
+    ocsp_updaters: i64 = 10,
+    ocsp: OcspSettings = OcspSettings {
+    },
+    ocsp_origin: PrepareResult = PrepareResult {
     },
     max_tickets: i64 = 4,
     ticket_enabled: bool = false,
@@ -183,7 +194,8 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     let unix = config.listen_kind == ListenKind.Unix;
     let listeners = listener_budget(unix, config.has_address, config.address);
     var budget = configured_descriptor_budget(static_site_options(prepared, config), config.actions.len,
-        listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0));
+        listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0)
+        + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters));
     if inherited > 0 {
         budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
             prepared.ticket_inherited);
@@ -245,6 +257,12 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
                 "listen.ssl credential files must be readable and match");
         }
     }
+    if prepared.tls_context.handle != 0 {
+        prepared.ocsp_count = prepare_ocsp_context(prepared.tls_context.handle, prepared.ocsp_policies);
+        if prepared.ocsp_count < 0 {
+            return prepare_failure_at(config, config.ocsp.mark, "OCSP preparation failed");
+        }
+    }
     let listeners = listener_budget(config.listen_kind == ListenKind.Unix, config.has_address, config.address);
     if !server_options_valid_for_listeners(static_site_options(prepared, config), listeners) {
         return prepare_failure_at(config, config.max_connections_mark,
@@ -293,6 +311,18 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
     if config.tls_enabled && config.tickets.enabled && config.tickets.store_file {
         prepared.tickets.service_uid = ticket_file_service_uid(config.user_name);
     }
+    prepared.ocsp_updaters = config.ocsp_updaters;
+    prepared.ocsp = config.ocsp;
+    if config.tls_enabled {
+        if config.acme.enabled {
+            for host in config.hosts {
+                prepared.ocsp_policies.push(host.ocsp);
+            }
+        } else {
+            prepared.ocsp_policies.push(config.ocsp);
+        }
+    }
+    prepared.ocsp_origin = prepare_failure_at(config, config.ocsp.mark, "");
     prepared.max_tickets = config.max_tickets;
     prepared.ticket_enabled = config.tls_enabled && config.tickets.enabled;
     prepared.acme = config.acme;
@@ -374,6 +404,9 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
             if result.ok {
                 result = prepare_resources(prepared, config, inherited);
             }
+            if result.ok && prepared.ocsp_count > 0 {
+                result = prepare_descriptor_budget(prepared, config, live, inherited);
+            }
             if result.ok {
                 prepared.extensions.append(config.extensions);
             }
@@ -390,6 +423,9 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
 }
 
 fn close_prepared_site(site: PreparedSite&) -> bool {
+    if site.ocsp_gate.fd >= 0 {
+        silly_transport::close(site.ocsp_gate);
+    }
     if site.tls_context.handle != 0 {
         silly_tls::free_context(site.tls_context);
     }
@@ -436,4 +472,18 @@ fn prepare_ticket_file(prepared: PreparedSite&, config: Config&) -> PrepareResul
     return PrepareResult {
         ok: true
     };
+}
+
+fn prepare_ocsp_context(context: i64, policies: OcspSettings[:]) -> i64 {
+    var flags: i64[..8] = [];
+    var enabled = false;
+    for settings in policies {
+        let flag = ocsp_policy_flag(settings);
+        flags.push(flag);
+        enabled = enabled || flag != 0;
+    }
+    if !enabled {
+        return 0;
+    }
+    return silly_tls::silly_tls_ocsp_context_prepare_policies(context, flags);
 }
