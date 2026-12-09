@@ -733,6 +733,21 @@ hosts:
     paths:
       /api:
         proxy.reverse.url: {pool: api}
+        proxy.timeout.keepalive: 750
+        proxy.forward.close-connection: ON
+```
+
+For a single origin, use an inline URL and set the policy on that path:
+
+```yaml
+listen: {host: 127.0.0.1, port: 18080}
+hosts:
+  example.test:
+    paths:
+      /api:
+        proxy.reverse.url: http://127.0.0.1:8001/v1
+        proxy.timeout.keepalive: 750
+        proxy.forward.close-connection: ON
 ```
 
 For one route, set `proxy.reverse.url` directly to a URL, a sequence of
@@ -744,6 +759,30 @@ largest weight is 256. Set `balancer: least-conn` to choose the smallest
 number of active and connecting leases divided by weight, with ties going to
 the first declared member. A reusable idle connection takes precedence over
 either scheduling rule. A named pool runs independently in each worker.
+
+`proxy.timeout.keepalive` sets how long a successfully completed HTTP/1 upstream
+connection can remain idle for reuse. Its default is 2,000 milliseconds. Use a
+decimal integer from 0 through 2,147,483,647; zero disables idle reuse and asks
+the upstream to close after each response. The deadline starts when the
+upstream transaction releases its connection for reuse. A connection is not
+eligible at the exact expiry instant. Cache pressure, worker replacement or
+peer closure can retire it earlier; after expiry the worker closes it even
+when no later request arrives. This setting does not change the client's
+`idle_timeout_ms`, which limits progress while a transfer is active.
+
+`proxy.forward.close-connection` accepts case-insensitive `ON` or `OFF` and
+defaults to `OFF`. When enabled, an explicit `Connection: close` token on the
+final upstream HTTP/1 response makes the server finish the downstream response
+and close that HTTP/1 connection. A silent upstream close, idle expiry or
+interim response does not trigger it. HTTP/2 streams remain independent.
+
+Both settings can be set globally, per host, or per path/action. More specific
+values override inherited ones, including explicit `0` and `OFF`. Ordered path
+action lists compile each action with its own inherited values; a file-first
+proxy fallback uses the proxy action's settings. Routes may share a named pool
+while using different idle lifetimes. These directives are not supported inside
+`file.custom-handler` extension declarations, which currently serve static
+files only.
 
 A worker can declare 64 pools, 64 members per pool and 1,024 members in total.
 Names allow up to 64 bytes. Combined configured names and URLs allow 256 KiB,

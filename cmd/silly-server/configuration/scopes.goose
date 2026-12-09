@@ -155,6 +155,32 @@ fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResu
     return true;
 }
 
+fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: ConfigResult&) -> bool {
+    let keepalive = member(doc, id, "proxy.timeout.keepalive");
+    if keepalive >= 0 {
+        let value = read_bounded_decimal(doc, keepalive, 2147483647);
+        if value < 0 {
+            return compile_error(result, doc, keepalive,
+                "proxy.timeout.keepalive requires a decimal integer from 0 through 2147483647 milliseconds");
+        }
+        settings.keepalive_timeout_ms = value;
+    }
+    let close_connection = member(doc, id, "proxy.forward.close-connection");
+    if close_connection >= 0 {
+        if !is_scalar(doc, close_connection) {
+            return compile_error(result, doc, close_connection,
+                "proxy.forward.close-connection requires ON or OFF");
+        }
+        let value = yaml_text(doc, close_connection);
+        if !silly::header_name_equal(value, "ON") && !silly::header_name_equal(value, "OFF") {
+            return compile_error(result, doc, close_connection,
+                "proxy.forward.close-connection requires ON or OFF");
+        }
+        settings.forward_close_connection = silly::header_name_equal(value, "ON");
+    }
+    return true;
+}
+
 fn read_settings(
     doc: YamlDocument&,
     id: i64,
@@ -188,6 +214,9 @@ fn read_settings(
             silly::DirectoryPolicy.Reject
         };
     }
+    if !read_proxy_policy(doc, id, settings, result) {
+        return false;
+    }
     let handler = member(doc, id, "file.custom-handler");
     if !read_extensions(doc, handler, settings) {
         return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
@@ -205,11 +234,13 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     }
     let proxy = member(doc, id, "proxy.reverse.url");
     if proxy >= 0 {
-        return compile_proxy_action(doc, id, proxy, config, result);
+        return compile_proxy_action(doc, id, proxy, settings, config, result);
     }
     var action = ActionConfig {
         mark: config_mark(doc, member(doc, id, "file.dir")),
         directory_policy: settings.listing,
+        keepalive_timeout_ms: settings.keepalive_timeout_ms,
+        forward_close_connection: settings.forward_close_connection,
     };
     let root = member(doc, id, "file.dir");
     if !read_resource(doc, root, action.root_path) {

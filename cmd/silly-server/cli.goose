@@ -117,6 +117,8 @@ fn help() {
     write_stdout("  --list-directives      list supported directive names (listen supports port or host/port map)\n");
     write_stdout("Default: worker mode, ./silly.conf. Config syntax: bounded block or flow YAML (including JSON).\n");
     write_stdout("One shared TCP listener with multiple hosts and ordered file.dir paths.\n");
+    write_stdout("Proxy routes default to 2000 ms idle upstream retention.\n");
+    write_stdout("proxy.forward.close-connection defaults OFF.\n");
     write_stdout("Integer listen binds supported wildcard interfaces; specify host: 127.0.0.1 for loopback.\n  --check-bind           check live port availability in test mode (default test is offline).\nFor managed certificates, set a global acme account and host-level listen.ssl: {}.\nUse certificate-file and key-file inside listen.ssl for manual TLS.\n");
     write_stdout("Master and daemon supervise configured workers; SIGHUP reloads, TERM stops.\n");
 }

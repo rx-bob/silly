@@ -25,6 +25,28 @@ try {
   assert.match(result.result.path, /\/hints$/);
   assert.equal(result.hint, '</asset>');
   assert.equal(result.trailers['x-end'], 'done');
+  let goaway = false;
+  session.on('goaway', () => { goaway = true; });
+  async function request(path) {
+    return new Promise((resolve, reject) => {
+      const stream = session.request({ ':authority': 'a.test', ':path': path });
+      let head;
+      const chunks = [];
+      stream.on('error', reject);
+      stream.on('response', value => { head = value; });
+      stream.on('data', chunk => chunks.push(chunk));
+      stream.on('end', () => resolve({ head, body: JSON.parse(Buffer.concat(chunks)) }));
+      stream.end();
+    });
+  }
+  const [closeOn, closeOff] = await Promise.all([request('/close-on'), request('/close-off')]);
+  for (const response of [closeOn, closeOff]) {
+    assert.equal(response.head[':status'], 200);
+    assert.equal(response.head.connection, undefined);
+    assert.match(response.body.path, /\/close$/);
+  }
+  assert.equal((await request('/api/after-close')).head[':status'], 200);
+  assert.equal(goaway, false);
 } finally {
   session.close();
 }

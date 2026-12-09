@@ -29,7 +29,7 @@ fn file_request(request: silly::Request) -> bool {
 fn handle_mixed_site(ctx: silly::Context<SiteApp, SiteTransfer> & , route: Route) {
     let action = ctx.app.actions[route];
     if action.pool >= 0 {
-        start_site_proxy(ctx, action.pool);
+        start_site_proxy(ctx, action);
         return;
     }
     if action.proxy_fallback && !file_request(ctx.request) {
@@ -77,13 +77,15 @@ fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAc
 }
 
 fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , route: Route) {
-    prepare_pool_response(ctx, ctx.app.actions[route].pool);
+    prepare_pool_response(ctx, ctx.app.actions[route]);
 }
 
-fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , pool: i64) {
+fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , action: SiteAction) {
     let result = silly_client::proxy_response(ctx, silly_client::ProxyOptions {
             client: ctx.app.client,
-            pool: ctx.app.pools[pool],
+            pool: ctx.app.pools[action.pool],
+            keepalive_timeout_ms: action.keepalive_timeout_ms,
+            forward_close_connection: action.forward_close_connection,
             ..
         });
     if result != silly::ResponseError.None {
@@ -91,7 +93,7 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
     }
 }
 
-fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , pool: i64) {
+fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAction) {
     let sink = ctx.stream_start;
     guard sink else {
         silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
@@ -111,7 +113,7 @@ fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , pool: i64) {
         prefix_suffix_start: ctx.prefix_suffix_start,
         ..
     };
-    prepare_pool_response(leaf, pool);
+    prepare_pool_response(leaf, action);
     if pending.selected {
         sink.state.upstream = pending.state;
         sink.state.proxy = true;

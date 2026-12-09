@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import http.client
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import signal
@@ -56,13 +57,25 @@ class Origin(BaseHTTPRequestHandler):
         if self.path.endswith("/hints"):
             self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Trailer", "X-End")
-            self.end_headers()
-            self.wfile.write(f"{len(reply):x}\r\n".encode() + reply + b"\r\n0\r\nX-End: done\r\n\r\n")
         else:
             self.send_header("Content-Length", str(len(reply)))
-            self.end_headers()
-            if self.command != "HEAD":
+        if self.path.endswith("/close"):
+            self.send_header("Connection", " keep-alive, cLoSe ")
+        self.end_headers()
+        if self.command != "HEAD":
+            if self.path.endswith("/hints"):
+                self.wfile.write(f"{len(reply):x}\r\n".encode() + reply + b"\r\n0\r\nX-End: done\r\n\r\n")
+            else:
                 self.wfile.write(reply)
+        if self.path.endswith("/close"):
+            self.close_connection = True
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            if hasattr(self.server, "close_events"):
+                self.server.close_events.append((self.client_address[1], self.path))
 
 
 class OriginServer(ThreadingHTTPServer):
@@ -79,6 +92,7 @@ def origin(label):
     with OriginServer(("127.0.0.1", 0), Origin) as server:
         server.label = label
         server.requests = []
+        server.close_events = []
         server.upload_started = threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -90,7 +104,9 @@ def origin(label):
 
 
 def config(port, first, second):
-    return f"""listen: {{host: 127.0.0.1, port: {port}}}
+    return f"""proxy.timeout.keepalive: 100
+proxy.forward.close-connection: ON
+listen: {{host: 127.0.0.1, port: {port}}}
 max-connections: 3
 error-log: site.log
 proxy.pools:
@@ -99,11 +115,62 @@ proxy.pools:
       - http://127.0.0.1:{first}/v1
       - url: http://127.0.0.1:{second}/other
         weight: 2
+  close:
+    backends: http://127.0.0.1:{first}/close
+  single:
+    backends: http://127.0.0.1:{first}/v1
+  global_scope:
+    backends: http://127.0.0.1:{first}/v1
+  host_scope:
+    backends: http://127.0.0.1:{first}/v1
+  deadline:
+    backends: http://127.0.0.1:{first}/v1
+  sequence_scope:
+    backends: http://127.0.0.1:{first}/v1
 hosts:
   a.test:
+    proxy.timeout.keepalive: 300
+    proxy.forward.close-connection: OFF
     paths:
       /api:
         proxy.reverse.url: {{pool: api}}
+        proxy.timeout.keepalive: 10000
+      /close-on:
+        proxy.reverse.url: {{pool: close}}
+        proxy.forward.close-connection: ON
+      /close-off:
+        proxy.reverse.url: {{pool: close}}
+      /inline:
+        proxy.reverse.url: http://127.0.0.1:{second}/inline
+        proxy.timeout.keepalive: 750
+        proxy.forward.close-connection: ON
+      /long-life:
+        proxy.reverse.url: {{pool: single}}
+      /short-life:
+        proxy.reverse.url: {{pool: single}}
+        proxy.timeout.keepalive: 0
+      /short-release:
+        proxy.reverse.url: {{pool: deadline}}
+        proxy.timeout.keepalive: 50
+      /long-acquire:
+        proxy.reverse.url: {{pool: deadline}}
+        proxy.timeout.keepalive: 2000
+      /reload-idle:
+        proxy.reverse.url: {{pool: single}}
+        proxy.timeout.keepalive: 10000
+      /host-life:
+        proxy.reverse.url: {{pool: host_scope}}
+      /mixed-life:
+        - file.dir: files
+        - proxy.reverse.url: {{pool: sequence_scope}}
+          proxy.timeout.keepalive: 25
+      /mixed-life-long:
+        proxy.reverse.url: {{pool: sequence_scope}}
+        proxy.timeout.keepalive: 2000
+      /mixed-close:
+        - file.dir: files
+        - proxy.reverse.url: {{pool: close}}
+          proxy.forward.close-connection: ON
       /mixed:
         - file.dir: files
         - proxy.reverse.url: {{pool: api}}
@@ -112,8 +179,16 @@ hosts:
         file.dir: files
   b.test:
     paths:
+      /global-life:
+        proxy.reverse.url: {{pool: global_scope}}
+      /global-close:
+        proxy.reverse.url: {{pool: close}}
+      /global-off:
+        proxy.reverse.url: {{pool: close}}
+        proxy.forward.close-connection: OFF
       /shared:
         proxy.reverse.url: {{pool: api}}
+        proxy.timeout.keepalive: 10000
       /scalar:
         proxy.reverse.url: http://127.0.0.1:{second}/scalar
       /seq:
@@ -217,11 +292,19 @@ def config_checks(binary, site, path, good):
         ("  api:\n", "".join(f"  extra-{i}: http://127.0.0.1\n" for i in range(64)) + "  api:\n"),
         ("  api:\n", "  api: http://127.0.0.1\n  api:\n"),
         ("        proxy.reverse.url: {pool: api}", "        proxy.reverse.url: {pool: api}\n        file.dir: files"),
+        ("proxy.timeout.keepalive: 10000", "proxy.timeout.keepalive: -1"),
+        ("proxy.timeout.keepalive: 10000", "proxy.timeout.keepalive: 2147483648"),
+        ("proxy.timeout.keepalive: 10000", "proxy.timeout.keepalive: 1.5"),
+        ("proxy.timeout.keepalive: 10000", "proxy.timeout.keepalive: [1]"),
+        ("proxy.timeout.keepalive: 10000", "proxy.timeout.keepaliv: 10000"),
+        ("proxy.forward.close-connection: OFF", "proxy.forward.close-connection: maybe"),
+        ("proxy.forward.close-connection: OFF", "proxy.forward.close-connection: [ON]"),
+        ("proxy.forward.close-connection: OFF", "proxy.forward.close-conection: OFF"),
     ]
     for before, after in cases:
         path.write_text(good.replace(before, after, 1))
         result = subprocess.run([binary, "-t", "-c", path], cwd=site, capture_output=True, timeout=8)
-        assert result.returncode != 0 and b"silly.conf:" in result.stderr, (before, result)
+        assert result.returncode != 0 and re.search(rb"silly.conf:\d+:\d+:", result.stderr), (before, result)
     bad = site / "pool.yml"
     bad.write_text("api:\n  backends: []\n")
     path.write_text(good[:good.index("proxy.pools:")] + "proxy.pools: !file pool.yml\n" + good[good.index("hosts:"):])
@@ -229,6 +312,25 @@ def config_checks(binary, site, path, good):
     assert result.returncode != 0 and b"pool.yml:2:" in result.stderr and b"included from" in result.stderr, result
     path.write_text(good)
     subprocess.run([binary, "-t", "-c", path], cwd=site, check=True, capture_output=True, timeout=8)
+    scoped = good.replace(
+        "proxy.timeout.keepalive: 100\nproxy.forward.close-connection: ON\n",
+        "proxy.timeout.keepalive: 1000\nproxy.forward.close-connection: oFf\n",
+        1,
+    ).replace(
+        "      /api:\n        proxy.reverse.url: {pool: api}\n        proxy.timeout.keepalive: 10000\n",
+        "      /api:\n        proxy.reverse.url: {pool: api}\n"
+        "        proxy.timeout.keepalive: 0\n        proxy.forward.close-connection: off\n",
+        1,
+    ).replace(
+        "        - proxy.reverse.url: {pool: api}\n          header.set:",
+        "        - proxy.reverse.url: {pool: api}\n"
+        "          proxy.timeout.keepalive: 25\n          proxy.forward.close-connection: ON\n"
+        "          header.set:",
+        1,
+    )
+    path.write_text(scoped)
+    subprocess.run([binary, "-t", "-c", path], cwd=site, check=True, capture_output=True, timeout=8)
+    path.write_text(good)
 
 
 def failover_route(port, first, second):
@@ -249,6 +351,8 @@ def worker_routes(port, first, second):
     for name in ("scalar", "seq", "map"):
         inline = request(port, f"/{name}/test", host="b.test")
         assert inline["path"] == f"/{name}/test" and inline["origin"] == "new", inline
+    inline = request(port, "/inline/test", host="a.test")
+    assert inline["path"] == "/inline/test" and inline["origin"] == "new", inline
     assert request(port, "/mixed/hello", raw=True) == (200, b"file")
     assert request(port, "/mixed/hello", method="HEAD", raw=True) == (200, b"")
     assert request(port, "/api/head", method="HEAD", raw=True) == (200, b"")
@@ -262,14 +366,120 @@ def worker_routes(port, first, second):
     uploaded = request(port, "/mixed/upload-data", method="POST", body=payload)
     assert uploaded["method"] == "POST" and uploaded["body"] == hashlib.sha256(payload).hexdigest()
     assert request(port, "/api/opts", method="OPTIONS")["method"] == "OPTIONS"
+    sequence_first = request(port, "/mixed-life/sequence-first")
+    time.sleep(0.1)
+    sequence_second = request(port, "/mixed-life-long/sequence-second")
+    assert sequence_first["port"] != sequence_second["port"], (
+        "ordered proxy action did not retain its own 25 ms deadline", sequence_first, sequence_second
+    )
+    h1_close_policy(port, first)
     failover_route(port, first, second)
     assert request(port, "/offline/anything", raw=True)[0] == 502
     subprocess.run(["node", str(Path(__file__).with_name("wire.mjs")), str(port)],
                    check=True, timeout=10)
 
 
+def h1_close_policy(port, first_origin):
+    accepts = first_origin.accepts
+    first = request(port, "/long-life/alias-first")
+    second = request(port, "/short-life/alias-second")
+    assert first["origin"] == second["origin"] == "old", (first, second)
+    assert first_origin.accepts == accepts + 2, (
+        "zero-lifetime alias reused a connection or failed to reach the origin", accepts, first_origin.accepts, first, second
+    )
+
+    accepts = first_origin.accepts
+    request(port, "/short-release/release")
+    time.sleep(0.15)
+    request(port, "/long-acquire/acquire")
+    assert first_origin.accepts == accepts + 2, (
+        "long acquiring route extended the short releasing route's expiry", accepts, first_origin.accepts
+    )
+
+    accepts = first_origin.accepts
+    request(port, "/global-life/first", host="b.test")
+    time.sleep(0.15)
+    request(port, "/global-life/second", host="b.test")
+    assert first_origin.accepts == accepts + 2, (
+        "global keepalive lifetime was not compiled into the host action", accepts, first_origin.accepts
+    )
+
+    accepts = first_origin.accepts
+    request(port, "/host-life/first")
+    time.sleep(0.1)
+    request(port, "/host-life/second")
+    assert first_origin.accepts == accepts + 1, (
+        "host keepalive lifetime did not override the shorter global lifetime", accepts, first_origin.accepts
+    )
+
+    off = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        off.request("GET", "/close-on/keep", headers={"Host": "a.test"})
+        response = off.getresponse()
+        assert response.status == 200 and json.loads(response.read())["path"].endswith("/close/keep")
+        assert response.getheader("Connection", "").lower() != "close"
+        original_socket = off.sock
+        off.request("GET", "/close-off", headers={"Host": "a.test"})
+        response = off.getresponse()
+        assert response.status == 200 and json.loads(response.read())["path"].endswith("/close")
+        assert off.sock is original_socket, "OFF closed a reusable HTTP/1 frontend"
+        off.request("GET", "/close-off/keep", headers={"Host": "a.test"})
+        response = off.getresponse()
+        assert response.status == 200 and json.loads(response.read())["path"].endswith("/close/keep")
+        assert off.sock is original_socket, "OFF inherited ON from a sibling route"
+    finally:
+        off.close()
+
+    with socket.create_connection(("127.0.0.1", port), timeout=3) as raw:
+        raw.settimeout(3)
+        raw.sendall(b"GET /close-on HTTP/1.1\r\nHost: a.test\r\nConnection: keep-alive\r\n\r\n")
+        response = http.client.HTTPResponse(raw)
+        response.begin()
+        assert response.status == 200, response.status
+        assert response.getheader("Connection", "").lower() == "close", response.getheaders()
+        body = response.read()
+        assert json.loads(body)["path"].endswith("/close"), body
+        assert raw.recv(1) == b"", "ON did not close the HTTP/1 frontend after its response"
+
+    with socket.create_connection(("127.0.0.1", port), timeout=3) as raw:
+        raw.settimeout(3)
+        raw.sendall(b"GET /global-close HTTP/1.1\r\nHost: b.test\r\nConnection: keep-alive\r\n\r\n")
+        response = http.client.HTTPResponse(raw)
+        response.begin()
+        assert response.status == 200 and response.getheader("Connection", "").lower() == "close"
+        assert json.loads(response.read())["path"].endswith("/close")
+        assert raw.recv(1) == b"", "global ON was not inherited by the host action"
+
+    global_off = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        global_off.request("GET", "/global-off", headers={"Host": "b.test"})
+        response = global_off.getresponse()
+        assert response.status == 200 and json.loads(response.read())["path"].endswith("/close")
+        assert response.getheader("Connection", "").lower() != "close"
+        original_socket = global_off.sock
+        global_off.request("GET", "/global-off/keep", headers={"Host": "b.test"})
+        response = global_off.getresponse()
+        assert response.status == 200 and json.loads(response.read())["path"].endswith("/close/keep")
+        assert global_off.sock is original_socket, "explicit path OFF did not override global ON"
+    finally:
+        global_off.close()
+
+    with socket.create_connection(("127.0.0.1", port), timeout=3) as raw:
+        raw.settimeout(3)
+        raw.sendall(b"POST /mixed-close HTTP/1.1\r\nHost: a.test\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n")
+        response = http.client.HTTPResponse(raw)
+        response.begin()
+        assert response.status == 200 and response.getheader("Connection", "").lower() == "close"
+        assert json.loads(response.read())["path"].endswith("/close")
+        assert raw.recv(1) == b"", "file-first proxy action did not apply its own close policy"
+
+
 def managed_reload(port, site, path, process, good, first, second):
     payload = bytes(range(256)) * 320
+    retained = request(port, "/reload-idle/reload-retained")
+    assert retained["origin"] == "old", retained
+    idle_close = (retained["port"], "/v1/reload-retained")
+    assert idle_close not in first.close_events, (idle_close, first.close_events)
     old = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         old.putrequest("POST", "/api/upload", skip_host=True)
@@ -287,6 +497,7 @@ def managed_reload(port, site, path, process, good, first, second):
         assert [x["path"] for x in first.requests + second.requests if x["path"].endswith("/upload")] == ["/v1/upload"]
     finally:
         old.close()
+    wait_until(lambda: idle_close in first.close_events, process)
     prior = (site / "site.log").read_text().count("candidate preparation or handoff failed")
     path.write_text(good.replace("{pool: api}", "{pool: unknown}"))
     process.send_signal(signal.SIGHUP)

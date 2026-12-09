@@ -13,6 +13,8 @@ struct SiteAction {
     mount: i64 = -1,
     pool: i64 = -1,
     proxy_fallback: bool = false,
+    keepalive_timeout_ms: i64 = 2000,
+    forward_close_connection: bool = false,
 }
 
 const EMPTY_SITE_ACTIONS: SiteAction[0] = [];
