@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import email.utils
+import http.client
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -25,6 +30,59 @@ def run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None,
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def live_release_identity(binary: Path, root: Path, version: str,
+                          runtime_env: dict[str, str]) -> None:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    example = root / "example/silly.conf"
+    config = root / "example/silly-wire.conf"
+    text = example.read_text()
+    if text.count("port: 18080") != 1:
+        raise RuntimeError("example listen port shape changed")
+    config.write_text(text.replace("port: 18080", f"port: {port}"))
+    process = subprocess.Popen([str(binary), "-c", str(config)], cwd=root, env=runtime_env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(f"staged server exited early with status {process.returncode}")
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+            try:
+                started = time.time()
+                connection.request("GET", "/index.txt", headers={"Host": "a.test"})
+                response = connection.getresponse()
+                headers = response.getheaders()
+                body = response.read()
+                finished = time.time()
+                if response.status == 200:
+                    servers = [value for name, value in headers if name.lower() == "server"]
+                    dates = [value for name, value in headers if name.lower() == "date"]
+                    if servers != [f"silly/{version}"]:
+                        raise RuntimeError(f"staged live Server differs from release: {servers}")
+                    if len(dates) != 1:
+                        raise RuntimeError(f"staged live response Date multiplicity: {dates}")
+                    observed = email.utils.parsedate_to_datetime(dates[0]).timestamp()
+                    if not started - 2 <= observed <= finished + 2:
+                        raise RuntimeError(f"staged live Date falls outside client bracket: {dates[0]}")
+                    expected = (root / "example/a/index.txt").read_bytes()
+                    if body != expected:
+                        raise RuntimeError("staged live example body differs")
+                    return
+            except (OSError, http.client.HTTPException):
+                pass
+            finally:
+                connection.close()
+            time.sleep(0.02)
+        raise RuntimeError("staged server did not serve its example")
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+            process.wait(timeout=10)
+        config.unlink(missing_ok=True)
 
 
 def checkout(source: Path, destination: Path) -> None:
@@ -82,6 +140,7 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
             run([str(binary), "--list-directives"], cwd=root, env=runtime_env)
             config = root / "example/silly.conf"
             run([str(binary), "-t", "-c", str(config)], cwd=root, env=runtime_env)
+            live_release_identity(binary, root, version, runtime_env)
             return digest(binary), version_report
 
 

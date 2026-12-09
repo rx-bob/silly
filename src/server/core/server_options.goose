@@ -2,8 +2,10 @@ namespace silly;
 
 import quill from "../../../vendors/quill";
 
+import src.http.response.response_identity_options;
 import src.http2.session.streams;
 import src.observability.status.options;
+import src.request.headers.headers;
 import src.server.connection.server_errors;
 import src.server.core.server_diagnostics;
 import src.server.core.server_http2_options;
@@ -255,6 +257,8 @@ struct ServerOptions {
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
     server_timing_enabled: bool = false,
+    response_identity: ResponseIdentityOptions = ResponseIdentityOptions {
+    },
     status_owner: i64 = 0,
     status_expected: i64 = 1,
     status_listener_count: i64 = 1,
@@ -319,6 +323,9 @@ struct ServerResult {
 }
 
 fn valid_server_options(options: ServerOptions) -> bool {
+    if !valid_header_value(options.response_identity.name) {
+        return false;
+    }
     if options.status_modules < 0 || (options.status_modules & STATUS_ALL) != options.status_modules
         || options.status_expected < 1 || options.status_expected > 4
         || options.status_owner < 0 || options.status_owner >= options.status_expected

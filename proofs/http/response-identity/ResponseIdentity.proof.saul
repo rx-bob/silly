@@ -1,0 +1,30 @@
+require "LAWS"
+
+implement ResponseIdentity
+  def init() : StepResult(ResponseIdentity)
+    StepResult.accepted(ResponseIdentity.new(mode: 0, upstream: false, configured: false, server_input: 0, date_input: 0, missing_date: false, final: false, clock_valid: false, sample: 0, available_budget: true, server_output: 0, date_output: 0, server_count: 0, date_count: 0, format_calls: 0, unrelated_count: 2, published: false, atomic: true, frozen_date: 0, current_date: 0))
+  end
+
+  on select(mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool) do
+    guard mode <= 2 and server_input <= 2 and date_input <= 2, :input
+    self.with(mode: mode, upstream: upstream, configured: configured, server_input: server_input, date_input: date_input, missing_date: missing_date, final: final, clock_valid: clock_valid, sample: sample, available_budget: available_budget, server_output: if final and mode == 0 and configured then 1 else if final and mode == 2 and upstream and server_input > 0 then 2 else 0 end end, date_output: if not final then 0 else if date_input == 1 then 1 else if date_input == 2 then 2 else if (not upstream or missing_date) and clock_valid then 3 else 0 end end end end, server_count: if final and mode == 0 and configured then 1 else if final and mode == 2 and upstream and server_input > 0 then 1 else 0 end end, date_count: if final and (date_input > 0 or ((not upstream or missing_date) and clock_valid)) then 1 else 0 end, format_calls: if final and date_input == 0 and (not upstream or missing_date) and clock_valid then 1 else 0 end, unrelated_count: 2, published: available_budget, atomic: true, current_date: sample)
+  end
+
+  on freeze(date: Nat) do
+    self.with(frozen_date: date, current_date: date, sample: date)
+  end
+
+  on tick(date: Nat) do
+    self.with(current_date: date, sample: date)
+  end
+end
+
+proof :server_source_follows_global_mode do |s,mode,upstream,configured,server_input,date_input,missing_date,final,clock_valid,sample,available_budget| qed end
+proof :date_presence_precedes_generation do |s,mode,upstream,configured,server_input,date_input,missing_date,final,clock_valid,sample,available_budget| qed end
+proof :formatter_runs_only_for_generated_date do |s,mode,upstream,configured,server_input,date_input,missing_date,final,clock_valid,sample,available_budget| qed end
+proof :date_field_count_matches_presence do |s,mode,upstream,configured,server_input,date_input,missing_date,final,clock_valid,sample,available_budget| qed end
+proof :nonidentity_fields_keep_multiplicity do |s,mode,upstream,configured,server_input,date_input,missing_date,final,clock_valid,sample,available_budget| qed end
+proof :nonfinal_is_inert do |s,mode,upstream,configured,server_input,date_input,missing_date,final,clock_valid,sample,available_budget| qed end
+proof :failed_encoding_does_not_publish_partial_head do |s,mode,upstream,configured,server_input,date_input,missing_date,final,clock_valid,sample,available_budget| qed end
+proof :frozen_head_survives_clock_change do |s,date| qed end
+proof :freeze_captures_published_date do |s,date| qed end

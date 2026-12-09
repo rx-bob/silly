@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.http.response.response_identity;
 import src.runtime.core.runtime_control;
 import src.runtime.core.runtime_routes;
 import src.runtime.execution.executor;
@@ -119,6 +120,8 @@ fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDri
     let fds: i32[1] = [start.wake];
     let interests: i32[1] = [silly_transport::READ];
     var events: i32[1] = [0];
+    var date_cache: ResponseDateCache[1] = [ResponseDateCache {
+        }];
     while true {
         let notification = silly_transport::drain_wake(control);
         let stop, stopping = qpoll<LaneStop<Tag>>();
@@ -161,7 +164,7 @@ fn executor_lane_loop<Tag, R, A, H, L, E>(start: LaneStart, driver: LifecycleDri
                         ..
                     });
             } else {
-                let reply = execute_lane_work(start, task.work, driver, hooks, H, L, E);
+                let reply = execute_lane_work(start, task.work, driver, hooks, date_cache, H, L, E);
                 deliver_lane_reply(start, reply);
             }
             continue;

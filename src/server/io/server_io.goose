@@ -193,7 +193,7 @@ fn continue_request_body<D, H, E, O>(connection: Connection&, buffers: Connectio
         const interim_fields: HeaderView[0] = [];
         let error = write_informational_head(interim, 100, interim_fields, parsed.http_minor, buffers.head.len);
         if error != ResponseError.None {
-            build_failure(connection, buffers.head, parsed.http_minor);
+            build_failure(connection, buffers, options, parsed.http_minor);
             return;
         }
         copy_server_bytes(buffers.head, interim);

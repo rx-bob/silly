@@ -11,6 +11,7 @@ struct StreamMetadata {
     trailer_limit_bytes: i64 = 0,
     close: bool = false,
     replace_headers: bool = false,
+    upstream: bool = false,
     header_fields: HeaderField[..128] = [],
     header_bytes: u8[..16384] = [],
     status: i32 = 200,

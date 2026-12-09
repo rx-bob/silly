@@ -155,6 +155,9 @@ Save this as `silly.conf`:
 ```yaml
 listen: 8080
 max-connections: 8
+server-name: example-edge
+send-server-name: ON
+proxy.emit-missing-date-header: ON
 hosts:
   localhost:
     paths:
@@ -258,6 +261,47 @@ The preparation ceilings are:
 | Listener host | 255 bytes |
 | Unique listener endpoints | 4 |
 | Resource path / prefix | 4096 / 8192 bytes |
+
+## Response identity
+
+The three response identity directives are global and accept scalar values:
+
+```yaml
+server-name: example-edge
+send-server-name: ON
+proxy.emit-missing-date-header: ON
+```
+
+When omitted, Silly sends `Server: silly/source` from a source build and
+`Server: silly/<release-version>` from a staged release. It adds a current UTC
+`Date` to final responses. `send-server-name` accepts `ON`, `OFF`, or
+`PRESERVE` case-insensitively. `ON` replaces any application or upstream
+`Server` with the configured `server-name`; `OFF` suppresses it; `PRESERVE`
+keeps the first eligible upstream value and does not add a local value. An
+explicit empty `server-name: ''` with `ON` suppresses the automatic `Server`
+field. `proxy.emit-missing-date-header` defaults to `ON`; setting it to `OFF`
+keeps upstream responses without a `Date` field while local final responses
+still receive one. The first existing `Date`, including an empty field, is
+preserved; duplicate Date or preserved Server fields are normalized to a
+singleton. Informational responses, upgrade handshakes and trailers are not
+affected. UTC formatting is cached per I/O owner or executor lane; a failed
+wall-clock observation omits only the automatic Date. If a generated error
+cannot fit within the configured head limits or the peer’s header list limit
+with the identity fields, Silly attempts a minimal error without those fields
+and otherwise closes or resets the stream. The ACME challenge listener uses the
+same generation's server identity.
+
+Goose embeddings set the policy once with
+`ServerOptions.response_identity` or `RuntimeOptions.worker.response_identity`.
+For example:
+
+```goose
+response_identity: silly::ResponseIdentityOptions {
+    name: "example-edge",
+    mode: silly::ServerNameMode.On,
+    emit_missing_proxy_date: true,
+},
+```
 
 Route registration also applies the existing route segment, host and storage
 limits. The 64 KiB document allowance includes whitespace and comments.

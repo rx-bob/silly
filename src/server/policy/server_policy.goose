@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.http.response.response_identity;
 import src.server.connection.connection;
 import src.server.core.server_options;
 import src.server.io.server_body;
@@ -59,14 +60,18 @@ fn prepare_preflight(connection: Connection&, buffers: ConnectionBuffers, option
         report_request_failure(connection, error_destination(options), "serialization", true, 500,
             RequestFailureCodes {
             });
-        build_failure(connection, buffers.head, minor);
+        build_failure(connection, buffers, options, minor);
         return;
     }
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
         report_request_failure(connection, error_destination(options), "serialization", true, 500,
             RequestFailureCodes {
             });
-        build_failure(connection, buffers.head, minor);
+        build_failure(connection, buffers, options, minor);
+        return;
+    }
+    if select_response_identity(response, buffers.identity, buffers.date_cache) != ResponseError.None {
+        build_failure(connection, buffers, options, minor);
         return;
     }
     let error = stage_reply(connection, buffers, response, ResponseWireOptions {
@@ -79,6 +84,6 @@ fn prepare_preflight(connection: Connection&, buffers: ConnectionBuffers, option
         report_request_failure(connection, error_destination(options), "serialization", true, 500,
             RequestFailureCodes {
             });
-        build_failure(connection, buffers.head, minor);
+        build_failure(connection, buffers, options, minor);
     }
 }

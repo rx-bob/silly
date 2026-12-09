@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.http.response.response_identity;
+import src.http.response.response_identity_options;
 import src.server.connection.connection;
 import src.server.core.server_options;
 
@@ -14,6 +16,9 @@ struct ConnectionBuffers {
     request: u8[:],
     staging: u8[:],
     hooks: HookState&,
+    identity: ResponseIdentityOptions = ResponseIdentityOptions {
+    },
+    date_cache: ResponseDateCache[:] = EMPTY_RESPONSE_DATE_CACHE,
     informational: u8[:] = EMPTY_INFORMATIONAL_STORAGE,
     access_headers: HeaderField[:] = EMPTY_ACCESS_HEADER_STORAGE,
 }

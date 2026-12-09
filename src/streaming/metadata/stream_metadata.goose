@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.http.response.response_identity;
 import src.streaming.core.stream_driver;
 
 fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,
@@ -67,6 +68,10 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
         connection.timing[0].proxy = metadata.proxy_timing_early;
     }
 
+    let identity_error = select_response_identity(response, buffers.identity, buffers.date_cache, metadata.upstream);
+    if identity_error != ResponseError.None {
+        return identity_error;
+    }
     let plan = prepare_timed_h1_head(wire, response, options, slot.retained_cap, connection);
     if plan.error != ResponseError.None {
         return plan.error;

@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.http.response.response_identity;
 import src.observability.status.counters;
 import src.server.connection.connection;
 import src.server.core.server_executor;
@@ -10,6 +11,7 @@ import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_body;
 import src.server.policy.server_request_errors;
+import src.streaming.stream_flow.stream_stage;
 
 type BufferedContext = Context<NoState, NoStream>;
 
@@ -113,6 +115,17 @@ fn prepare_application_informational(connection: Connection&, buffers: Connectio
 
 fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
+    return application_reply_with(connection, buffers, options, request, wire_options, driver,
+        H, O, select_application_response_identity);
+}
+
+fn select_application_response_identity<D>(driver: D&, response: Response&,
+    buffers: ConnectionBuffers) -> ResponseError {
+    return select_response_identity(response, buffers.identity, buffers.date_cache);
+}
+
+fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
     var fields: HeaderField[>..] = [];
     var headers: u8[>..] = [];
     var output: u8[>..] = [];
@@ -158,7 +171,10 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
     if failure.error != ResponseError.None {
         return failure;
     }
-    let policy_error = apply_response_policy(response, connection.response_policy);
+    var policy_error = apply_response_policy(response, connection.response_policy);
+    if policy_error == ResponseError.None && !identity_deferred(driver, response) {
+        policy_error = Select(driver, response, buffers);
+    }
     if policy_error != ResponseError.None {
         return ResponseFailure {
             kind: ResponseFailureKind.Serialization,
@@ -171,6 +187,10 @@ fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffer
     if error == ResponseError.None && connection.completion.selection == CompletionSelection.Generated {
         status_generated(buffers.hooks.status_source, response.status);
     }
+    return serialization_failure(error);
+}
+
+fn serialization_failure(error: ResponseError) -> ResponseFailure {
     return ResponseFailure {
         kind: if error == ResponseError.None {
             ResponseFailureKind.None
@@ -209,17 +229,21 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     };
     E(response, scoped_response_failure(connection, buffers.input, failure));
     if response_failure(response).error != ResponseError.None {
-        build_failure(connection, buffers.head, wire_options.http_minor);
+        build_failure(connection, buffers, options, wire_options.http_minor);
         return;
     }
     let minor = wire_options.http_minor;
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
-        build_failure(connection, buffers.head, minor);
+        build_failure(connection, buffers, options, minor);
+        return;
+    }
+    if select_response_identity(response, buffers.identity, buffers.date_cache) != ResponseError.None {
+        build_failure(connection, buffers, options, minor);
         return;
     }
     let error = stage_reply(connection, buffers, response, wire_options, options.response_head_bytes_max);
     if error != ResponseError.None {
-        build_failure(connection, buffers.head, minor);
+        build_failure(connection, buffers, options, minor);
     }
 }
 
@@ -283,40 +307,52 @@ fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Re
     return ResponseError.None;
 }
 
-fn build_head_error(connection: Connection&, head: u8[:], result: HeadResult) {
-    build_status_error(connection, head, head_status(result));
-}
-
-fn build_status_error(connection: Connection&, head: u8[:], status: i32) {
-    connection.close_after_reply = true;
-    connection.completion.status = status;
-    assert(status >= 400);
-    let bytes = str("HTTP/1.", connection.http_minor, " ", status, " ", response_reason(status),
-        "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    copy_server_bytes(head, bytes);
-    connection.head_bytes = bytes.len;
-    connection.terminal_bytes = 0;
-    connection.terminal_sent = 0;
-    connection.timing_pending = false;
-    connection.body_bytes = 0;
-    connection.head_sent = 0;
-    connection.body_sent = 0;
-    connection.phase = ConnectionPhase.Writing;
-}
-
-fn build_failure(connection: Connection&, head: u8[:], http_minor: i32 = 1) {
+fn build_failure(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
+    http_minor: i32 = 1) {
     connection.completion.status = 500;
     connection.close_after_reply = true;
-    let bytes = str("HTTP/1.", http_minor,
-        " 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    copy_server_bytes(head, bytes);
-    connection.head_bytes = bytes.len;
+    connection.head_bytes = 0;
     connection.terminal_bytes = 0;
     connection.terminal_sent = 0;
     connection.timing_pending = false;
     connection.body_bytes = 0;
     connection.head_sent = 0;
     connection.body_sent = 0;
+    var fields: HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = Response {
+        limits: options.limits,
+        header_fields: fields,
+        header_bytes: headers,
+        output: output,
+        phase: ResponsePhase.Prepared,
+        status: 500,
+        ..
+    };
+    var wire: u8[>..] = [];
+    let cap = min(options.response_head_bytes_max, buffers.head.len);
+    let wire_options = ResponseWireOptions {
+        http_minor: http_minor,
+        ..
+    };
+    if select_response_identity(response, buffers.identity, buffers.date_cache) == ResponseError.None {
+        let plan = prepare_response_head(wire, response, wire_options, cap);
+        if plan.error == ResponseError.None {
+            copy_server_bytes(buffers.head, wire);
+            connection.head_bytes = wire.len;
+            connection.phase = ConnectionPhase.Writing;
+            return;
+        }
+    }
+    let minimal = str("HTTP/1.", http_minor,
+        " 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    if minimal.len > cap {
+        release_connection(connection);
+        return;
+    }
+    copy_server_bytes(buffers.head, minimal);
+    connection.head_bytes = minimal.len;
     connection.phase = ConnectionPhase.Writing;
 }
 
@@ -360,6 +396,8 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
         request: storage.request[request_start..request_start + options.limits.body_bytes_max],
         staging: storage.staging[staging_start..staging_start + server_read_bytes(options)],
         hooks: storage.hooks,
+        identity: storage.http2.identity,
+        date_cache: storage.http2.date_cache,
         informational: storage.informational[min(storage.informational.len,
             index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
             + 1) * server_h1_informational_capacity(options))],

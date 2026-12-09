@@ -2,6 +2,7 @@ namespace silly;
 
 import src.http2.session.connection;
 import src.http2.session.frame_events;
+import src.http2.session.response.stream_head;
 import src.http2.session.responses;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
@@ -84,7 +85,7 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
         request.timing_head_bytes = plan.timing_head_bytes;
         request.timing_cap = stage.header_limit;
         if plan.error != ResponseError.None
-            || (response.trailer_count > 0 && request.header_block.len > stage.header_limit) {
+            || request.header_block.len > stage.header_limit {
             return false;
         }
         slot.trailers_eligible = plan.trailers_eligible;
@@ -113,61 +114,6 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
     request.stream_input = stage.input && slot.input_enabled && !request.output_finished;
     request.stream_dispatched = true;
     h2_mark_ready(owner, session, stage.key);
-    return true;
-}
-
-fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, session: H2ConnectionState&) -> bool {
-    let metadata = slot.producer.continuation.metadata;
-    var fields: HeaderField[>..] = [];
-    var bytes: u8[>..] = [];
-    var output: u8[>..] = [];
-    var response = Response {
-        limits: slot.retained_limits,
-        header_fields: fields,
-        header_bytes: bytes,
-        output: output,
-        phase: ResponsePhase.Prepared,
-        status: metadata.status,
-        mode: ResponseBodyMode.Stream,
-        ..
-    };
-    if restore_stream_headers(slot, response) != ResponseError.None {
-        return false;
-    }
-    var options = ResponseWireOptions {
-        request_method: slot.request_method,
-        stream_length: metadata.representation_length,
-        ..
-    };
-    if slot.request_method == "HEAD" || metadata.status == 304 {
-        options.representation_length = metadata.representation_length;
-    }
-    if request.timing.len > 0 && request.policy.server_timing != ServerTiming.Off {
-        request.timing[0].proxy = metadata.proxy_timing_early;
-    }
-    let plan = h2_encode_timed_response(response, options, request.header_block, request.timing, H2TimingOptions {
-            peer_limit: session.settings.max_header_list_size,
-            mode: request.policy.server_timing,
-            cap: slot.retained_cap,
-            ..
-        });
-    request.timing_pending = plan.timing_pending;
-    request.timing_head_bytes = plan.timing_head_bytes;
-    request.timing_cap = slot.retained_cap;
-    if plan.error != ResponseError.None
-        || (response.trailer_count > 0 && request.header_block.len > slot.retained_cap) {
-        return false;
-    }
-    slot.fixed_remaining = plan.body_bytes;
-    slot.trailers_eligible = plan.trailers_eligible;
-    if !retain_completion_metadata(slot, response) {
-        return false;
-    }
-    slot.deferred = false;
-    request.response_ready = true;
-    request.response_header_list = plan.header_list_bytes;
-    request.output_finished = plan.body_bytes == 0 && !slot.trailers_eligible;
-    request.completion.status = metadata.status;
     return true;
 }
 
@@ -357,7 +303,7 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
         if !producer.continuation.metadata.ready {
             return !terminal(producer.continuation);
         }
-        if !h2_finalize_stream_head(slot, request, session) {
+        if !h2_finalize_stream_head(slot, request, session, owner) {
             return false;
         }
     }
@@ -475,8 +421,19 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 configured_fields: driver.lifecycle.plan.early_fields,
                 configured_bytes: driver.lifecycle.plan.bytes,
             }, F) {
+            let before_final = slot.deferred && !request.response_started && !request.header_started;
             cancel_stream_slot(slot, F);
             h2_remove_producer(storage.http2.streams, index);
+            if before_final {
+                request.stream_output = false;
+                request.output_finished = true;
+                request.discard_body = true;
+                h2_release_streaming_permit(session, request);
+                if h2_minimal_error(storage.http2, session, key, options, 500) {
+                    h2_update_stream_credit(session, storage.http2.streams.slots[index], request);
+                    continue;
+                }
+            }
             h2_reset_request(storage.http2, session, key.stream_id, 2, driver, storage.hooks, O);
         } else {
             if server_timer_before && !h2_stream_after_timer(slot)

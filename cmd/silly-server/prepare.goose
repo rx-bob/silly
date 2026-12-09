@@ -12,6 +12,7 @@ import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
 import managed.supervisor;
+import response_identity;
 import site;
 import ticket_file;
 import tls.ocsp;
@@ -79,6 +80,8 @@ root struct PreparedSite {
     has_address: bool = false,
     max_connections: i64 = default_connections_max(),
     executor_options: silly::FileExecutorOptions = standalone_executor_options(),
+    response_identity: silly::ResponseIdentityOptions = silly::ResponseIdentityOptions {
+    },
     max_connections_mark: PrepareResult = PrepareResult {
     },
     tls_chain_path: u8[..4096] = [],
@@ -140,6 +143,7 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
         accepts_per_turn = prepared.max_connections;
     }
     return silly::ServerOptions {
+        response_identity: prepared.response_identity,
         tls_provider: if prepared.tls_context.handle != 0 {
             silly_tls::dispatch()
         } else {
@@ -307,6 +311,7 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
 }
 
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {
+    prepared.response_identity = prepared_response_identity(config);
     prepared.tickets = config.tickets;
     if config.tls_enabled && config.tickets.enabled && config.tickets.store_file {
         prepared.tickets.service_uid = ticket_file_service_uid(config.user_name);

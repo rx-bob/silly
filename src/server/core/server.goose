@@ -4,6 +4,7 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.http.response.response_identity;
 import src.http2.session.connection;
 import src.http2.session.driver;
 import src.observability.status.counters;
@@ -275,9 +276,14 @@ fn bind_owner_timing(connections: Connection[:], timing: TimingFacts[:], options
 
 fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage&) -> ServerResult {
-    let demand = status_storage_demand(options, http2.requests.len);
+    var date_cache: ResponseDateCache[1] = [ResponseDateCache {
+        }];
+    var owner = copy(http2);
+    owner.date_cache = date_cache;
+    owner.identity = options.response_identity;
+    let demand = status_storage_demand(options, owner.requests.len);
     if demand.sources == 0 {
-        return run_owned_http1_storage(options, listeners, wake, driver, hooks, copy(http2), O, Loop);
+        return run_owned_http1_storage(options, listeners, wake, driver, hooks, copy(owner), O, Loop);
     }
     var status: StatusSource[..] = [..demand.sources];
     status.resize(demand.sources, StatusSource {
@@ -314,7 +320,7 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly
         source.h2_phases = h2_phases;
         serving_hooks.status_source .= source;
     }
-    return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(http2), O, Loop);
+    return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(owner), O, Loop);
 }
 
 fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,

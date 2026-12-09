@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[19] = [
+const DIRECTIVES: DirectiveEntry[22] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -96,6 +96,21 @@ const DIRECTIVES: DirectiveEntry[19] = [
     },
     DirectiveEntry {
         name: "pid-file",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.emit-missing-date-header",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "send-server-name",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "server-name",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

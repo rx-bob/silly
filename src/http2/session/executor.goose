@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.http.response.response_identity;
 import src.http2.hpack.hpack;
 import src.http2.session.connection;
 import src.http2.session.requests;
@@ -77,6 +78,7 @@ fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStor
 }
 
 struct H2LaneResponse {
+    date_cache: ResponseDateCache[:] = EMPTY_RESPONSE_DATE_CACHE,
     options: ServerOptions,
     hooks: HookState&,
     policy: ResponsePolicyState,
@@ -87,7 +89,7 @@ struct H2LaneResponse {
 }
 
 fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
-    hooks: HookState&, options: ServerOptions) -> LaneReply {
+    hooks: HookState&, options: ServerOptions, date_cache: ResponseDateCache[:]) -> LaneReply {
     var reply = LaneReply {
         key: work.key,
         completion: work.completion,
@@ -131,6 +133,7 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
     return h2_lane_response(driver, request, reply, H2LaneResponse {
             options: options,
             hooks: hooks,
+            date_cache: date_cache,
             policy: work.response_policy,
             peer_limit: work.peer_header_list_limit,
             head_limit: start.options.response_head_bytes_max,
@@ -211,6 +214,10 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         reply.outcome = ExecutionOutcome.Unavailable;
         return reply;
     }
+    if select_response_identity(response, lane.options.response_identity, lane.date_cache) != ResponseError.None {
+        reply.outcome = ExecutionOutcome.OutputLimit;
+        return reply;
+    }
     return encode_h2_lane_response(response, request.method, reply, lane);
 }
 
@@ -270,11 +277,18 @@ fn h2_execution_failure<E>(owner: H2OwnerStorage&, session: H2ConnectionState&, 
         ..
     };
     E(response, failure);
-    if response_failure(response).error != ResponseError.None
-        || apply_response_policy(response, request.policy) != ResponseError.None {
-        return false;
+    let status = execution_status(outcome);
+    if response_failure(response).error == ResponseError.None
+        && apply_response_policy(response, request.policy) == ResponseError.None
+        && select_response_identity(response, owner.identity, owner.date_cache) == ResponseError.None {
+        if h2_stage_buffered_response(owner, session, key, response, request.completion.method,
+            H2StageTiming {
+                cap: options.response_head_bytes_max, ..
+            }) {
+            return true;
+        }
     }
-    return h2_stage_buffered_response(owner, session, key, response, request.completion.method);
+    return h2_minimal_error(owner, session, key, options, status);
 }
 
 fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions, executor: ExecutorOwner&,

@@ -81,6 +81,7 @@ fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError
     guard metadata else {
         return ClientError.Invalid;
     }
+    metadata.upstream = false;
     var forwarded = forward_response_headers(state.head);
     if forwarded.error != ClientError.None {
         return forwarded.error;
@@ -129,6 +130,7 @@ fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError
             return ClientError.Limit;
         }
     }
+    metadata.upstream = true;
     metadata.ready = true;
     return ClientError.None;
 }
@@ -381,6 +383,10 @@ fn proxy_error_step(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::S
             };
         }
         metadata.status = state.error_response.status;
+        metadata.upstream = false;
+        metadata.header_fields.clear();
+        metadata.header_bytes.clear();
+        metadata.trailer_count = 0;
         if state.capture_timing && state.upstream.token != 0 {
             let latest = snapshot(state.upstream, state.capture_timing);
             proxy_update_timing(state, latest);

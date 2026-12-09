@@ -2,11 +2,14 @@ namespace silly;
 
 import quill from "../../../vendors/quill";
 
+import src.http.response.response_identity_options;
 import src.runtime.execution.executor_types;
 
 let IO_WORKERS_MAX = 4;
 
 struct WorkerOptions {
+    response_identity: ResponseIdentityOptions = ResponseIdentityOptions {
+    },
     log_config: quill::Config = DEFAULT_SERVER_LOG,
     log_selection: ServerLog = ServerLog.Configured,
     resolved_logger: quill::Logger = DISABLED_LOGGER,
@@ -62,6 +65,7 @@ struct RuntimeOptions {
 
 fn worker_server_options(options: WorkerOptions) -> ServerOptions {
     var server = ServerOptions {
+        response_identity: options.response_identity,
         log_config: options.log_config,
         log_selection: options.log_selection,
         resolved_logger: options.resolved_logger,
@@ -108,6 +112,7 @@ fn worker_server_options(options: WorkerOptions) -> ServerOptions {
 
 fn worker_options(options: ServerOptions) -> WorkerOptions {
     return WorkerOptions {
+        response_identity: options.response_identity,
         log_config: options.log_config,
         log_selection: options.log_selection,
         resolved_logger: options.resolved_logger,
