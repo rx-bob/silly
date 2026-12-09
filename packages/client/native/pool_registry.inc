@@ -39,9 +39,6 @@ static void backend_destroy(struct backend_pool *pool) {
     if (!pool) {
         return;
     }
-    if (pool->share) {
-        curl_share_cleanup(pool->share);
-    }
     free(pool->urls);
     free(pool->offsets);
     free(pool->name);
@@ -52,12 +49,107 @@ static void backend_destroy(struct backend_pool *pool) {
     free(pool);
 }
 
+static struct backend_pool *backend_direct_origin(const char *url) {
+    size_t url_length = strlen(url);
+    size_t scheme_length;
+    const char *scheme;
+    if (!strncasecmp(url, "http://", 7)) {
+        scheme = "http://";
+        scheme_length = 7;
+    } else if (!strncasecmp(url, "https://", 8)) {
+        scheme = "https://";
+        scheme_length = 8;
+    } else {
+        return NULL;
+    }
+    size_t authority_end = scheme_length;
+    size_t host_start = scheme_length;
+    while (authority_end < url_length && url[authority_end] != '/' &&
+        url[authority_end] != '?' && url[authority_end] != '#') {
+        if ((uint8_t)url[authority_end] < 33) {
+            return NULL;
+        }
+        if (url[authority_end] == '@') {
+            host_start = authority_end + 1;
+        }
+        ++authority_end;
+    }
+    if (host_start >= authority_end) {
+        return NULL;
+    }
+    char origin[CLIENT_URL + 1];
+    memcpy(origin, scheme, scheme_length);
+    size_t origin_length = scheme_length;
+    for (size_t i = scheme_length; i < host_start; ++i) {
+        origin[origin_length++] = url[i];
+    }
+    for (size_t i = host_start; i < authority_end; ++i) {
+        origin[origin_length++] = (char)tolower((unsigned char)url[i]);
+    }
+    origin[origin_length] = 0;
+    for (size_t i = 0; i < client_pool.direct_backend_count; ++i) {
+        struct backend_pool *pool = client_pool.direct_backends[i];
+        if (pool && strlen(pool->name) == origin_length &&
+            !memcmp(pool->name, origin, origin_length)) {
+            return pool;
+        }
+    }
+    size_t owner_index = client_pool.direct_backend_count;
+    if (owner_index >= CLIENT_SLOTS) {
+        owner_index = CLIENT_SLOTS;
+        for (size_t i = 0; i < client_pool.direct_backend_count; ++i) {
+            struct backend_pool *candidate = client_pool.direct_backends[i];
+            if (!candidate || (!candidate->direct_refs && !candidate->leased &&
+                                  !candidate->sockets)) {
+                if (candidate) {
+                    backend_destroy(candidate);
+                }
+                client_pool.direct_backends[i] = NULL;
+                owner_index = i;
+                break;
+            }
+        }
+    }
+    if (owner_index >= CLIENT_SLOTS) {
+        return NULL;
+    }
+    struct backend_pool *pool = calloc(1, sizeof *pool);
+    if (!pool) {
+        return NULL;
+    }
+    atomic_init(&pool->sockets, 0);
+    pool->name = strdup(origin);
+    pool->urls = calloc(origin_length + 2, 1);
+    pool->offsets = calloc(1, sizeof *pool->offsets);
+    pool->lengths = calloc(1, sizeof *pool->lengths);
+    pool->authorities = calloc(1, sizeof *pool->authorities);
+    pool->weights = calloc(1, sizeof *pool->weights);
+    pool->leases = calloc(1, sizeof *pool->leases);
+    if (!pool->name || !pool->urls || !pool->offsets || !pool->lengths ||
+        !pool->authorities || !pool->weights || !pool->leases) {
+        backend_destroy(pool);
+        return NULL;
+    }
+    memcpy(pool->urls, origin, origin_length);
+    pool->count = 1;
+    pool->offsets[0] = 0;
+    pool->lengths[0] = origin_length;
+    pool->authorities[0] = origin_length;
+    pool->weights[0] = 1;
+    client_pool.direct_backends[owner_index] = pool;
+    if (owner_index == client_pool.direct_backend_count) {
+        ++client_pool.direct_backend_count;
+    }
+    return pool;
+}
+
 static struct backend_pool *backend_allocate(
     client_bytes name, client_bytes urls, client_ints fields, int64_t count) {
     struct backend_pool *pool = calloc(1, sizeof *pool);
     if (!pool) {
         return NULL;
     }
+    atomic_init(&pool->sockets, 0);
     pool->count = count;
     pool->mode = fields.data[0];
     pool->name = calloc((size_t)name.len + 1, 1);
@@ -201,6 +293,10 @@ int64_t silly_client_pool_test_metrics(int64_t epoch, client_ints output) {
         output.data[13] = client_pool.metrics_pregrant_retry;
         output.data[14] = client_pool.metrics_postgrant_failure;
         output.data[15] = client_pool.metrics_idle_miss;
+    }
+    if (output.len >= 18) {
+        output.data[16] = atomic_load(&client_pool.metrics_peak_idle);
+        output.data[17] = atomic_load(&client_pool.metrics_peak_backend_sockets);
     }
     pthread_mutex_unlock(&client_lock);
     return 1;

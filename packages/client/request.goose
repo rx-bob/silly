@@ -97,16 +97,30 @@ fn request_headers(out: u8[>..]&, options: RequestOptions) -> ClientError {
 
 fn submit_request(client: Client, url: u8[:], options: RequestOptions = RequestOptions {
     }) -> ClientSubmitResult {
-    return submit_request_hop(client, url, options, 0, false);
+    return submit_request_hop(client, url, options, NativeSubmitOptions {
+            hops: 0,
+            capture_proxy_timing: false,
+            keepalive_timeout_ms: 0,
+            pool: 0
+        });
 }
 
 fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
-    capture_proxy_timing: bool, pool: i64 = 0) -> ClientSubmitResult {
-    return submit_request_hop(client, url, options, 0, capture_proxy_timing, pool);
+    capture_proxy_timing: bool, keepalive_timeout_ms: i64 = 2000,
+    pool: i64 = 0) -> ClientSubmitResult {
+    return submit_request_hop(client, url, options, NativeSubmitOptions {
+            hops: 0,
+            capture_proxy_timing: capture_proxy_timing,
+            keepalive_timeout_ms: keepalive_timeout_ms,
+            pool: pool
+        });
 }
 
-fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops: i64,
-    capture_proxy_timing: bool, pool: i64 = 0) -> ClientSubmitResult {
+fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
+    admission: NativeSubmitOptions) -> ClientSubmitResult {
+    let hops = admission.hops;
+    let capture_proxy_timing = admission.capture_proxy_timing;
+    let pool = admission.pool;
     if options.method.len > 32 || !request_token(options.method) || options.body_length < - 1
         || options.correlation.len > 128 {
         outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
@@ -138,6 +152,7 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops:
         NativeSubmitOptions {
             hops: hops,
             capture_proxy_timing: capture_proxy_timing,
+            keepalive_timeout_ms: admission.keepalive_timeout_ms,
             pool: pool
         });
 }
@@ -145,6 +160,7 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops:
 struct NativeSubmitOptions {
     hops: i64,
     capture_proxy_timing: bool,
+    keepalive_timeout_ms: i64,
     pool: i64,
 }
 
@@ -170,7 +186,7 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
             }
         } else {
             0
-        }];
+        }, admission.keepalive_timeout_ms];
     if options.capture_informational {
         settings[4] += 4;
     }

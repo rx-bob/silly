@@ -38,7 +38,12 @@ fn follow_redirect(client: Client, parent: ClientRequest, approved_url: u8[:],
             ..
         };
     }
-    var next = submit_request_hop(client, approved_url, options, parent.redirect_hops + 1, false);
+    var next = submit_request_hop(client, approved_url, options, NativeSubmitOptions {
+            hops: parent.redirect_hops + 1,
+            capture_proxy_timing: false,
+            keepalive_timeout_ms: 0,
+            pool: 0
+        });
     if next.ok {
         next.request.redirect_hops = parent.redirect_hops + 1;
     }

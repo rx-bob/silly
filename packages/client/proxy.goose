@@ -17,7 +17,8 @@ import silly;
 fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOptions) -> silly::ResponseError {
     if options.inspection_bytes_max < 0 || options.inspection_bytes_max > 32768
         || options.poll_interval_ms < 1 || options.poll_interval_ms > 1000
-        || options.pending_bytes_max < 1 || options.pending_bytes_max > 4096 {
+        || options.pending_bytes_max < 1 || options.pending_bytes_max > 4096
+        || options.keepalive_timeout_ms < 0 || options.keepalive_timeout_ms > 2147483647 {
         return silly::ResponseError.InvalidLimits;
     }
     let capture_informational = silly::informational_enabled(ctx);
@@ -145,7 +146,8 @@ fn proxy_destination(client: Client, request: silly::Request, options: ProxyOpti
                 ..
             };
         }
-        return submit_proxy_request(client, request.target[start..], outgoing, capture_timing, pool.id);
+        return submit_proxy_request(client, request.target[start..], outgoing, capture_timing,
+            options.keepalive_timeout_ms, pool.id);
     }
     if options.target_url.len == 0 {
         return ClientSubmitResult {
@@ -154,5 +156,6 @@ fn proxy_destination(client: Client, request: silly::Request, options: ProxyOpti
             ..
         };
     }
-    return submit_proxy_request(client, options.target_url, outgoing, capture_timing);
+    return submit_proxy_request(client, options.target_url, outgoing, capture_timing,
+        options.keepalive_timeout_ms);
 }
