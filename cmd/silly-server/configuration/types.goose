@@ -52,7 +52,18 @@ struct TicketSettings {
     },
 }
 
+struct OcspSettings {
+    source: u8[..4096] = [],
+    interval_seconds: i64 = 14400,
+    max_failures: i64 = 3,
+    command: u8[..4096] = [],
+    mark: ConfigMark = ConfigMark {
+    },
+}
+
 struct HostConfig {
+    ocsp: OcspSettings = OcspSettings {
+    },
     acme_name: u8[..253] = [],
     tls_chain_path: u8[..4096] = [],
     tls_key_path: u8[..4096] = [],

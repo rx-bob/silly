@@ -877,3 +877,97 @@ a two-host configuration, reload it under traffic, attempt a failing reload,
 observe in-flight requests draining and new clients using the selected
 generation, then renew a certificate against a test CA. This phase check is
 pending.
+
+### OCSP certificate status
+
+Standalone TLS accepts the global `num-ocsp-updaters` (default 10)
+and the following keys in a `listen.ssl` mapping:
+
+- `ocsp-update-interval`: nonnegative seconds, default 14400 (four hours).
+  Zero disables status updates and the associated TLS callback.
+- `ocsp-max-failures`: nonnegative count of temporary failures tolerated
+  before withdrawing the cached status, default 3.
+- `ocsp-update-cmd`: optional literal executable path, resolved relative to
+  the YAML file declaring the key. This is not a shell command line.
+
+The default fetcher uses the responder URI in the configured leaf certificate.
+A chain must include the issuer; a leaf without a URI is not eligible for
+automatic fetching. A custom executable receives the acquired public
+certificate chain on standard input, takes no arguments, and returns a single
+binary OCSP response (at most 64 KiB) on standard output. The helper executes
+as the serving identity, not the master identity, and does not receive private
+keys. Exit 75 denotes temporary failure; other explicit nonzero exits stop
+refreshing until configuration replacement. The timeout is 30 seconds.
+Configuration checks do not execute the updater.
+
+Only verified current matching status is stapled on new TLS handshakes
+that request it. A missing or expired staple does not prevent ordinary TLS
+authentication. The response must include a signed finite nextUpdate;
+delivery also stops at certificate expiry. Embedded TLS contexts leave
+OCSP disabled unless explicitly prepared for publication.
+
+The verifier accepts SHA-1 and SHA-256 CertID digests and requires a
+single unambiguous matching status. Response signer verification uses the
+configured issuer as its trust anchor, independently of client-auth CAs.
+The updater never supplies private key bytes. Its standard input includes
+the selected leaf and direct issuer in PEM format. Its standard error is
+discarded and the service logs bounded, source-marked outcomes. A repeated
+GOOD status at the same signed time does not extend the validity interval,
+and cannot restore a response cleared after the failure threshold or a
+signed revoked/unknown observation. A strictly later authenticated GOOD can
+restore publication.
+
+A context map has at most eight certificate slots with two members per
+slot. Each eligible member retains one chain (at most 256 KiB) and one
+published response (at most 64 KiB); each member has one bounded staging
+buffer, and active verification has another bounded temporary response.
+Each requesting successful handshake owns at most one 64 KiB OpenSSL copy.
+The service starts at most `min(num-ocsp-updaters, eligible members)` jobs.
+Across managed replacement, the master pauses the old coordinator and waits
+for its child jobs to reap before enabling the new coordinator. Matching
+prepared public certificate/issuer bytes and unchanged credential policy
+permit a bounded status transfer, with DER independently verified in the
+new context. Replaced identities start without a staple. Retiring sessions
+can retain their old context and bounded cached status until drain completion.
+
+Focused tests: `sh tests/standalone/ocsp/verify.sh`, the
+`tests/saul/tls/ocsp-stapling/verify.sh` and
+`tests/saul/standalone/ocsp-updater/verify.sh` contracts, and the standard
+both-mode checker. Tests require OpenSSL 3, a C compiler, Goose and Saul;
+`OPENSSL` and `PYTHON_TLS13` may select their fixture executables.
+
+The clean-install phase check belongs to roadmap rank 27, when the
+standalone release artifact is packaged. The release check installs on a
+clean target, validates a two-host configuration, exercises reload and
+failed replacement while traffic is active, checks retirement and new
+admission, and renews a local test CA certificate. Observe a fresh verified
+staple if the CA serves OCSP, otherwise run the local OCSP fixture alongside
+the ACME release fixture.
+
+Managed OCSP ownership is an exclusive, master-authorized generation gate,
+not a persistent updater process or shared writable mapping. The serving
+worker runs its coordinator as the selected service user. Candidates wait
+for activation; the old coordinator cancels and reaps in-flight work before
+acknowledging pause. The private bounded transfer carries acquired public
+identity and ordering state, with candidate-side verification before any
+DER is installed. The master cannot publish an unchecked staple. This
+deliberately differs from a permanently running central updater with a
+read-only shared snapshot mapping. The focused fixtures observe a blocked
+old updater PID reaped before a replacement PID appears at cap one, an
+unchanged verified staple retained across that handoff, an unchanged
+generation after failed reload, and no prior-leaf staple after replacement.
+The separate three-identity fixture measures actual child lifetimes at
+caps one and two. Persistent coordinator-process identity and a shared
+read-only mapping are not implemented.
+
+The managed ACME fixture activates three ordinary issued identities
+through the local custom loader, holds two updater jobs at cap two,
+reduces the cap to one with a queued third identity, and observes the
+old jobs reaped before a new permit is used. All three identities then
+publish matching verified status. A later credential activation cancels
+the blocked old refresh; releasing its old barrier after replacement
+does not deliver its prior-leaf response. The disabled and mixed-slot
+provider fixture checks callback registration with the provider API
+and observes fresh verified wire handshakes. It does not install
+per-operation dynamic counters for every clock, copy, parser and
+subprocess boundary.

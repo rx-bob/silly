@@ -9,6 +9,7 @@ import configuration.acme;
 import configuration.extensions;
 import configuration.listen;
 import configuration.members;
+import configuration.ocsp;
 import configuration.tickets;
 import configuration.types;
 import directives;
@@ -218,6 +219,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             return false;
         }
     } else {
+        host.ocsp = config.ocsp;
         host.tls_chain_path = config.tls_chain_path;
         host.tls_key_path = config.tls_key_path;
     }
@@ -280,6 +282,9 @@ fn clear_config(config: Config&) {
     config.tls_enabled = false;
     config.tickets = TicketSettings {
     };
+    config.ocsp_updaters = 10;
+    config.ocsp = OcspSettings {
+    };
     config.max_tickets = 4;
     config.tls_mark = ConfigMark {
     };
@@ -315,7 +320,8 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     }
     if !read_acme(doc, config.acme, result)
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)
-        || !read_ticket_settings(doc, config.tickets, result) {
+        || !read_ticket_settings(doc, config.tickets, result)
+        || !read_ocsp_cap(doc, config, result) {
         return result;
     }
     let listener = member(doc, doc.root, "listen");

@@ -5,6 +5,7 @@ import silly from "../../..";
 import config;
 import configuration.acme;
 import configuration.members;
+import configuration.ocsp;
 import configuration.types;
 import configuration.unix_listener;
 import yaml.reader;
@@ -67,8 +68,12 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigRes
     }
     config.tls_enabled = true;
     config.tls_mark = config_mark(doc, tls);
-    if !allowed_members(doc, tls, ["certificate-file", "key-file", "max-tickets"]) {
+    if !allowed_members(doc, tls, ["certificate-file", "key-file", "max-tickets",
+        "ocsp-update-interval", "ocsp-max-failures", "ocsp-update-cmd"]) {
         return compile_error(result, doc, tls, "listen.ssl requires a supported TLS mapping");
+    }
+    if !read_ocsp_settings(doc, tls, config.ocsp, result) {
+        return false;
     }
     let cap = member(doc, tls, "max-tickets");
     if cap >= 0 {
@@ -114,7 +119,11 @@ fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig
         host.tls_chain_path = candidate.tls_chain_path;
         host.tls_key_path = candidate.tls_key_path;
     }
+    host.ocsp = candidate.ocsp;
     if config.has_listener {
+        if config.acme.mark.source < 0 && !ocsp_policy_equal(config.ocsp, candidate.ocsp) {
+            return compile_error(result, doc, id, "shared TLS certificate requires compatible OCSP policy");
+        }
         return equivalent_listener(config, candidate)
             || compile_error(result, doc, id, "host requires a compatible listener");
     }
@@ -134,6 +143,7 @@ fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig
     config.port = candidate.port;
     config.tls_enabled = candidate.tls_enabled;
     config.max_tickets = candidate.max_tickets;
+    config.ocsp = candidate.ocsp;
     config.tls_mark = candidate.tls_mark;
     config.tls_chain_path = candidate.tls_chain_path;
     config.tls_key_path = candidate.tls_key_path;

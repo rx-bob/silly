@@ -150,6 +150,7 @@ fn::main() {
     descriptor_subject::acme_ticket_roles(data);
     descriptor_subject::ticket_candidate_roles(data);
     descriptor_subject::acme_roles(data);
+    descriptor_subject::ocsp_roles(data);
     let spec = observations::ReplaySpec {
         machine: "DescriptorBudget",
         contract: "transport/descriptor-budget/DescriptorBudget",
@@ -162,7 +163,7 @@ fn::main() {
     let bundle = observations::open_bundle(spec);
     defer saul::bundle_free(bundle);
     let count = observations::replay_observations(bundle, spec, data, false);
-    assert(count == 312);
+    assert(count == 336);
     assert(observations::replay_observations(bundle, spec, data, true) == 2);
     let ticket_spec = observations::ReplaySpec {
         machine: "DescriptorBudget",

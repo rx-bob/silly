@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[18] = [
+const DIRECTIVES: DirectiveEntry[19] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -81,6 +81,11 @@ const DIRECTIVES: DirectiveEntry[18] = [
     },
     DirectiveEntry {
         name: "max-connections",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "num-ocsp-updaters",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

@@ -187,6 +187,10 @@ fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         && command(config, str("build-tls-provider-", mode),
         ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", flag,
         "tests/transport/tls_provider_fixture.c", "packages/tls/native/server_tls.c",
+        "packages/tls/native/ocsp/identity.c",
+        "packages/tls/native/ocsp/verification.c",
+        "packages/tls/native/ocsp/publication.c",
+        "packages/tls/native/ocsp/callback.c",
         "packages/tls/native/ticket/owner.c",
         "packages/tls/native/ticket/shared.c", "packages/tls/native/ticket/wire.c",
         "packages/tls/native/ticket/identity.c", "packages/tls/native/ticket/clock.c",
@@ -198,6 +202,17 @@ fn tls_provider_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         "tests/transport/tls_policy_client.c", "-lssl", "-lcrypto", "-o", policy_client]) {
         command(config, str("run-tls-provider-", mode),
             ["python3", "tests/transport/tls_provider_test.py", executable, directory, policy_client]);
+    }
+}
+
+fn ocsp_provider_fixture(config: Config&, mode: u8[:]) {
+    let source = "tests/standalone/ocsp/provider_fixture.goose";
+    if compile(config, source, mode) {
+        let python = environment("PYTHON_TLS13", "python3");
+        let openssl = environment("OPENSSL", "openssl");
+        command(config, str("run-ocsp-provider-", mode), [argument(python[..]),
+            "tests/standalone/ocsp/selection/wire_fixture.py", binary(config, source, mode),
+            "--openssl", argument(openssl[..])]);
     }
 }
 
@@ -257,6 +272,14 @@ fn standalone_fixture(config: Config&, mode: u8[:], directory: u8[:]) {
         "-lssl", "-lcrypto", "-o", helper]) {
         let python = environment("PYTHON_TLS13", "python3");
         run_binary(config, "tests/standalone/tickets/config_test.goose", mode);
+        run_binary(config, "tests/standalone/ocsp/config_test.goose", mode);
+        let cap_fixture = "tests/standalone/ocsp/cap_fixture.goose";
+        let provider_fixture = "tests/standalone/ocsp/provider_fixture.goose";
+        if compile(config, cap_fixture, mode) && compile(config, provider_fixture, mode) {
+            command(config, str("run-ocsp-updater-", mode), ["sh", "tests/standalone/ocsp/verify.sh",
+                binary(config, source, mode), binary(config, cap_fixture, mode),
+                binary(config, provider_fixture, mode)]);
+        }
         let private_file = "tests/standalone/tickets/file_preflight.goose";
         if compile(config, private_file, mode) {
             command(config, str("run-ticket-file-preflight-", mode), [argument(python[..]),
@@ -309,6 +332,7 @@ fn external_checks(config: Config&, mode: u8[:]) {
         tls_provider_fixture(config, mode, directory);
         buffered_tls_fixture(config, mode, directory);
         sni_tls_fixture(config, mode);
+        ocsp_provider_fixture(config, mode);
         runtime_tls_fixture(config, mode, directory);
         error_log_fixture(config, mode, directory);
         pending_tls_fixture(config, mode, directory);

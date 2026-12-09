@@ -33,6 +33,18 @@ implement DescriptorBudget
     end
   end
 
+  on ocsp_budget(eligible: Nat, cap: Nat) do
+    extra = if eligible == 0 or cap == 0 then 0 else (if eligible <= cap then eligible else cap end) + 5 end
+    self.with(valid: true, additional: extra, required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+  end
+  on ocsp_candidate_budget(listeners: Nat) do
+    base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
+    if listeners > 0 and listeners <= 4
+      base.with(valid: true, additional: listeners + 7)
+    else
+      base.with(valid: false, additional: 0)
+    end
+  end
   on ticket_candidate_budget(listeners: Nat) do
     base = self.with(required: 0, eligible: false, requested: 0, soft: 0, hard: 0, pending: false)
     if listeners > 0 and listeners <= 4
@@ -141,3 +153,6 @@ proof :managed_ticket_inventory do |s,roots,connections,listeners,slots,workers,
 proof :master_acme_ticket_inventory do |s,listeners,ownership,challenge| qed end
 
 proof :ticket_candidate_inventory do |s,listeners| qed end
+
+proof :ocsp_disabled_no_overhead do |s,cap| qed end
+proof :ocsp_candidate_inventory do |s,listeners| qed end

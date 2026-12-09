@@ -7,6 +7,7 @@ import std;
 import config;
 import configuration.listen;
 import configuration.members;
+import configuration.ocsp;
 import configuration.types;
 import yaml.reader;
 
@@ -120,7 +121,8 @@ fn validate_acme_hosts(doc: YamlDocument&, hosts: i64, config: Config&, result: 
     for i in config.hosts.len {
         let host .= config.hosts[i];
         if !config.acme.enabled
-            && (host.tls_chain_path != config.tls_chain_path || host.tls_key_path != config.tls_key_path) {
+            && (host.tls_chain_path != config.tls_chain_path || host.tls_key_path != config.tls_key_path
+            || !ocsp_policy_equal(host.ocsp, config.ocsp)) {
             return compile_error(result, doc, doc.edges[edge].key, "host requires a compatible listener");
         }
         var name: u8[255] = [0; 255];

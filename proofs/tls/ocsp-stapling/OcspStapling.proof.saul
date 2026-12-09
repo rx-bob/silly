@@ -1,0 +1,53 @@
+require "LAWS"
+implement OcspStapling
+  def init(enabled: Bool, revision: Nat) : StepResult(OcspStapling)
+    StepResult.accepted(OcspStapling.new(enabled: enabled,revision: revision,observed: false,newest: 0,status: 2,expiry: 0,outcome: 2,deliverable: false))
+  end
+  on observe(revision: Nat, authenticated: Bool, identity: Nat, status: Nat, start: Nat, finish: Nat, certificate: Nat, now: Nat) do
+    base = self.with(deliverable: false)
+    if revision != self.revision
+      base.with(outcome: 3)
+    elsif not self.enabled
+      base.with(outcome: 3)
+    elsif not authenticated or identity == 0 or start > now or finish <= now or finish <= start or certificate <= now
+      base.with(outcome: 2)
+    elsif self.observed and start < self.newest
+      base.with(outcome: 3)
+    elsif status == 0 and self.observed and start == self.newest and self.status != 0
+      base.with(outcome: 3)
+    elsif status == 0
+      expiry = if finish < certificate then finish else certificate end
+      if self.observed and start == self.newest
+        bounded = if self.expiry < expiry then self.expiry else expiry end
+        if bounded <= now
+          base.with(outcome: 3)
+        else
+          base.with(observed: true,newest: start,status: 0,expiry: bounded,outcome: 0)
+        end
+      else
+        base.with(observed: true,newest: start,status: 0,expiry: expiry,outcome: 0)
+      end
+    elsif self.observed and start == self.newest and self.status != 0 and self.status != status
+      base.with(outcome: 3)
+    else
+      base.with(observed: true,newest: start,status: status,expiry: 0,outcome: 1)
+    end
+  end
+  on select(revision: Nat, now: Nat) do
+    if now == self.expiry
+      self.with(deliverable: false)
+    elsif now < self.expiry
+      if self.enabled
+        self.with(deliverable: revision == self.revision and self.status == 0 and self.observed and now >= self.newest)
+      else
+        self.with(deliverable: false)
+      end
+    else
+      self.with(deliverable: false)
+    end
+  end
+end
+proof :wrong_revision_preserves do |s,revision,authenticated,identity,status,start,finish,certificate,now| qed end
+proof :expiry_exclusive do |s,revision| qed end
+proof :disabled_never_delivers do |s,revision,now| qed end
+proof :signed_withdrawal do |s,revision,identity,status,start,finish,certificate,now| qed end

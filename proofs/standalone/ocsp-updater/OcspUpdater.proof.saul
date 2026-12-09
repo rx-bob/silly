@@ -1,0 +1,44 @@
+require "LAWS"
+
+implement OcspUpdater
+  def init() : StepResult(OcspUpdater)
+    StepResult.accepted(OcspUpdater.new(token: 0,next_ms: 0,failures: 0,stopped: false,clear: false,released: false))
+  end
+  on admit(now: Nat, token: Nat, active: Nat, cap: Nat) do
+    if active < cap
+      if self.token == 0
+        if token > 0 and not self.stopped and now >= self.next_ms
+          self.with(token: token,clear: false,released: false)
+        else
+          self.with(clear: false,released: false)
+        end
+      else
+        self.with(clear: false,released: false)
+      end
+    else
+      self.with(clear: false,released: false)
+    end
+  end
+  on complete(token: Nat, outcome: Nat, now: Nat, interval: Nat, tolerated: Nat) do
+    if token > 0 and token == self.token
+      terminal = self.stopped or interval == 0 or outcome == 2
+      next = if interval == 0 then self.next_ms else now + interval end
+      count = if outcome == 0 then 0 elsif outcome == 1 then self.failures + 1 else self.failures end
+      self.with(token: 0,next_ms: next,failures: count,stopped: terminal,clear: terminal or count > tolerated,released: true)
+    else
+      self.with(clear: false,released: false)
+    end
+  end
+end
+
+proof :bounded_unique_admission do |s,now,token,active,cap|
+  if active < cap
+    qed
+  else
+    qed
+  end
+end
+proof :deduplicated_admission do |s,now,token,active,cap| qed end
+proof :release_matches_token do |s,token,outcome,now,interval,tolerated| qed end
+proof :first_disallowed_failure do |s,token,now,interval,tolerated| qed end
+proof :permanent_stop do |s,token,now,interval,tolerated| qed end

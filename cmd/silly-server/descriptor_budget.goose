@@ -301,3 +301,21 @@ fn ticket_candidate_descriptor_budget(listeners: i64) -> DescriptorBudget {
         additional: listeners + 5,
     };
 }
+
+fn ocsp_descriptor_count(eligible: i64, cap: i64) -> i64 {
+    if eligible <= 0 || cap <= 0 {
+        return 0;
+    }
+    return min(eligible, cap) + 5;
+}
+
+fn ocsp_candidate_descriptor_budget(listeners: i64) -> DescriptorBudget {
+    if listeners <= 0 || listeners > silly_transport::ENDPOINT_MAX {
+        return DescriptorBudget {
+        };
+    }
+    return DescriptorBudget {
+        valid: true,
+        additional: listeners + 7
+    };
+}
