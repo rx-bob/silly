@@ -162,13 +162,13 @@ def prepare_deterministic_compiler(env: dict[str, str], directory: Path) -> None
         raise BuildError("a C compiler is required (set GOOSE_CC or provide cc)")
     env["SILLY_DISTRIBUTION_REAL_CC"] = real_cc
     wrapper = directory / "cc-no-macho-uuid"
-    wrapper.write_text(
-        "#!/usr/bin/env python3\n"
-        "import os, sys\n"
-        "args = [os.environ['SILLY_DISTRIBUTION_REAL_CC'], *sys.argv[1:]]\n"
-        "if '-c' not in sys.argv[1:]: args.append('-Wl,-no_uuid')\n"
-        "os.execv(args[0], args)\n",
-        encoding="utf-8", newline="\n")
+    with wrapper.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "args = [os.environ['SILLY_DISTRIBUTION_REAL_CC'], *sys.argv[1:]]\n"
+            "if '-c' not in sys.argv[1:]: args.append('-Wl,-no_uuid')\n"
+            "os.execv(args[0], args)\n")
     wrapper.chmod(0o755)
     env["GOOSE_CC"] = str(wrapper)
 
@@ -208,7 +208,8 @@ def replace_identity(stage: Path, version: str, revision: str) -> None:
         if source.count(old) != 1:
             raise BuildError(f"release identity source template changed: missing {old}")
         source = source.replace(old, new)
-    identity.write_text(source, encoding="utf-8", newline="\n")
+    with identity.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(source)
 
 
 def dependency_report(binary: Path, target: str, repo: Path, env: dict[str, str]) -> tuple[list[str], str | None]:
