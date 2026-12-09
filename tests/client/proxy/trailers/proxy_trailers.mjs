@@ -38,6 +38,7 @@ try {
   ]) {
     const result = await collect(session, { ':path': path }, body.length);
     assert.equal(result.headers[':status'], 200, path);
+    assert.equal(result.headers['x-proxy-rewrite'], 'once', path);
     assert.equal(result.body, body, path);
     assert.equal(result.trailers['x-backend-trailer'], expected, path);
     assert.equal(result.trailers['x-hop'], undefined, path);

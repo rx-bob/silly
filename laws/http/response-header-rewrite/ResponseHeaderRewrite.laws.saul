@@ -1,0 +1,563 @@
+# Finite representative valid ordinary sections, each with a protected Server.
+# Decimal digits encode ordered field lines collision-free:
+# 1=B:other, 2=Server:upstream, 3=A:empty, 4=A:alpha, 5=A:beta,
+# 6=A:alpha, beta, 7=A:beta, beta. Configured operand is always beta.
+# Inputs: absent, present empty, duplicate (mixed-case), existing whole token.
+# Operation IDs: Add=0, Append=1, Merge=2, Set=3, SetIfEmpty=4, Unset=5,
+# UnsetUnless(A)=6. Eligible and bounded publication is owner-serialized.
+
+def rewrite_input(profile: Nat) : Nat
+  if profile == 0 then 12 elsif profile == 1 then 312 elsif profile == 2 then 4152 else 512 end
+end
+
+def rewrite_reference(op: Nat, profile: Nat) : Nat
+  if op == 0 then rewrite_input(profile) * 10 + 5
+  elsif op == 3 then 125
+  elsif op == 4 then if profile == 0 then 125 else rewrite_input(profile) end
+  elsif op == 5 then 12
+  elsif op == 6 then if profile == 0 then 2 elsif profile == 1 then 32 elsif profile == 2 then 452 else 52 end
+  elsif profile == 0 then 125
+  elsif profile == 1 then 512
+  elsif profile == 2 then 6152
+  elsif op == 1 then 712
+  else 512 end
+end
+
+def rewrite_length(code: Nat) : Nat
+  if code >= 10000 then 5 elsif code >= 1000 then 4 elsif code >= 100 then 3 elsif code >= 10 then 2 else 1 end
+end
+
+# Each sequence starts at duplicate profile 2 (4152).
+# 0=Set;Add, 1=Add;Set, 2=Merge;Merge, 3=Unset;SetIfEmpty,
+# 4=Retain;Unset. Sequence 1 needs an intermediate fifth field.
+def sequence_vector(sequence: Nat, capacity: Nat) : Nat
+  if sequence == 1 and capacity < 5 then 4152
+  elsif sequence == 0 then 1255
+  elsif sequence == 2 then 6152
+  elsif sequence == 4 then 2
+  else 125 end
+end
+
+machine ResponseHeaderRewrite
+  field vector: Nat
+  field published: Bool
+  init()
+  action apply_rule(op: Nat, profile: Nat, capacity: Nat)
+  action apply_sequence(sequence: Nat, capacity: Nat)
+
+end
+
+# Exhaustive concrete laws for the representative operation / section matrix.
+law :add_profile_0_capacity_2 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 0, 2)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :add_profile_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 0, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :add_profile_1_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 1, 3)
+  when StepResult.accepted(n) then n.vector == 312 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :add_profile_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 1, 5)
+  when StepResult.accepted(n) then n.vector == 3125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :add_profile_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 2, 4)
+  when StepResult.accepted(n) then n.vector == 4152 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :add_profile_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 2, 5)
+  when StepResult.accepted(n) then n.vector == 41525 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :add_profile_3_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 3, 3)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :add_profile_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(0, 3, 5)
+  when StepResult.accepted(n) then n.vector == 5125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_0_capacity_2 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 0, 2)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 0, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_1_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 1, 3)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 1, 5)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 2, 4)
+  when StepResult.accepted(n) then n.vector == 6152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 2, 5)
+  when StepResult.accepted(n) then n.vector == 6152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_3_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 3, 3)
+  when StepResult.accepted(n) then n.vector == 712 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :append_profile_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(1, 3, 5)
+  when StepResult.accepted(n) then n.vector == 712 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_0_capacity_2 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 0, 2)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 0, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_1_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 1, 3)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 1, 5)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 2, 4)
+  when StepResult.accepted(n) then n.vector == 6152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 2, 5)
+  when StepResult.accepted(n) then n.vector == 6152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_3_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 3, 3)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :merge_profile_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(2, 3, 5)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_0_capacity_2 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 0, 2)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 0, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_1_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 1, 3)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 1, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 2, 4)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 2, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_3_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 3, 3)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_profile_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(3, 3, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_0_capacity_2 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 0, 2)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 0, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_1_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 1, 3)
+  when StepResult.accepted(n) then n.vector == 312 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 1, 5)
+  when StepResult.accepted(n) then n.vector == 312 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 2, 4)
+  when StepResult.accepted(n) then n.vector == 4152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 2, 5)
+  when StepResult.accepted(n) then n.vector == 4152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_3_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 3, 3)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :set_if_empty_profile_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(4, 3, 5)
+  when StepResult.accepted(n) then n.vector == 512 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_0_capacity_2 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 0, 2)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 0, 5)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_1_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 1, 3)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 1, 5)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 2, 4)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 2, 5)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_3_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 3, 3)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :unset_profile_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(5, 3, 5)
+  when StepResult.accepted(n) then n.vector == 12 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_0_capacity_2 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 0, 2)
+  when StepResult.accepted(n) then n.vector == 2 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 0, 5)
+  when StepResult.accepted(n) then n.vector == 2 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_1_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 1, 3)
+  when StepResult.accepted(n) then n.vector == 32 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 1, 5)
+  when StepResult.accepted(n) then n.vector == 32 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 2, 4)
+  when StepResult.accepted(n) then n.vector == 452 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 2, 5)
+  when StepResult.accepted(n) then n.vector == 452 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_3_capacity_3 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 3, 3)
+  when StepResult.accepted(n) then n.vector == 52 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :retain_profile_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_rule(6, 3, 5)
+  when StepResult.accepted(n) then n.vector == 52 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+
+# Scope projection: global 1(final), 2(all, declared after the child),
+# /api 3(all), 4(final); /other 5(early). Commands are encoded by declaration ID
+# in effective order, rather than by count. Leaf 0=root, 1=api, 2=other.
+machine ResponseHeaderRewriteScopes
+  field vector: Nat
+  init()
+  action select_program(leaf: Nat, early: Bool)
+end
+
+law :inherited_scope_0_phase_0 do
+  case ResponseHeaderRewriteScopes.new(vector: 0).select_program(0, false)
+  when StepResult.accepted(n) then n.vector == 12
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :inherited_scope_0_phase_1 do
+  case ResponseHeaderRewriteScopes.new(vector: 0).select_program(0, true)
+  when StepResult.accepted(n) then n.vector == 2
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :inherited_scope_1_phase_0 do
+  case ResponseHeaderRewriteScopes.new(vector: 0).select_program(1, false)
+  when StepResult.accepted(n) then n.vector == 1234
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :inherited_scope_1_phase_1 do
+  case ResponseHeaderRewriteScopes.new(vector: 0).select_program(1, true)
+  when StepResult.accepted(n) then n.vector == 23
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :inherited_scope_2_phase_0 do
+  case ResponseHeaderRewriteScopes.new(vector: 0).select_program(2, false)
+  when StepResult.accepted(n) then n.vector == 12
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :inherited_scope_2_phase_1 do
+  case ResponseHeaderRewriteScopes.new(vector: 0).select_program(2, true)
+  when StepResult.accepted(n) then n.vector == 25
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_0_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(0, 4)
+  when StepResult.accepted(n) then n.vector == 1255 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_0_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(0, 5)
+  when StepResult.accepted(n) then n.vector == 1255 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_1_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(1, 4)
+  when StepResult.accepted(n) then n.vector == 4152 and n.published == false
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_1_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(1, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_2_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(2, 4)
+  when StepResult.accepted(n) then n.vector == 6152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_2_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(2, 5)
+  when StepResult.accepted(n) then n.vector == 6152 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_3_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(3, 4)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_3_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(3, 5)
+  when StepResult.accepted(n) then n.vector == 125 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_4_capacity_4 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(4, 4)
+  when StepResult.accepted(n) then n.vector == 2 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :ordered_sequence_4_capacity_5 do
+  case ResponseHeaderRewrite.new(vector: 0, published: false).apply_sequence(4, 5)
+  when StepResult.accepted(n) then n.vector == 2 and n.published == true
+  when StepResult.rejected(_) then false
+  end
+end

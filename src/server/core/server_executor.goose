@@ -4,6 +4,7 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.runtime.execution.executor_types;
 import src.server.connection.connection;
 import src.server.io.server_body;
 import src.server.policy.server_request_errors;
@@ -59,6 +60,7 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connectio
         body: buffers.request[..connection.request_bytes],
         completion: connection.completion,
         response_policy: connection.response_policy,
+        rewrite_leaf: connection.rewrite_leaf,
         close_after_reply: connection.close_after_reply,
         timing: timing_snapshot(connection.timing),
     };

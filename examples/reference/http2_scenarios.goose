@@ -397,8 +397,13 @@ fn executor_routes(router: silly::Router<Route>&, app: silly::NoState&) {
     router.get("/large", Route.Stream);
     router.get("/pressure", Route.Stream);
     router.get("/hint", Route.Service, options);
-    router.get("/hint-held", Route.Service, options);
-    router.configure_early_hints(CONFIGURED_HINT_FIELDS);
+    router.scope("/hint-held") {
+        held =>
+        held.rewrite_header(silly::HeaderRewrite.Add, "X-Held-Early", "once", silly::HeaderRewritePhase.Early);
+        held.rewrite_header(silly::HeaderRewrite.Add, "X-Held-Final", "once");
+        held.get("", Route.Service, options);
+        held.configure_early_hints(CONFIGURED_HINT_FIELDS);
+    };
     router.get("/hint-serialized", Route.Service, silly::RouteOptions {
             execution: silly::Execution.Serialized {
                 lane: "hints"

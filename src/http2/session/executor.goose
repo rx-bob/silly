@@ -6,6 +6,8 @@ import src.http2.session.connection;
 import src.http2.session.requests;
 import src.http2.session.responses;
 import src.observability.status.counters;
+import src.policy.header_rewrite.header_rewrite;
+import src.policy.response_policy;
 import src.runtime.execution.executor;
 import src.runtime.execution.executor_response;
 import src.runtime.execution.executor_types;
@@ -69,7 +71,16 @@ fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStor
         head: encoded,
         body: body[..request.request_count],
         completion: request.completion,
-        response_policy: request.policy,
+        response_policy: FlatResponsePolicyState {
+            emit_request_errors: request.policy.emit_request_errors,
+            server_timing: request.policy.server_timing,
+            error: request.policy.error,
+            error_policy: request.policy.error_policy,
+            cors: request.policy.cors,
+            allow: request.policy.allow,
+            method_not_allowed: request.policy.method_not_allowed,
+        },
+        rewrite_leaf: request.rewrite_leaf,
         peer_header_list_limit: session.settings.max_header_list_size,
         close_after_reply: false,
         timing: timing_snapshot(request.timing),
@@ -134,7 +145,7 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
             options: options,
             hooks: hooks,
             date_cache: date_cache,
-            policy: work.response_policy,
+            policy: lane_response_policy(work.response_policy, driver.plan, work.rewrite_leaf),
             peer_limit: work.peer_header_list_limit,
             head_limit: start.options.response_head_bytes_max,
             body_limit: start.options.response_body_bytes_max,
@@ -172,7 +183,8 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
     var interim = lane_informational(lane, reply.key);
     var offer = InformationalOffer {
         state: interim,
-        bytes: EMPTY_INFORMATIONAL_STORAGE
+        bytes: EMPTY_INFORMATIONAL_STORAGE,
+        rewrite_early: lane.policy.rewrite_early,
     };
     var ctx = Context<A, NoStream> {
         request: request,
@@ -214,6 +226,11 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         reply.outcome = ExecutionOutcome.Unavailable;
         return reply;
     }
+    if apply_header_rewrite(response, lane.policy.rewrite_final) != ResponseError.None {
+        reply.rewrite_failed = true;
+        reply.outcome = ExecutionOutcome.Unavailable;
+        return reply;
+    }
     if select_response_identity(response, lane.options.response_identity, lane.date_cache) != ResponseError.None {
         reply.outcome = ExecutionOutcome.OutputLimit;
         return reply;
@@ -251,8 +268,16 @@ fn encode_h2_lane_response(response: Response&, method: u8[:], initial: LaneRepl
     return reply;
 }
 
-fn h2_execution_failure<E>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
-    options: ServerOptions, outcome: ExecutionOutcome, source: StatusSource?) -> bool {
+struct H2ExecutionFailure {
+    outcome: ExecutionOutcome,
+    source: StatusSource?,
+    rewrite_failed: bool = false,
+}
+
+fn h2_execution_failure<R, E>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
+    options: ServerOptions, plan: RoutePlan<R>&, facts: H2ExecutionFailure) -> bool {
+    let outcome = facts.outcome;
+    let source = facts.source;
     status_generated(source, execution_status(outcome));
     let request .= owner.requests[key.slot];
     var fields: HeaderField[>..] = [];
@@ -278,21 +303,29 @@ fn h2_execution_failure<E>(owner: H2OwnerStorage&, session: H2ConnectionState&, 
     };
     E(response, failure);
     let status = execution_status(outcome);
+    let response_policy = full_response_policy(request.policy, plan, request.rewrite_leaf);
     if response_failure(response).error == ResponseError.None
-        && apply_response_policy(response, request.policy) == ResponseError.None
-        && select_response_identity(response, owner.identity, owner.date_cache) == ResponseError.None {
-        if h2_stage_buffered_response(owner, session, key, response, request.completion.method,
-            H2StageTiming {
-                cap: options.response_head_bytes_max, ..
-            }) {
-            return true;
+        && apply_response_policy(response, response_policy) == ResponseError.None {
+        let rewrite_error = if facts.rewrite_failed {
+            ResponseError.None
+        } else {
+            apply_header_rewrite(response, response_policy.rewrite_final)
+        };
+        if rewrite_error == ResponseError.None
+            && select_response_identity(response, owner.identity, owner.date_cache) == ResponseError.None {
+            if h2_stage_buffered_response(owner, session, key, response, request.completion.method,
+                H2StageTiming {
+                    cap: options.response_head_bytes_max, ..
+                }) {
+                return true;
+            }
         }
     }
     return h2_minimal_error(owner, session, key, options, status);
 }
 
-fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptions, executor: ExecutorOwner&,
-    reply: ExecReply<Tag>, now: i64) -> bool {
+fn apply_h2_executor_reply<Tag, R, E>(storage: ServerStorage&, options: ServerOptions, executor: ExecutorOwner&,
+    reply: ExecReply<Tag>, now: i64, plan: RoutePlan<R>&) -> bool {
     if reply.key.owner != executor.owner || reply.key.slot < 0 || reply.key.slot >= storage.http2.requests.len {
         return false;
     }
@@ -343,7 +376,11 @@ fn apply_h2_executor_reply<Tag, E>(storage: ServerStorage&, options: ServerOptio
     let rendered = outcome == ExecutionOutcome.OutputLimit && reply.outcome == outcome && fits
         && reply.head.len > 0 && now < request.execution_deadline;
     if reply.head.len == 0 || (outcome != ExecutionOutcome.Completed && !rendered) {
-        if !h2_execution_failure(storage.http2, session, key, options, outcome, storage.hooks.status_source, E) {
+        if !h2_execution_failure(storage.http2, session, key, options, plan, H2ExecutionFailure {
+                outcome: outcome,
+                source: storage.hooks.status_source,
+                rewrite_failed: reply.rewrite_failed,
+            }, E) {
             h2_abort_executor_response(storage.http2, session, key);
         }
         return true;
@@ -379,7 +416,7 @@ fn h2_abort_executor_response(owner: H2OwnerStorage&, session: H2ConnectionState
     }
 }
 
-fn expire_h2_executions<E>(storage: ServerStorage&, options: ServerOptions, now: i64) {
+fn expire_h2_executions<R, E>(storage: ServerStorage&, options: ServerOptions, now: i64, plan: RoutePlan<R>&) {
     for index in storage.http2.streams.active_slots {
         let stream .= storage.http2.streams.slots[index];
         let request .= storage.http2.requests[index];
@@ -391,8 +428,11 @@ fn expire_h2_executions<E>(storage: ServerStorage&, options: ServerOptions, now:
         request.completion.execution = ExecutionOutcome.Deadline;
         request.completion.timeout = TimeoutKind.Execution;
         let session .= storage.http2.connections[stream.key.connection_slot];
-        if !h2_execution_failure(storage.http2, session, stream.key, options, ExecutionOutcome.Deadline,
-            storage.hooks.status_source, E) {
+        if !h2_execution_failure(storage.http2, session, stream.key, options, plan, H2ExecutionFailure {
+                outcome: ExecutionOutcome.Deadline,
+                source: storage.hooks.status_source,
+                ..
+            }, E) {
             h2_abort_executor_response(storage.http2, session, stream.key);
         }
     }

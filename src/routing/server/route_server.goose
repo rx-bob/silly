@@ -217,8 +217,10 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
         coordinate_endpoint(routed, entry.action, H, C);
     }
     let pending = routed.stream_start;
-    if offer && entry.early_count > 0 && pending && pending.selected && pending.defer_headers
+    if offer && (entry.early_count > 0 || offer.rewrite_early.commands.len > 0)
+        && !offer.state.automatic_early_attempted && pending && pending.selected && pending.defer_headers
         && routed.response.phase == ResponsePhase.Prepared && routed.response.mode == ResponseBodyMode.Stream {
+        offer.state.automatic_early_attempted = true;
         check_informational_eligibility(offer.state, routed.request);
         publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS, routed.response.limits.header_count_max);
     }

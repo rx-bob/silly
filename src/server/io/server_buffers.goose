@@ -4,6 +4,7 @@ import std;
 
 import src.http.response.response_identity;
 import src.observability.status.counters;
+import src.policy.header_rewrite.header_rewrite;
 import src.server.connection.connection;
 import src.server.core.server_executor;
 import src.server.core.server_loop;
@@ -102,7 +103,7 @@ fn status_reply_timing(connection: Connection&, source: StatusSource?) {
         });
 }
 
-fn prepare_application_informational(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
+fn prepare_application_informational(connection: Connection&, options: ServerOptions,
     wire_options: ResponseWireOptions) {
     connection.informational.policy = options.send_informational;
     connection.informational.minor = wire_options.http_minor;
@@ -110,7 +111,6 @@ fn prepare_application_informational(connection: Connection&, buffers: Connectio
     connection.informational.count_max = options.limits.header_count_max;
     connection.informational.bytes_max = options.limits.header_bytes_max;
     connection.informational.line_max = options.limits.header_line_bytes_max;
-    connection.informational_bytes = buffers.informational;
 }
 
 fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
@@ -124,22 +124,37 @@ fn select_application_response_identity<D>(driver: D&, response: Response&,
     return select_response_identity(response, buffers.identity, buffers.date_cache);
 }
 
-fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
-    options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
-    var fields: HeaderField[>..] = [];
-    var headers: u8[>..] = [];
-    var output: u8[>..] = [];
-    var response = Response {
-        limits: options.limits,
+fn application_reply_response(
+    limits: Limits,
+    fields: HeaderField[>..]&, headers: u8[>..]&, output: u8[>..]&
+) -> Response {
+    return Response {
+        limits: limits,
         header_fields: fields,
         header_bytes: headers,
         output: output,
         ..
     };
-    prepare_application_informational(connection, buffers, options, wire_options);
+}
+
+fn application_reply_record_generated_status(connection: Connection&, buffers: ConnectionBuffers,
+    response: Response&) {
+    if connection.completion.selection == CompletionSelection.Generated {
+        status_generated(buffers.hooks.status_source, response.status);
+    }
+}
+
+fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
+    options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
+    var fields: HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = application_reply_response(options.limits, fields, headers, output);
+    prepare_application_informational(connection, options, wire_options);
     var interim = InformationalOffer {
         state: connection.informational,
         bytes: buffers.informational,
+        rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
     };
     var app = NoState {
     };
@@ -171,21 +186,31 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     if failure.error != ResponseError.None {
         return failure;
     }
-    var policy_error = apply_response_policy(response, connection.response_policy);
-    if policy_error == ResponseError.None && !identity_deferred(driver, response) {
-        policy_error = Select(driver, response, buffers);
+    var policy_error = ResponseError.None;
+    let deferred_identity = identity_deferred(driver, response);
+    if !deferred_identity {
+        policy_error = apply_response_policy(response, connection.response_policy);
+        if policy_error == ResponseError.None {
+            policy_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+                connection.rewrite_leaf, HeaderRewritePhase.Final));
+            connection.rewrite_failed = policy_error != ResponseError.None;
+        }
+        if policy_error == ResponseError.None {
+            policy_error = Select(driver, response, buffers);
+        }
     }
     if policy_error != ResponseError.None {
         return ResponseFailure {
             kind: ResponseFailureKind.Serialization,
             error: policy_error,
+            rewrite_failed: connection.rewrite_failed,
             ..
         };
     }
     let error = stage_application_reply(driver, connection, buffers, response, wire_options,
         options.response_head_bytes_max);
-    if error == ResponseError.None && connection.completion.selection == CompletionSelection.Generated {
-        status_generated(buffers.hooks.status_source, response.status);
+    if error == ResponseError.None {
+        application_reply_record_generated_status(connection, buffers, response);
     }
     return serialization_failure(error);
 }
@@ -234,6 +259,12 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
     }
     let minor = wire_options.http_minor;
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
+        build_failure(connection, buffers, options, minor);
+        return;
+    }
+    if !failure.rewrite_failed && !connection.rewrite_failed
+        && apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+        connection.rewrite_leaf, HeaderRewritePhase.Final)) != ResponseError.None {
         build_failure(connection, buffers, options, minor);
         return;
     }
@@ -382,13 +413,19 @@ fn scoped_response_failure(connection: Connection&, input: u8[:], failure: Respo
     return scoped;
 }
 
-fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64) -> ConnectionBuffers {
+fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64,
+    rewrite_plan: HeaderRewritePlanView = HeaderRewritePlanView {
+    }) -> ConnectionBuffers {
     let input_start = index * options.limits.head_bytes_max;
     let head_start = index * options.response_head_bytes_max;
     let body_start = index * options.limits.output_bytes_max;
     let request_start = index * options.limits.body_bytes_max;
     let staging_start = index * server_read_bytes(options);
     let access_start = index * storage.access_header_slots;
+    let informational = storage.informational[min(storage.informational.len,
+        index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
+        + 1) * server_h1_informational_capacity(options))];
+    storage.connections[index].informational_bytes = informational;
     return ConnectionBuffers {
         input: storage.input[input_start..input_start + options.limits.head_bytes_max],
         head: storage.head[head_start..head_start + options.response_head_bytes_max],
@@ -398,10 +435,9 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
         hooks: storage.hooks,
         identity: storage.http2.identity,
         date_cache: storage.http2.date_cache,
-        informational: storage.informational[min(storage.informational.len,
-            index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
-            + 1) * server_h1_informational_capacity(options))],
+        informational: informational,
         access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
+        rewrite_plan: rewrite_plan,
     };
 }
 

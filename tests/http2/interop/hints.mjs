@@ -35,12 +35,13 @@ async function withServer(mode, selector, secure, exercise) {
 function h1(port, secure, path, opt, releaseAfter = 0, agent = undefined, method = 'GET') {
   return new Promise((resolve, reject) => {
     const hints = [];
+    const rewrites = [];
     const headers = ['Host', 'localhost'];
     for (const value of opt) headers.push('No-Early-Hints', value);
     const request = (secure ? https : http).request({hostname: '127.0.0.1', port, path, method, headers, rejectUnauthorized: false, agent}, response => {
       const parts = [];
       captureBody(response, parts, reject);
-      response.on('end', () => resolve({hints, final: response.statusCode, body: Buffer.concat(parts).toString(), headers: response.headers}));
+      response.on('end', () => resolve({hints, rewrites, final: response.statusCode, body: Buffer.concat(parts).toString(), headers: response.headers}));
     });
     request.on('information', section => {
       const links = [];
@@ -49,6 +50,7 @@ function h1(port, secure, path, opt, releaseAfter = 0, agent = undefined, method
       }
       assert(hints.length < HINTS_MAX);
       hints.push([section.statusCode, links]);
+      rewrites.push(section.headers["x-held-early"]);
       if (hints.length === releaseAfter) writeFileSync(gate, 'release');
     });
     request.setTimeout(5000, () => request.destroy(new Error('hint HTTP/1 deadline')));
@@ -62,6 +64,7 @@ async function h2(port, secure, path, opt, releaseAfter = 0, agent = undefined, 
   try {
     return await new Promise((resolve, reject) => {
       const hints = [];
+      const rewrites = [];
       const request = session.request({':method': method, ':path': path, ...(opt.length ? {'no-early-hints': opt} : {})});
       const parts = [];
       let headers;
@@ -69,11 +72,12 @@ async function h2(port, secure, path, opt, releaseAfter = 0, agent = undefined, 
         const links = section.link ? section.link.split(', ') : [];
         assert(hints.length < HINTS_MAX);
         hints.push([section[':status'], links]);
+        rewrites.push(section["x-held-early"]);
         if (hints.length === releaseAfter) writeFileSync(gate, 'release');
       });
       request.on('response', value => { headers = value; });
       captureBody(request, parts, reject);
-      request.on('end', () => resolve({hints, final: headers[':status'], body: Buffer.concat(parts).toString(), headers}));
+      request.on('end', () => resolve({hints, rewrites, final: headers[':status'], body: Buffer.concat(parts).toString(), headers}));
       request.on('error', reject);
       request.setTimeout(5000, () => request.destroy(new Error('hint HTTP/2 deadline')));
       request.end();
@@ -145,7 +149,11 @@ for (const secure of [false, true]) {
   }
   for (const protocol of [h1, h2]) {
     await withServer('http2-runtime-executor', 'all', secure, async (port, ssl) => {
-      assertFinal(await protocol(port, ssl, '/hint-held', [], 1), [[103, [first, second, configured]], [102, []]]);
+      const held = await protocol(port, ssl, '/hint-held', [], 1);
+      assertFinal(held, [[103, [first, second, configured]], [102, []]]);
+      assert.deepEqual(held.rewrites, ['once', undefined]);
+      assert.equal(held.headers['x-held-final'], 'once');
+      assert.equal(held.headers['x-held-early'], undefined);
       assertFinal(await protocol(port, ssl, '/hint', []), [[103, [first, second]], [102, []]]);
       unlinkSync(gate);
       assertFinal(await protocol(port, ssl, '/hint-serialized', [], 1), [[103, [first, second]], [102, []]]);

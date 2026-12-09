@@ -32,6 +32,7 @@ enum Route {
 }
 
 fn routes(router: silly::Router<Route>&, app: AppState&) {
+    router.rewrite_header(silly::HeaderRewrite.Add, "X-Portal-Rewrite", "once");
     router.any("/portal-api", Route.Proxy, silly::RouteOptions {
             body: silly::BodyMode.Streamed,
             body_bytes_max: 4096,

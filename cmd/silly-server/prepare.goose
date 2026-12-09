@@ -12,6 +12,7 @@ import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
 import managed.supervisor;
+import prepare_routes;
 import response_identity;
 import site;
 import ticket_file;
@@ -276,38 +277,6 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
         ok: true,
         ..
     };
-}
-
-fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
-    var failing = ConfigMark {
-    };
-    for index in config.hosts.len {
-        let host = config.hosts[index];
-        let name = str("site", index);
-        router.host(name) {
-            scope =>
-            for path in config.paths[host.path_start..host.path_start + host.path_count] {
-                var actions: Route[..64] = [];
-                for index in path.action_count {
-                    actions.push(path.action_start + index);
-                }
-                scope.prefix(path.prefix, actions);
-                if scope.issue.error != silly::RouteError.None {
-                    failing = path.mark;
-                    break;
-                }
-            }
-        };
-        if router.issue.error != silly::RouteError.None {
-            return failing;
-        }
-        router.bind_host(0, name, host.name);
-        if router.issue.error != silly::RouteError.None {
-            return host.mark;
-        }
-    }
-    router.bind_default_host(0, "site0");
-    return failing;
 }
 
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {

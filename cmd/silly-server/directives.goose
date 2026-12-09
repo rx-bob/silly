@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[22] = [
+const DIRECTIVES: DirectiveEntry[29] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -68,6 +68,41 @@ const DIRECTIVES: DirectiveEntry[22] = [
         name: "file.dirlisting",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "header.add",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "header.append",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "header.merge",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "header.set",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "header.setifempty",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "header.unset",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "header.unsetunless",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
     },
     DirectiveEntry {
         name: "hosts",

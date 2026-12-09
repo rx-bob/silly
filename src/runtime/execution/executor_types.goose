@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.policy.response_policy_types;
 import src.runtime.execution.execution_types;
 import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.worker_options;
@@ -29,8 +30,9 @@ struct ExecWork {
     body: u8[..65536] = [],
     completion: CompletionData = CompletionData {
     },
-    response_policy: ResponsePolicyState = ResponsePolicyState {
+    response_policy: FlatResponsePolicyState = FlatResponsePolicyState {
     },
+    rewrite_leaf: i64 = -1,
     peer_header_list_limit: i64 = -1,
     close_after_reply: bool = true,
     timing: TimingFacts = TimingFacts {
@@ -39,6 +41,7 @@ struct ExecWork {
 struct ExecReply<Tag> {
     key: TransferKey,
     informational: bool = false,
+    rewrite_failed: bool = false,
     outcome: ExecutionOutcome = ExecutionOutcome.Completed,
     head: u8[..16384] = [],
     body: u8[..65536] = [],

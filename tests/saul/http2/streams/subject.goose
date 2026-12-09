@@ -179,8 +179,18 @@ fn trace_release(state: TraceState&, label: u8[:], key: silly::H2StreamKey) {
             },
             ..
         };
-        assert(!silly::apply_h2_executor_reply(state.storage, silly::ServerOptions {
-            }, executor, reply, 0,
+        var empty_entries: silly::RouteEntry<silly::NoState>[>..] = [];
+        var empty_segments: silly::RouteSegment[>..] = [];
+        var empty_bytes: u8[>..] = [];
+        var empty_router = silly::Router<silly::NoState> {
+            entries: empty_entries,
+            segments: empty_segments,
+            bytes: empty_bytes,
+            ..
+        };
+        var empty_plan = silly::prepare(empty_router);
+        assert(!silly::apply_h2_executor_reply<silly::IoOwner0, silly::NoState>(state.storage, silly::ServerOptions {
+            }, executor, reply, 0, empty_plan,
             silly::default_response_error));
     } else if label == "reset-release" || label == "repeat-release" {
         silly::h2_reset_request(owner, session, key.stream_id, 8, driver, state.storage.hooks, observe);

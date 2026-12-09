@@ -7,6 +7,7 @@ import std;
 import config;
 import configuration.acme;
 import configuration.extensions;
+import configuration.header_rewrites;
 import configuration.listen;
 import configuration.members;
 import configuration.ocsp;
@@ -14,22 +15,6 @@ import configuration.tickets;
 import configuration.types;
 import directives;
 import yaml.reader;
-
-fn ascii_equal_folded(value: const u8[:], expected: const u8[:]) -> bool {
-    if value.len != expected.len {
-        return false;
-    }
-    for index in value.len {
-        var byte = value[index];
-        if byte >= 'a' && byte <= 'z' {
-            byte -= 32;
-        }
-        if byte != expected[index] {
-            return false;
-        }
-    }
-    return true;
-}
 
 fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let name = member(doc, doc.root, "server-name");
@@ -51,11 +36,11 @@ fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigRes
             return compile_error(result, doc, mode, "send-server-name requires ON, OFF or PRESERVE");
         }
         let value = yaml_text(doc, mode);
-        if ascii_equal_folded(value, "ON") {
+        if silly::header_name_equal(value, "ON") {
             config.response_name_mode = silly::ServerNameMode.On;
-        } else if ascii_equal_folded(value, "OFF") {
+        } else if silly::header_name_equal(value, "OFF") {
             config.response_name_mode = silly::ServerNameMode.Off;
-        } else if ascii_equal_folded(value, "PRESERVE") {
+        } else if silly::header_name_equal(value, "PRESERVE") {
             config.response_name_mode = silly::ServerNameMode.Preserve;
         } else {
             return compile_error(result, doc, mode, "send-server-name requires ON, OFF or PRESERVE");
@@ -69,9 +54,9 @@ fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigRes
                 "proxy.emit-missing-date-header requires ON or OFF");
         }
         let value = yaml_text(doc, missing_date);
-        if ascii_equal_folded(value, "ON") {
+        if silly::header_name_equal(value, "ON") {
             config.emit_missing_proxy_date = true;
-        } else if ascii_equal_folded(value, "OFF") {
+        } else if silly::header_name_equal(value, "OFF") {
             config.emit_missing_proxy_date = false;
         } else {
             return compile_error(result, doc, missing_date,
@@ -214,6 +199,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     if !read_settings(doc, id, DirectiveScope.Path, settings, result) {
         return false;
     }
+    if !read_header_rules(doc, id, config, result) {
+        return false;
+    }
     var action = ActionConfig {
         mark: config_mark(doc, member(doc, id, "file.dir")),
         directory_policy: settings.listing,
@@ -234,6 +222,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
     var path = PathConfig {
         mark: config_mark(doc, key),
         action_start: config.actions.len,
+        header_start: config.header_rewrites.len,
     };
     if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
         return compile_error(result, doc, key, "invalid path prefix");
@@ -256,6 +245,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         return false;
     }
     path.action_count = config.actions.len - path.action_start;
+    path.header_count = config.header_rewrites.len - path.header_start;
     if path.action_count == 0 {
         return compile_error(result, doc, id, "path requires at least one action");
     }
@@ -269,14 +259,18 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     if !read_settings(doc, id, DirectiveScope.Host, settings, result) {
         return false;
     }
+    var host = HostConfig {
+        mark: config_mark(doc, key),
+        path_start: config.paths.len,
+        header_start: config.header_rewrites.len,
+    };
+    if !read_header_rules(doc, id, config, result) {
+        return false;
+    }
     let listen = member(doc, id, "listen");
     if listen < 0 && !global.has_listener {
         return compile_error(result, doc, id, "host requires a compatible listener");
     }
-    var host = HostConfig {
-        mark: config_mark(doc, key),
-        path_start: config.paths.len,
-    };
     if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
         return compile_error(result, doc, key, "invalid host or host budget exceeded");
     }
@@ -293,6 +287,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     if !is_mapping(doc, paths) || doc.nodes[paths].first < 0 {
         return compile_error(result, doc, id, "host requires nonempty paths");
     }
+    host.header_count = config.header_rewrites.len - host.header_start;
     var edge = doc.nodes[paths].first;
     while edge >= 0 {
         if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
@@ -343,6 +338,11 @@ fn clear_config(config: Config&) {
     config.hosts.clear();
     config.paths.clear();
     config.actions.clear();
+    config.header_rewrites.clear();
+    config.header_names.clear();
+    config.header_bytes.clear();
+    config.global_header_start = 0;
+    config.global_header_count = 0;
     config.extensions.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
@@ -373,6 +373,10 @@ fn clear_config(config: Config&) {
     config.retain_bind_service = false;
     config.capabilities_mark = ConfigMark {
     };
+    clear_response_identity_config(config);
+}
+
+fn clear_response_identity_config(config: Config&) {
     config.response_name.clear();
     config.response_name_explicit = false;
     config.response_name_mark = ConfigMark {
@@ -394,6 +398,10 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
         return result;
     }
+    if !read_header_rules(doc, doc.root, config, result) {
+        return result;
+    }
+    config.global_header_count = config.header_rewrites.len;
     if !read_response_identity(doc, config, result)
         || !read_acme(doc, config.acme, result)
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)

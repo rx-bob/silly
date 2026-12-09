@@ -1,11 +1,19 @@
 namespace silly;
 
 import src.http.response.response_identity;
+import src.policy.header_rewrite.header_rewrite;
 import src.server.connection.connection;
 import src.server.core.server_options;
 import src.server.io.server_body;
 import src.server.io.server_buffers;
 import src.server.policy.server_request_errors;
+
+fn consume_request_head_initialize_response_policy<D>(connection: Connection&, driver: D&) {
+    connection.rewrite_failed = false;
+    connection.rewrite_leaf = 0;
+    connection.response_policy.emit_request_errors = global_request_errors(driver);
+    connection.response_policy.server_timing = global_server_timing(driver);
+}
 
 fn policy_error<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     status: i32, error: ResponseError = ResponseError.None) {
@@ -64,6 +72,14 @@ fn prepare_preflight(connection: Connection&, buffers: ConnectionBuffers, option
         return;
     }
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
+        report_request_failure(connection, error_destination(options), "serialization", true, 500,
+            RequestFailureCodes {
+            });
+        build_failure(connection, buffers, options, minor);
+        return;
+    }
+    if apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf,
+        HeaderRewritePhase.Final)) != ResponseError.None {
         report_request_failure(connection, error_destination(options), "serialization", true, 500,
             RequestFailureCodes {
             });

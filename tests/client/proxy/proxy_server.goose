@@ -188,6 +188,7 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
         bytes: bytes,
         ..
     };
+    router.rewrite_header(silly::HeaderRewrite.Add, "X-Proxy-Rewrite", "once");
     router.server_timing(silly::ServerTiming.On);
     router.scope("/timing-off") {
         group =>
@@ -200,16 +201,20 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
     };
     router.get("/__stats", Route.Stats);
     router.post("/buffered", Route.Buffered);
-    router.any("/hints-configured-gated", Route.Proxy, silly::RouteOptions {
-            body: silly::BodyMode.Streamed,
-            body_bytes_max: 4 * 1024 * 1024,
-            ..
-        });
-    const configured = [silly::HeaderView {
-            name: "Link",
-            value: "</configured>"
-        }];
-    router.configure_early_hints(configured);
+    router.scope("/hints-configured-gated") {
+        hints =>
+        hints.rewrite_header(silly::HeaderRewrite.Add, "X-Proxy-Early", "once", silly::HeaderRewritePhase.Early);
+        hints.any("", Route.Proxy, silly::RouteOptions {
+                body: silly::BodyMode.Streamed,
+                body_bytes_max: 4 * 1024 * 1024,
+                ..
+            });
+        const configured = [silly::HeaderView {
+                name: "Link",
+                value: "</configured>"
+            }];
+        hints.configure_early_hints(configured);
+    };
     router.any("/*path", Route.Proxy, silly::RouteOptions {
             body: silly::BodyMode.Streamed,
             body_bytes_max: 4 * 1024 * 1024,

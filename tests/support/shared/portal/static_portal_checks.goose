@@ -17,6 +17,13 @@ fn exchange(port: i32, method: u8[:], path: u8[:], fields: u8[:] = "") -> u8[>..
         str(fields, "Connection: close\r\n")));
     let result = body_socket::receive_closed(socket);
     silly_transport::close(socket);
+    let end = find(result, "\r\n\r\n");
+    assert(end >= 0);
+    let head = result[..end + 2];
+    const marker = "x-portal-rewrite: once\r\n";
+    let at = find(head, marker);
+    assert(at >= 0);
+    assert(find(head[at + marker.len..], marker) < 0);
     return result;
 }
 

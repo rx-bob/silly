@@ -94,8 +94,9 @@ struct H2RequestSlot {
     admission: BodyAdmission = BodyAdmission {
         cap: 0
     },
-    policy: ResponsePolicyState = ResponsePolicyState {
+    policy: FlatResponsePolicyState = FlatResponsePolicyState {
     },
+    rewrite_leaf: i64 = -1,
     completion: CompletionData = CompletionData {
     },
     access_selection: AccessLogSelection = AccessLogSelection {
@@ -147,6 +148,7 @@ fn reset_h2_request_slot(request: H2RequestSlot&) {
     request.headers = empty.headers;
     request.admission = empty.admission;
     request.policy = empty.policy;
+    request.rewrite_leaf = empty.rewrite_leaf;
     request.completion = empty.completion;
     request.access_selection = empty.access_selection;
     request.access_started_us = empty.access_started_us;

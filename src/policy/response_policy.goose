@@ -1,8 +1,24 @@
 namespace silly;
 
 import.cors;
+import.cors_config;
 import.cors_types;
+import.header_rewrite.header_rewrite;
+import.header_rewrite.header_rewrite_types;
 import.response_policy_types;
+import src.handlers.state;
+import src.http.parser.http_head_types;
+import src.observability.status.options;
+import src.request.headers.headers;
+import src.response.response;
+import src.routing.server.route_driver;
+import src.routing.server.route_policy;
+import src.routing.types.route_compile;
+import src.routing.types.route_match;
+import src.routing.types.route_types;
+import src.runtime.lifecycle.lifecycle_driver;
+import src.server.io.server_body;
+import src.streaming.core.stream_driver;
 
 fn response_policy_ready<R>(router: Router<R>&) -> bool {
     if router.issue.error != RouteError.None {
@@ -154,22 +170,40 @@ fn scoped_response_policy<R>(plan: RoutePlan<R>, scope: i64, path: u8[:]) -> i64
 }
 
 fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
-    method: u8[:], target: u8[:], fields: HeaderView[:]) -> ResponsePolicyState {
+    method: u8[:], target: u8[:], fields: HeaderView[:], host_only: bool = false) -> ResponsePolicyState {
     var state = ResponsePolicyState {
         emit_request_errors: global_request_errors(plan),
         server_timing: global_server_timing(plan),
         ..
     };
     if selected.result == RouteMatchResult.InvalidPlan {
+        state.rewrite_leaf = 0;
+        state.rewrite_final = header_rewrite_program(plan, 0, HeaderRewritePhase.Final);
+        state.rewrite_early = header_rewrite_program(plan, 0, HeaderRewritePhase.Early);
         state.error = ResponseError.InvalidState;
         return state;
     }
     let path = route_request_path(target);
     if route_request_check(path, plan.limits) != RouteMatchResult.Matched {
+        let leaf = header_rewrite_leaf(plan, selected.scope, -1, "");
+        state.rewrite_leaf = leaf;
+        state.rewrite_final = header_rewrite_program(plan, leaf, HeaderRewritePhase.Final);
+        state.rewrite_early = header_rewrite_program(plan, leaf, HeaderRewritePhase.Early);
         state.emit_request_errors = selected_request_errors(plan, selected.scope, "");
         state.server_timing = selected_server_timing(plan, selected.scope, "");
         return state;
     }
+    let route_facts = selected.result == RouteMatchResult.Matched
+        || selected.result == RouteMatchResult.NotFound || selected.result == RouteMatchResult.GeneratedOptions
+        || selected.result == RouteMatchResult.MethodNotAllowed;
+    let leaf = if host_only || !route_facts {
+        header_rewrite_leaf(plan, selected.scope, -1, "")
+    } else {
+        header_rewrite_leaf(plan, selected.scope, selected.route_id, path)
+    };
+    state.rewrite_leaf = leaf;
+    state.rewrite_final = header_rewrite_program(plan, leaf, HeaderRewritePhase.Final);
+    state.rewrite_early = header_rewrite_program(plan, leaf, HeaderRewritePhase.Early);
     state.emit_request_errors = selected_request_errors(plan, selected.scope, path);
     state.server_timing = if selected.route_id >= 0 {
         plan.entries[selected.route_id].server_timing
@@ -204,6 +238,56 @@ fn response_policy<R>(plan: RoutePlan<R>, method: u8[:], target: u8[:], fields: 
     return response_policy_for_match(plan, selected, method, target, fields);
 }
 
+fn flat_response_policy(policy: ResponsePolicyState) -> FlatResponsePolicyState {
+    return FlatResponsePolicyState {
+        emit_request_errors: policy.emit_request_errors,
+        server_timing: policy.server_timing,
+        error: policy.error,
+        error_policy: policy.error_policy,
+        cors: policy.cors,
+        allow: policy.allow,
+        method_not_allowed: policy.method_not_allowed,
+    };
+}
+
+fn full_response_policy<R>(policy: FlatResponsePolicyState, plan: RoutePlan<R>&, leaf: i64) -> ResponsePolicyState {
+    return ResponsePolicyState {
+        rewrite_leaf: leaf,
+        rewrite_final: header_rewrite_program(plan, leaf, HeaderRewritePhase.Final),
+        rewrite_early: header_rewrite_program(plan, leaf, HeaderRewritePhase.Early),
+        emit_request_errors: policy.emit_request_errors,
+        server_timing: policy.server_timing,
+        error: policy.error,
+        error_policy: policy.error_policy,
+        cors: policy.cors,
+        allow: policy.allow,
+        method_not_allowed: policy.method_not_allowed,
+    };
+}
+
+fn full_response_policy<R, A>(policy: FlatResponsePolicyState, driver: RouteDriver<R, A> & ,
+    leaf: i64) -> ResponsePolicyState {
+    return full_response_policy(policy, driver.plan, leaf);
+}
+
+fn full_response_policy<R, A>(policy: FlatResponsePolicyState, driver: LifecycleDriver<R, A> & ,
+    leaf: i64) -> ResponsePolicyState {
+    return full_response_policy(policy, driver.plan, leaf);
+}
+
+fn full_response_policy(policy: FlatResponsePolicyState, driver: NoState&, leaf: i64) -> ResponsePolicyState {
+    return ResponsePolicyState {
+        rewrite_leaf: leaf,
+        emit_request_errors: policy.emit_request_errors,
+        server_timing: policy.server_timing,
+        error: policy.error,
+        error_policy: policy.error_policy,
+        cors: policy.cors,
+        allow: policy.allow,
+        method_not_allowed: policy.method_not_allowed,
+    };
+}
+
 fn resolve_response_policy(driver: NoState&, parsed: ParsedHead, fields: HeaderView[:]) -> ResponsePolicyState {
     return ResponsePolicyState {
     };
@@ -234,6 +318,9 @@ fn resolve_response_policy<R>(driver: RoutePlan<R>&, parsed: ParsedHead,
     fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
     if admission.host.status == HostSelectStatus.Unmatched {
         return ResponsePolicyState {
+            rewrite_leaf: 0,
+            rewrite_final: header_rewrite_program(driver, 0, HeaderRewritePhase.Final),
+            rewrite_early: header_rewrite_program(driver, 0, HeaderRewritePhase.Early),
             emit_request_errors: global_request_errors(driver),
             server_timing: global_server_timing(driver),
             ..
@@ -243,7 +330,7 @@ fn resolve_response_policy<R>(driver: RoutePlan<R>&, parsed: ParsedHead,
             result: admission.route_result,
             route_id: admission.policy_route_id,
             scope: admission.host.scope,
-        }, parsed.method, parsed.target, fields);
+        }, parsed.method, parsed.target, fields, admission.status == 400 || admission.status == 421);
 }
 
 fn resolve_response_policy<R, A>(driver: RouteDriver<R, A> & , parsed: ParsedHead,

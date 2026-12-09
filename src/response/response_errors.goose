@@ -18,6 +18,7 @@ struct ResponseFailure {
     kind: ResponseFailureKind = ResponseFailureKind.None,
     status: i32 = 500,
     error: ResponseError = ResponseError.None,
+    rewrite_failed: bool = false,
     head_error: HeadResult = HeadResult.Complete,
     body_error: BodyStatus = BodyStatus.Complete,
     transport_status: silly_transport::IoStatus = silly_transport::IoStatus.Ready,

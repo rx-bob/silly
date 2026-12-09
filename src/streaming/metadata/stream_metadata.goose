@@ -3,6 +3,8 @@ namespace silly;
 import std;
 
 import src.http.response.response_identity;
+import src.policy.header_rewrite.header_rewrite;
+import src.policy.response_policy_headers;
 import src.streaming.core.stream_driver;
 
 fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,
@@ -49,6 +51,10 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
     if error != ResponseError.None {
         return error;
     }
+    let policy_error = apply_response_policy(response, connection.response_policy);
+    if policy_error != ResponseError.None {
+        return policy_error;
+    }
     var options = ResponseWireOptions {
         http_minor: connection.http_minor,
         request_method: slot.request_method,
@@ -66,6 +72,13 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
     var wire: u8[>..] = [];
     if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off {
         connection.timing[0].proxy = metadata.proxy_timing_early;
+    }
+
+    let rewrite_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+        connection.rewrite_leaf, HeaderRewritePhase.Final));
+    if rewrite_error != ResponseError.None {
+        connection.rewrite_failed = true;
+        return rewrite_error;
     }
 
     let identity_error = select_response_identity(response, buffers.identity, buffers.date_cache, metadata.upstream);
