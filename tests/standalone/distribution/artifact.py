@@ -56,6 +56,14 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
         manifest = json.load(tar.extractfile(prefix + "RELEASE.json"))
         if manifest["version"] != version:
             raise RuntimeError("manifest release version differs from archive name")
+        for member in members:
+            expected_mode = 0o755 if member.isdir() or member.name in (prefix + "silly-server", prefix + "install.sh") else 0o644
+            if member.uid != 0 or member.gid != 0 or member.mode != expected_mode:
+                raise RuntimeError(f"archive metadata is not normalized for {member.name}")
+            if member.mtime != manifest["build_epoch"]:
+                raise RuntimeError(f"archive timestamp differs from fixed epoch for {member.name}")
+            if not (member.isdir() or member.isfile()):
+                raise RuntimeError(f"unexpected archive entry type for {member.name}")
         if any("silly-release-" in str(value) or "/Users/" in str(value) for value in manifest.values()):
             raise RuntimeError("manifest contains a staging path or user directory")
         with tempfile.TemporaryDirectory(prefix="silly-artifact-inspect-") as temp:

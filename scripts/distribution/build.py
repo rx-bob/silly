@@ -174,11 +174,11 @@ def prepare_deterministic_compiler(env: dict[str, str], directory: Path, source_
             "if prefix:\n"
             "  for path in args:\n"
             "    if path.endswith('.c') and os.path.isfile(path):\n"
-            "      with open(path, 'rb+') as source:\n"
-            "        content = source.read()\n"
-            "        normalized = content.replace(prefix, b'@silly-source@')\n"
-            "        if normalized != content:\n"
-            "          source.seek(0); source.write(normalized); source.truncate()\n"
+            "      with open(path, 'rb') as source: content = source.read()\n"
+            "      normalized = content.replace(prefix, b'@silly-source@')\n"
+            "      if normalized != content:\n"
+            "        with open(path, 'wb') as source: source.write(normalized)\n"
+            "if '-c' in sys.argv[1:]: args.append('-ffile-prefix-map=' + os.environ['SILLY_SOURCE_STAGE'] + '=@silly-source@')\n"
             "args = [os.environ['SILLY_DISTRIBUTION_REAL_CC'], *args]\n"
             "if '-c' not in sys.argv[1:]: args.append(os.environ['SILLY_LINK_NORMALIZATION'])\n"
             "os.execv(args[0], args)\n")
@@ -327,9 +327,16 @@ def write_archive(stage: Path, archive_path: Path, root_name: str, epoch: int) -
                     rel = path.relative_to(stage)
                     arcname = f"{root_name}/{rel.as_posix()}"
                     info = tar.gettarinfo(str(path), arcname)
+                    info.uid = info.gid = 0
                     info.uname = info.gname = ""
                     info.mtime = epoch
                     info.pax_headers = {}
+                    if info.isdir():
+                        info.mode = 0o755
+                    elif info.isfile():
+                        info.mode = 0o755 if rel.as_posix() in ("silly-server", "install.sh") else 0o644
+                    else:
+                        raise BuildError(f"unsupported archive member type: {rel}")
                     if info.isfile():
                         with path.open("rb") as source:
                             tar.addfile(info, source)
