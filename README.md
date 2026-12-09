@@ -43,8 +43,42 @@ In another terminal, run `curl --fail http://localhost:8080/hello.txt`.
 Ctrl-C or SIGTERM stops the foreground worker. Use `--version`,
 `--list-directives`, and `--help` to inspect the executable.
 
-See [the standalone guide](docs/standalone.md) for the build environment,
-bounded configuration syntax, TLS settings, and deferred features.
+### Install a local release
+
+Standalone releases target native macOS arm64 or Linux x86_64 with glibc. They
+require a preinstalled OpenSSL 3 runtime compatible with the archive's recorded
+ABI; no compiler or network access is needed to install or serve. Verify the
+archive against a trusted digest obtained separately before extracting or
+running anything:
+
+```sh
+expected_sha256='<trusted 64-character SHA-256>'
+# macOS:
+version=1.2.3
+archive="silly-server-$version-darwin-arm64.tar.gz"
+actual_sha256=$(shasum -a 256 "$archive" | awk '{print $1}')
+# Linux instead:
+# archive="silly-server-$version-linux-glibc-x86_64.tar.gz"
+# actual_sha256=$(sha256sum "$archive" | awk '{print $1}')
+test "$actual_sha256" = "$expected_sha256" || exit 1
+```
+
+After the comparison succeeds, extract and install under a user-writable
+prefix:
+
+```sh
+tar -xzf "$archive"
+release="$PWD/${archive%.tar.gz}"
+prefix="$HOME/.local"
+sh "$release/install.sh" --prefix "$prefix"
+cp -R "$release/example" ./site
+"$prefix/bin/silly-server" -t -c ./site/silly.conf
+```
+
+The archive digest is a locally verified input identity, not a publisher
+signature. See [the standalone guide](docs/standalone.md) for offline release
+builds, upgrade and rollback steps, runtime prerequisites, and deferred
+package channels.
 
 ## Examples
 
