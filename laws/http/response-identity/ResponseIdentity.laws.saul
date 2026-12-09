@@ -1,0 +1,92 @@
+# Source categories: 0=absent, 1=nonempty, 2=empty. Server output: 0=absent,
+# 1=configured, 2=upstream. Date output: 0=absent, 1=provided, 2=empty, 3=generated.
+machine ResponseIdentity
+  field mode: Nat
+  field upstream: Bool
+  field configured: Bool
+  field server_input: Nat
+  field date_input: Nat
+  field missing_date: Bool
+  field final: Bool
+  field clock_valid: Bool
+  field sample: Nat
+  field available_budget: Bool
+  field server_output: Nat
+  field date_output: Nat
+  field server_count: Nat
+  field date_count: Nat
+  field format_calls: Nat
+  field unrelated_count: Nat
+  field published: Bool
+  field atomic: Bool
+  field frozen_date: Nat
+  field current_date: Nat
+
+  init()
+  action select(mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool)
+  action freeze(date: Nat)
+  action tick(date: Nat)
+
+  law :server_source_follows_global_mode do |s: ResponseIdentity, mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool|
+    case s.select(mode, upstream, configured, server_input, date_input, missing_date, final, clock_valid, sample, available_budget)
+    when StepResult.accepted(n) then n.server_output == (if final and mode == 0 and configured then 1 else if final and mode == 2 and upstream and server_input > 0 then 2 else 0 end end) and n.server_count == (if n.server_output == 0 then 0 else 1 end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :date_presence_precedes_generation do |s: ResponseIdentity, mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool|
+    case s.select(mode, upstream, configured, server_input, date_input, missing_date, final, clock_valid, sample, available_budget)
+    when StepResult.accepted(n) then n.date_output == (if not final then 0 else if date_input == 1 then 1 else if date_input == 2 then 2 else if (not upstream or missing_date) and clock_valid then 3 else 0 end end end end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :formatter_runs_only_for_generated_date do |s: ResponseIdentity, mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool|
+    case s.select(mode, upstream, configured, server_input, date_input, missing_date, final, clock_valid, sample, available_budget)
+    when StepResult.accepted(n) then n.format_calls == (if final and date_input == 0 and (not upstream or missing_date) and clock_valid then 1 else 0 end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :date_field_count_matches_presence do |s: ResponseIdentity, mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool|
+    case s.select(mode, upstream, configured, server_input, date_input, missing_date, final, clock_valid, sample, available_budget)
+    when StepResult.accepted(n) then n.date_count == (if final and (date_input > 0 or ((not upstream or missing_date) and clock_valid)) then 1 else 0 end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :nonidentity_fields_keep_multiplicity do |s: ResponseIdentity, mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool|
+    case s.select(mode, upstream, configured, server_input, date_input, missing_date, final, clock_valid, sample, available_budget)
+    when StepResult.accepted(n) then n.unrelated_count == 2
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :nonfinal_is_inert do |s: ResponseIdentity, mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool|
+    case s.select(mode, upstream, configured, server_input, date_input, missing_date, final, clock_valid, sample, available_budget)
+    when StepResult.accepted(n) then n.final == final
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :failed_encoding_does_not_publish_partial_head do |s: ResponseIdentity, mode: Nat, upstream: Bool, configured: Bool, server_input: Nat, date_input: Nat, missing_date: Bool, final: Bool, clock_valid: Bool, sample: Nat, available_budget: Bool|
+    case s.select(mode, upstream, configured, server_input, date_input, missing_date, final, clock_valid, sample, available_budget)
+    when StepResult.accepted(n) then n.atomic and n.published == available_budget
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :frozen_head_survives_clock_change do |s: ResponseIdentity, date: Nat|
+    case s.tick(date)
+    when StepResult.accepted(n) then n.frozen_date == s.frozen_date and n.current_date == date
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :freeze_captures_published_date do |s: ResponseIdentity, date: Nat|
+    case s.freeze(date)
+    when StepResult.accepted(n) then n.frozen_date == date and n.current_date == date
+    when StepResult.rejected(_) then true
+    end
+  end
+end

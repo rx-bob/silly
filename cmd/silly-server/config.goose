@@ -14,6 +14,7 @@ let CONFIG_BYTES_MAX = 65536;
 let CONFIG_PATH_BYTES_MAX = 4096;
 let ADDRESS_BYTES_MAX = 255;
 let HOST_BYTES_MAX = 255;
+let SERVER_NAME_BYTES_MAX = 255;
 
 root struct Config {
     acme: AcmeConfig = AcmeConfig {
@@ -73,6 +74,16 @@ root struct Config {
     capabilities_explicit: bool = false,
     retain_bind_service: bool = false,
     capabilities_mark: ConfigMark = ConfigMark {
+    },
+    response_name: u8[..SERVER_NAME_BYTES_MAX] = [],
+    response_name_explicit: bool = false,
+    response_name_mark: ConfigMark = ConfigMark {
+    },
+    response_name_mode: silly::ServerNameMode = silly::ServerNameMode.On,
+    response_name_mode_mark: ConfigMark = ConfigMark {
+    },
+    emit_missing_proxy_date: bool = true,
+    emit_missing_proxy_date_mark: ConfigMark = ConfigMark {
     },
 }
 

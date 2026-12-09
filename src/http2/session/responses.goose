@@ -287,23 +287,33 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         failure.target.append(request.completion.target);
         E(response, failure);
     }
+    let cap = turn.options.response_head_bytes_max;
     if response_failure(response, driver_streaming(driver)).error != ResponseError.None
         || apply_response_policy(response, request.policy) != ResponseError.None {
-        return false;
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
-    if response.mode == ResponseBodyMode.Stream {
-        return h2_stage_stream_response(driver, owner, session, response, H2StreamStage {
+    if !identity_deferred(driver, response)
+        && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None {
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    let staged = if response.mode == ResponseBodyMode.Stream {
+        h2_stage_stream_response(driver, owner, session, response, H2StreamStage {
                 key: app.key,
                 slot: turn.options.connections_max + app.key.slot,
-                header_limit: turn.options.response_head_bytes_max,
+                header_limit: cap,
                 method: app.request.method,
                 input: app.streaming_input,
-            });
+            })
+    } else {
+        h2_stage_buffered_response(owner, session, app.key, response, app.request.method, H2StageTiming {
+                cap: cap,
+                ..
+            })
+    };
+    if staged {
+        return true;
     }
-    return h2_stage_buffered_response(owner, session, app.key, response, app.request.method, H2StageTiming {
-            cap: turn.options.response_head_bytes_max,
-            ..
-        });
+    return h2_minimal_error(owner, session, app.key, turn.options, 500);
 }
 
 fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, turn: H2Turn&, driver: D&,
@@ -386,7 +396,7 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
             ..
         });
     if plan.error != ResponseError.None || plan.body_bytes < 0
-        || (response.trailer_count > 0 && request.header_block.len > cap) {
+        || request.header_block.len > cap {
         return false;
     }
     let target = h2_response_payload(owner, key.slot);
@@ -402,6 +412,71 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
     request.terminal_header_list = plan.terminal_header_list;
     request.completion.status = response.status;
     request.response_ready = true;
+    h2_mark_ready(owner, session, key);
+    return true;
+}
+
+// Only precommit failures may replace the final. If policy fields alone do not
+// fit, publish a bounded status-only representation or let the caller reset.
+fn h2_minimal_error(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
+    options: ServerOptions, status: i32) -> bool {
+    let request .= owner.requests[key.slot];
+    if request.response_started || request.header_started {
+        return false;
+    }
+    request.header_block.clear();
+    request.response_ready = false;
+    request.timing_pending = false;
+    request.output_finished = true;
+    request.stream_output = false;
+    var fields: HeaderField[>..] = [];
+    var bytes: u8[>..] = [];
+    var body: u8[>..] = [];
+    var response = Response {
+        limits: options.limits,
+        header_fields: fields,
+        header_bytes: bytes,
+        output: body,
+        phase: ResponsePhase.Prepared,
+        status: status,
+        ..
+    };
+    let cap = options.response_head_bytes_max;
+    let timing = H2StageTiming {
+        cap: cap,
+        ..
+    };
+    if select_response_identity(response, owner.identity, owner.date_cache) == ResponseError.None {
+        if h2_stage_buffered_response(owner, session, key, response, "GET", timing) {
+            return true;
+        }
+    }
+    return h2_status_only_error(owner, session, key, status, cap);
+}
+
+fn h2_status_only_error(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
+    status: i32, cap: i64) -> bool {
+    var fields = hpack::HpackFields {
+    };
+    if !h2_add_response_field(fields, ":status", str(status)) {
+        return false;
+    }
+    var head: u8[..H2_HEADER_BLOCK_MAX] = [];
+    if hpack::encode(fields, head, session.settings.max_header_list_size) != hpack::HpackResult.Ok
+        || head.len > cap {
+        return false;
+    }
+    let request .= owner.requests[key.slot];
+    request.header_block.clear();
+    request.header_block.append(head);
+    request.response_count = 0;
+    request.response_header_list = fields.bytes.len + fields.fields.len * 32;
+    request.terminal_bytes = 0;
+    request.terminal_header_list = 0;
+    request.timing_pending = false;
+    request.completion.status = status;
+    request.response_ready = true;
+    request.stream_dispatched = true;
     h2_mark_ready(owner, session, key);
     return true;
 }

@@ -115,7 +115,7 @@ fn acme_challenge_service(path: const u8[:], count: i64, control: silly_transpor
                 return activation.ready;
             },
             Runtime => {
-                return acme_serve_challenge(app, activation, control);
+                return acme_serve_challenge(app, activation, control, prepared.response_identity);
             },
             Release => {
                 return true;
@@ -129,7 +129,7 @@ fn acme_challenge_service(path: const u8[:], count: i64, control: silly_transpor
 }
 
 fn acme_serve_challenge(app: AcmeChallengeApp&, activation: SiteActivation&,
-    control: silly_transport::Descriptor) -> bool {
+    control: silly_transport::Descriptor, response_identity: silly::ResponseIdentityOptions) -> bool {
     var entries: silly::RouteEntry<i64>[>..] = [];
     var segments: silly::RouteSegment[>..] = [];
     var bytes: u8[>..] = [];
@@ -145,6 +145,7 @@ fn acme_serve_challenge(app: AcmeChallengeApp&, activation: SiteActivation&,
         return false;
     }
     let options = silly::ServerOptions {
+        response_identity: response_identity,
         connections_max: ACME_CHALLENGE_CONNECTIONS,
         limits: silly::Limits {
             head_bytes_max: 8192,

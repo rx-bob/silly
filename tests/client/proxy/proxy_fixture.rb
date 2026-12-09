@@ -89,6 +89,10 @@ module ProxyFixture
         sleep 0.15
         exchange.abort_reset
         return
+      when "/identity/none", "/identity/server", "/identity/date", "/identity/both",
+          "/identity/duplicates", "/identity/nominated"
+        identity_response(exchange, path)
+        return
       when "/duplex"
         exchange.send_response(200)
         exchange.send_header("Transfer-Encoding", "chunked")
@@ -153,6 +157,34 @@ module ProxyFixture
 
       exchange.write(body)
       exchange.flush
+    end
+
+    def identity_response(exchange, path)
+      fields = []
+      case path
+      when "/identity/server"
+        fields << ["sErVeR", "upstream-one"]
+      when "/identity/date"
+        fields << ["dAtE", "Thu, 01 Jan 1970 00:00:00 GMT"]
+      when "/identity/both"
+        fields << ["sErVeR", "upstream-one"]
+        fields << ["dAtE", "Thu, 01 Jan 1970 00:00:00 GMT"]
+      when "/identity/duplicates"
+        fields << ["Server", "upstream-one"]
+        fields << ["sErVeR", "upstream-two"]
+        fields << ["Date", "Thu, 01 Jan 1970 00:00:00 GMT"]
+        fields << ["dAtE", "Fri, 02 Jan 1970 00:00:00 GMT"]
+      when "/identity/nominated"
+        fields << ["Server", "nominated-server"]
+        fields << ["Date", "Thu, 01 Jan 1970 00:00:00 GMT"]
+        fields << ["Connection", "sErVeR, dAtE"]
+      end
+      body = "identity-origin"
+      head = "HTTP/1.1 404 Not Found\r\n"
+      fields.each { |name, value| head << "#{name}: #{value}\r\n" }
+      head << "X-Repeated: first\r\nX-Repeated: second\r\n"
+      head << "Content-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n"
+      exchange.raw(head + body)
     end
   end
 
@@ -290,6 +322,88 @@ module ProxyFixture
     unless status == 200 && body.split(",")[0, 2] == ["1", "7"]
       raise "stats #{status} #{body.inspect}"
     end
+  end
+
+  def self.identity_fields(headers, name)
+    headers.select { |field, _| field.casecmp(name).zero? }.map(&:last)
+  end
+
+  def self.identity_expected(mode, missing_date, path)
+    server = case mode
+             when "on" then ["proxy-test"]
+             when "off" then []
+             when "preserve"
+               if ["/identity/server", "/identity/both", "/identity/duplicates"].include?(path)
+                 ["upstream-one"]
+               else
+                 []
+               end
+             end
+    date = case path
+           when "/identity/date", "/identity/both" then ["Thu, 01 Jan 1970 00:00:00 GMT"]
+           when "/identity/duplicates" then ["Thu, 01 Jan 1970 00:00:00 GMT"]
+           else
+             if missing_date
+               :generated
+             else
+               []
+             end
+           end
+    if path == "/identity/nominated"
+      date = if missing_date
+               :generated
+             else
+               []
+             end
+      server = if mode == "on"
+                 ["proxy-test"]
+               else
+                 []
+               end
+    end
+    [server, date]
+  end
+
+  def self.check_identity_fields(protocol, status, headers, body, mode, missing_date, path)
+    expected_server, expected_date = identity_expected(mode, missing_date, path)
+    raise "#{protocol} #{path} status #{status}" unless status == 404
+    raise "#{protocol} #{path} body #{body.inspect}" unless body == "identity-origin"
+    actual_server = identity_fields(headers, "Server")
+    actual_date = identity_fields(headers, "Date")
+    raise "#{protocol} #{path} Server #{actual_server.inspect}" unless actual_server == expected_server
+    if expected_date == :generated
+      raise "#{protocol} #{path} Date #{actual_date.inspect}" unless actual_date.length == 1
+      parsed = Time.httpdate(actual_date[0])
+      raise "#{protocol} #{path} generated stale Date #{actual_date[0]}" if (Time.now - parsed).abs > 10
+    else
+      raise "#{protocol} #{path} Date #{actual_date.inspect}" unless actual_date == expected_date
+    end
+    repeats = identity_fields(headers, "X-Repeated")
+    raise "#{protocol} #{path} duplicate unrelated fields #{repeats.inspect}" unless repeats == ["first", "second"]
+  end
+
+  def self.identity_cases(port, mode, missing_date)
+    %w[none server date both duplicates nominated].each do |variant|
+      path = "/identity/#{variant}"
+      status, headers, body = exchange(port, path)
+      check_identity_fields("HTTP/1", status, headers, body, mode, missing_date, path)
+    end
+    status, headers, body = exchange(port, "/mapped")
+    raise "HTTP/1 local proxy error status/body #{status} #{body.inspect}" unless status == 599 && body == "mapped failure"
+    raise "HTTP/1 local proxy error missing Date #{headers.inspect}" unless identity_fields(headers, "Date").length == 1
+    expected_server = if mode == "on"
+                        ["proxy-test"]
+                      else
+                        []
+                      end
+    raise "HTTP/1 local proxy error Server #{headers.inspect}" unless identity_fields(headers, "Server") == expected_server
+    missing_value = if missing_date
+                      "on"
+                    else
+                      "off"
+                    end
+    raise "HTTP/2 identity fixture failed" unless system("node", File.join(__dir__, "identity.mjs"), port.to_s,
+      mode, missing_value)
   end
 
   def self.read_chunked_trailers(socket)
@@ -539,7 +653,7 @@ module ProxyFixture
     puts "proxy informational forwarding policy=#{policy} passed"
   end
 
-  def self.run(executable, work, policy = "all", hints_only = false)
+  def self.run(executable, work, policy = "all", hints_only = false, identity_mode = nil, missing_date = true)
     server = FixtureHTTP::Server.new(EchoUpstream).start
     stall = FixtureHTTP::DrainServer.new(5).start
     refused = FixtureHTTP.refused_port
@@ -553,6 +667,14 @@ module ProxyFixture
       "SILLY_PROXY_STOP" => stop,
       "SILLY_PROXY_HINT_POLICY" => policy
     }
+    if identity_mode
+      env["SILLY_PROXY_IDENTITY_MODE"] = identity_mode
+      env["SILLY_PROXY_MISSING_DATE"] = if missing_date
+                                         "on"
+                                       else
+                                         "off"
+                                       end
+    end
     child = FixtureHTTP::Child.new(executable, env)
     shutdown_socket = nil
     begin
@@ -573,7 +695,9 @@ module ProxyFixture
       raise "proxy did not publish a complete port (#{child.poll.inspect})" if port.nil?
 
       healthy(port)
-      if hints_only
+      if identity_mode
+        identity_cases(port, identity_mode, missing_date)
+      elsif hints_only
         hint_cases(port, server.port, policy)
       else
         echo_cases(port, server.port)
@@ -625,6 +749,13 @@ if $PROGRAM_NAME == __FILE__
   ["default", "none"].each do |policy|
     Dir.mktmpdir("silly-proxy-hints-") do |directory|
       ProxyFixture.run(ARGV[0], directory, policy, true)
+    end
+  end
+  %w[on off preserve].each do |mode|
+    [true, false].each do |missing_date|
+      Dir.mktmpdir("silly-proxy-identity-") do |directory|
+        ProxyFixture.run(ARGV[0], directory, "none", false, mode, missing_date)
+      end
     end
   end
 end

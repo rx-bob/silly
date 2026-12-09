@@ -224,7 +224,24 @@ thread_fn server(listener: i32, wake: i32, client: silly_client::Client, log_pat
     } else {
         silly::SendInformational.ExceptH1
     };
+    var identity_selector: u8[>..] = [];
+    env("SILLY_PROXY_IDENTITY_MODE", identity_selector);
+    let identity_mode = if identity_selector == "off" {
+        silly::ServerNameMode.Off
+    } else if identity_selector == "preserve" {
+        silly::ServerNameMode.Preserve
+    } else {
+        silly::ServerNameMode.On
+    };
+    var missing_date_selector: u8[>..] = [];
+    env("SILLY_PROXY_MISSING_DATE", missing_date_selector);
+    let identity = silly::ResponseIdentityOptions {
+        name: "proxy-test",
+        mode: identity_mode,
+        emit_missing_proxy_date: missing_date_selector != "off",
+    };
     let result = silly::run_prepared_stream_server<Route, App, silly_client::ProxyTransfer>(silly::ServerOptions {
+            response_identity: identity,
             log_config: quill::Config {
                 level: level,
                 format: quill::Format.Json,

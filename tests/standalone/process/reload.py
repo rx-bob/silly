@@ -1,6 +1,7 @@
 """Public standalone managed lifecycle fixture (temporary files, local clients)."""
 import hashlib
 import http.client
+import email.utils
 import os
 import pathlib
 import re
@@ -54,11 +55,13 @@ def running_image(pid, inode, events):
                             text=True, capture_output=True, timeout=3)
     return f"i{inode}" in result.stdout.splitlines()
 
-def configure(port, root, tls=False):
+def configure(port, root, tls=False, server_name=None):
     credentials = ", ssl: {certificate-file: cert.pem, key-file: key.pem}" if tls else ""
+    identity = f"server-name: {server_name}\n" if server_name else ""
     return f"""listen: {{host: 127.0.0.1, port: {port}{credentials}}}
 pid-file: silly.pid
 error-log: error.log
+{identity}proxy.emit-missing-date-header: OFF
 hosts:
   a.test:
     paths:
@@ -69,6 +72,83 @@ hosts:
       /:
         file.dir: new
 """
+
+def check_date(value, started, finished):
+    parsed = email.utils.parsedate_to_datetime(value).timestamp()
+    assert started - 2 <= parsed <= finished + 2, (value, started, finished)
+
+def wire_response(port, path, expected_status, expected_server, tls=None, headers=None):
+    connection = connect(port, 2, tls)
+    try:
+        started = time.time()
+        request_headers = {"Host": "a.test"}
+        if headers:
+            request_headers.update(headers)
+        connection.request("GET", path, headers=request_headers)
+        response = connection.getresponse()
+        response_headers = response.getheaders()
+        body = response.read()
+        finished = time.time()
+        selected = [(name, value) for name, value in response_headers if name.lower() == "server"]
+        dates = [value for name, value in response_headers if name.lower() == "date"]
+        assert response.status == expected_status, (path, response.status)
+        expected = []
+        if expected_server:
+            expected = [("Server", expected_server)]
+        assert selected == expected, selected
+        assert len(dates) == 1, (path, dates)
+        check_date(dates[0], started, finished)
+        return response_headers, body
+    finally:
+        connection.close()
+
+def identity_cases(port, server_name, expected_body, tls=None):
+    headers, body = wire_response(port, "/index.txt", 200, server_name, tls)
+    assert body == expected_body, body
+    last_modified = next(value for name, value in headers if name.lower() == "last-modified")
+    _, not_modified = wire_response(port, "/index.txt", 304, server_name, tls,
+                                    {"If-Modified-Since": last_modified})
+    assert not_modified == b""
+    wire_response(port, "/missing.txt", 404, server_name, tls)
+
+def repeated_identity(port, server_name, expected_body, tls=None):
+    observations = []
+    connection = connect(port, 2, tls)
+    try:
+        for _ in range(32):
+            started = time.time()
+            connection.request("GET", "/index.txt", headers={
+                "Host": "a.test",
+                "Connection": "keep-alive",
+            })
+            response = connection.getresponse()
+            headers = response.getheaders()
+            body = response.read()
+            finished = time.time()
+            assert response.status == 200 and body == expected_body
+            servers = [value for name, value in headers if name.lower() == "server"]
+            dates = [value for name, value in headers if name.lower() == "date"]
+            expected_servers = []
+            if server_name:
+                expected_servers.append(server_name)
+            assert servers == expected_servers
+            assert len(dates) == 1
+            check_date(dates[0], started, finished)
+            assert connection.sock is not None
+            observations.append((int(email.utils.parsedate_to_datetime(dates[0]).timestamp()), dates[0]))
+    finally:
+        connection.close()
+    for _ in range(32):
+        headers, body = wire_response(port, "/index.txt", 200, server_name, tls)
+        assert body == expected_body
+        date = next(value for name, value in headers if name.lower() == "date")
+        observations.append((int(email.utils.parsedate_to_datetime(date).timestamp()), date))
+    by_second = {}
+    for second, value in observations:
+        if second in by_second:
+            assert by_second[second] == value
+        by_second[second] = value
+    print(f"64 current Dates across one reused and 32 fresh connections; seconds={len(by_second)}")
 
 def observation_env(cwd):
     source = pathlib.Path(__file__).with_name("managed_observation.c")
@@ -151,6 +231,12 @@ def run(binary, mode, replacement=None, use_tls=False):
             else:
                 proc = subprocess.Popen([str(entry), "-m", mode], cwd=cwd, env=env)
             wait_for(lambda: get(port, tls=tls) == b"old")
+            version = subprocess.check_output([str(entry), "-v"], cwd=cwd, text=True, timeout=5)
+            release = re.search(r"Release: (\S+)", version)
+            assert release, version
+            default_server = f"silly/{release.group(1)}"
+            identity_cases(port, default_server, b"old", tls)
+            repeated_identity(port, default_server, b"old", tls)
             pidfile = cwd / "silly.pid"
             master = int(pidfile.read_text())
             inode = pidfile.stat().st_ino
@@ -171,9 +257,16 @@ def run(binary, mode, replacement=None, use_tls=False):
             steady_traffic(port, b"old", events, master, tls)
 
             old = connect(port, 15, tls)
+            staged_at = time.time()
             old.request("GET", "/large.txt", headers={"Host": "a.test"})
             response = old.getresponse()
             assert response.status == 200
+            staged_headers = response.getheaders()
+            assert [(name, value) for name, value in staged_headers if name.lower() == "server"] == [
+                ("Server", default_server)]
+            staged_dates = [value for name, value in staged_headers if name.lower() == "date"]
+            assert len(staged_dates) == 1
+            check_date(staged_dates[0], staged_at, time.time())
             begin = response.read(32768)
             assert begin == body[:32768]
             include.write_text("new\n")
@@ -185,6 +278,8 @@ def run(binary, mode, replacement=None, use_tls=False):
             failures = []
             ready = threading.Event()
             stop = threading.Event()
+            reloaded = configure(port, "old", use_tls, "new-edge").replace(
+                "file.dir: old", "file.dir: !file root.yml")
             def clients():
                 while not stop.is_set() and len(observed) < 512:
                     try:
@@ -197,6 +292,7 @@ def run(binary, mode, replacement=None, use_tls=False):
             traffic.start()
             try:
                 assert ready.wait(3)
+                conf.write_text(reloaded)
                 os.kill(master, signal.SIGHUP)
                 wait_for(lambda: b"new" in observed)
             finally:
@@ -218,6 +314,10 @@ def run(binary, mode, replacement=None, use_tls=False):
                     assert int(worker_uid.strip()) != 0
                 assert running_image(master, original_image, events)
                 print(f"{mode}: executable inode {original_image} -> {new_image}, worker {old_worker} -> {new_worker}")
+
+            identity_cases(port, "new-edge", b"new", tls)
+            assert [(name, value) for name, value in staged_headers if name.lower() == "server"] == [
+                ("Server", default_server)]
 
             digest = hashlib.sha256(begin + response.read()).digest()
             assert digest == hashlib.sha256(body).digest()
@@ -305,6 +405,7 @@ def run(binary, mode, replacement=None, use_tls=False):
             os.replace(saved, entry)
             os.kill(master, signal.SIGHUP)
             wait_for(lambda: get(port, tls=tls) == b"old")
+            identity_cases(port, default_server, b"old", tls)
             assert int(pidfile.read_text()) == master and pidfile.stat().st_ino == inode
             print(f"{mode} ({'TLS' if use_tls else 'plain'}): old SHA256 {digest.hex()}, reload/rollback/retry stable PID {master}")
             os.kill(master, signal.SIGHUP)

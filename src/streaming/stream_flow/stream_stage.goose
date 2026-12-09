@@ -138,3 +138,23 @@ fn driver_streaming<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
 fn driver_streaming<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
     return true;
 }
+
+fn identity_deferred(driver: NoState&, response: Response&) -> bool {
+    return false;
+}
+
+fn identity_deferred<R>(driver: RoutePlan<R>&, response: Response&) -> bool {
+    return false;
+}
+
+fn identity_deferred<R, A>(driver: RouteDriver<R, A> & , response: Response&) -> bool {
+    return false;
+}
+
+fn identity_deferred<R, A>(driver: LifecycleDriver<R, A> & , response: Response&) -> bool {
+    return false;
+}
+
+fn identity_deferred<R, A, S>(driver: StreamDriver<R, A, S> & , response: Response&) -> bool {
+    return response.mode == ResponseBodyMode.Stream && driver.slots[driver.current].start.defer_headers;
+}

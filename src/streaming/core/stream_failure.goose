@@ -19,6 +19,9 @@ fn render_owned_stream_failure(selected: StreamFailureResponse&, connection: Con
         error = apply_response_policy(response, connection.response_policy);
     }
     if error == ResponseError.None {
+        error = select_response_identity(response, buffers.identity, buffers.date_cache);
+    }
+    if error == ResponseError.None {
         error = stage_reply(connection, buffers, response, ResponseWireOptions {
                 http_minor: connection.http_minor,
                 request_method: connection.completion.method,
@@ -27,7 +30,7 @@ fn render_owned_stream_failure(selected: StreamFailureResponse&, connection: Con
             }, options.response_head_bytes_max);
     }
     if error != ResponseError.None {
-        build_failure(connection, buffers.head, connection.http_minor);
+        build_failure(connection, buffers, options, connection.http_minor);
     }
 }
 

@@ -187,6 +187,9 @@ let EMPTY_H2_REQUESTS: H2RequestSlot[0] = [];
 let EMPTY_H2_BYTES: u8[0] = [];
 
 struct H2OwnerStorage {
+    identity: ResponseIdentityOptions = ResponseIdentityOptions {
+    },
+    date_cache: ResponseDateCache[:] = EMPTY_RESPONSE_DATE_CACHE,
     connections: H2ConnectionState[:] = EMPTY_H2_CONNECTIONS,
     requests: H2RequestSlot[:] = EMPTY_H2_REQUESTS,
     request_payload: u8[:] = EMPTY_H2_BYTES,

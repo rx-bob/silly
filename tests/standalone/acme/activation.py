@@ -1,6 +1,7 @@
 """Isolated local custom-loader lifecycle and TLS generation fixture."""
 from collections import Counter
 import contextlib
+import email.utils
 import hashlib
 import http.client
 import os
@@ -107,6 +108,9 @@ def challenge(port_number, target, host=NAMES[0]):
     try:
         connection.request("GET", target, headers={"Host": host})
         response = connection.getresponse()
+        assert response.getheader("Server") == "acme-edge"
+        parsed_date = email.utils.parsedate_to_datetime(response.getheader("Date"))
+        assert abs(time.time() - parsed_date.timestamp()) < 10
         return response.status, response.read()
     finally:
         connection.close()
@@ -313,6 +317,7 @@ def run(binary):
         config = root / "site.yaml"
         config.write_text(f"""
 max-connections: 8
+server-name: acme-edge
 acme:
   email: tls-admin@example.test
   accept-tos: YES

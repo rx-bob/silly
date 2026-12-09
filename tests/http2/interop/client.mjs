@@ -55,6 +55,9 @@ function upload(session, name) {
 
 function assertHealth(result) {
   assert.equal(result.headers[':status'], 200);
+  assert.equal(result.headers.server, 'silly/source');
+  assert.match(result.headers.date, /GMT$/);
+  assert(Math.abs(Date.now() - Date.parse(result.headers.date)) < 10000);
   assert.equal(result.body.toString(), 'ok');
 }
 
@@ -87,6 +90,9 @@ async function multiplex(url) {
     first.request.end(first.bytes.subarray(8));
     const uploaded = await firstResult;
     assert.equal(uploaded.headers[':status'], 201);
+    assert.equal(uploaded.headers.server, 'silly/source');
+    assert.match(uploaded.headers.date, /GMT$/);
+    assert(Math.abs(Date.now() - Date.parse(uploaded.headers.date)) < 10000);
     assert.equal(JSON.parse(uploaded.body).name, 'upload-a');
     const ordinary = session.request({ ':path': '/headers' });
     const ordinaryResult = collect(ordinary);
@@ -452,6 +458,84 @@ async function responseTrailers(url, streamed) {
   }
 }
 
+async function identityBudget(url, executor) {
+  const session = http2.connect(url, { settings: { maxHeaderListSize: 64 } });
+  session.setTimeout(5000, () => session.destroy(new Error('identity budget deadline')));
+  try {
+    await once(session, 'remoteSettings');
+    let request;
+    let body;
+    if (executor) {
+      ({ request, bytes: body } = upload(session, 'bounded identity'));
+    } else {
+      request = session.request({ ':path': '/healthz' });
+    }
+    const received = collect(request);
+    request.end(body);
+    const result = await received;
+    assert(result.headers[':status'] >= 400);
+    assert.deepEqual(Object.keys(result.headers), [':status']);
+    assert.equal(result.body.length, 0);
+    console.log(`HTTP/2 ${executor ? 'executor' : 'owner'} bounded minimal final passed`);
+  } finally {
+    session.destroy();
+  }
+}
+
+async function identityReset(url) {
+  const session = http2.connect(url, { settings: { maxHeaderListSize: 1 } });
+  session.setTimeout(5000, () => session.destroy(new Error('identity reset deadline')));
+  let finalReceived = false;
+  try {
+    await once(session, 'remoteSettings');
+    const request = session.request({ ':path': '/healthz' });
+    request.on('response', () => { finalReceived = true; });
+    const received = collect(request);
+    request.end();
+    await assert.rejects(received);
+    assert(!finalReceived);
+    console.log('HTTP/2 peer limit below status reset without a final');
+  } finally {
+    session.destroy();
+  }
+}
+
+async function identityTraffic(url) {
+  async function open() {
+    const session = http2.connect(url);
+    session.setTimeout(5000, () => session.destroy(new Error('identity deadline')));
+    await once(session, 'connect');
+    return session;
+  }
+  async function observe(session) {
+    const before = Math.floor(Date.now() / 1000);
+    const result = await get(session);
+    assertHealth(result);
+    const actual = Date.parse(result.headers.date) / 1000;
+    const after = Math.floor(Date.now() / 1000);
+    assert(actual >= before && actual <= after);
+    return actual;
+  }
+  const observed = [];
+  const reused = await open();
+  try {
+    for (let i = 0; i < 32; i++) observed.push(await observe(reused));
+  } finally {
+    reused.destroy();
+  }
+  for (let i = 0; i < 32; i++) {
+    const fresh = await open();
+    try {
+      observed.push(await observe(fresh));
+    } finally {
+      fresh.destroy();
+    }
+  }
+  assert(observed.length === 64);
+  assert(new Set(observed).size < observed.length, 'fixture needs same-second traffic');
+  console.log('HTTP/2 real-clock 32 reused + 32 fresh identity responses passed');
+}
+
 async function check(mode, secure) {
   const port = await reservePort();
   const child = spawn(binary, [mode, String(port), ...(secure ? [certificate, key] : [])], {
@@ -484,6 +568,13 @@ async function check(mode, secure) {
     resourceObservations(captured);
     if (mode === 'http2' && secure) offerObservations(captured);
     console.log(`${mode} ${secure ? 'TLS' : 'plain'}: persistent HTTP/1 passed`);
+    if (mode === 'http2' && !secure) {
+      await identityTraffic(url);
+      await identityReset(url);
+    }
+    if (!secure && ['http2', 'http2-runtime-executor'].includes(mode)) {
+      await identityBudget(url, mode === 'http2-runtime-executor');
+    }
   } finally {
     await stopChild(child);
   }

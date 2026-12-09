@@ -250,6 +250,12 @@ module FixtureHTTP
       nil
     end
 
+    def raw(data)
+      @io.write(data)
+      @io.flush
+      nil
+    end
+
     def flush
       @io.flush
       nil

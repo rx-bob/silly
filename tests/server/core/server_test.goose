@@ -37,6 +37,10 @@ fn handle(ctx: Context&) {
 
 thread_fn server(listener: i32, wake: i32) {
     let options = silly::ServerOptions {
+        response_identity: silly::ResponseIdentityOptions {
+            name: "buffered-fixture",
+            ..
+        },
         port: 0,
         limits: silly::Limits {
             body_bytes_max: 0,
@@ -159,6 +163,8 @@ fn verify_clients(port: i32, wake: silly_transport::Descriptor) {
     assert(starts_with(reply, "HTTP/1.1 200 "));
     assert(find(reply, "Content-Length: 5\r\n") >= 0);
     assert(find(reply, "Connection: close\r\n") >= 0);
+    assert(find(reply, "Server: buffered-fixture\r\n") >= 0);
+    assert(find(reply, "Date: ") >= 0);
     let separator = find(reply, "\r\n\r\n");
     assert(separator >= 0);
     assert(reply[separator + 4..] == "hello");

@@ -42,6 +42,7 @@ import src.http.parser.http_head_types;
 import src.http.parser.http_parser;
 import src.http.parser.http_request_line;
 import src.http.response.http_writer;
+import src.http.response.response_identity;
 import src.http.response.response_wire_plan;
 import src.http.response.response_wire_types;
 import src.http.response.wire_transfer;

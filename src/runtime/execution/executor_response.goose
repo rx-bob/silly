@@ -25,7 +25,7 @@ struct LaneReply {
 }
 
 fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
-    driver: LifecycleDriver<R, A> & , hooks: HookState&) -> LaneReply {
+    driver: LifecycleDriver<R, A> & , hooks: HookState&, date_cache: ResponseDateCache[:]) -> LaneReply {
     if !lane_work_matches(start, work, driver.plan) {
         return LaneReply {
             key: work.key,
@@ -34,10 +34,16 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
             ..
         };
     }
-    let options = lane_server_options(start);
     if work.key.stream_id > 0 {
-        return execute_h2_lane_work(start, work, driver, hooks, options, H, L, E);
+        let options = lane_server_options(start);
+        return execute_h2_lane_work(start, work, driver, hooks, options, date_cache, H, L, E);
     }
+    return execute_h1_lane_work(start, work, driver, hooks, date_cache, H, L, E);
+}
+
+fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
+    hooks: HookState&, date_cache: ResponseDateCache[:]) -> LaneReply {
+    let options = lane_server_options(start);
     var head: u8[16384] = [0; 16384];
     var body: u8[65536] = [0; 65536];
     var staging: u8[1] = [0];
@@ -67,6 +73,8 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
         request: request,
         staging: staging,
         hooks: hooks,
+        identity: options.response_identity,
+        date_cache: date_cache,
     };
     fn dispatch(state: LifecycleDriver<R, A> & , ctx: BufferedContext&) {
         dispatch_lifecycle_route(state, ctx, H);

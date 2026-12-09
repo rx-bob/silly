@@ -207,6 +207,10 @@ thread_fn supervisor(listener: i32, wake: i32, timeout: i64) {
         workers: 2,
         accept_queue_max: 4,
         worker: silly::WorkerOptions {
+            response_identity: silly::ResponseIdentityOptions {
+                name: "executor-fixture",
+                ..
+            },
             log_config: quill::Config {
                 format: quill::Format.Json,
                 output: quill::Output.Stderr,
@@ -324,7 +328,10 @@ fn release(lane: i64) {
 }
 
 fn lane_response(socket: silly_transport::Descriptor, lane: i64, marker: u8[:]) {
-    connection_socket::exact(connection_socket::receive(socket), 1, 200, str("lane:", lane, ":", marker, ":payload"));
+    let reply = connection_socket::receive(socket);
+    connection_socket::exact(reply, 1, 200, str("lane:", lane, ":", marker, ":payload"));
+    assert(find(reply, "Server: executor-fixture\r\n") >= 0);
+    assert(find(reply, "Date: ") >= 0);
 }
 
 fn finish(running: Running&, lane_handlers: i64) {

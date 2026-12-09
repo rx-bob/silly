@@ -33,7 +33,22 @@ struct H2ResponsePlan {
 }
 
 fn h2_encode_response(response: Response&, wire_options: ResponseWireOptions, peer_header_limit: i64,
-    output: u8[..H2_HEADER_BLOCK_MAX]&, timing_value: u8[:] = "") -> H2ResponsePlan {
+    output: u8[..H2_HEADER_BLOCK_MAX]&, timing_value: u8[:] = "",
+    head_cap: i64 = H2_HEADER_BLOCK_MAX) -> H2ResponsePlan {
+    var staged: u8[..H2_HEADER_BLOCK_MAX] = [];
+    var plan = h2_stage_encoded_response(response, wire_options, peer_header_limit, staged, timing_value);
+    if plan.error == ResponseError.None && staged.len > head_cap {
+        plan.error = ResponseError.HeaderBytesLimit;
+    }
+    if plan.error == ResponseError.None {
+        output.clear();
+        output.append(staged);
+    }
+    return plan;
+}
+
+fn h2_stage_encoded_response(response: Response&, wire_options: ResponseWireOptions, peer_header_limit: i64,
+    output: u8[..H2_HEADER_BLOCK_MAX]&, timing_value: u8[:]) -> H2ResponsePlan {
     let wire = plan_response_wire(response, wire_options);
     var plan = H2ResponsePlan {
         error: wire.error,
@@ -215,7 +230,7 @@ struct H2TimingOptions {
 fn h2_encode_timed_response(response: Response&, options: ResponseWireOptions,
     output: u8[..H2_HEADER_BLOCK_MAX]&, storage: TimingFacts[:], timing: H2TimingOptions) -> H2ResponsePlan {
     if storage.len == 0 {
-        return h2_encode_response(response, options, timing.peer_limit, output);
+        return h2_encode_response(response, options, timing.peer_limit, output, "", timing.cap);
     }
     return h2_encode_timed_response_with(response, options, output, storage[0], timing, timing_clock, timing_early);
 }
@@ -227,7 +242,7 @@ fn h2_encode_timed_response_with<Clock, Render>(response: Response&, options: Re
     let cap = timing.cap;
     let stamp = timing.stamp;
     if mode == ServerTiming.Off {
-        return h2_encode_response(response, options, peer_limit, output);
+        return h2_encode_response(response, options, peer_limit, output, "", cap);
     }
     facts.final_ms = if stamp >= 0 {
         stamp
@@ -235,10 +250,9 @@ fn h2_encode_timed_response_with<Clock, Render>(response: Response&, options: Re
         Clock()
     };
     let early = Render(facts);
-    var result = h2_encode_response(response, options, peer_limit, output, early);
-    if result.error != ResponseError.None || output.len > cap {
-        output.clear();
-        result = h2_encode_response(response, options, peer_limit, output);
+    var result = h2_encode_response(response, options, peer_limit, output, early, cap);
+    if result.error != ResponseError.None {
+        result = h2_encode_response(response, options, peer_limit, output, "", cap);
     }
     result.timing_pending = result.error == ResponseError.None && result.trailers_eligible
         && output.len + TIMING_TRAILER_RESERVE <= min(cap, output.cap)

@@ -15,6 +15,72 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
+fn ascii_equal_folded(value: const u8[:], expected: const u8[:]) -> bool {
+    if value.len != expected.len {
+        return false;
+    }
+    for index in value.len {
+        var byte = value[index];
+        if byte >= 'a' && byte <= 'z' {
+            byte -= 32;
+        }
+        if byte != expected[index] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
+    let name = member(doc, doc.root, "server-name");
+    if name >= 0 {
+        config.response_name_mark = config_mark(doc, name);
+        let value = yaml_text(doc, name);
+        if !is_scalar(doc, name) || value.len > SERVER_NAME_BYTES_MAX || !silly::valid_header_value(value) {
+            return compile_error(result, doc, name,
+                "server-name requires a valid header field value within the 255 byte limit");
+        }
+        config.response_name.clear();
+        config.response_name.append(value);
+        config.response_name_explicit = true;
+    }
+    let mode = member(doc, doc.root, "send-server-name");
+    if mode >= 0 {
+        config.response_name_mode_mark = config_mark(doc, mode);
+        if !is_scalar(doc, mode) {
+            return compile_error(result, doc, mode, "send-server-name requires ON, OFF or PRESERVE");
+        }
+        let value = yaml_text(doc, mode);
+        if ascii_equal_folded(value, "ON") {
+            config.response_name_mode = silly::ServerNameMode.On;
+        } else if ascii_equal_folded(value, "OFF") {
+            config.response_name_mode = silly::ServerNameMode.Off;
+        } else if ascii_equal_folded(value, "PRESERVE") {
+            config.response_name_mode = silly::ServerNameMode.Preserve;
+        } else {
+            return compile_error(result, doc, mode, "send-server-name requires ON, OFF or PRESERVE");
+        }
+    }
+    let missing_date = member(doc, doc.root, "proxy.emit-missing-date-header");
+    if missing_date >= 0 {
+        config.emit_missing_proxy_date_mark = config_mark(doc, missing_date);
+        if !is_scalar(doc, missing_date) {
+            return compile_error(result, doc, missing_date,
+                "proxy.emit-missing-date-header requires ON or OFF");
+        }
+        let value = yaml_text(doc, missing_date);
+        if ascii_equal_folded(value, "ON") {
+            config.emit_missing_proxy_date = true;
+        } else if ascii_equal_folded(value, "OFF") {
+            config.emit_missing_proxy_date = false;
+        } else {
+            return compile_error(result, doc, missing_date,
+                "proxy.emit-missing-date-header requires ON or OFF");
+        }
+    }
+    return true;
+}
+
 fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let log = member(doc, doc.root, "error-log");
     if log >= 0 {
@@ -307,6 +373,16 @@ fn clear_config(config: Config&) {
     config.retain_bind_service = false;
     config.capabilities_mark = ConfigMark {
     };
+    config.response_name.clear();
+    config.response_name_explicit = false;
+    config.response_name_mark = ConfigMark {
+    };
+    config.response_name_mode = silly::ServerNameMode.On;
+    config.response_name_mode_mark = ConfigMark {
+    };
+    config.emit_missing_proxy_date = true;
+    config.emit_missing_proxy_date_mark = ConfigMark {
+    };
 }
 
 fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
@@ -318,7 +394,8 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
         return result;
     }
-    if !read_acme(doc, config.acme, result)
+    if !read_response_identity(doc, config, result)
+        || !read_acme(doc, config.acme, result)
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)
         || !read_ticket_settings(doc, config.tickets, result)
         || !read_ocsp_cap(doc, config, result) {
