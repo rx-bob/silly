@@ -326,9 +326,9 @@ retirement the worker preserves replacement entries and reports a retained
 pathname if it cannot unlink its own socket. It never restores old rights or
 changes administrator directory permissions.
 
-Phase 3 (rank 27) will verify clean release installation, two-host reload
-under traffic (including failed reload), old request draining, generation
-selection, and renewal with a test CA. The privilege and resource ownership
+The installed Phase 3 acceptance gate (rank 27) exercises clean release
+installation, two-host reload under traffic (including failed reload), old
+request draining, generation selection, and renewal with a local test CA. The privilege and resource ownership
 boundary must remain intact throughout those checks.
 
 There is one logical listener, shared by every host. Host-local
@@ -974,8 +974,8 @@ The models rely on compatible operator-selected binaries, private ordered
 channels, truthful acknowledgements, and stable managed directories; they do
 not establish OS process, socket or TLS behavior.
 
-The rank 27 installed-artifact gate must additionally check the bundled
-symbol handling on a clean target and exercise the specified descriptor limit.
+The rank 27 installed-artifact gate also checks bundled symbol handling on
+a clean target and exercises the specified descriptor limit.
 
 ## Installed Phase 3 release check
 
@@ -1011,6 +1011,11 @@ diagnostic/client utilities only. It runs as UID 65534 with networking disabled.
 The controller supplies selected fixture files, the prebuilt wire client,
 the local CA tools, and the two archives through a read-only input mount;
 the source checkout, compilers, headers and build caches are absent.
+On Darwin arm64 hosts with Docker Desktop Rosetta, the Linux test uses actual
+x86_64 guest executable images but is not a bare-metal x86_64 hardware test.
+The managed OCSP fixture separately observes translator-private descriptors
+in a clean Python exec; only precisely matching handles are distinguished
+from service-owned descriptors. Native helper checks permit none.
 
 On Darwin arm64, build the same wire client using the installed OpenSSL 3
 headers and libraries, and exercise a fresh prefix on the build host:
