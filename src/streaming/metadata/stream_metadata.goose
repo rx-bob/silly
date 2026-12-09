@@ -74,7 +74,8 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
         connection.timing[0].proxy = metadata.proxy_timing_early;
     }
 
-    let rewrite_error = apply_header_rewrite(response, connection.response_policy.rewrite_final);
+    let rewrite_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+        connection.rewrite_leaf, HeaderRewritePhase.Final));
     if rewrite_error != ResponseError.None {
         connection.rewrite_failed = true;
         return rewrite_error;

@@ -10,9 +10,7 @@ import src.server.policy.server_request_errors;
 
 fn consume_request_head_initialize_response_policy<D>(connection: Connection&, driver: D&) {
     connection.rewrite_failed = false;
-    connection.response_policy.rewrite_leaf = 0;
-    connection.response_policy.rewrite_final = global_header_rewrite(driver, HeaderRewritePhase.Final);
-    connection.response_policy.rewrite_early = global_header_rewrite(driver, HeaderRewritePhase.Early);
+    connection.rewrite_leaf = 0;
     connection.response_policy.emit_request_errors = global_request_errors(driver);
     connection.response_policy.server_timing = global_server_timing(driver);
 }
@@ -80,7 +78,8 @@ fn prepare_preflight(connection: Connection&, buffers: ConnectionBuffers, option
         build_failure(connection, buffers, options, minor);
         return;
     }
-    if apply_header_rewrite(response, connection.response_policy.rewrite_final) != ResponseError.None {
+    if apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf,
+        HeaderRewritePhase.Final)) != ResponseError.None {
         report_request_failure(connection, error_destination(options), "serialization", true, 500,
             RequestFailureCodes {
             });

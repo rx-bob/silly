@@ -49,3 +49,9 @@ struct HeaderRewriteProgram {
     commands: const HeaderRewriteCommand[:] = EMPTY_HEADER_REWRITE_COMMANDS,
     bytes: const u8[:] = "",
 }
+
+struct HeaderRewritePlanView {
+    commands: const HeaderRewriteCommand[:] = EMPTY_HEADER_REWRITE_COMMANDS,
+    selections: const HeaderRewriteSelection[:] = EMPTY_HEADER_REWRITE_SELECTIONS,
+    bytes: const u8[:] = "",
+}

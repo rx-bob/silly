@@ -59,16 +59,8 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connectio
         head: buffers.input[..connection.scan.head_bytes],
         body: buffers.request[..connection.request_bytes],
         completion: connection.completion,
-        response_policy: FlatResponsePolicyState {
-            emit_request_errors: connection.response_policy.emit_request_errors,
-            server_timing: connection.response_policy.server_timing,
-            error: connection.response_policy.error,
-            error_policy: connection.response_policy.error_policy,
-            cors: connection.response_policy.cors,
-            allow: connection.response_policy.allow,
-            method_not_allowed: connection.response_policy.method_not_allowed,
-        },
-        rewrite_leaf: connection.response_policy.rewrite_leaf,
+        response_policy: connection.response_policy,
+        rewrite_leaf: connection.rewrite_leaf,
         close_after_reply: connection.close_after_reply,
         timing: timing_snapshot(connection.timing),
     };

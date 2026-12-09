@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.observability.status.counters;
+import src.policy.header_rewrite.header_rewrite;
 import src.server.core.server_access_log;
 import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
@@ -325,7 +326,7 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         bytes: connection.informational_bytes,
         configured_fields: configured_fields,
         configured_bytes: configured_bytes,
-        rewrite_early: connection.response_policy.rewrite_early,
+        rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
     };
     let pending: InformationalOffer? = if slot.deferred {
         offer

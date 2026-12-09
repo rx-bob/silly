@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.observability.status.counters;
+import src.policy.header_rewrite.header_rewrite;
 import src.runtime.core.runtime_control;
 import src.runtime.execution.executor_types;
 import src.runtime.lifecycle.lifecycle_driver;
@@ -85,12 +86,11 @@ fn apply_executor_reply<Tag, E, R>(storage: ServerStorage&, options: ServerOptio
         || !key_equal(execution_key(connection, owner.owner), reply.key) {
         return false;
     }
-    let buffers = connection_buffers(storage, options, reply.key.slot);
+    let buffers = connection_buffers(storage, options, reply.key.slot, header_rewrite_view(plan));
     if reply.informational {
         if now >= connection.execution_deadline {
             return false;
         }
-        connection.informational_bytes = buffers.informational;
         return retain_lane_informational(connection.informational, buffers.informational, reply.head);
     }
     var outcome = reply.outcome;

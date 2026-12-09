@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.observability.status.snapshot;
+import src.policy.header_rewrite.header_rewrite;
 import src.server.io.server_buffers;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
@@ -329,7 +330,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
     driver: StreamDriver<R, A, S> & , now: i64) {
     let index = driver.current;
     let connection .= storage.connections[index];
-    let buffers = connection_buffers(storage, options, index);
+    let buffers = connection_buffers(storage, options, index, header_rewrite_view(driver));
     let events = storage.events[index + 2];
     let slot .= driver.slots[index];
     slot.input_stepped = false;
@@ -350,7 +351,8 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
                 bytes: connection.informational_bytes,
                 configured_fields: driver.lifecycle.plan.early_fields,
                 configured_bytes: driver.lifecycle.plan.bytes,
-                rewrite_early: connection.response_policy.rewrite_early,
+                rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf,
+                    HeaderRewritePhase.Early),
             };
             let offer: InformationalOffer? = if slot.deferred {
                 interim
@@ -417,7 +419,7 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
     let index = driver.current;
     let connection .= storage.connections[index];
     let slot .= driver.slots[index];
-    let buffers = connection_buffers(storage, options, index);
+    let buffers = connection_buffers(storage, options, index, header_rewrite_view(driver));
     if !prefix_lookup_current(slot, connection.generation, connection.request_generation) {
         cancel_stream_slot(slot, F);
         return;

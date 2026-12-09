@@ -58,7 +58,8 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         close_after_reply: work.close_after_reply,
         completion: work.completion,
         host_selection: work.host_selection,
-        response_policy: lane_response_policy(work.response_policy, driver.plan, work.rewrite_leaf),
+        response_policy: work.response_policy,
+        rewrite_leaf: work.rewrite_leaf,
         ..
     };
     var timing: TimingFacts[1] = [work.timing];
@@ -80,6 +81,7 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         hooks: hooks,
         identity: options.response_identity,
         date_cache: date_cache,
+        rewrite_plan: header_rewrite_view(driver.plan),
     };
     fn dispatch(state: LifecycleDriver<R, A> & , ctx: BufferedContext&) {
         dispatch_lifecycle_route(state, ctx, H);

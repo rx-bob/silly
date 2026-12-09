@@ -103,7 +103,7 @@ fn status_reply_timing(connection: Connection&, source: StatusSource?) {
         });
 }
 
-fn prepare_application_informational(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
+fn prepare_application_informational(connection: Connection&, options: ServerOptions,
     wire_options: ResponseWireOptions) {
     connection.informational.policy = options.send_informational;
     connection.informational.minor = wire_options.http_minor;
@@ -111,7 +111,6 @@ fn prepare_application_informational(connection: Connection&, buffers: Connectio
     connection.informational.count_max = options.limits.header_count_max;
     connection.informational.bytes_max = options.limits.header_bytes_max;
     connection.informational.line_max = options.limits.header_line_bytes_max;
-    connection.informational_bytes = buffers.informational;
 }
 
 fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
@@ -151,11 +150,11 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     var headers: u8[>..] = [];
     var output: u8[>..] = [];
     var response = application_reply_response(options.limits, fields, headers, output);
-    prepare_application_informational(connection, buffers, options, wire_options);
+    prepare_application_informational(connection, options, wire_options);
     var interim = InformationalOffer {
         state: connection.informational,
         bytes: buffers.informational,
-        rewrite_early: connection.response_policy.rewrite_early,
+        rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
     };
     var app = NoState {
     };
@@ -192,7 +191,8 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     if !deferred_identity {
         policy_error = apply_response_policy(response, connection.response_policy);
         if policy_error == ResponseError.None {
-            policy_error = apply_header_rewrite(response, connection.response_policy.rewrite_final);
+            policy_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+                connection.rewrite_leaf, HeaderRewritePhase.Final));
             connection.rewrite_failed = policy_error != ResponseError.None;
         }
         if policy_error == ResponseError.None {
@@ -263,7 +263,8 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         return;
     }
     if !failure.rewrite_failed && !connection.rewrite_failed
-        && apply_header_rewrite(response, connection.response_policy.rewrite_final) != ResponseError.None {
+        && apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+        connection.rewrite_leaf, HeaderRewritePhase.Final)) != ResponseError.None {
         build_failure(connection, buffers, options, minor);
         return;
     }
@@ -412,13 +413,19 @@ fn scoped_response_failure(connection: Connection&, input: u8[:], failure: Respo
     return scoped;
 }
 
-fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64) -> ConnectionBuffers {
+fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64,
+    rewrite_plan: HeaderRewritePlanView = HeaderRewritePlanView {
+    }) -> ConnectionBuffers {
     let input_start = index * options.limits.head_bytes_max;
     let head_start = index * options.response_head_bytes_max;
     let body_start = index * options.limits.output_bytes_max;
     let request_start = index * options.limits.body_bytes_max;
     let staging_start = index * server_read_bytes(options);
     let access_start = index * storage.access_header_slots;
+    let informational = storage.informational[min(storage.informational.len,
+        index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
+        + 1) * server_h1_informational_capacity(options))];
+    storage.connections[index].informational_bytes = informational;
     return ConnectionBuffers {
         input: storage.input[input_start..input_start + options.limits.head_bytes_max],
         head: storage.head[head_start..head_start + options.response_head_bytes_max],
@@ -428,10 +435,9 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
         hooks: storage.hooks,
         identity: storage.http2.identity,
         date_cache: storage.http2.date_cache,
-        informational: storage.informational[min(storage.informational.len,
-            index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
-            + 1) * server_h1_informational_capacity(options))],
+        informational: informational,
         access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
+        rewrite_plan: rewrite_plan,
     };
 }
 

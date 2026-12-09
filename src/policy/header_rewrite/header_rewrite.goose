@@ -143,17 +143,70 @@ fn retain_headers<R>(router: Router<R>&, names: const u8[:][:],
     register_header_rewrite(router, HeaderRewrite.UnsetUnless, joined, "", phase);
 }
 
-fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
-    phase: HeaderRewritePhase) -> HeaderRewriteSpan {
-    let parent = router.access_log_path_scopes[leaf].parent;
-    var has_local = false;
+fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRewritePhase) -> i64 {
+    var count: i64 = 0;
     for declaration in router.rewrite_declarations {
         if declaration.scope == leaf
             && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
-            has_local = true;
-            break;
+            count += 1;
         }
     }
+    return count;
+}
+
+fn preflight_header_rewrite_phase<R>(router: Router<R>&, counts: HeaderRewriteSelection[:],
+    leaf: i64, phase: HeaderRewritePhase, remaining: i64&) -> HeaderRewriteSpan {
+    let parent = router.access_log_path_scopes[leaf].parent;
+    assert(parent < leaf);
+    var inherited: i64 = 0;
+    if parent >= 0 {
+        inherited = if phase == HeaderRewritePhase.Early {
+            counts[parent].early.count
+        } else {
+            counts[parent].final.count
+        };
+    }
+    let local = header_rewrite_local_count(router, leaf, phase);
+    if local == 0 {
+        return HeaderRewriteSpan {
+            count: inherited,
+            ..
+        };
+    }
+    if inherited > remaining || local > remaining - inherited {
+        route_fail(router, RouteError.PolicyLimit);
+        return HeaderRewriteSpan {
+        };
+    }
+    let count = inherited + local;
+    remaining -= count;
+    return HeaderRewriteSpan {
+        count: count,
+        ..
+    };
+}
+
+fn preflight_header_rewrites<R>(router: Router<R>&) -> bool {
+    var remaining = router.limits.header_rewrite_commands_max;
+    var counts: HeaderRewriteSelection[..] = [..router.access_log_path_scopes.len];
+    for leaf in router.access_log_path_scopes.len {
+        let final = preflight_header_rewrite_phase(router, counts, leaf, HeaderRewritePhase.Final, remaining);
+        let early = preflight_header_rewrite_phase(router, counts, leaf, HeaderRewritePhase.Early, remaining);
+        if router.issue.error != RouteError.None {
+            return false;
+        }
+        counts.push(HeaderRewriteSelection {
+                final: final,
+                early: early,
+            });
+    }
+    return true;
+}
+
+fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
+    phase: HeaderRewritePhase) -> HeaderRewriteSpan {
+    let parent = router.access_log_path_scopes[leaf].parent;
+    let has_local = header_rewrite_local_count(router, leaf, phase) != 0;
     if !has_local {
         if parent < 0 {
             return HeaderRewriteSpan {
@@ -185,11 +238,7 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
         for declaration in router.rewrite_declarations {
             if declaration.scope == lineage[index]
                 && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
-                if router.rewrite_commands.len >= router.limits.header_rewrite_commands_max {
-                    route_fail(router, RouteError.PolicyLimit);
-                    return HeaderRewriteSpan {
-                    };
-                }
+                assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
                 router.rewrite_commands.push(declaration.command);
             }
         }
@@ -209,14 +258,12 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
         route_fail(router, RouteError.PolicyLimit);
         return;
     }
+    if !preflight_header_rewrites(router) {
+        return;
+    }
     for leaf in router.access_log_path_scopes.len {
         let final = prepare_header_rewrite_phase(router, leaf, HeaderRewritePhase.Final);
         let early = prepare_header_rewrite_phase(router, leaf, HeaderRewritePhase.Early);
-        if router.issue.error != RouteError.None {
-            router.rewrite_commands.clear();
-            router.rewrite_selections.clear();
-            return;
-        }
         router.rewrite_selections.push(HeaderRewriteSelection {
                 final: final,
                 early: early
@@ -248,11 +295,15 @@ fn header_rewrite_leaf<R>(plan: RoutePlan<R>, scope: i64, route_id: i64, path: u
 }
 
 fn header_rewrite_program<R>(plan: RoutePlan<R>, leaf: i64, phase: HeaderRewritePhase) -> HeaderRewriteProgram {
-    if leaf < 0 || leaf >= plan.rewrite_selections.len {
+    return header_rewrite_program(header_rewrite_view(plan), leaf, phase);
+}
+
+fn header_rewrite_program(plan: HeaderRewritePlanView, leaf: i64, phase: HeaderRewritePhase) -> HeaderRewriteProgram {
+    if leaf < 0 || leaf >= plan.selections.len {
         return HeaderRewriteProgram {
         };
     }
-    let selection = plan.rewrite_selections[leaf];
+    let selection = plan.selections[leaf];
     let span = if phase == HeaderRewritePhase.Early {
         selection.early
     } else {
@@ -263,28 +314,32 @@ fn header_rewrite_program<R>(plan: RoutePlan<R>, leaf: i64, phase: HeaderRewrite
         };
     }
     return HeaderRewriteProgram {
-        commands: plan.rewrite_commands[span.start..span.start + span.count],
+        commands: plan.commands[span.start..span.start + span.count],
         bytes: plan.bytes,
     };
 }
 
-fn global_header_rewrite<R>(plan: RoutePlan<R>, phase: HeaderRewritePhase) -> HeaderRewriteProgram {
-    return header_rewrite_program(plan, 0, phase);
-}
-
-fn global_header_rewrite(driver: NoState&, phase: HeaderRewritePhase) -> HeaderRewriteProgram {
-    return HeaderRewriteProgram {
+fn header_rewrite_view<R>(plan: RoutePlan<R>) -> HeaderRewritePlanView {
+    return HeaderRewritePlanView {
+        commands: plan.rewrite_commands,
+        selections: plan.rewrite_selections,
+        bytes: plan.bytes,
     };
 }
 
-fn global_header_rewrite<R, A>(driver: RouteDriver<R, A> & , phase: HeaderRewritePhase) -> HeaderRewriteProgram {
-    return global_header_rewrite(driver.plan, phase);
+fn header_rewrite_view(driver: NoState&) -> HeaderRewritePlanView {
+    return HeaderRewritePlanView {
+    };
 }
 
-fn global_header_rewrite<R, A>(driver: LifecycleDriver<R, A> & , phase: HeaderRewritePhase) -> HeaderRewriteProgram {
-    return global_header_rewrite(driver.plan, phase);
+fn header_rewrite_view<R, A>(driver: RouteDriver<R, A> & ) -> HeaderRewritePlanView {
+    return header_rewrite_view(driver.plan);
 }
 
-fn global_header_rewrite<R, A, S>(driver: StreamDriver<R, A, S> & , phase: HeaderRewritePhase) -> HeaderRewriteProgram {
-    return global_header_rewrite(driver.lifecycle.plan, phase);
+fn header_rewrite_view<R, A>(driver: LifecycleDriver<R, A> & ) -> HeaderRewritePlanView {
+    return header_rewrite_view(driver.plan);
+}
+
+fn header_rewrite_view<R, A, S>(driver: StreamDriver<R, A, S> & ) -> HeaderRewritePlanView {
+    return header_rewrite_view(driver.lifecycle.plan);
 }

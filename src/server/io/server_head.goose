@@ -78,10 +78,8 @@ fn begin_http1_body_select_policy<D>(connection: Connection&, driver: D&, parsed
     if auth_denied {
         connection.rewrite_failed = false;
         let selected_policy = resolve_response_policy(driver, parsed, fields, admission);
-        connection.response_policy = ResponsePolicyState {
-            rewrite_leaf: selected_policy.rewrite_leaf,
-            rewrite_final: selected_policy.rewrite_final,
-            rewrite_early: selected_policy.rewrite_early,
+        connection.rewrite_leaf = selected_policy.rewrite_leaf;
+        connection.response_policy = FlatResponsePolicyState {
             emit_request_errors: global_request_errors(driver),
             server_timing: global_server_timing(driver),
             ..
@@ -90,17 +88,15 @@ fn begin_http1_body_select_policy<D>(connection: Connection&, driver: D&, parsed
     }
     connection.rewrite_failed = false;
     let policy = resolve_response_policy(driver, parsed, fields, admission);
+    connection.rewrite_leaf = policy.rewrite_leaf;
     connection.response_policy = if admission.status == 421 || admission.status == 400 {
-        ResponsePolicyState {
-            rewrite_leaf: policy.rewrite_leaf,
-            rewrite_final: policy.rewrite_final,
-            rewrite_early: policy.rewrite_early,
+        FlatResponsePolicyState {
             emit_request_errors: policy.emit_request_errors,
             server_timing: global_server_timing(driver),
             ..
         }
     } else {
-        policy
+        flat_response_policy(policy)
     };
     return false;
 }

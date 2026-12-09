@@ -8,6 +8,7 @@ import src.http2.session.driver;
 import src.http2.session.upgrade.upgrade;
 import src.observability.status.counters;
 import src.observability.status.snapshot;
+import src.policy.header_rewrite.header_rewrite;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_executor;
@@ -203,7 +204,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         release_connection(connection);
         return;
     }
-    let buffers = connection_buffers(storage, options, index);
+    let buffers = connection_buffers(storage, options, index, header_rewrite_view(driver));
     tls_observe_ready(connection, connection.poll_generation, events);
     if connection.phase == ConnectionPhase.Closing {
         drive_tls_close(connection);
@@ -293,7 +294,7 @@ fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerO
         status_failed_handshake(storage.hooks.status_source);
     }
     connection.completion.timeout = connection_timeout(connection, options, now);
-    request_timeout(connection, connection_buffers(storage, options, index), options, E);
+    request_timeout(connection, connection_buffers(storage, options, index, header_rewrite_view(driver)), options, E);
     if connection.phase == ConnectionPhase.Free {
         finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
     }

@@ -21,7 +21,8 @@ fn render_owned_stream_failure(selected: StreamFailureResponse&, connection: Con
         error = apply_response_policy(response, connection.response_policy);
     }
     if error == ResponseError.None && !connection.rewrite_failed {
-        error = apply_header_rewrite(response, connection.response_policy.rewrite_final);
+        error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf,
+            HeaderRewritePhase.Final));
     }
     if error == ResponseError.None {
         error = select_response_identity(response, buffers.identity, buffers.date_cache);

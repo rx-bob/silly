@@ -80,6 +80,7 @@ fn::main() {
     header_rewrite_test::atomic_limit();
     header_rewrite_test::declaration_limits();
     header_rewrite_test::prepared_limit();
+    header_rewrite_test::shared_span_budget();
     header_rewrite_test::retain_empty();
     header_rewrite_test::host_scopes();
     header_rewrite_test::byte_line_limits();
@@ -228,6 +229,49 @@ fn prepared_limit() {
     let again = silly::prepare(router);
     assert(again.issue.error == silly::RouteError.PolicyLimit);
     assert(again.rewrite_commands.len == 0);
+}
+
+fn shared_span_budget() {
+    for budget in 3..5 {
+        var entries: silly::RouteEntry<i64>[>..] = [];
+        var segments: silly::RouteSegment[>..] = [];
+        var bytes: u8[>..] = [];
+        var router = silly::Router<i64> {
+            entries: entries,
+            segments: segments,
+            bytes: bytes,
+            limits: silly::RouteLimits {
+                header_rewrite_commands_max: budget,
+                ..
+            },
+            ..
+        };
+        router.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "root", silly::HeaderRewritePhase.All);
+        router.scope("/child") {
+            child =>
+            child.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "child");
+            child.get("/info", 1);
+        };
+        router.scope("/sibling") {
+            sibling =>
+            sibling.get("/info", 2);
+        };
+        let plan = silly::prepare(router);
+        if budget == 3 {
+            assert(plan.issue.error == silly::RouteError.PolicyLimit);
+            assert(plan.rewrite_commands.len == 0);
+            assert(plan.rewrite_selections.len == 0);
+        } else {
+            assert(plan.issue.error == silly::RouteError.None);
+            assert(plan.rewrite_commands.len == 4);
+            let child = silly::header_rewrite_leaf(plan, 0, 0, "/child/info");
+            let sibling = silly::header_rewrite_leaf(plan, 0, 1, "/sibling/info");
+            check_program(silly::header_rewrite_program(plan, child, silly::HeaderRewritePhase.Final), "root,child,");
+            check_program(silly::header_rewrite_program(plan, child, silly::HeaderRewritePhase.Early), "root,");
+            check_program(silly::header_rewrite_program(plan, sibling, silly::HeaderRewritePhase.Final), "root,");
+            assert(plan.rewrite_selections[child].early.start == plan.rewrite_selections[sibling].early.start);
+        }
+    }
 }
 
 fn retain_empty() {

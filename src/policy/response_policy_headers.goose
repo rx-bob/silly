@@ -5,7 +5,7 @@ import.response_policy_types;
 import src.request.headers.headers;
 import src.response.response;
 
-fn apply_response_policy(response: Response&, policy: ResponsePolicyState) -> ResponseError {
+fn apply_response_policy<P>(response: Response&, policy: P) -> ResponseError {
     let method_not_allowed = policy.method_not_allowed;
     let allow: u8[..512] = policy.allow;
     let error = apply_cors(response, policy.cors);

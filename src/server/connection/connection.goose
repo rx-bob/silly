@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.observability.access_log.types;
+import src.policy.response_policy_types;
 
 enum ConnectionPhase {
     Free,
@@ -91,8 +92,9 @@ struct Connection {
     access_peer: u8[..64] = [],
     access_timestamp: u8[..64] = [],
     first_request_failure: u8[..40] = [],
-    response_policy: ResponsePolicyState = ResponsePolicyState {
+    response_policy: FlatResponsePolicyState = FlatResponsePolicyState {
     },
+    rewrite_leaf: i64 = -1,
     rewrite_failed: bool = false,
     informational_bytes: u8[:] = EMPTY_INFORMATIONAL_STORAGE,
     informational: InformationalOutput = InformationalOutput {

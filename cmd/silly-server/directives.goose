@@ -70,11 +70,6 @@ const DIRECTIVES: DirectiveEntry[29] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
-        name: "hosts",
-        scopes: [DirectiveScope.Global],
-        shapes: [YamlKind.Mapping]
-    },
-    DirectiveEntry {
         name: "header.add",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
@@ -108,6 +103,11 @@ const DIRECTIVES: DirectiveEntry[29] = [
         name: "header.unsetunless",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "hosts",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "listen",
