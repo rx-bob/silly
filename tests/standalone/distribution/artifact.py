@@ -45,7 +45,7 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
         names = {member.name for member in members}
         for required in ("silly-server", "LICENSE", "standalone.md", "install.sh",
                          "RELEASE.json", "example/silly.conf", "example/a/index.txt",
-                         "example/b/index.txt"):
+                         "example/b/index.txt", "notices/GOOSE-LICENSE"):
             if prefix + required not in names:
                 raise RuntimeError(f"archive missing {required}")
         binary_member = next(member for member in members if member.name == prefix + "silly-server")
@@ -56,6 +56,10 @@ def inspect_archive(archive: Path, expected_name: str, version: str) -> tuple[st
         manifest = json.load(tar.extractfile(prefix + "RELEASE.json"))
         if manifest["version"] != version:
             raise RuntimeError("manifest release version differs from archive name")
+        if not manifest.get("tls_runtime_version", "").startswith("OpenSSL 3."):
+            raise RuntimeError("manifest does not record an OpenSSL 3 runtime")
+        if not manifest.get("openssl_runtime_load_path"):
+            raise RuntimeError("manifest does not record the linked OpenSSL runtime load path")
         for member in members:
             expected_mode = 0o755 if member.isdir() or member.name in (prefix + "silly-server", prefix + "install.sh") else 0o644
             if member.uid != 0 or member.gid != 0 or member.mode != expected_mode:
