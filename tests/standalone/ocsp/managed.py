@@ -59,9 +59,18 @@ hosts:
 def helper(root):
     path = root / "fetch.py"
     path.write_text(f"""#!{sys.executable}
-import hashlib, pathlib, sys, time, os
+import hashlib, pathlib, sys, time, os, fcntl
+assert len(sys.argv) == 1
+assert os.getuid() == os.geteuid() == {os.geteuid()}
+for descriptor in range(3, 1024):
+    try:
+        fcntl.fcntl(descriptor, fcntl.F_GETFD)
+    except OSError:
+        continue
+    raise RuntimeError(f'unexpected inherited descriptor {{descriptor}}')
 root=pathlib.Path({str(root)!r})
 data=sys.stdin.buffer.read()
+assert b'PRIVATE KEY' not in data
 digest=hashlib.sha256(data).hexdigest()
 assert (root/'responses'/digest).exists()
 pid=os.getpid()

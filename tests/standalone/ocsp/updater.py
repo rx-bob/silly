@@ -113,10 +113,11 @@ def stop(proc):
             raise
 
 
-def observe(server_port, ca, version, name="localhost"):
+def observe(server_port, ca, version, name="localhost", request=True):
+    status_args = ["-status"] if request else []
     proc = subprocess.run([OPENSSL, "s_client", "-connect", f"127.0.0.1:{server_port}",
                            "-servername", name, "-verify_hostname", name,
-                           "-verify_return_error", "-CAfile", str(ca), "-status", "-ign_eof", version],
+                           "-verify_return_error", "-CAfile", str(ca), *status_args, "-ign_eof", version],
                           input=f"GET /index.html HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n".encode(),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
@@ -276,6 +277,12 @@ esac
             mode.write_text("blocked")
             old_job = await_call(called, prior_calls)
             assert alive_pid(old_job)
+            blocked_calls = called.read_bytes()
+            for version in ("-tls1_2", "-tls1_3"):
+                assert not observe(server_port, ca, version, request=False)
+                assert observe(server_port, ca, version)
+            assert alive_pid(old_job)
+            assert called.read_bytes() == blocked_calls
             write_config(config, server_port, chain, base / "missing.key", public, helper)
             master.send_signal(signal.SIGHUP)
             time.sleep(1)
@@ -301,13 +308,15 @@ esac
     write_config(config, server_port, chain, key, public, helper, interval=0)
     before = called.read_bytes()
     with log_path.open("ab") as log:
-        worker = serve(binary, config, False, log)
-        try:
-            await_observation(server_port, ca, False)
-            time.sleep(1.2)
-            assert called.read_bytes() == before
-        finally:
-            stop(worker)
+        for master_mode in (False, True):
+            worker = serve(binary, config, master_mode, log)
+            try:
+                await_observation(server_port, ca, False)
+                assert not observe(server_port, ca, "-tls1_3")
+                time.sleep(1.2)
+                assert called.read_bytes() == before
+            finally:
+                stop(worker)
     mode.write_text("good")
     write_config(config, server_port, chain, key, public, helper)
     pid_path = base / "daemon.pid"
