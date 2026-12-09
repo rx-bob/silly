@@ -977,16 +977,66 @@ not establish OS process, socket or TLS behavior.
 The rank 27 installed-artifact gate must additionally check the bundled
 symbol handling on a clean target and exercise the specified descriptor limit.
 
-## Pending Phase 3 release check
+## Installed Phase 3 release check
 
-Rank 19: Unix sockets (not part of the TCP listener expansion).
-Rank 24: certificate renewal. Rank 50: ordered index file lookup.
+The acceptance controller checks two independently trusted, distinguishable
+release archives on the target. It installs the unchanged example and checks
+both Host responses, then exercises a separate layered site under continuous
+traffic. It records the master PID and PID lease, worker image, fixed listener,
+finite descriptor limits, admitted response hash, rejected candidate and
+rollback. It also exercises the installed symbolic and raw crash reporter,
+real local ACME issuance and renewal, managed TLS ticket overlap and expiry,
+and signed OCSP stapling. All test CA and HTTP-01 DNS traffic stays local.
 
-Rank 27 must still install the release artifact on a clean target, validate
-a two-host configuration, reload it under traffic, attempt a failing reload,
-observe in-flight requests draining and new clients using the selected
-generation, then renew a certificate against a test CA. This phase check is
-pending.
+For Linux x86_64, build the existing test-only OCSP wire client on a builder
+with OpenSSL 3 development headers:
+
+```sh
+cc -O2 tests/standalone/ocsp/native/wire_client.c -o /tmp/ocsp-wire-client \
+    -lssl -lcrypto
+```
+
+Copy the builder output to the test controller if needed. Preposition the
+target-specific lego 4.26.0, Pebble 2.10.3, and pebble-challtestsrv 2.10.3.
+Run the gate in a fresh Linux runtime container (Docker, amd64):
+
+```sh
+sh tests/standalone/distribution/linux-phase3.sh \
+    "$old_archive" "$old_sha256" "$next_archive" "$next_sha256" \
+    "$ca_tools" /tmp/ocsp-wire-client
+```
+
+The runtime image has Ubuntu 24.04, the OpenSSL 3 runtime, Python and local
+diagnostic/client utilities only. It runs as UID 65534 with networking disabled.
+The controller supplies selected fixture files, the prebuilt wire client,
+the local CA tools, and the two archives through a read-only input mount;
+the source checkout, compilers, headers and build caches are absent.
+
+On Darwin arm64, build the same wire client using the installed OpenSSL 3
+headers and libraries, and exercise a fresh prefix on the build host:
+
+```sh
+openssl_prefix=/opt/homebrew/opt/openssl@3
+cc -O2 -I"$openssl_prefix/include" tests/standalone/ocsp/native/wire_client.c \
+    -L"$openssl_prefix/lib" -lssl -lcrypto -o /tmp/ocsp-wire-client
+OPENSSL="$openssl_prefix/bin/openssl" python3 tests/standalone/distribution/phase3.py \
+    "$old_archive" "$old_sha256" "$next_archive" "$next_sha256" \
+    --tools "$ca_tools" --wire-client /tmp/ocsp-wire-client
+```
+
+This is clean-prefix isolation, not a separate Darwin runtime system. The
+controller sets a fresh HOME and a restricted PATH and excludes build and
+loader environment variables from service processes. The Linux image records
+its OS and runtime versions separately. Retain the complete controller output,
+trusted archive digests, dependency closure and independent build hashes as
+local evidence. Only mark the gate passed after the entire run, including the
+default denied-validation path, succeeds on the verified installed binary.
+
+The instrumented build-environment reload and descriptor fixture remains
+separate: run `tests/standalone/process/reload.py` with the built server and a
+distinguishable compatible replacement, and repeat with `--tls`. It tests the
+32 persistent and 32 fresh connections per generation without additional
+setup/control events. No throughput or latency claim follows from this gate.
 
 ### OCSP certificate status
 
