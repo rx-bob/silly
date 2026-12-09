@@ -291,9 +291,11 @@ hosts: {{a.test: {{paths: {{/: {{file.dir: one-a.test}}}}}}}}
     # beyond the original bounded frame/image metadata.
     def annotations(report):
         prefixes = (b"fatal signal", b"frame ", b"image ", b"trace ", b"end crash report")
-        return [line for line in report.splitlines() if not line.startswith(prefixes)]
+        return [line for line in report[report.index(b"fatal signal"):].splitlines()
+                if not line.startswith(prefixes)]
     assert not annotations(raw), raw
-    assert any(line not in (b"??", b"??:0", b"??:?") for line in annotations(annotated)), annotated
+    assert any(b"standalone_" in line or b"silly_" in line or b"main" in line
+               for line in annotations(annotated)), annotated
 
 
 def signed_ocsp(entry, root, env, client):
