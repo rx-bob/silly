@@ -187,7 +187,7 @@ def test_managed(binary, root, mode, version, store):
 
 
 def main():
-    binary = str(Path(sys.argv[1]).resolve())
+    binary = str(Path(sys.argv[1]).absolute())
     for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
         for mode, store in (("master", "internal"), ("daemon", "file")):
             with tempfile.TemporaryDirectory() as temporary:

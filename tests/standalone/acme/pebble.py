@@ -215,7 +215,7 @@ def main():
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         if any(path.iterdir()) or path.stat().st_mode & 0o077:
             raise ValueError("the fixture work directory must be empty and private (0700)")
-        run(args.binary.resolve(), args.tools.resolve(), path.resolve(), not args.issuance_and_renewal_only)
+        run(args.binary.absolute(), args.tools.resolve(), path.resolve(), not args.issuance_and_renewal_only)
 
 
 if __name__ == "__main__":
