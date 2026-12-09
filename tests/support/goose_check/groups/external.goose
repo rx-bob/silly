@@ -211,7 +211,7 @@ fn ocsp_provider_fixture(config: Config&, mode: u8[:]) {
         let python = environment("PYTHON_TLS13", "python3");
         let openssl = environment("OPENSSL", "openssl");
         command(config, str("run-ocsp-provider-", mode), [argument(python[..]),
-            "tests/standalone/ocsp/wire_fixture.py", binary(config, source, mode),
+            "tests/standalone/ocsp/selection/wire_fixture.py", binary(config, source, mode),
             "--openssl", argument(openssl[..])]);
     }
 }

@@ -564,7 +564,7 @@ def run(binary, credentials):
             assert directives.returncode == 0, directives
             expected_directives = [
                 "acme", "crash-handler", "crash-handler.wait-pipe-close", "error-log", "extension", "file.custom-handler", "file.dir", "file.dirlisting", "hosts", "listen",
-                "max-connections", "paths", "pid-file", "silly.file", "ssl-session-resumption", "stash", "user"]
+                "max-connections", "num-ocsp-updaters", "paths", "pid-file", "silly.file", "ssl-session-resumption", "stash", "user"]
             if sys.platform.startswith("linux"):
                 expected_directives.insert(1, "capabilities")
             assert directives.stdout.splitlines() == expected_directives
