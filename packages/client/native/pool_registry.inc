@@ -1,3 +1,64 @@
+static int backend_parse_unix(
+    const char *url, size_t *socket_start, size_t *socket_len, size_t *path_start, int *https) {
+    size_t scheme = 0;
+    int is_https = 0;
+    if (!strncmp(url, "http://", 7)) {
+        scheme = 7;
+    } else if (!strncmp(url, "https://", 8)) {
+        scheme = 8;
+        is_https = 1;
+    } else {
+        return -1;
+    }
+    if (strncmp(url + scheme, "[unix:", 6) != 0) {
+        return 0;
+    }
+    const char *start = url + scheme + 6;
+    const char *close = strchr(start, ']');
+    if (!close || close == start) {
+        return -1;
+    }
+    size_t len = (size_t)(close - start);
+    if (start[0] != '/' || len >= sizeof(((struct sockaddr_un *)0)->sun_path) ||
+        memchr(start, '[', len) || memchr(start, '?', len) || memchr(start, '#', len) ||
+        memchr(start, '\\', len)) {
+        return -1;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        if ((uint8_t)start[i] <= 32 || (uint8_t)start[i] == 127) {
+            return -1;
+        }
+    }
+    if (close[1] != '\0' && close[1] != '/' && close[1] != '?') {
+        return -1;
+    }
+    if (socket_start) {
+        *socket_start = scheme + 6;
+    }
+    if (socket_len) {
+        *socket_len = len;
+    }
+    if (path_start) {
+        *path_start = (size_t)((close + 1) - url);
+    }
+    if (https) {
+        *https = is_https;
+    }
+    return 1;
+}
+
+static int backend_logical_unix_url(const char *url, size_t path_start, int https, char *out) {
+    const char *prefix = https ? "https://localhost" : "http://localhost";
+    size_t prefix_len = https ? 17 : 16;
+    size_t tail_len = strlen(url + path_start);
+    if (prefix_len + tail_len > CLIENT_URL) {
+        return 0;
+    }
+    memcpy(out, prefix, prefix_len);
+    memcpy(out + prefix_len, url + path_start, tail_len + 1);
+    return 1;
+}
+
 int64_t silly_client_validate_backend(client_bytes url) {
 #ifdef SILLY_CLIENT_POOL_METRICS
     pthread_mutex_lock(&client_lock);
@@ -19,6 +80,20 @@ int64_t silly_client_validate_backend(client_bytes url) {
     if (url.len <= (int64_t)authority || copied[authority] == '/') {
         return 0;
     }
+    size_t path_start = 0;
+    int https = 0;
+    int is_unix = backend_parse_unix(copied, NULL, NULL, &path_start, &https);
+    if (is_unix < 0) {
+        return 0;
+    }
+    char logical[CLIENT_URL + 1];
+    const char *check_url = copied;
+    if (is_unix > 0) {
+        if (!backend_logical_unix_url(copied, path_start, https, logical)) {
+            return 0;
+        }
+        check_url = logical;
+    }
     if (!silly_curl_ready()) {
         return 0;
     }
@@ -26,7 +101,7 @@ int64_t silly_client_validate_backend(client_bytes url) {
     if (!parsed) {
         return 0;
     }
-    CURLUcode result = curl_url_set(parsed, CURLUPART_URL, copied, CURLU_DISALLOW_USER);
+    CURLUcode result = curl_url_set(parsed, CURLUPART_URL, check_url, CURLU_DISALLOW_USER);
     char *host = NULL;
     int valid = result == CURLUE_OK &&
                 curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK && host && host[0];

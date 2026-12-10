@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "curl_loader.h"
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
