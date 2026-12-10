@@ -1,0 +1,75 @@
+# Unix-domain upstream URL mapping, logical authority/path preservation,
+# and native socket-path pool identity. Bounded finite domain:
+# socket_id: 0 = TCP/none, >0 = distinct canonical Unix socket path.
+# authority_id: 0 = none, 1 = logical localhost, 2 = incoming/override Host, 3 = TCP host.
+# path_id: >0 = preserved request path + query identity.
+
+def valid_parse(valid: Bool, unix: Bool, socket: Nat, authority: Nat, path: Nat) : Bool
+  valid and authority != 0 and path != 0 and ((not unix and socket == 0) or (unix and socket != 0))
+end
+
+machine UnixUpstream
+  field accepted: Bool
+  field is_unix: Bool
+  field https: Bool
+  field socket_id: Nat
+  field authority_id: Nat
+  field path_id: Nat
+  field active_socket: Nat
+  field reused: Bool
+  init()
+  action parse(valid: Bool, unix: Bool, https: Bool, socket: Nat, authority: Nat, path: Nat)
+  action compose(suffix_path: Nat, host_override: Nat)
+  action connect(target_socket: Nat, idle_socket: Nat)
+end
+
+law :unix_requires_nonzero_socket do |https: Bool|
+  case UnixUpstream.new(accepted: false, is_unix: false, https: false, socket_id: 0, authority_id: 0, path_id: 0, active_socket: 0, reused: false).parse(true, true, https, 1, 1, 2)
+  when StepResult.accepted(n) then n.accepted and n.is_unix and n.socket_id == 1 and n.authority_id == 1 and n.path_id == 2
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :tcp_has_zero_socket do |https: Bool|
+  case UnixUpstream.new(accepted: false, is_unix: false, https: false, socket_id: 0, authority_id: 0, path_id: 0, active_socket: 0, reused: false).parse(true, false, https, 0, 3, 2)
+  when StepResult.accepted(n) then n.accepted and not n.is_unix and n.socket_id == 0 and n.authority_id == 3 and n.path_id == 2
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :invalid_unix_rejected do |https: Bool, authority: Nat, path: Nat|
+  case UnixUpstream.new(accepted: false, is_unix: false, https: false, socket_id: 0, authority_id: 0, path_id: 0, active_socket: 0, reused: false).parse(false, true, https, 0, authority, path)
+  when StepResult.accepted(n) then not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :compose_preserves_socket_and_updates_route do |https: Bool, socket: Nat|
+  case UnixUpstream.new(accepted: true, is_unix: true, https: https, socket_id: socket, authority_id: 1, path_id: 2, active_socket: 0, reused: false).compose(5, 2)
+  when StepResult.accepted(n) then n.accepted and n.socket_id == socket and n.authority_id == 2 and n.path_id == 5
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :distinct_socket_never_reused do |https: Bool, idle: Nat, authority: Nat, path: Nat|
+  implies idle != 1,
+    case UnixUpstream.new(accepted: true, is_unix: true, https: https, socket_id: 1, authority_id: authority, path_id: path, active_socket: 0, reused: false).connect(1, idle)
+    when StepResult.accepted(n) then n.accepted and not n.reused and n.active_socket == 1 and n.authority_id == authority and n.path_id == path
+    when StepResult.rejected(_) then false
+    end
+end
+
+law :identical_socket_reused do |https: Bool, authority: Nat, path: Nat|
+  case UnixUpstream.new(accepted: true, is_unix: true, https: https, socket_id: 1, authority_id: authority, path_id: path, active_socket: 0, reused: false).connect(1, 1)
+  when StepResult.accepted(n) then n.accepted and n.reused and n.active_socket == 1 and n.authority_id == authority and n.path_id == path
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :substituted_socket_rejected do |https: Bool, socket: Nat, other: Nat, idle: Nat, authority: Nat, path: Nat|
+  implies other != socket,
+    case UnixUpstream.new(accepted: true, is_unix: true, https: https, socket_id: socket, authority_id: authority, path_id: path, active_socket: 0, reused: false).connect(other, idle)
+    when StepResult.accepted(n) then not n.accepted
+    when StepResult.rejected(_) then false
+    end
+end

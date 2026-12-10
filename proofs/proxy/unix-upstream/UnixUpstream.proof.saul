@@ -1,0 +1,36 @@
+require "LAWS"
+
+implement UnixUpstream
+  def init() : StepResult(UnixUpstream)
+    StepResult.accepted(UnixUpstream.new(accepted: false, is_unix: false, https: false, socket_id: 0, authority_id: 0, path_id: 0, active_socket: 0, reused: false))
+  end
+  on parse(valid: Bool, unix: Bool, https: Bool, socket: Nat, authority: Nat, path: Nat) do
+    if valid_parse(valid, unix, socket, authority, path)
+      self.with(accepted: true, is_unix: unix, https: https, socket_id: socket, authority_id: authority, path_id: path, active_socket: 0, reused: false)
+    else
+      self.with(accepted: false, is_unix: false, https: false, socket_id: 0, authority_id: 0, path_id: 0, active_socket: 0, reused: false)
+    end
+  end
+  on compose(suffix_path: Nat, host_override: Nat) do
+    if self.accepted and suffix_path != 0
+      self.with(accepted: true, authority_id: if host_override != 0 then host_override else self.authority_id end, path_id: suffix_path)
+    else
+      self.with(accepted: false)
+    end
+  end
+  on connect(target_socket: Nat, idle_socket: Nat) do
+    if self.accepted and target_socket == self.socket_id
+      self.with(accepted: true, active_socket: target_socket, reused: self.socket_id != 0 and idle_socket == self.socket_id)
+    else
+      self.with(accepted: false, reused: false)
+    end
+  end
+end
+
+proof :unix_requires_nonzero_socket do |https| qed end
+proof :tcp_has_zero_socket do |https| qed end
+proof :invalid_unix_rejected do |https, authority, path| qed end
+proof :compose_preserves_socket_and_updates_route do |https, socket| qed end
+proof :distinct_socket_never_reused do |https, idle, authority, path| qed end
+proof :identical_socket_reused do |https, authority, path| qed end
+proof :substituted_socket_rejected do |https, socket, other, idle, authority, path| qed end
