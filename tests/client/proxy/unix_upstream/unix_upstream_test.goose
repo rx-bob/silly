@@ -169,6 +169,45 @@ fn test_failover_and_once(c: silly_client::Client, url_a: u8[:], url_dead: u8[:]
     assert(silly_unix_wire_requests(srv_reset) == 1);
 }
 
+fn test_host_and_distinct(c: silly_client::Client, url_a: u8[:], url_b: u8[:], sock_b: u8[:],
+    srv_b: i64) {
+    let pool_a = silly_client::register_backend_pool(c, "a", [silly_client::Backend {
+            url: url_a,
+        }]);
+    let pool_b = silly_client::register_backend_pool(c, "b", [silly_client::Backend {
+            url: url_b,
+        }]);
+    assert(pool_a.ok);
+    assert(pool_b.ok);
+
+    var req1 = silly_client::submit_proxy_request(c, "/items?x=1&y=2",
+        silly_client::RequestOptions {
+            method: "POST",
+            headers: [silly_client::RequestHeader {
+                name: "Host",
+                value: "app.example.test",
+            }],
+            body_mode: silly_client::ClientBodyMode.Buffered,
+            body: "hello",
+            ..
+        }, false, 2000, pool_a.pool.id);
+    assert(req1.ok);
+    assert(read_all(req1.request) == "A|POST|app.example.test|/api/items?x=1&y=2");
+
+    var direct = silly_client::submit_request(c, str("http://[unix:", sock_b, "]/direct?q=7"));
+    assert(direct.ok);
+    assert(read_all(direct.request) == "B|GET|localhost|/direct?q=7");
+
+    var req_b = silly_client::submit_proxy_request(c, "/distinct",
+        silly_client::RequestOptions {
+            ..
+        }, false, 2000, pool_b.pool.id);
+    assert(req_b.ok);
+    assert(read_all(req_b.request) == "B|GET|localhost|/api/distinct");
+    assert(silly_unix_wire_accepts(srv_b) == 2);
+    assert(silly_unix_wire_requests(srv_b) == 2);
+}
+
 fn test_wire_pooling_failover_and_warm64() {
     let pid = unix_wire_pid();
     let sock_a = str("/tmp/silly-wire-unix-", pid, "-a.sock");
@@ -207,42 +246,7 @@ fn test_wire_pooling_failover_and_warm64() {
     let url_dead = str("http://[unix:", sock_dead, "]/api");
     let url_reset = str("http://[unix:", sock_reset, "]/api");
 
-    let pool_a = silly_client::register_backend_pool(c, "a", [silly_client::Backend {
-            url: url_a,
-        }]);
-    let pool_b = silly_client::register_backend_pool(c, "b", [silly_client::Backend {
-            url: url_b,
-        }]);
-    assert(pool_a.ok);
-    assert(pool_b.ok);
-
-    var req1 = silly_client::submit_proxy_request(c, "/items?x=1&y=2",
-        silly_client::RequestOptions {
-            method: "POST",
-            headers: [silly_client::RequestHeader {
-                name: "Host",
-                value: "app.example.test",
-            }],
-            body_mode: silly_client::ClientBodyMode.Buffered,
-            body: "hello",
-            ..
-        }, false, 2000, pool_a.pool.id);
-    assert(req1.ok);
-    assert(read_all(req1.request) == "A|POST|app.example.test|/api/items?x=1&y=2");
-
-    var direct = silly_client::submit_request(c, str("http://[unix:", sock_b, "]/direct?q=7"));
-    assert(direct.ok);
-    assert(read_all(direct.request) == "B|GET|localhost|/direct?q=7");
-
-    var req_b = silly_client::submit_proxy_request(c, "/distinct",
-        silly_client::RequestOptions {
-            ..
-        }, false, 2000, pool_b.pool.id);
-    assert(req_b.ok);
-    assert(read_all(req_b.request) == "B|GET|localhost|/api/distinct");
-    assert(silly_unix_wire_accepts(srv_b) == 2);
-    assert(silly_unix_wire_requests(srv_b) == 2);
-
+    test_host_and_distinct(c, url_a, url_b, sock_b, srv_b);
     test_failover_and_once(c, url_a, url_dead, url_reset, srv_reset);
     test_warm64(c, pid);
 }
