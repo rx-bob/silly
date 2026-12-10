@@ -72,8 +72,8 @@ fn await_body(req: silly_client::ClientRequest&) -> u8[>..] {
 fn trace() -> u8[>..] {
     var output: u8[>..] = [];
     emit_state(output, "init", "[]", ModelState {
-        ..
-    });
+            ..
+        });
 
     let pid = unix_test_pid();
     let sock_a = str("/tmp/silly-saul-unix-", pid, "-a.sock");
@@ -137,11 +137,11 @@ fn trace() -> u8[>..] {
     }
 
     let pool_a_res = silly_client::register_backend_pool(c, "pool-a", [silly_client::Backend {
-                url: url_a,
-            }]);
+            url: url_a,
+        }]);
     let pool_b_res = silly_client::register_backend_pool(c, "pool-b", [silly_client::Backend {
-                url: url_b,
-            }]);
+            url: url_b,
+        }]);
     assert(pool_a_res.ok && pool_b_res.ok);
 
     // Connect 1 to A (fresh accept)

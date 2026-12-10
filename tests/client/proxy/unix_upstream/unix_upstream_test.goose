@@ -7,14 +7,14 @@ import silly from "../../../..";
 
 import std;
 
+import cli.config;
+import cli.configuration.scopes;
+import cli.configuration.types;
 import client.backend_pool;
 import client.proxy_target;
 import client.request;
 import client.transport;
 import client.types;
-import cli.config;
-import cli.configuration.scopes;
-import cli.configuration.types;
 
 extern fn silly_unix_wire_start(path: const u8[:], tag: const u8[:], close_after_read: i64) -> i64;
 
@@ -143,11 +143,11 @@ fn test_wire_pooling_failover_and_warm64() {
 
     // 1. Real Unix listener: method, Host override, path, query
     let pool_a = silly_client::register_backend_pool(c, "a", [silly_client::Backend {
-                url: url_a,
-            }]);
+            url: url_a,
+        }]);
     let pool_b = silly_client::register_backend_pool(c, "b", [silly_client::Backend {
-                url: url_b,
-            }]);
+            url: url_b,
+        }]);
     assert(pool_a.ok && pool_b.ok);
 
     var req1 = silly_client::submit_proxy_request(c, "/items?x=1&y=2",
@@ -224,8 +224,8 @@ fn test_wire_pooling_failover_and_warm64() {
         delete_file(warm_sock);
     }
     let warm_pool = silly_client::register_backend_pool(c, "warm", [silly_client::Backend {
-                url: str("http://[unix:", warm_sock, "]/warm"),
-            }]);
+            url: str("http://[unix:", warm_sock, "]/warm"),
+        }]);
     assert(warm_pool.ok);
     for idx in 64 {
         var wreq = silly_client::submit_proxy_request(c, str("/r/", idx),
