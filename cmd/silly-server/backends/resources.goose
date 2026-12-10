@@ -37,7 +37,9 @@ fn prepare_proxy_routes(prepared: PreparedSite&, config: Config&) {
             prepared.site_actions.push(SiteAction {
                     mount: mount,
                     pool: pool,
-                    proxy_fallback: index < last_proxy
+                    proxy_fallback: index < last_proxy,
+                    keepalive_timeout_ms: config.actions[index].keepalive_timeout_ms,
+                    forward_close_connection: config.actions[index].forward_close_connection,
                 });
             if pool < 0 {
                 mount += 1;

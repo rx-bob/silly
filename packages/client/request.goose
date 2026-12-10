@@ -11,6 +11,9 @@ import.pool_scheduler;
 import.transport;
 import.types;
 
+const PROXY_KEEPALIVE_DEFAULT_MS = 2000;
+const PROXY_KEEPALIVE_MAX_MS = 2147483647;
+
 enum ClientBodyMode {
     None,
     Buffered,
@@ -34,6 +37,13 @@ struct RequestOptions {
     suppress_default_accept: bool = false,
     correlation: const u8[:] = "",
     capture_informational: bool = false,
+}
+
+struct NativeSubmitOptions {
+    hops: i64,
+    capture_proxy_timing: bool,
+    keepalive_timeout_ms: i64,
+    pool: i64,
 }
 
 fn request_token(value: u8[:]) -> bool {
@@ -97,16 +107,28 @@ fn request_headers(out: u8[>..]&, options: RequestOptions) -> ClientError {
 
 fn submit_request(client: Client, url: u8[:], options: RequestOptions = RequestOptions {
     }) -> ClientSubmitResult {
-    return submit_request_hop(client, url, options, 0, false);
+    return submit_request_hop(client, url, options, NativeSubmitOptions {
+            hops: 0,
+            capture_proxy_timing: false,
+            keepalive_timeout_ms: 0,
+            pool: 0
+        });
 }
 
 fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
-    capture_proxy_timing: bool, pool: i64 = 0) -> ClientSubmitResult {
-    return submit_request_hop(client, url, options, 0, capture_proxy_timing, pool);
+    capture_proxy_timing: bool, keepalive_timeout_ms: i64 = PROXY_KEEPALIVE_DEFAULT_MS,
+    pool: i64 = 0) -> ClientSubmitResult {
+    return submit_request_hop(client, url, options, NativeSubmitOptions {
+            hops: 0,
+            capture_proxy_timing: capture_proxy_timing,
+            keepalive_timeout_ms: keepalive_timeout_ms,
+            pool: pool
+        });
 }
 
-fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops: i64,
-    capture_proxy_timing: bool, pool: i64 = 0) -> ClientSubmitResult {
+fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
+    admission: NativeSubmitOptions) -> ClientSubmitResult {
+    let hops = admission.hops;
     if options.method.len > 32 || !request_token(options.method) || options.body_length < - 1
         || options.correlation.len > 128 {
         outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
@@ -134,18 +156,7 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions, hops:
             ..
         };
     }
-    return submit_native(client, url, options, headers,
-        NativeSubmitOptions {
-            hops: hops,
-            capture_proxy_timing: capture_proxy_timing,
-            pool: pool
-        });
-}
-
-struct NativeSubmitOptions {
-    hops: i64,
-    capture_proxy_timing: bool,
-    pool: i64,
+    return submit_native(client, url, options, headers, admission);
 }
 
 fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u8[:],
@@ -170,7 +181,7 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
             }
         } else {
             0
-        }];
+        }, admission.keepalive_timeout_ms];
     if options.capture_informational {
         settings[4] += 4;
     }

@@ -142,7 +142,8 @@ fn read_named_pools(doc: YamlDocument&, config: Config&, result: ConfigResult&) 
     return true;
 }
 
-fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, config: Config&, result: ConfigResult&) -> bool {
+fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Settings&,
+    config: Config&, result: ConfigResult&) -> bool {
     if member(doc, id, "file.dir") >= 0 || config.actions.len >= CONFIG_ACTIONS_MAX {
         return compile_error(result, doc, id, "proxy requires one action within the action limit");
     }
@@ -168,6 +169,8 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, config: Config&
     config.actions.push(ActionConfig {
             pool: index,
             mark: config_mark(doc, proxy),
+            keepalive_timeout_ms: settings.keepalive_timeout_ms,
+            forward_close_connection: settings.forward_close_connection,
             ..
         });
     config.proxy_actions += 1;

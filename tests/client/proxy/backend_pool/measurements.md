@@ -41,3 +41,79 @@ schedule-dependent. Setup counter invariance distinguishes registration work
 from the library's ordinary per-transfer URL handling. Physical IDs and gate
 facts are separate observations; see the bounded model and production helper
 replay in `tests/saul/proxy/backend-pool`.
+
+## Idle lifetime and coupled close (rank 31)
+
+The current fixture assigns an increasing physical connection ID at the origin
+accept boundary. EOF events and their monotonic timestamps are recorded after
+the origin's connection handler exits. It does not infer physical retirement
+from selector counters or client status.
+
+Instrumented Debug (`-O0 --debug`) and optimized (`-O2`) runs on macOS 26.6.2
+arm64, with Goose 2026.5 and system libcurl 8.7.1 (SecureTransport,
+LibreSSL 3.3.6), passed the complete `wire.sh` fixture:
+
+| Observation | Debug | Optimized |
+| --- | ---: | ---: |
+| Registration calls | 42 | 42 |
+| Owned declaration bytes | 3,312 | 3,312 |
+| Registration URL validations / name comparisons | 112 / 871 | 112 / 871 |
+| Warm requests / origin heads | 64 / 64 | 64 / 64 |
+| Warm fresh choices / selector events / verified idle grants | 1 / 1 / 63 | 1 / 1 / 63 |
+| Warm physical connection IDs | 1 | 1 |
+| New declaration or name work during warm requests | 0 | 0 |
+| Zero-lifetime requests / received heads / physical IDs | 16 / 16 / 16 | 16 / 16 / 16 |
+| Zero-lifetime fresh choices / selector events / verified idle grants | 16 / 16 / 0 | 16 / 16 / 0 |
+| Peak retained idle owners | 16 | 16 |
+| Peak proxy provider physical sockets (cap 24) | 16 | 16 |
+| Pooled sockets remaining after pressure | 16 | 16 |
+| Peak sampled pending upload bytes | 12,288 | 16,384 |
+| Native slot bytes | 140,064 (+24) | 140,064 (+24) |
+| Native pool bytes | 8,997,168 (+18,960) | 8,997,168 (+18,960) |
+| Allocated suffix bytes | 98,328 | 98,328 |
+
+Both runs independently observed physical reuse inside a 100 ms lifetime,
+then origin EOF without new traffic while a sibling transaction remained
+active. A periodic active response crossed multiple 100 ms idle windows.
+A compressed response retired its upstream at network completion before the
+downstream finished reading decoded output. A later request acquired a
+different physical connection. Shared aliases respected both acquiring age
+and original release deadline. Zero-lifetime requests used the transport-owned
+upstream close header and the provider closed the socket even when the
+origin remained available. Explicit target URLs (including a local
+credential-bearing URL) preserved their URL and authorization behavior and
+followed positive and zero lifetime policy without entering the named
+selector. Shutdown retired a retained peer. The earlier weighted scheduling,
+TLS identity, refusal-before-grant, one streamed upload delivery, cancellation,
+isolation and registration bound gates remained intact.
+
+Storage and scheduling bounds follow the provider source rather than a
+throughput estimate:
+
+- `CLIENT_SLOTS=64`; the worker has fixed socket and ticket arrays of
+  `3 * CLIENT_SLOTS` entries and the actual proxy socket cap is
+  `3 * concurrency_max`. Fresh attempts reclaim idle cache pressure at
+  `2 * concurrency_max` without reclaiming active siblings.
+- Each detached reusable socket has an isolated curl connection-cache share
+  handle. The active transaction can temporarily own a share before socket
+  creation; the number of those transient handles is bounded by active
+  concurrency. The provider owns all socket closure and cache handles.
+- Named declaration limits remain 64 pools, 1,024 members and 262,144 bytes
+  total names/URLs. Explicit-origin ownership has at most 64 entries,
+  each with a compatibility key and bounded one-member metadata (key and URL
+  storage each bounded by the 4,096-byte URL limit plus terminators). These
+  records are not named declarations; inactive records are reclaimable, and
+  cache pressure may cause ordinary uncached explicit transfers. Ordinary
+  direct-client traffic remains outside the route lifetime policy.
+- The worker's `idle_count` gates deadline scans: no deadline records are
+  traversed when no idle entries exist. Otherwise the nearest deadline and
+  expiry scan cover at most `3 * concurrency_max` entries. A single worker
+  uses its existing monotonic multi poll; no per-request timer or thread is
+  created.
+- The native ownership transitions are in `pool_lifetime.h`, used by the
+  provider and the replay fixture. The new IdleRetention replay drives actual
+  transitions at deadline-minus-one, equality and deadline-plus-one and
+  rejects both changed equality and stale-close observations.
+
+These are bounded storage and counter observations, not throughput claims.
+The earlier table is the previous rank-30 baseline for the same fixture.

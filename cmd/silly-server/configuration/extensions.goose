@@ -122,7 +122,9 @@ fn read_extensions(doc: YamlDocument&, id: i64, settings: Settings&) -> bool {
 fn inherit_settings(parent: Settings&) -> Settings {
     var settings = Settings {
         has_listener: parent.has_listener,
-        listing: parent.listing
+        listing: parent.listing,
+        keepalive_timeout_ms: parent.keepalive_timeout_ms,
+        forward_close_connection: parent.forward_close_connection,
     };
     settings.extensions.append(parent.extensions);
     return settings;

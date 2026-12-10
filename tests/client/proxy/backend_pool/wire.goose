@@ -25,6 +25,14 @@ enum Route {
     Secure,
     Untrusted,
     Direct,
+    DirectLifetime,
+    DirectAuthorization,
+    DirectZero,
+    Lifetime,
+    DecodedLifetime,
+    LongLifetime,
+    ZeroLifetime,
+    InvalidLifetime,
     Pressure,
     Metrics,
     Missing,
@@ -58,7 +66,7 @@ fn pressure_index(target: u8[:]) -> i64 {
 extern fn silly_client_pool_test_metrics(epoch: i64, fields: i64[:]) -> i64;
 
 fn metrics(ctx: Context&) {
-    var fields: i64[16] = [0; 16];
+    var fields: i64[18] = [0; 18];
     let result = silly_client_pool_test_metrics(ctx.app.client.epoch, fields);
     if result < 0 {
         assert(silly::respond_text(ctx, 200, "disabled") == silly::ResponseError.None);
@@ -102,6 +110,62 @@ fn invalid_destination(ctx: Context&, route: Route) {
     assert(silly_client::proxy_response(ctx, options) == silly::ResponseError.None);
 }
 
+fn test_budget(route: Route) -> i64 {
+    return match route {
+        Lifetime => 100,
+        DirectLifetime => 100,
+        DirectAuthorization => 100,
+        DecodedLifetime => 100,
+        LongLifetime => 5000,
+        ZeroLifetime => 0,
+        DirectZero => 0,
+        _ => 2000,
+    };
+}
+
+fn direct_proxy(ctx: Context&, route: Route) {
+    let target = if route == Route.DirectAuthorization {
+        str("http://fixture:fixture@", ctx.app.direct[7..], ctx.request.target)
+    } else {
+        str(ctx.app.direct, ctx.request.target)
+    };
+    var options = silly_client::ProxyOptions {
+        client: ctx.app.client,
+        target_url: target,
+        keepalive_timeout_ms: test_budget(route),
+    };
+    if route == Route.InvalidLifetime {
+        options.keepalive_timeout_ms = if ctx.request.target == "/invalid-negative" {
+            -1
+        } else {
+            2147483648
+        };
+        assert(silly_client::proxy_response(ctx, options) == silly::ResponseError.InvalidLimits);
+        assert(silly::respond_text(ctx, 200, "invalid limits") == silly::ResponseError.None);
+        return;
+    }
+    assert(silly_client::proxy_response(ctx, options) == silly::ResponseError.None);
+}
+
+fn pool_index(route: Route) -> i64 {
+    return match route {
+        Warm => 0,
+        Cold => 1,
+        Least => 2,
+        Fallback => 3,
+        One => 4,
+        Lifetime => 4,
+        DecodedLifetime => 4,
+        LongLifetime => 4,
+        ZeroLifetime => 4,
+        Two => 5,
+        Same => 6,
+        Secure => 7,
+        Untrusted => 8,
+        _ => 0,
+    };
+}
+
 fn handle(ctx: Context&, route: Route) {
     if route == Route.Missing || route == Route.Conflict || route == Route.Invalid
         || route == Route.StaleHandle || route == Route.UnknownHandle {
@@ -112,46 +176,26 @@ fn handle(ctx: Context&, route: Route) {
         metrics(ctx);
         return;
     }
+    if route == Route.Direct || route == Route.DirectLifetime || route == Route.DirectAuthorization
+        || route == Route.DirectZero
+        || route == Route.InvalidLifetime {
+        direct_proxy(ctx, route);
+        return;
+    }
     var options = silly_client::ProxyOptions {
         client: ctx.app.client,
-        pending_bytes_max: 1024
+        pending_bytes_max: 1024,
+        keepalive_timeout_ms: test_budget(route),
     };
-    if route == Route.Direct {
-        let target = str(ctx.app.direct, "/direct");
-        let direct = silly_client::ProxyOptions {
-            client: ctx.app.client,
-            target_url: target
-        };
-        let error = silly_client::proxy_response(ctx, direct);
-        assert(error == silly::ResponseError.None);
-        return;
+    if route == Route.DecodedLifetime {
+        options.decoding = silly_client::ContentDecoding.Automatic;
     }
     if route == Route.Pressure {
         options.pool .= ctx.app.pressure[pressure_index(ctx.request.target)];
-        assert(silly_client::proxy_response(ctx, options) == silly::ResponseError.None);
-        return;
+    } else {
+        options.pool .= ctx.app.pools[pool_index(route)];
     }
-    options.pool .= ctx.app.pools[match route {
-            Warm => 0,
-            Cold => 1,
-            Least => 2,
-            Fallback => 3,
-            One => 4,
-            Two => 5,
-            Same => 6,
-            Secure => 7,
-            Untrusted => 8,
-            Direct => 0,
-            Pressure => 0,
-            Metrics => 0,
-            Missing => 0,
-            Conflict => 0,
-            Invalid => 0,
-            StaleHandle => 0,
-            UnknownHandle => 0,
-        }];
-    let error = silly_client::proxy_response(ctx, options);
-    assert(error == silly::ResponseError.None);
+    assert(silly_client::proxy_response(ctx, options) == silly::ResponseError.None);
 }
 
 fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
@@ -192,6 +236,15 @@ thread_fn server(listener: i32, wake: i32, app: App) {
     router.prefix("/secure", [Route.Secure], streamed);
     router.prefix("/untrusted", [Route.Untrusted], streamed);
     router.get("/direct", Route.Direct);
+    router.prefix("/direct-ttl", [Route.DirectLifetime], streamed);
+    router.prefix("/direct-auth", [Route.DirectAuthorization], streamed);
+    router.prefix("/direct-zero", [Route.DirectZero], streamed);
+    router.prefix("/ttl", [Route.Lifetime], streamed);
+    router.prefix("/ttl-decoded", [Route.DecodedLifetime], streamed);
+    router.prefix("/ttl-long", [Route.LongLifetime], streamed);
+    router.prefix("/ttl-zero", [Route.ZeroLifetime], streamed);
+    router.get("/invalid-negative", Route.InvalidLifetime);
+    router.get("/invalid-large", Route.InvalidLifetime);
     router.get("/metrics", Route.Metrics);
     router.get("/missing", Route.Missing);
     router.get("/conflict", Route.Conflict);

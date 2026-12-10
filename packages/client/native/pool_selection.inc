@@ -26,9 +26,15 @@ static void backend_finish_slot(struct client_slot *slot, int error) {
 
 static void backend_plan(struct client_slot *slot) {
     struct backend_pool *pool = slot->backend;
-    for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
+    if (slot->direct_backend && slot->lease.terminal) {
+        silly_pool_recycle(&slot->lease);
+    }
+    for (int i = 0;
+        slot->keepalive_timeout_ms > 0 && client_pool.idle_count && i < 3 * client_pool.options[0];
+        ++i) {
         struct backend_ticket *ticket = &client_pool.tickets[i];
-        if (ticket->pool != pool) {
+        if (ticket->pool != pool || ticket->member < 0 ||
+            (slot->direct_backend && ticket->member != 0)) {
             continue;
         }
         if (!silly_pool_reserve(&slot->lease,
@@ -37,12 +43,30 @@ static void backend_plan(struct client_slot *slot) {
             continue;
         }
         ++pool->leased;
+        CURLSH *share = backend_take_idle(slot, ticket, client_now());
+        if (!share) {
+            backend_release_lease(slot, 0);
+            continue;
+        }
         slot->reuse_only = 1;
         slot->reuse_failed = 0;
         slot->expected_socket = ticket->socket;
         slot->expected_generation = ticket->generation;
+        slot->share = share;
         ticket->pool = NULL;
+        --client_pool.idle_count;
         ++pool->revision;
+        slot->selection_ready = 1;
+        return;
+    }
+    if (slot->direct_backend) {
+        if (silly_pool_reserve(&slot->lease,
+                (SillyPoolMembers){ .counts = pool->leases, .count = pool->count }, 0, 1)) {
+            ++pool->leased;
+            ++pool->revision;
+            slot->selection_ready = 1;
+            return;
+        }
         slot->selection_ready = 1;
         return;
     }

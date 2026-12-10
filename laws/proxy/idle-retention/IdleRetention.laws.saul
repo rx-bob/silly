@@ -1,0 +1,175 @@
+# One bounded provider-owned connection record. The owner serializes events;
+# timestamps are monotonic integer milliseconds. The physical generation
+# names a socket incarnation and the ticket generation names each ownership
+# interval. Representable inputs have millisecond timestamps and deadline
+# sums within signed 64-bit range, TTLs within 0..2147483647, and provider
+# generations that have not exhausted the unsigned counter. State: 0 available, 1 active, 2 idle. Member and origin identity
+# are checked outside this record by the provider's origin compatibility gate.
+
+def matches(owner: Nat, member: Nat, socket: Nat, wanted_owner: Nat, wanted_member: Nat, wanted_socket: Nat) : Bool
+  owner == wanted_owner and member == wanted_member and socket == wanted_socket
+end
+
+def eligible(state: Nat, owner: Nat, member: Nat, socket: Nat, released: Nat, expires: Nat, wanted_owner: Nat, wanted_member: Nat, wanted_socket: Nat, now: Nat, ttl: Nat) : Bool
+  if not (now < expires) then false
+  elsif not (now < released + ttl) then false
+  else state == 2 and matches(owner, member, socket, wanted_owner, wanted_member, wanted_socket) and ttl > 0 and now >= released end
+end
+
+def due(state: Nat, expires: Nat, now: Nat) : Bool
+  state == 2 and now >= expires
+end
+
+machine IdleRetention
+  field state: Nat
+  field owner: Nat
+  field member: Nat
+  field socket: Nat
+  field ticket: Nat
+  field released: Nat
+  field expires: Nat
+  field accepted: Bool
+  init()
+  action recycle(owner: Nat, member: Nat, socket: Nat)
+  action release(owner: Nat, member: Nat, socket: Nat, now: Nat, ttl: Nat)
+  action acquire(owner: Nat, member: Nat, socket: Nat, ticket: Nat, now: Nat, ttl: Nat)
+  action expire(ticket: Nat, now: Nat)
+  action close(ticket: Nat)
+  action cleanup(ticket: Nat)
+end
+
+law :zero_ineligible do |owner: Nat, member: Nat, socket: Nat, released: Nat, expires: Nat, now: Nat|
+  not eligible(2, owner, member, socket, released, expires, owner, member, socket, now, 0)
+end
+
+law :original_deadline_is_exclusive do |owner: Nat, member: Nat, socket: Nat, released: Nat, expires: Nat, now: Nat, ttl: Nat|
+  implies not (now < expires), not eligible(2, owner, member, socket, released, expires, owner, member, socket, now, ttl)
+end
+
+law :caller_deadline_is_exclusive do |owner: Nat, member: Nat, socket: Nat, released: Nat, expires: Nat, now: Nat, ttl: Nat|
+  implies not (now < released + ttl), not eligible(2, owner, member, socket, released, expires, owner, member, socket, now, ttl)
+end
+
+law :active_does_not_expire do |expires: Nat, now: Nat|
+  not due(1, expires, now)
+end
+
+law :wrong_owner_cannot_acquire do |owner: Nat, other: Nat, member: Nat, socket: Nat, released: Nat, expires: Nat, now: Nat, ttl: Nat|
+  implies owner != other, not eligible(2, owner, member, socket, released, expires, other, member, socket, now, ttl)
+end
+
+law :wrong_member_cannot_acquire do |owner: Nat, member: Nat, other: Nat, socket: Nat, released: Nat, expires: Nat, now: Nat, ttl: Nat|
+  implies member != other, not eligible(2, owner, member, socket, released, expires, owner, other, socket, now, ttl)
+end
+
+law :wrong_socket_cannot_acquire do |owner: Nat, member: Nat, socket: Nat, other: Nat, released: Nat, expires: Nat, now: Nat, ttl: Nat|
+  implies socket != other, not eligible(2, owner, member, socket, released, expires, owner, member, other, now, ttl)
+end
+
+law :release_refreshes_age do
+  case IdleRetention.new(state: 1, owner: 1, member: 2, socket: 3, ticket: 4, released: 0, expires: 0, accepted: true).release(1, 2, 3, 200, 100)
+  when StepResult.accepted(n) then n.state == 2 and n.released == 200 and n.expires == 300 and n.ticket == 5 and n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :zero_release_retires do
+  case IdleRetention.new(state: 1, owner: 1, member: 2, socket: 3, ticket: 4, released: 0, expires: 0, accepted: true).release(1, 2, 3, 200, 0)
+  when StepResult.accepted(n) then n.state == 0 and n.ticket == 5 and n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :reuse_consumes_ticket do
+  case IdleRetention.new(state: 2, owner: 1, member: 2, socket: 3, ticket: 5, released: 200, expires: 300, accepted: true).acquire(1, 2, 3, 5, 299, 100)
+  when StepResult.accepted(n) then n.state == 1 and n.ticket == 6 and n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :second_acquire_cannot_reuse do
+  case IdleRetention.new(state: 1, owner: 1, member: 2, socket: 3, ticket: 6, released: 0, expires: 0, accepted: true).acquire(1, 2, 3, 6, 299, 100)
+  when StepResult.accepted(n) then n.state == 1 and n.ticket == 6 and not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :equality_rejects_acquire do
+  case IdleRetention.new(state: 2, owner: 1, member: 2, socket: 3, ticket: 5, released: 200, expires: 300, accepted: true).acquire(1, 2, 3, 5, 300, 1000)
+  when StepResult.accepted(n) then n.state == 2 and n.ticket == 5 and not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :stale_ticket_does_not_expire do
+  case IdleRetention.new(state: 2, owner: 1, member: 2, socket: 3, ticket: 7, released: 300, expires: 400, accepted: true).expire(5, 400)
+  when StepResult.accepted(n) then n.state == 2 and n.ticket == 7 and not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :stale_socket_close_cannot_damage_replacement do
+  case IdleRetention.new(state: 2, owner: 1, member: 2, socket: 9, ticket: 10, released: 300, expires: 400, accepted: true).close(5)
+  when StepResult.accepted(n) then n.state == 2 and n.ticket == 10 and n.socket == 9 and not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :current_idle_expires_at_equality do
+  case IdleRetention.new(state: 2, owner: 1, member: 2, socket: 9, ticket: 10, released: 300, expires: 400, accepted: true).expire(10, 400)
+  when StepResult.accepted(n) then n.state == 0 and n.ticket == 11 and n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :duplicate_release_does_not_extend_interval do
+  case IdleRetention.new(state: 2, owner: 1, member: 2, socket: 9, ticket: 10, released: 300, expires: 400, accepted: true).release(1, 2, 9, 399, 400)
+  when StepResult.accepted(n) then n.state == 2 and n.ticket == 10 and n.expires == 400 and not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :cleanup_releases_active do
+  case IdleRetention.new(state: 1, owner: 1, member: 2, socket: 9, ticket: 10, released: 0, expires: 0, accepted: true).cleanup(10)
+  when StepResult.accepted(n) then n.state == 0 and n.ticket == 11 and n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :duplicate_cleanup_ignored do
+  case IdleRetention.new(state: 0, owner: 0, member: 0, socket: 0, ticket: 11, released: 0, expires: 0, accepted: true).cleanup(10)
+  when StepResult.accepted(n) then n.state == 0 and n.ticket == 11 and not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :stale_cleanup_cannot_damage_active_replacement do
+  case IdleRetention.new(state: 1, owner: 1, member: 2, socket: 12, ticket: 12, released: 0, expires: 0, accepted: true).cleanup(10)
+  when StepResult.accepted(n) then n.state == 1 and n.socket == 12 and n.ticket == 12 and not n.accepted
+  when StepResult.rejected(_) then false
+  end
+end
+
+law :stale_close_is_noop do |owner: Nat, member: Nat, socket: Nat, current: Nat, event: Nat, released: Nat, expires: Nat|
+  implies current != event,
+    case IdleRetention.new(state: 2, owner: owner, member: member, socket: socket, ticket: current, released: released, expires: expires, accepted: true).close(event)
+    when StepResult.accepted(n) then n.state == 2 and n.ticket == current and n.socket == socket and n.expires == expires and not n.accepted
+    when StepResult.rejected(_) then false
+    end
+end
+
+law :reacquisition_consumes_once do |owner: Nat, member: Nat, socket: Nat, current: Nat, now: Nat, ttl: Nat, released: Nat, expires: Nat|
+  implies eligible(2, owner, member, socket, released, expires, owner, member, socket, now, ttl),
+    case IdleRetention.new(state: 2, owner: owner, member: member, socket: socket, ticket: current, released: released, expires: expires, accepted: false).acquire(owner, member, socket, current, now, ttl)
+    when StepResult.accepted(n) then n.state == 1 and n.ticket == current + 1 and n.accepted
+    when StepResult.rejected(_) then false
+    end
+end
+
+law :release_rebases_deadline do |owner: Nat, member: Nat, socket: Nat, current: Nat, now: Nat, ttl: Nat|
+  implies ttl != 0,
+    case IdleRetention.new(state: 1, owner: owner, member: member, socket: socket, ticket: current, released: 0, expires: 0, accepted: false).release(owner, member, socket, now, ttl)
+    when StepResult.accepted(n) then n.state == 2 and n.ticket == current + 1 and n.released == now and n.expires == now + ttl and n.accepted
+    when StepResult.rejected(_) then false
+    end
+end

@@ -6,10 +6,12 @@ require "tmpdir"
 require_relative "../../../support/contracts/fixture_http"
 
 class PoolWire
-  State = Struct.new(:events, :release, :records, :active, :lock)
+  DECODED_PAYLOAD = ("decoded-output-" * 150000).b.freeze
+  DECODED_GZIP = FixtureHTTP.gzip(DECODED_PAYLOAD).freeze
+  State = Struct.new(:events, :release, :records, :active, :lock, :peers, :closed, :request_closes, :request_auth, :next_id, :peak_active)
 
   def initialize
-    @state = State.new(Queue.new, Queue.new, [], {}, Mutex.new)
+    @state = State.new(Queue.new, Queue.new, [], {}, Mutex.new, {}, {}, {}, {}, 0, 0)
   end
 
   def assert(condition, message)
@@ -27,9 +29,17 @@ class PoolWire
 
     def accept_client(socket)
       port = socket.peeraddr[1]
+      id = @state.lock.synchronize do
+        @state.next_id += 1
+        @state.peers[[@member, port]] = @state.next_id
+      end
       super
     ensure
-      @state.lock.synchronize { @state.active.delete([@member, port]) }
+      @state.lock.synchronize do
+        @state.active.delete([@member, id])
+        @state.peers.delete([@member, port])
+        @state.closed[id] = FixtureHTTP.monotonic
+      end
     end
   end
 
@@ -39,17 +49,32 @@ class PoolWire
       define_method(:initialize) { |exchange| @exchange = exchange }
       define_method(:respond) do
         ex = @exchange
+        id = state.lock.synchronize { state.peers.fetch([member, ex.peer_port]) }
         if ex.path.end_with?("/disconnect")
-          row = [member, ex.peer_port, ex.path, "not-read"]
+          row = [member, id, ex.path, "not-read"]
           state.lock.synchronize { state.records << row }
           ex.close_connection = true
           next
         end
         data = ex.request_body
-        row = [member, ex.peer_port, ex.path, Digest::SHA256.hexdigest(data)]
+        row = [member, id, ex.path, Digest::SHA256.hexdigest(data)]
         state.lock.synchronize do
           state.records << row
-          state.active[[member, ex.peer_port]] = true unless ex.path == "/direct"
+          state.active[[member, id]] = true unless ex.path.start_with?("/direct")
+          state.peak_active = [state.peak_active, state.active.length].max
+          state.request_closes[ex.path] = ex.headers.get("Connection", "").downcase == "close"
+          state.request_auth[ex.path] = ex.headers.get("Authorization", "")
+        end
+        if ex.path.end_with?("/decoded-held")
+          state.events.push(row)
+          ex.send_response(200)
+          ex.send_header("Content-Type", "text/plain")
+          ex.send_header("Content-Encoding", "gzip")
+          ex.send_header("Content-Length", DECODED_GZIP.bytesize)
+          ex.end_headers
+          ex.write(DECODED_GZIP)
+          ex.flush
+          next
         end
         if ex.path.include?("/held-")
           state.events.push(row)
@@ -68,7 +93,16 @@ class PoolWire
           ex.close_connection = true
         end
         ex.end_headers
-        ex.write(body)
+        if ex.path.end_with?("/periodic")
+          body.bytes.each_slice((body.bytesize + 5) / 6) do |bytes|
+            ex.write(bytes.pack("C*"))
+            ex.flush
+            sleep 0.09
+          end
+        else
+          ex.write(body)
+        end
+        ex.close_connection = false if ex.path.include?("/zero-") || ex.path.start_with?("/direct-zero")
         ex.close_connection = true if ex.path.end_with?("/expire")
       end
     end
@@ -93,7 +127,7 @@ class PoolWire
     assert(result.code == "200", "metrics request failed")
     return nil if result.body == "disabled"
     fields = result.body.split(",").map { |v| Integer(v) }
-    assert(fields.length == 16, "wrong metrics fields: #{fields}")
+    assert(fields.length == 18, "wrong metrics fields: #{fields}")
     fields
   end
 
@@ -251,6 +285,138 @@ class PoolWire
     puts "normal idle expiry: new physical B connection, then next fresh A"
   end
 
+  def await_closed(row)
+    id = Integer(row[1])
+    Timeout.timeout(5) do
+      loop do
+        timestamp = @state.lock.synchronize { @state.closed[id] }
+        return timestamp if timestamp
+        sleep 0.005
+      end
+    end
+  end
+
+  def idle_lifetime(port)
+    held = Thread.new { request(port, "/ttl/held-lifetime") }
+    sibling = Timeout.timeout(10) { @state.events.pop }
+    before = FixtureHTTP.monotonic
+    first = request(port, "/ttl/idle-first")
+    second = request(port, "/ttl/idle-second")
+    assert(first[1] == second[1], "positive TTL did not reuse one physical peer")
+    assert(first[1] != sibling[1].to_s, "active sibling was selected as idle")
+    closed = await_closed(second)
+    assert(closed - before < 5 && closed - before >= 0.075,
+      "100ms idle lifetime closure outside generous monotonic window: #{closed - before}")
+    assert(held.alive?, "idle closure interrupted the active sibling")
+    assert(@state.lock.synchronize { @state.active[[sibling[0], sibling[1]]] },
+      "active sibling transport closed at idle deadline")
+    third = request(port, "/ttl/after-idle")
+    assert(third[1] != second[1], "expired connection was reused")
+    @state.release.push(true)
+    held.value
+    held = nil
+    await_closed(third)
+    periodic = request(port, "/ttl/periodic")
+    await_closed(periodic)
+    puts "100ms lifetime: physical reuse then EOF while sibling active; active periodic response completed"
+  ensure
+    if held
+      @state.release.push(true)
+      held.join(2)
+    end
+  end
+
+  def decoded_lifetime(port)
+    socket = TCPSocket.new("127.0.0.1", port)
+    socket.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 4096)
+    socket.write("GET /ttl-decoded/decoded-held HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    row = Timeout.timeout(5) { @state.events.pop }
+    status, headers = Timeout.timeout(5) { FixtureHTTP.read_head(socket) }
+    assert(status == 200, "decoded idle case did not start")
+    await_closed(row)
+    body = Timeout.timeout(15) { FixtureHTTP.read_body(socket, status, headers, "GET") }
+    assert(body == DECODED_PAYLOAD, "decoded downstream output incomplete after upstream expiry")
+    puts "decoded response: upstream retired at network completion before downstream output drained"
+  ensure
+    socket&.close
+  end
+
+  def route_lifetimes(port)
+    long = request(port, "/ttl-long/long-first")
+    sleep 0.13
+    short = request(port, "/ttl/short-acquire")
+    assert(long[1] != short[1], "short acquiring route extended old eligibility")
+    await_closed(short)
+    again = request(port, "/ttl/short-release")
+    await_closed(again)
+    newer = request(port, "/ttl-long/long-after")
+    assert(newer[1] != again[1], "long acquiring route extended releasing deadline")
+    puts "shared pool aliases obey acquiring age and original releasing deadline"
+  end
+
+  def zero_lifetime(port)
+    before = metrics(port)
+    rows = 16.times.map { |i| request(port, "/ttl-zero/zero-#{i}") }
+    assert(rows.map { |r| r[1] }.uniq.length == 16, "zero TTL retained a physical connection")
+    count = @state.lock.synchronize { @state.records.count { |r| r[2].start_with?("/one/zero-") } }
+    assert(count == 16, "zero TTL received #{count} heads instead of 16")
+    rows.each do |row|
+      assert(@state.lock.synchronize { @state.request_closes[row[2]] },
+        "zero TTL lacked transport-owned upstream Connection: close")
+      await_closed(row)
+    end
+    after = metrics(port)
+    if before
+      unchanged_setup(before, after)
+      assert(after[4] - before[4] == 16, "zero TTL did not select 16 fresh members")
+      assert(after[5] == before[5], "zero TTL granted idle reuse")
+      assert(after[6] - before[6] == 16, "zero TTL selector event count differed")
+      puts "instrumented zero16: 16 fresh selections/events, zero idle grants, 16 physical IDs, 16 heads"
+    end
+  end
+
+  def direct_lifetimes(port)
+    before = metrics(port)
+    first = request(port, "/direct-ttl/item?value=x")
+    second = request(port, "/direct-ttl/next?value=y")
+    assert(first[1] == second[1] && first[2] == "/direct-ttl/item?value=x",
+      "explicit target lost URL or live physical reuse")
+    await_closed(second)
+    third = request(port, "/direct-ttl/after")
+    assert(third[1] != second[1], "explicit target reused expired socket")
+    zero = 2.times.map { |i| request(port, "/direct-zero/zero-#{i}") }
+    assert(zero.map { |r| r[1] }.uniq.length == 2, "explicit zero reused a physical connection")
+    zero.each do |row|
+      assert(@state.lock.synchronize { @state.request_closes[row[2]] }, "explicit zero missed upstream close")
+      await_closed(row)
+    end
+    auth_first = request(port, "/direct-auth/first")
+    auth_second = request(port, "/direct-auth/second")
+    assert(auth_first[1] == auth_second[1], "credential-bearing explicit URL did not reuse")
+    auth = @state.lock.synchronize { @state.request_auth[auth_second[2]] }
+    assert(auth == "Basic " + ["fixture:fixture"].pack("m0"), "explicit URL authorization no longer preserved")
+    await_closed(auth_second)
+    after = metrics(port)
+    if before
+      unchanged_setup(before, after)
+      assert(after[4] == before[4] && after[6] == before[6], "explicit URL entered named-pool selection")
+    end
+    puts "legacy explicit URL: live reuse, idle EOF, zero distinct physical connections, no named selection"
+  end
+
+  def invalid_lifetimes(port)
+    before = metrics(port)
+    heads = @state.lock.synchronize { @state.records.length }
+    %w[invalid-negative invalid-large].each do |path|
+      http = Net::HTTP.new("127.0.0.1", port, nil)
+      response = http.get("/#{path}")
+      assert(response.code == "200" && response.body == "invalid limits", "embedded invalid limits not rejected")
+    end
+    assert(heads == @state.lock.synchronize { @state.records.length }, "invalid limits admitted an upstream request")
+    after = metrics(port)
+    unchanged_setup(before, after) if before
+  end
+
   def disconnect(port)
     before = metrics(port)
     body = ("ordinary streamed upload\n" * 3000).b
@@ -390,16 +556,29 @@ class PoolWire
         invalid_destinations(port)
         https(port)
         untrusted(port)
+        invalid_lifetimes(port)
+        direct_lifetimes(port)
+        idle_lifetime(port)
+        decoded_lifetime(port)
+        route_lifetimes(port)
+        zero_lifetime(port)
         pressure(port)
+        peak = @state.lock.synchronize { @state.peak_active }
+        assert(peak <= 24, "origin-observed pooled peak exceeded 3C: #{peak}")
+        puts "origin-observed peak named pool physical owners=#{peak}, socket cap=24"
         final = metrics(port)
         if final
           assert(final[7] <= 65536, "pending upload exceeded native window")
           assert(final[11] <= 24, "provider socket metric exceeded 3C")
-          puts "instrumented size/pressure: peak pending upload=#{final[7]} slot=#{final[8]} pool=#{final[9]} suffix=#{final[10]} sockets=#{final[11]}"
+          assert(final[16] > 0 && final[16] <= 24, "peak retained owner count outside cap: #{final[16]}")
+          assert(final[17] >= final[16] && final[17] <= 24, "peak provider sockets outside cap: #{final[17]}")
+          puts "instrumented size/pressure: peak pending upload=#{final[7]} slot=#{final[8]} pool=#{final[9]} suffix=#{final[10]} sockets=#{final[11]} peak_idle=#{final[16]} peak_sockets=#{final[17]}"
         end
+        shutdown_peer = request(port, "/ttl-long/shutdown-idle")
         File.write(stop, "stop")
         status = child.wait(15)
         assert(status.success?, "embedded pool server did not shut down cleanly")
+        await_closed(shutdown_peer)
       ensure
         if child.running?
           child.kill

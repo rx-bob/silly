@@ -8,6 +8,7 @@ import std;
 
 import.proxy_fixture;
 import client.proxy;
+import client.response;
 
 struct App {
     client: silly_client::Client,
@@ -38,7 +39,19 @@ fn target(ctx: Context&, options: silly_client::ProxyOptions&) -> u8[>..] {
         ctx.app.cancellation_cases += 1;
     }
     var path: u8[>..] = [];
-    if value == "/timing-off" {
+    if starts_with(value, "/coupled/") {
+        options.forward_close_connection = true;
+        path.append(value[8..]);
+        if path == "/close-final-inspect" {
+            options.tag = 16;
+            path.clear();
+            path.append("/close-final");
+        } else if path == "/close-injected" {
+            options.tag = 17;
+            path.clear();
+            path.append("/health");
+        }
+    } else if value == "/timing-off" {
         path.append("/timing");
     } else if starts_with(value, "/incoming/") {
         options.authorization = silly_client::ProxyAuthorization.Incoming;
@@ -137,6 +150,13 @@ fn inspect(info: silly_client::ProxyInspection, head: silly_client::ClientRespon
         assert(bytes == "audited");
         assert(head.status_code == 200);
         return 201;
+    }
+    if info.tag == 16 {
+        head = silly_client::parse_client_response(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n", 200);
+    } else if info.tag == 17 {
+        head = silly_client::parse_client_response(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 7\r\n\r\n", 200);
     }
     assert(!info.buffered || bytes.len <= 32768);
     return 0;

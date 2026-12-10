@@ -1,11 +1,25 @@
-static uint64_t backend_generation(struct backend_pool *pool, curl_socket_t socket) {
+static struct backend_socket *backend_socket_entry(
+    struct backend_pool *pool, curl_socket_t socket, uint64_t generation) {
     for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
         struct backend_socket *entry = &client_pool.backend_sockets[i];
-        if (entry->pool == pool && entry->socket == socket) {
-            return entry->generation;
+        if (entry->pool == pool && entry->socket == socket &&
+            (!generation || entry->generation == generation)) {
+            return entry;
         }
     }
+    return NULL;
+}
+
+static uint64_t backend_generation(struct backend_pool *pool, curl_socket_t socket) {
+    struct backend_socket *entry = backend_socket_entry(pool, socket, 0);
+    if (entry) {
+        return entry->generation;
+    }
     return 0;
+}
+
+static int64_t backend_owner_id(struct backend_pool *pool) {
+    return (int64_t)(intptr_t)pool;
 }
 
 static int backend_close_socket(void *opaque, curl_socket_t socket) {
@@ -13,11 +27,14 @@ static int backend_close_socket(void *opaque, curl_socket_t socket) {
     for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
         if (client_pool.tickets[i].pool == pool && client_pool.tickets[i].socket == socket) {
             client_pool.tickets[i].pool = NULL;
+            --client_pool.idle_count;
         }
     }
     for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
         struct backend_socket *entry = &client_pool.backend_sockets[i];
         if (entry->pool == pool && entry->socket == socket) {
+            silly_idle_cleanup(&entry->lifetime, entry->lifetime.ticket_generation);
+            entry->share = NULL;
             entry->pool = NULL;
             --pool->sockets;
             --client_pool.backend_socket_count;
@@ -49,12 +66,32 @@ static curl_socket_t backend_open_socket(
         }
         curl_socket_t created = socket(address->family, address->socktype, address->protocol);
         if (created != CURL_SOCKET_BAD) {
-            *entry =
-                (struct backend_socket){ slot->backend, created, ++client_pool.socket_generation };
+            uint64_t ticket_generation = entry->lifetime.ticket_generation;
+            *entry = (struct backend_socket){ .pool = slot->backend,
+                .socket = created,
+                .generation = ++client_pool.socket_generation,
+                .lifetime = { .state = SILLY_IDLE_AVAILABLE,
+                    .owner = -1,
+                    .member = -1,
+                    .ticket_generation = ticket_generation,
+                    .released_ms = -1,
+                    .expires_ms = -1 } };
+            if (!silly_idle_recycle(&entry->lifetime, backend_owner_id(slot->backend),
+                    slot->lease.member, entry->generation)) {
+                close(created);
+                entry->pool = NULL;
+                entry->socket = CURL_SOCKET_BAD;
+                return CURL_SOCKET_BAD;
+            }
             ++slot->backend->sockets;
             ++client_pool.backend_socket_count;
 #ifdef SILLY_CLIENT_POOL_METRICS
             atomic_store(&client_pool.metrics_sockets, client_pool.backend_socket_count);
+            int peak_sockets = atomic_load(&client_pool.metrics_peak_backend_sockets);
+            if (client_pool.backend_socket_count > peak_sockets) {
+                atomic_store(
+                    &client_pool.metrics_peak_backend_sockets, client_pool.backend_socket_count);
+            }
 #endif
         }
         return created;
@@ -70,20 +107,106 @@ static void backend_remember(struct client_slot *slot) {
         socket == CURL_SOCKET_BAD) {
         return;
     }
-    uint64_t generation = backend_generation(slot->backend, socket);
-    if (!generation) {
+    struct backend_socket *entry = backend_socket_entry(slot->backend, socket, 0);
+    if (!entry || !entry->generation || entry->share ||
+        entry->lifetime.state != SILLY_IDLE_ACTIVE || slot->keepalive_timeout_ms <= 0 ||
+        slot->keepalive_timeout_ms > INT_MAX) {
+        return;
+    }
+    uint64_t generation = entry->generation;
+    int64_t now = client_now();
+    if (!silly_idle_release(&entry->lifetime, backend_owner_id(slot->backend), slot->lease.member,
+            generation, now, slot->keepalive_timeout_ms)) {
         return;
     }
     for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
         if (!client_pool.tickets[i].pool) {
             client_pool.tickets[i] =
-                (struct backend_ticket){ slot->backend, slot->lease.member, socket, generation };
+                (struct backend_ticket){ slot->backend, slot->lease.member, socket, generation,
+                    entry->lifetime.ticket_generation, now, now + slot->keepalive_timeout_ms };
+            entry->share = slot->share;
+            slot->share = NULL;
+            ++client_pool.idle_count;
+#ifdef SILLY_CLIENT_POOL_METRICS
+            int peak_idle = atomic_load(&client_pool.metrics_peak_idle);
+            if (client_pool.idle_count > peak_idle) {
+                atomic_store(&client_pool.metrics_peak_idle, client_pool.idle_count);
+            }
+#endif
             return;
         }
     }
+    silly_idle_cleanup(&entry->lifetime, entry->lifetime.ticket_generation);
+}
+
+static int backend_retire_ticket(
+    struct backend_ticket *ticket, int64_t now_ms, int require_expired) {
+    if (!ticket || !ticket->pool) {
+        return 0;
+    }
+    struct backend_socket *entry =
+        backend_socket_entry(ticket->pool, ticket->socket, ticket->generation);
+    if (!entry || (require_expired && !silly_idle_expired(&entry->lifetime, now_ms)) ||
+        !silly_idle_close(&entry->lifetime, ticket->ticket_generation)) {
+        ticket->pool = NULL;
+        --client_pool.idle_count;
+        return 0;
+    }
+    CURLSH *share = entry->share;
+    entry->share = NULL;
+    ticket->pool = NULL;
+    --client_pool.idle_count;
+    if (share) {
+        curl_share_cleanup(share);
+    }
+    return 1;
+}
+
+static int64_t backend_next_expiry(void) {
+    if (!client_pool.idle_count) {
+        return -1;
+    }
+    int64_t nearest = -1;
+    for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
+        struct backend_ticket *ticket = &client_pool.tickets[i];
+        if (ticket->pool && (nearest < 0 || ticket->expires_ms < nearest)) {
+            nearest = ticket->expires_ms;
+        }
+    }
+    return nearest;
+}
+
+static void backend_expire_idle(int64_t now_ms) {
+    if (!client_pool.idle_count) {
+        return;
+    }
+    for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
+        struct backend_ticket *ticket = &client_pool.tickets[i];
+        if (!ticket->pool || now_ms < ticket->expires_ms) {
+            continue;
+        }
+        backend_retire_ticket(ticket, now_ms, 1);
+    }
+}
+
+static CURLSH *backend_take_idle(
+    struct client_slot *slot, struct backend_ticket *ticket, int64_t now_ms) {
+    struct backend_socket *entry =
+        backend_socket_entry(ticket->pool, ticket->socket, ticket->generation);
+    if (!entry || !entry->share ||
+        !silly_idle_acquire(&entry->lifetime, backend_owner_id(slot->backend), slot->lease.member,
+            ticket->generation, ticket->ticket_generation, now_ms, slot->keepalive_timeout_ms)) {
+        return NULL;
+    }
+    CURLSH *share = entry->share;
+    entry->share = NULL;
+    return share;
 }
 
 static int backend_url(struct client_slot *slot) {
+    if (slot->direct_backend) {
+        return 1;
+    }
     struct backend_pool *pool = slot->backend;
     int64_t member = slot->lease.member;
     const char *base = pool->urls + pool->offsets[member];
@@ -147,18 +270,20 @@ static int backend_socket_matches(curl_socket_t socket, struct backend_endpoint 
 static CURLcode backend_configure_transport(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
-    code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->backend->share);
+    code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->share);
     if (code != CURLE_OK) {
         return code;
     }
-    code = curl_easy_setopt(
-        easy, CURLOPT_REQUEST_TARGET, slot->url + slot->backend->authorities[slot->lease.member]);
-    if (code != CURLE_OK) {
-        return code;
-    }
-    code = curl_easy_setopt(easy, CURLOPT_PATH_AS_IS, 1L);
-    if (code != CURLE_OK) {
-        return code;
+    if (!slot->direct_backend) {
+        code = curl_easy_setopt(easy, CURLOPT_REQUEST_TARGET,
+            slot->url + slot->backend->authorities[slot->lease.member]);
+        if (code != CURLE_OK) {
+            return code;
+        }
+        code = curl_easy_setopt(easy, CURLOPT_PATH_AS_IS, 1L);
+        if (code != CURLE_OK) {
+            return code;
+        }
     }
     long fresh = 1L;
     if (slot->reuse_only) {
@@ -187,32 +312,40 @@ static CURLcode backend_configure_transport(struct client_slot *slot) {
     return CURLE_OK;
 }
 
+static struct backend_ticket *backend_oldest_ticket(void) {
+    struct backend_ticket *oldest = NULL;
+    for (int i = 0; i < 3 * client_pool.options[0]; ++i) {
+        struct backend_ticket *ticket = &client_pool.tickets[i];
+        if (ticket->pool && (!oldest || ticket->released_ms < oldest->released_ms)) {
+            oldest = ticket;
+        }
+    }
+    return oldest;
+}
+
+static void backend_trim_idle(void) {
+    int64_t threshold = 2 * client_pool.options[0];
+    while (client_pool.backend_socket_count >= threshold && client_pool.idle_count) {
+        struct backend_ticket *oldest = backend_oldest_ticket();
+        if (!oldest) {
+            break;
+        }
+        backend_retire_ticket(oldest, client_now(), 0);
+    }
+}
+
 static int backend_share_prepare(struct client_slot *slot) {
-    struct backend_pool *selected = slot->backend;
-    pthread_mutex_lock(&client_lock);
+    if (slot->share) {
+        return 1;
+    }
     if (!slot->reuse_only) {
-        for (int i = 0; i < 3 * client_pool.options[0] &&
-                        client_pool.backend_socket_count >= 2 * client_pool.options[0];
-            ++i) {
-            struct backend_pool *candidate = client_pool.backend_sockets[i].pool;
-            if (!candidate || candidate == selected || !candidate->sockets || !candidate->share ||
-                candidate->leased) {
-                continue;
-            }
-            if (curl_share_cleanup(candidate->share) == CURLSHE_OK) {
-                candidate->share = NULL;
-            }
-        }
+        backend_trim_idle();
     }
-    if (!selected->share) {
-        selected->share = curl_share_init();
-        if (selected->share && curl_share_setopt(selected->share, CURLSHOPT_SHARE,
-                                   CURL_LOCK_DATA_CONNECT) != CURLSHE_OK) {
-            curl_share_cleanup(selected->share);
-            selected->share = NULL;
-        }
+    slot->share = curl_share_init();
+    if (!slot->share ||
+        curl_share_setopt(slot->share, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT) != CURLSHE_OK) {
+        backend_drop_share(slot);
+        return 0;
     }
-    int ready = selected->share != NULL;
-    pthread_mutex_unlock(&client_lock);
-    return ready;
+    return 1;
 }

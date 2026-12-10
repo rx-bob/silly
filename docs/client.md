@@ -336,6 +336,29 @@ duplex server stream. The context's stream state is `ProxyTransfer`; its callbac
 `proxy_step(state, event, out)` or `proxy_step_with_policy(state, event, out, map_error,
 inspect)`. Register upload routes with `RouteOptions {body: BodyMode.Streamed, ..}`.
 Use `ProxyOptions.headers` for optional overrides (`headers: []` is explicit).
+`ProxyOptions.keepalive_timeout_ms` defaults to 2,000 and accepts 0 through
+2,147,483,647 milliseconds. It controls how long a completed HTTP/1 upstream
+connection remains eligible for reuse; expiry is inclusive, and physical
+closure can happen earlier under cache pressure or shutdown. It is independent
+of `ClientOptions.idle_timeout_ms`, which applies while a transfer is active.
+Setting it to zero disables reuse. `ProxyOptions.forward_close_connection`
+defaults to false and, when true, closes an HTTP/1 downstream connection after
+a final upstream response explicitly requests `Connection: close`. It does not
+close an HTTP/2 session. Both values are selected per proxy action, so routes
+can share a pool with different policies.
+
+An embedded proxy can select the same policy per call:
+
+```goose
+return silly_client::proxy_response(ctx, silly_client::ProxyOptions {
+    client: ctx.app.client,
+    target_url: "http://127.0.0.1:8001/v1",
+    keepalive_timeout_ms: 750,
+    forward_close_connection: true,
+    ..
+});
+```
+
 The optional client package owns its native source and `curl`/`z` linkage in
 [its manifest](../packages/client/client.build). Programs importing both core and the
 client do not repeat those entries; core-only consumers remain free of those dependencies.
@@ -487,9 +510,11 @@ Registration validates HTTP(S) authorities and ports and rejects embedded
 credentials and base queries/fragments. Pool handles expire when their client
 epoch ends. Different named pools, even with overlapping origins, have isolated
 provider connection caches. At most three times the configured concurrency
-pooled TCP sockets may be retained (including simultaneous dial candidates);
-idle tickets are bounded by that same provider socket cap. Before a fresh connection when the
-pooled socket allowance is under pressure, a wholly idle cache can be evicted.
+managed proxy TCP sockets may be live (including idle connections and
+simultaneous dial candidates); idle tickets are bounded by the same cap.
+Each retained connection has its own provider cache handle and deadline.
+The worker can retire it without interrupting an active sibling, and may
+evict idle connections early under cache pressure.
 
 Provider identity is checked by a generation-tagged socket and both numeric
 endpoints at the pre-request callback. A cache miss consumes the stale hint
@@ -501,22 +526,23 @@ or route tables.
 The bounded selector uses at most 64 member visits per fresh choice and at
 most 64 distinct fresh attempts per admitted request. Normal round robin
 visits one member; idle cache work is bounded by the provider socket cap.
-Ordinary explicit-target requests never probe the pool cache.
+Explicit-target proxies use separate origin ownership with the same
+lifetime rules, without looking up named declarations or invoking their
+selector. Ordinary `submit_request` uses its own client reuse policy.
 
-On the tested arm64 macOS provider, the uninstrumented native slot grows
-from 139,936 to 140,040 bytes and the process-wide native client state from
-8,960,152 to 8,978,120 bytes. Fully populated registration storage is bounded
-by 311,360 requested bytes: 262,144 declaration bytes, at most 1,088
-terminators, 64 × 112-byte pool records and five 8-byte arrays for at most
-1,024 members. Allocator and opaque curl provider overhead are additional.
-A suffix slab is allocated only for a client with a registered pool, at
-4,097 bytes per admitted slot (262,208 maximum). Ordinary streaming retains
-the existing 16 KiB native upload window, not a replay buffer.
+Fully populated named registration storage is bounded by the declared
+name/URL limit, at most 1,088 terminators, 64 pool records and five
+bounded arrays for at most 1,024 members. The explicit-origin cache has
+at most 64 owner records and bounded URL storage. Allocator and opaque
+curl provider overhead are additional. A suffix slab is allocated only
+for a client with a registered pool, at 4,097 bytes per admitted slot
+(262,208 maximum). Ordinary streaming retains the existing 16 KiB
+native upload window, not a replay buffer. See the
+[measured provider storage and counter evidence](../tests/client/proxy/backend_pool/measurements.md).
 
-Rank 30 does not include upstream idle lifetime/removal or frontend-close
-propagation (rank 31), Unix origins (rank 32), forwarding metadata, redirect
-rewriting, upstream HTTP/2 stream limits or tunnel shutdown. Those remain
-separate roadmap work. At rank 40, the full phase 4 integration should
+Unix origins (rank 32), forwarding metadata, redirect rewriting,
+upstream HTTP/2 stream limits and tunnel shutdown remain separate
+roadmap work. At rank 40, the full phase 4 integration should
 exercise weighted pools, origin removal before connection, survivor reuse,
 one non-replayable upload delivery, external redirects/forwarding metadata,
 HTTP/2 limits and tunnel shutdown together.
