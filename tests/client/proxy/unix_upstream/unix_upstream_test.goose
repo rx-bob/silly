@@ -49,7 +49,9 @@ fn read_all(req: silly_client::ClientRequest&) -> u8[>..] {
         let _ = silly_client::release(req);
     }
     let snap = await_complete(req);
-    assert(snap.ok && snap.status == silly_client::ClientStatus.Complete && snap.status_code == 200);
+    assert(snap.ok);
+    assert(snap.status == silly_client::ClientStatus.Complete);
+    assert(snap.status_code == 200);
     var buf: u8[512] = [0; 512];
     var out: u8[>..] = [];
     while true {
@@ -105,6 +107,68 @@ fn test_configuration_and_validation() {
     assert(silly_client::valid_backend_url("https://[::1]:8443/api"));
 }
 
+fn test_warm64(c: silly_client::Client, pid: i32) {
+    let warm_sock = str("/tmp/silly-wire-unix-", pid, "-warm.sock");
+    let srv_warm = silly_unix_wire_start(warm_sock, "W", 0);
+    assert(srv_warm != 0);
+    defer {
+        silly_unix_wire_stop(srv_warm);
+        delete_file(warm_sock);
+    }
+    let warm_pool = silly_client::register_backend_pool(c, "warm", [silly_client::Backend {
+            url: str("http://[unix:", warm_sock, "]/warm"),
+        }]);
+    assert(warm_pool.ok);
+    for idx in 64 {
+        var wreq = silly_client::submit_proxy_request(c, str("/r/", idx),
+            silly_client::RequestOptions {
+                ..
+            }, false, 2000, warm_pool.pool.id);
+        assert(wreq.ok);
+        let expected = str("W|GET|localhost|/warm/r/", idx);
+        assert(read_all(wreq.request) == expected);
+    }
+    assert(silly_unix_wire_accepts(srv_warm) == 1);
+    assert(silly_unix_wire_requests(srv_warm) == 64);
+}
+
+fn test_failover_and_once(c: silly_client::Client, url_a: u8[:], url_dead: u8[:],
+    url_reset: u8[:], srv_reset: i64) {
+    let failover_pool = silly_client::register_backend_pool(c, "failover",
+        [silly_client::Backend {
+            url: url_dead,
+        }, silly_client::Backend {
+            url: url_a,
+        }]);
+    assert(failover_pool.ok);
+    var req_fo = silly_client::submit_proxy_request(c, "/failover",
+        silly_client::RequestOptions {
+            ..
+        }, false, 2000, failover_pool.pool.id);
+    assert(req_fo.ok);
+    assert(read_all(req_fo.request) == "A|GET|localhost|/api/failover");
+
+    let nr_pool = silly_client::register_backend_pool(c, "once",
+        [silly_client::Backend {
+            url: url_reset,
+        }, silly_client::Backend {
+            url: url_a,
+        }]);
+    assert(nr_pool.ok);
+    var req_nr = silly_client::submit_proxy_request(c, "/once",
+        silly_client::RequestOptions {
+            method: "POST",
+            body_mode: silly_client::ClientBodyMode.Buffered,
+            body: "payload",
+            ..
+        }, false, 2000, nr_pool.pool.id);
+    assert(req_nr.ok);
+    let nr_snap = await_complete(req_nr.request);
+    let _ = silly_client::release(req_nr.request);
+    assert(nr_snap.status == silly_client::ClientStatus.Failed);
+    assert(silly_unix_wire_requests(srv_reset) == 1);
+}
+
 fn test_wire_pooling_failover_and_warm64() {
     let pid = unix_wire_pid();
     let sock_a = str("/tmp/silly-wire-unix-", pid, "-a.sock");
@@ -114,7 +178,9 @@ fn test_wire_pooling_failover_and_warm64() {
     let srv_a = silly_unix_wire_start(sock_a, "A", 0);
     let srv_b = silly_unix_wire_start(sock_b, "B", 0);
     let srv_reset = silly_unix_wire_start(sock_reset, "R", 1);
-    assert(srv_a != 0 && srv_b != 0 && srv_reset != 0);
+    assert(srv_a != 0);
+    assert(srv_b != 0);
+    assert(srv_reset != 0);
     defer {
         silly_unix_wire_stop(srv_a);
         silly_unix_wire_stop(srv_b);
@@ -141,14 +207,14 @@ fn test_wire_pooling_failover_and_warm64() {
     let url_dead = str("http://[unix:", sock_dead, "]/api");
     let url_reset = str("http://[unix:", sock_reset, "]/api");
 
-    // 1. Real Unix listener: method, Host override, path, query
     let pool_a = silly_client::register_backend_pool(c, "a", [silly_client::Backend {
             url: url_a,
         }]);
     let pool_b = silly_client::register_backend_pool(c, "b", [silly_client::Backend {
             url: url_b,
         }]);
-    assert(pool_a.ok && pool_b.ok);
+    assert(pool_a.ok);
+    assert(pool_b.ok);
 
     var req1 = silly_client::submit_proxy_request(c, "/items?x=1&y=2",
         silly_client::RequestOptions {
@@ -164,12 +230,10 @@ fn test_wire_pooling_failover_and_warm64() {
     assert(req1.ok);
     assert(read_all(req1.request) == "A|POST|app.example.test|/api/items?x=1&y=2");
 
-    // 2. Direct submit_request with Unix URL and default Host
     var direct = silly_client::submit_request(c, str("http://[unix:", sock_b, "]/direct?q=7"));
     assert(direct.ok);
     assert(read_all(direct.request) == "B|GET|localhost|/direct?q=7");
 
-    // 3. Distinct socket paths do not share connections
     var req_b = silly_client::submit_proxy_request(c, "/distinct",
         silly_client::RequestOptions {
             ..
@@ -179,65 +243,8 @@ fn test_wire_pooling_failover_and_warm64() {
     assert(silly_unix_wire_accepts(srv_b) == 2);
     assert(silly_unix_wire_requests(srv_b) == 2);
 
-    // 4. Connect-refusal failover (dead Unix socket -> live Unix socket)
-    let failover_pool = silly_client::register_backend_pool(c, "failover",
-        [silly_client::Backend {
-            url: url_dead,
-        }, silly_client::Backend {
-            url: url_a,
-        }]);
-    assert(failover_pool.ok);
-    var req_fo = silly_client::submit_proxy_request(c, "/failover",
-        silly_client::RequestOptions {
-            ..
-        }, false, 2000, failover_pool.pool.id);
-    assert(req_fo.ok);
-    assert(read_all(req_fo.request) == "A|GET|localhost|/api/failover");
-
-    // 5. Non-replayable request delivered once (no retry after delivery starts)
-    let nr_pool = silly_client::register_backend_pool(c, "once",
-        [silly_client::Backend {
-            url: url_reset,
-        }, silly_client::Backend {
-            url: url_a,
-        }]);
-    assert(nr_pool.ok);
-    var req_nr = silly_client::submit_proxy_request(c, "/once",
-        silly_client::RequestOptions {
-            method: "POST",
-            body_mode: silly_client::ClientBodyMode.Buffered,
-            body: "payload",
-            ..
-        }, false, 2000, nr_pool.pool.id);
-    assert(req_nr.ok);
-    let nr_snap = await_complete(req_nr.request);
-    let _ = silly_client::release(req_nr.request);
-    assert(nr_snap.status == silly_client::ClientStatus.Failed);
-    assert(silly_unix_wire_requests(srv_reset) == 1);
-
-    // 6. Warm 64-request sequential same-pool workload: 1 accept and 63 reuses
-    let warm_sock = str("/tmp/silly-wire-unix-", pid, "-warm.sock");
-    let srv_warm = silly_unix_wire_start(warm_sock, "W", 0);
-    assert(srv_warm != 0);
-    defer {
-        silly_unix_wire_stop(srv_warm);
-        delete_file(warm_sock);
-    }
-    let warm_pool = silly_client::register_backend_pool(c, "warm", [silly_client::Backend {
-            url: str("http://[unix:", warm_sock, "]/warm"),
-        }]);
-    assert(warm_pool.ok);
-    for idx in 64 {
-        var wreq = silly_client::submit_proxy_request(c, str("/r/", idx),
-            silly_client::RequestOptions {
-                ..
-            }, false, 2000, warm_pool.pool.id);
-        assert(wreq.ok);
-        let expected = str("W|GET|localhost|/warm/r/", idx);
-        assert(read_all(wreq.request) == expected);
-    }
-    assert(silly_unix_wire_accepts(srv_warm) == 1);
-    assert(silly_unix_wire_requests(srv_warm) == 64);
+    test_failover_and_once(c, url_a, url_dead, url_reset, srv_reset);
+    test_warm64(c, pid);
 }
 
 fn::main() {

@@ -49,7 +49,8 @@ fn await_body(req: silly_client::ClientRequest&) -> u8[>..] {
     while attempts < 500 {
         let snap = silly_client::snapshot(req);
         if snap.status == silly_client::ClientStatus.Complete {
-            assert(snap.ok && snap.status_code == 200);
+            assert(snap.ok);
+            assert(snap.status_code == 200);
             var buf: u8[256] = [0; 256];
             var out: u8[>..] = [];
             while true {
@@ -69,32 +70,12 @@ fn await_body(req: silly_client::ClientRequest&) -> u8[>..] {
     return [];
 }
 
-fn trace() -> u8[>..] {
-    var output: u8[>..] = [];
-    emit_state(output, "init", "[]", ModelState {
-            ..
-        });
-
-    let pid = unix_test_pid();
-    let sock_a = str("/tmp/silly-saul-unix-", pid, "-a.sock");
-    let sock_b = str("/tmp/silly-saul-unix-", pid, "-b.sock");
-    let srv_a = silly_unix_test_server_start(sock_a, "A");
-    let srv_b = silly_unix_test_server_start(sock_b, "B");
-    assert(srv_a != 0 && srv_b != 0);
-    defer {
-        silly_unix_test_server_stop(srv_a);
-        silly_unix_test_server_stop(srv_b);
-        delete_file(sock_a);
-        delete_file(sock_b);
-    }
-
-    let url_a = str("http://[unix:", sock_a, "]/api");
-    let url_b = str("http://[unix:", sock_b, "]/api");
-
-    // 1. Parse valid Unix URL
+fn trace_parse_and_compose(output: u8[>..]&, url_a: u8[:]) {
     let parsed_a = silly_client::parse_unix_backend_url(url_a);
     let ok_a = silly_client::valid_backend_url(url_a);
-    assert(parsed_a.ok && parsed_a.unix && ok_a);
+    assert(parsed_a.ok);
+    assert(parsed_a.unix);
+    assert(ok_a);
     emit_state(output, "parse-unix", "{\"name\":\"parse\",\"args\":[true,true,false,1,1,1]}",
         ModelState {
             accepted: true,
@@ -107,7 +88,6 @@ fn trace() -> u8[>..] {
             reused: false,
         });
 
-    // 2. Compose route target
     var composed: u8[>..] = [];
     assert(silly_client::proxy_target(composed, url_a, "/v1/items", "q=1")
         == silly_client::ClientError.None);
@@ -122,29 +102,14 @@ fn trace() -> u8[>..] {
             active_socket: 0,
             reused: false,
         });
+}
 
-    // 3. Real client + pools for A and B
-    let started = silly_client::start_client();
-    assert(started.ok);
-    var c = started.client;
-    defer {
-        let _ = silly_client::stop_client(c);
-        var fin = silly_client::finish_client(c);
-        while !fin.complete && fin.error == silly_client::ClientError.None {
-            sleep_ms(1);
-            fin = silly_client::finish_client(c);
-        }
-    }
-
+fn trace_connects_a(output: u8[>..]&, c: silly_client::Client, url_a: u8[:], srv_a: i64) -> i64 {
     let pool_a_res = silly_client::register_backend_pool(c, "pool-a", [silly_client::Backend {
             url: url_a,
         }]);
-    let pool_b_res = silly_client::register_backend_pool(c, "pool-b", [silly_client::Backend {
-            url: url_b,
-        }]);
-    assert(pool_a_res.ok && pool_b_res.ok);
+    assert(pool_a_res.ok);
 
-    // Connect 1 to A (fresh accept)
     var req1 = silly_client::submit_proxy_request(c, "/v1/items?q=1",
         silly_client::RequestOptions {
             ..
@@ -164,7 +129,6 @@ fn trace() -> u8[>..] {
             reused: false,
         });
 
-    // Connect 2 to A (reuses idle socket on A)
     var req2 = silly_client::submit_proxy_request(c, "/v1/items?q=1",
         silly_client::RequestOptions {
             ..
@@ -184,10 +148,19 @@ fn trace() -> u8[>..] {
             active_socket: 1,
             reused: true,
         });
+    return pool_a_res.pool.id;
+}
 
-    // Parse & connect to B (idle A=1 must NOT be reused for B=2)
+fn trace_connects_b(output: u8[>..]&, c: silly_client::Client, url_b: u8[:], srv_b: i64) {
+    let pool_b_res = silly_client::register_backend_pool(c, "pool-b", [silly_client::Backend {
+            url: url_b,
+        }]);
+    assert(pool_b_res.ok);
+
     let parsed_b = silly_client::parse_unix_backend_url(url_b);
-    assert(parsed_b.ok && parsed_b.unix && silly_client::valid_backend_url(url_b));
+    assert(parsed_b.ok);
+    assert(parsed_b.unix);
+    assert(silly_client::valid_backend_url(url_b));
     emit_state(output, "parse-b", "{\"name\":\"parse\",\"args\":[true,true,false,2,1,1]}",
         ModelState {
             accepted: true,
@@ -218,8 +191,47 @@ fn trace() -> u8[>..] {
             active_socket: 2,
             reused: false,
         });
+}
 
-    // Invalid Unix URL rejected
+fn trace() -> u8[>..] {
+    var output: u8[>..] = [];
+    emit_state(output, "init", "[]", ModelState {
+            ..
+        });
+
+    let pid = unix_test_pid();
+    let sock_a = str("/tmp/silly-saul-unix-", pid, "-a.sock");
+    let sock_b = str("/tmp/silly-saul-unix-", pid, "-b.sock");
+    let srv_a = silly_unix_test_server_start(sock_a, "A");
+    let srv_b = silly_unix_test_server_start(sock_b, "B");
+    assert(srv_a != 0);
+    assert(srv_b != 0);
+    defer {
+        silly_unix_test_server_stop(srv_a);
+        silly_unix_test_server_stop(srv_b);
+        delete_file(sock_a);
+        delete_file(sock_b);
+    }
+
+    let url_a = str("http://[unix:", sock_a, "]/api");
+    let url_b = str("http://[unix:", sock_b, "]/api");
+    trace_parse_and_compose(output, url_a);
+
+    let started = silly_client::start_client();
+    assert(started.ok);
+    var c = started.client;
+    defer {
+        let _ = silly_client::stop_client(c);
+        var fin = silly_client::finish_client(c);
+        while !fin.complete && fin.error == silly_client::ClientError.None {
+            sleep_ms(1);
+            fin = silly_client::finish_client(c);
+        }
+    }
+
+    let _ = trace_connects_a(output, c, url_a, srv_a);
+    trace_connects_b(output, c, url_b, srv_b);
+
     assert(!silly_client::valid_backend_url("http://[unix:relative.sock]/api"));
     emit_state(output, "parse-invalid", "{\"name\":\"parse\",\"args\":[false,true,false,0,1,1]}",
         ModelState {
