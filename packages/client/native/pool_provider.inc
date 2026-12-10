@@ -267,12 +267,38 @@ static int backend_socket_matches(curl_socket_t socket, struct backend_endpoint 
     return 0;
 }
 
+static int backend_unix_socket_matches(curl_socket_t socket, const char *expected_path) {
+    struct sockaddr_storage value;
+    socklen_t length = sizeof value;
+    if (getpeername(socket, (struct sockaddr *)&value, &length) != 0 ||
+        value.ss_family != AF_UNIX) {
+        return 0;
+    }
+    size_t expected_len = strlen(expected_path);
+    size_t prefix = offsetof(struct sockaddr_un, sun_path);
+    if ((size_t)length < prefix + expected_len) {
+        return 0;
+    }
+    const struct sockaddr_un *un = (const struct sockaddr_un *)&value;
+    if (memcmp(un->sun_path, expected_path, expected_len) != 0) {
+        return 0;
+    }
+    return (size_t)length == prefix + expected_len || un->sun_path[expected_len] == '\0';
+}
+
 static CURLcode backend_configure_transport(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
     code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->share);
     if (code != CURLE_OK) {
         return code;
+    }
+    if (slot->backend->unix_lengths[slot->lease.member] > 0) {
+        code = curl_easy_setopt(easy, CURLOPT_UNIX_SOCKET_PATH,
+            slot->backend->unix_paths + slot->backend->unix_offsets[slot->lease.member]);
+        if (code != CURLE_OK) {
+            return code;
+        }
     }
     if (!slot->direct_backend) {
         code = curl_easy_setopt(easy, CURLOPT_REQUEST_TARGET,

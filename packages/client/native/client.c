@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -98,9 +99,12 @@ struct backend_pool {
     int64_t revision;
     int64_t direct_refs;
     char *urls;
+    char *unix_paths;
     size_t *offsets;
     size_t *lengths;
     size_t *authorities;
+    size_t *unix_offsets;
+    size_t *unix_lengths;
     int64_t *weights;
     int64_t *leases;
     _Atomic int sockets;
@@ -140,6 +144,7 @@ struct client_slot {
     uint64_t expected_generation;
     CURLSH *share;
     int capacity_blocked;
+    char unix_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 
     int log_claimed;
     int log_proxy_owned;
@@ -876,6 +881,19 @@ static CURLSH *backend_take_idle(
 #include "pool_selection.inc"
 #include "pool_provider.inc"
 
+static int backend_socket_matches_expected(struct client_slot *slot, char *primary, char *local,
+    int port, int local_port) {
+    struct backend_pool *pool = slot->backend;
+    if (pool->unix_lengths[slot->lease.member] > 0) {
+        return backend_unix_socket_matches(
+            slot->expected_socket, pool->unix_paths + pool->unix_offsets[slot->lease.member]);
+    }
+    return backend_socket_matches(
+               slot->expected_socket, (struct backend_endpoint){ local, local_port, 0 }) &&
+           backend_socket_matches(
+               slot->expected_socket, (struct backend_endpoint){ primary, port, 1 });
+}
+
 static int client_prereq(void *opaque, char *primary, char *local, int port, int local_port) {
     (void)primary;
     (void)local;
@@ -889,10 +907,8 @@ static int client_prereq(void *opaque, char *primary, char *local, int port, int
             (!slot->reuse_only || (slot->expected_socket != CURL_SOCKET_BAD &&
                                       backend_generation(slot->backend, slot->expected_socket) ==
                                           slot->expected_generation &&
-                                      backend_socket_matches(slot->expected_socket,
-                                          (struct backend_endpoint){ local, local_port, 0 }) &&
-                                      backend_socket_matches(slot->expected_socket,
-                                          (struct backend_endpoint){ primary, port, 1 })));
+                                      backend_socket_matches_expected(
+                                          slot, primary, local, port, local_port)));
         if (!allowed || !silly_pool_grant(&slot->lease)) {
             if (slot->reuse_only && !slot->lease.grants) {
                 slot->reuse_failed = 1;
@@ -962,6 +978,11 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
     }
     if (slot->backend) {
         code = backend_configure_transport(slot);
+        if (code != CURLE_OK) {
+            return code;
+        }
+    } else if (slot->unix_path[0]) {
+        code = curl_easy_setopt(easy, CURLOPT_UNIX_SOCKET_PATH, slot->unix_path);
         if (code != CURLE_OK) {
             return code;
         }
@@ -1907,6 +1928,20 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
     int mode = (int)options.data[0];
     int decode = (int)options.data[2];
     char *suffix = NULL;
+    size_t unix_start = 0;
+    size_t unix_len = 0;
+    size_t unix_path_start = 0;
+    int unix_https = 0;
+    int is_unix = !pool_id && backend_parse_unix(copied, &unix_start, &unix_len, &unix_path_start,
+                                  &unix_https) > 0;
+    char logical[CLIENT_URL + 1];
+    const char *slot_url_source = copied;
+    if (is_unix) {
+        if (!backend_logical_unix_url(copied, unix_path_start, unix_https, logical)) {
+            return;
+        }
+        slot_url_source = logical;
+    }
     struct backend_pool *direct_backend = NULL;
     int direct_proxy = !pool_id && metadata == 6 && options.data[4] % CLIENT_LOG_MODES != 0;
     if (direct_proxy) {
@@ -1960,7 +1995,11 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
         slot->log_correlation[i] = (char)options.data[i + metadata];
     }
     slot->admitted_ms = slot->phase_ms = slot->activity_ms = client_now();
-    memcpy(slot->url, copied, strlen(copied) + 1);
+    if (is_unix) {
+        memcpy(slot->unix_path, copied + unix_start, unix_len);
+        slot->unix_path[unix_len] = 0;
+    }
+    memcpy(slot->url, slot_url_source, strlen(slot_url_source) + 1);
     memcpy(slot->method, method.data, (size_t)method.len);
     if (headers.len) {
         memcpy(slot->request_headers, headers.data, (size_t)headers.len);
@@ -2009,6 +2048,18 @@ static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, 
         (!pool_id && strncasecmp(copied, "http://", 7) != 0 &&
             strncasecmp(copied, "https://", 8) != 0)) {
         return -C_INVALID;
+    }
+    if (!pool_id) {
+        size_t unix_path_start = 0;
+        int unix_https = 0;
+        int is_unix = backend_parse_unix(copied, NULL, NULL, &unix_path_start, &unix_https);
+        if (is_unix < 0) {
+            return -C_INVALID;
+        }
+        char logical[CLIENT_URL + 1];
+        if (is_unix > 0 && !backend_logical_unix_url(copied, unix_path_start, unix_https, logical)) {
+            return -C_INVALID;
+        }
     }
     pthread_mutex_lock(&client_lock);
     if (!epoch || epoch != client_pool.epoch || client_pool.stopping) {
