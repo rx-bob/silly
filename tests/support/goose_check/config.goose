@@ -152,6 +152,6 @@ fn check_cancelled() {
     if signal != 0 {
         check_process::cleanup();
         print("verification cancelled");
-        exit((128 + signal)as i32);
+        exit((128 + signal) as i32);
     }
 }

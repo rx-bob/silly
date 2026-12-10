@@ -60,7 +60,7 @@ fn stream_upload(known: bool) {
         });
     var input: u8[>..] = [];
     for index in 70001 {
-        input.push((index % 251)as u8);
+        input.push((index % 251) as u8);
     }
     var request = client_http::submit(client, "/slow-upload", silly_client::RequestOptions {
             method: "PATCH",
@@ -185,7 +185,7 @@ fn duplex() {
     var client = client_http::start();
     var input: u8[>..] = [];
     for index in 70001 {
-        input.push((index % 251)as u8);
+        input.push((index % 251) as u8);
     }
     var request = client_http::submit(client, "/duplex", silly_client::RequestOptions {
             method: "POST",

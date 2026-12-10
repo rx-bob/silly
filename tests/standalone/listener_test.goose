@@ -74,7 +74,7 @@ fn duplicate_fixture(over: bool) {
         fields[2] = if row < 9 {
             0
         } else {
-            (row - 8)as i32
+            (row - 8) as i32
         };
         address[15] = 1;
         let limit = if over {

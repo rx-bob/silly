@@ -148,7 +148,7 @@ fn h2_decode_fragment(drive: H2Drive&, frame: u8[:], encoded: u8[>..]&) {
     let flags = frame[4];
     assert(frame[0] == 0);
     assert(frame[1] == 0);
-    assert(frame[2] == (frame.len - 9)as u8);
+    assert(frame[2] == (frame.len - 9) as u8);
     assert(frame[5..9] == "\0\0\0\x01");
     assert((flags & 1) == 0);
     assert(frame[3] == (if encoded.len == 0 {
@@ -212,7 +212,7 @@ fn h2_final(output: u8[>..]&, drive: H2Drive&, encoded: u8[>..]&) {
 fn h2_decode_final(drive: H2Drive&, final_bytes: u8[:], encoded: u8[>..]&) {
     var at: i64 = 0;
     while at < final_bytes.len {
-        let length = final_bytes[at + 2]as i64;
+        let length = final_bytes[at + 2] as i64;
         assert(final_bytes[at + 5..at + 9] == "\0\0\0\x01");
         assert(final_bytes[at + 3] == (if at == 0 {
                 1

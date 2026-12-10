@@ -69,7 +69,7 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
             timeout = 0;
         }
     }
-    return status_wait(storage, now, min(timeout, h2_stream_poll(storage, options, driver, now)))as i32;
+    return status_wait(storage, now, min(timeout, h2_stream_poll(storage, options, driver, now))) as i32;
 }
 
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
@@ -112,7 +112,7 @@ fn controlled_stream_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
                 cancel_h1_streams_for_drain(storage, driver, F, O);
                 break;
             }
-            timeout = min(timeout as i64, control.deadline - before.count)as i32;
+            timeout = min(timeout as i64, control.deadline - before.count) as i32;
         }
         let result = silly_transport::poll(storage.fds, storage.interests, storage.events, timeout);
         if result.status == silly_transport::IoStatus.Interrupted {

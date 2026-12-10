@@ -100,7 +100,7 @@ fn request() -> silly::Request {
 
 fn fresh_connection(owner: i64, slot: i64) -> silly::Connection {
     return silly::Connection {
-        generation: (owner + 1)as u64,
+        generation: (owner + 1) as u64,
         request_generation: 1,
         slot: slot,
         phase: silly::ConnectionPhase.Reading,
@@ -154,7 +154,7 @@ fn run_slots(storage: silly::ServerStorage&, config: silly::ServerOptions,
     };
     var connection_state = fresh_connection(owner, 0);
     for generation in 32 {
-        connection_state.request_generation = (generation + 1)as u64;
+        connection_state.request_generation = (generation + 1) as u64;
         storage.connections[0] = connection_state;
         let buffers = silly::connection_buffers(storage, config, 0);
         let failure = silly::application_reply_with(storage.connections[0], buffers, config,

@@ -45,6 +45,9 @@ arm64 with Apple Clang 17 and Linux x86_64 with GCC 13.3. Each platform passed
 350 checks with `--mode debug` and 360 with `--mode optimized`. The Linux
 suite ran as an unprivileged user to exercise file permission failures.
 
+Goose v2026.6 (runtime `7dae532b125a`) passed all 1,099 checks in the
+combined debug and optimized verification on macOS arm64 with Apple Clang 17.
+
 ## Sources of authority
 
 - [Public API contract](public_api.md): signatures, ownership, failures and owning
@@ -117,7 +120,7 @@ environment selection, migrations, seeding and reset behavior remain in PromptNo
 
 The normative guide is
 [/Users/bob/repos/goosefmt/docs/styleguide.md](/Users/bob/repos/goosefmt/docs/styleguide.md).
-Use the Goose v2026.5 build of `goosefmt` with Silly's checked-in configuration.
+Use the Goose v2026.6 build of `goosefmt` with Silly's checked-in configuration.
 Both profiles allow inline comments for ownership and FFI contracts. Historical PoC files
 are excluded from formatting edits. Newly shipped code and reference files are checked.
 

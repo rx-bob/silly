@@ -140,14 +140,14 @@ fn apply_setting(settings: ConnectionSettings&, identifier: i64, value: i64) {
 
 fn settings_u16(bytes: u8[:]) -> i64 {
     assert(bytes.len == 2);
-    return (bytes[0]as i64 << 8) | bytes[1];
+    return (bytes[0] as i64 << 8) | bytes[1];
 }
 
 fn settings_u32(bytes: u8[:]) -> i64 {
     assert(bytes.len == 4);
-    return (bytes[0]as i64 << 24)
-        | (bytes[1]as i64 << 16)
-        | (bytes[2]as i64 << 8)
+    return (bytes[0] as i64 << 24)
+        | (bytes[1] as i64 << 16)
+        | (bytes[2] as i64 << 8)
         | bytes[3];
 }
 

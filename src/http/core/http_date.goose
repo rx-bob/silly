@@ -232,8 +232,8 @@ fn parse_http_date(value: u8[:], now_seconds: i64) -> HttpDate {
 }
 
 fn date_write_pair(out: u8[:], value: i64) {
-    out[0] = ('0' + value / 10)as u8;
-    out[1] = ('0' + value % 10)as u8;
+    out[0] = ('0' + value / 10) as u8;
+    out[1] = ('0' + value % 10) as u8;
 }
 
 fn format_http_date(seconds: i64) -> u8[..29] {

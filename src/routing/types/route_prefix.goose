@@ -59,7 +59,7 @@ fn decode_prefix_bytes(path: u8[:], cap: i64, strict_escapes: bool,
         if byte == '%' {
             if path.len - cursor >= 3 && prefix_hex(path[cursor + 1]) >= 0
                 && prefix_hex(path[cursor + 2]) >= 0 {
-                byte = (prefix_hex(path[cursor + 1]) * 16 + prefix_hex(path[cursor + 2]))as u8;
+                byte = (prefix_hex(path[cursor + 1]) * 16 + prefix_hex(path[cursor + 2])) as u8;
                 end = cursor + 3;
             } else if strict_escapes {
                 return PrefixPathError.Invalid;

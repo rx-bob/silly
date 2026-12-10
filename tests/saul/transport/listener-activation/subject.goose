@@ -105,7 +105,7 @@ fn trace_acquisition(data: u8[>..]&, spec: Case, plan: silly_transport::Endpoint
                 ..
             };
         }
-        let fd = (100 + attempts)as i32;
+        let fd = (100 + attempts) as i32;
         owned.push(fd);
         return silly_transport::OpenResult {
             status: silly_transport::IoStatus.Ready,

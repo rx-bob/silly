@@ -156,7 +156,7 @@ fn bind_resources(trace: Trace&) {
         trace.spec.listener_count
     };
     for index in count {
-        let fd = (300 + index)as i32;
+        let fd = (300 + index) as i32;
         trace.activation.listeners.push(silly_transport::Descriptor {
                 fd: fd
             });

@@ -73,7 +73,7 @@ fn write_integer(output: u8[..32768]&, value: i64, prefix: i64, high_bits: u8) -
         if output.len >= 32768 {
             return HpackResult.OutputLimit;
         }
-        output.push(((remaining & 127)as u8) | 128);
+        output.push(((remaining & 127) as u8) | 128);
         remaining >>= 7;
     }
     if output.len >= 32768 {

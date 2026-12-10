@@ -18,7 +18,7 @@ fn append_static_media<Buffer>(output: Buffer&, extensions: const StaticExtensio
             let high = static_path_hex(path[cursor]);
             let low = static_path_hex(path[cursor + 1]);
             if high >= 0 && low >= 0 {
-                byte = (high * 16 + low)as u8;
+                byte = (high * 16 + low) as u8;
                 cursor += 2;
             }
         }

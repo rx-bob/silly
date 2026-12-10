@@ -125,7 +125,7 @@ fn server_poll_deadline(storage: ServerStorage&, options: ServerOptions, now: i6
         }
         timeout = min(timeout, server_connection_wait_ms(storage, options, index, now));
     }
-    return status_wait(storage, now, timeout)as i32;
+    return status_wait(storage, now, timeout) as i32;
 }
 
 fn h2_executor_deadline(owner: H2OwnerStorage&, session: H2ConnectionState&) -> i64 {

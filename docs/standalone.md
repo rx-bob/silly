@@ -1,6 +1,6 @@
 # Standalone server
 
-Build the optional executable with Goose v2026.5, a C compiler, the pinned
+Build the optional executable with Goose v2026.6, a C compiler, the pinned
 Quill dependency and the OpenSSL 3, libcurl and zlib development headers and libraries:
 
 ```sh
@@ -21,7 +21,7 @@ the core Silly package does not require OpenSSL or import the standalone main.
 ## Local installable release
 
 The local release builder takes a bounded release version and output directory.
-It requires clean committed source, the pinned Quill checkout, Goose v2026.5,
+It requires clean committed source, the pinned Quill checkout, Goose v2026.6,
 a C compiler, Python 3 and the OpenSSL 3, libcurl and zlib development headers and libraries
 discoverable through pkg-config. The Goose cache directory may be empty.
 The builder performs no dependency download:

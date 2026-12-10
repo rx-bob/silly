@@ -14,7 +14,7 @@ export fn fixed_step(length: i64, already: i64, offered: i64, bytes: i64) -> boo
     var input: u8[8] = [0; 8];
     var output: u8[8] = [0; 8];
     for i in 0..8 {
-        input[i] = (bytes >> (8 * i))as! u8;
+        input[i] = (bytes >> (8 * i)) as! u8;
     }
     let result = silly::read_body(reader, input[..offered], output, 8);
     let count = min(offered, length - already);

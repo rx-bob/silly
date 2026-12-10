@@ -285,7 +285,7 @@ fn internal_acme_loader(path: const u8[:], config: standalone::Config&) -> bool 
 
 fn dispatch_internal<A>(argv: A) -> bool {
     if argv.len == 2 && argv[1] == "--internal-ocsp-fetch" {
-        exit(standalone::silly_ocsp_fetch()as i32);
+        exit(standalone::silly_ocsp_fetch() as i32);
         return true;
     }
     if argv.len == 2 && argv[1] == "--internal-crash-reporter" {

@@ -20,7 +20,7 @@ fn ocsp_transfer_wait(channel: silly_transport::Descriptor, interest: i32, deadl
         return false;
     }
     var events: i32[1] = [0];
-    let result = silly_transport::poll([channel.fd], [interest], events, min(deadline - now, 100)as i32);
+    let result = silly_transport::poll([channel.fd], [interest], events, min(deadline - now, 100) as i32);
     return result.status == silly_transport::IoStatus.Ready || result.status == silly_transport::IoStatus.Interrupted;
 }
 
@@ -61,7 +61,7 @@ fn ocsp_transfer_read(channel: silly_transport::Descriptor, output: u8[:], deadl
 fn ocsp_encode_nat(output: u8[:], input: i64) {
     var value = input;
     for index in 8 {
-        output[index] = (value % 256)as u8;
+        output[index] = (value % 256) as u8;
         value /= 256;
     }
 }

@@ -55,9 +55,9 @@ fn start_crash_reporter(path: const u8[:], internal: bool, wait_pipe_close: bool
             error: spawned,
         };
     }
-    let installed = silly_crash_signal_install(child[0]as i32, wait_flag);
+    let installed = silly_crash_signal_install(child[0] as i32, wait_flag);
     if installed != 0 {
-        let closed = silly_crash_channel_close(child[0]as i32);
+        let closed = silly_crash_channel_close(child[0] as i32);
         let reaped = silly_crash_reap(child[1], 1000);
         var error = installed;
         if closed != 0 {
@@ -73,7 +73,7 @@ fn start_crash_reporter(path: const u8[:], internal: bool, wait_pipe_close: bool
     }
     return CrashReporterResult {
         reporter: CrashReporter {
-            fd: child[0]as i32,
+            fd: child[0] as i32,
             child: child[1],
             active: true,
         },

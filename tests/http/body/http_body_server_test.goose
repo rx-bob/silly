@@ -40,7 +40,7 @@ fn check_body(ctx: Context&, route: Route, bytes: u8[:]) {
         Large => {
             assert(bytes.len == 262145);
             for index in bytes.len {
-                assert(bytes[index] == (index % 251)as u8);
+                assert(bytes[index] == (index % 251) as u8);
             }
         },
         Small => {
@@ -140,7 +140,7 @@ fn simple(port: i32, request: u8[:], expected: i64, minor: i32 = 1) {
 fn large_bodies(port: i32) {
     var payload: u8[>..] = [];
     for index in 262145 {
-        payload.push((index % 251)as u8);
+        payload.push((index % 251) as u8);
     }
     var client = body_socket::connect(port);
     body_socket::send_bytes(client,

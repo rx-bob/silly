@@ -211,7 +211,7 @@ fn connection_pressure() {
     head.append("HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n");
     var body: u8[>..] = [];
     for index in 1024 * 1024 {
-        body.push((index % 251)as u8);
+        body.push((index % 251) as u8);
     }
     var connection = silly::Connection {
         socket: pair.writer,

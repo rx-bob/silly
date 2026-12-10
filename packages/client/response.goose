@@ -172,7 +172,7 @@ fn response_status_line(line: u8[:], status: i32) -> bool {
             return false;
         }
     }
-    let code = (line[9] - '0')as i32 * 100 + (line[10] - '0')as i32 * 10 + (line[11] - '0');
+    let code = (line[9] - '0') as i32 * 100 + (line[10] - '0') as i32 * 10 + (line[11] - '0');
     return code == status && (line.len == 12 || line[12] == ' ') && response_header_value(line);
 }
 
@@ -494,6 +494,6 @@ fn take_informational(request: ClientRequest) -> ClientResponse {
     if copied < 12 {
         return response_error(ClientError.Protocol);
     }
-    let status = (raw[9] - '0')as i32 * 100 + (raw[10] - '0')as i32 * 10 + (raw[11] - '0');
+    let status = (raw[9] - '0') as i32 * 100 + (raw[10] - '0') as i32 * 10 + (raw[11] - '0');
     return parse_client_response(raw[..copied], status, false, false, true);
 }

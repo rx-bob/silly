@@ -54,7 +54,7 @@ fn valid_mount_raw_path(path: u8[:]) -> bool {
             if high < 0 || low < 0 {
                 return false;
             }
-            byte = (high * 16 + low)as u8;
+            byte = (high * 16 + low) as u8;
             cursor += 2;
             if byte == '/' {
                 return false;

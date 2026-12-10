@@ -30,7 +30,7 @@ fn file_metadata(file: OwnedFile) -> FileMetadataResult {
     if result < 0 {
         return FileMetadataResult {
             ok: false,
-            error: (-result)as i32,
+            error: (-result) as i32,
             ..
         };
     }
@@ -40,8 +40,8 @@ fn file_metadata(file: OwnedFile) -> FileMetadataResult {
             size: fields[0],
             modified_seconds: fields[1],
             modified_nanoseconds: fields[2],
-            device: fields[3]as u64,
-            inode: fields[4]as u64,
+            device: fields[3] as u64,
+            inode: fields[4] as u64,
             observed_seconds: fields[5],
         },
         ..

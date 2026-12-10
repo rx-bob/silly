@@ -24,7 +24,7 @@ fn install_shutdown_signals() -> SignalAdapter {
         error: if installed > 0 {
             0
         } else {
-            (-installed)as i32
+            (-installed) as i32
         },
     };
 }

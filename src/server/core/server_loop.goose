@@ -399,7 +399,7 @@ fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], cod
     } else {
         quill::WARN
     };
-    guard quill::enabled(logger, level)else {
+    guard quill::enabled(logger, level) else {
         return;
     }
     var event = quill::Ev {

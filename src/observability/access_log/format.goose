@@ -298,7 +298,7 @@ fn access_numeric_value(out: u8[>..]&, field: AccessLogField, data: AccessLogDat
         out.push('.');
         var place: i64 = 100000;
         while place > 0 {
-            out.push(('0' + fraction / place % 10)as u8);
+            out.push(('0' + fraction / place % 10) as u8);
             place /= 10;
         }
     }

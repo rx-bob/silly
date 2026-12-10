@@ -48,7 +48,7 @@ fn ticket_decode_hex(bytes: u8[:]) -> bool {
         if high < 0 || low < 0 {
             return false;
         }
-        bytes[index] = (high * 16 + low)as u8;
+        bytes[index] = (high * 16 + low) as u8;
     }
     return true;
 }
@@ -62,7 +62,7 @@ fn ticket_file_decimal(bytes: const u8[:]) -> i64 {
         if byte < '0' || byte > '9' {
             return -1;
         }
-        let digit = (byte - '0')as i64;
+        let digit = (byte - '0') as i64;
         if value > (TICKET_FILE_TIME_MAX - digit) / 10 {
             return -1;
         }
@@ -256,5 +256,5 @@ fn ticket_file_service_uid(user_name: const u8[:]) -> i64 {
     if found.status != silly_transport::IoStatus.Ready || found.count != 1 || ids[0] > 4294967295 {
         return -1;
     }
-    return ids[0]as i64;
+    return ids[0] as i64;
 }

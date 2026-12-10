@@ -194,7 +194,7 @@ fn tls_client_order_shared_fixture(config: Config&, mode: u8[:], directory: u8[:
         "--offline", "--shared", optimization, "--header", header, "-o", library])
         && command(config, str("build-tls-client-order-host-", mode),
         ["cc", "tests/client/shared/tls_client_order_host.c", "-I", config.output,
-        library, "-o", host]) {
+        library, str("-Wl,-rpath,", config.output), "-o", host]) {
         command(config, str("run-tls-client-order-shared-", mode),
             [argument(host[..]), "client-first", str(directory, "/server.pem"), str(directory, "/server.key")]);
     }

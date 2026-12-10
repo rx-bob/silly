@@ -142,7 +142,7 @@ fn read_bounded_decimal(doc: YamlDocument&, id: i64, upper: i64) -> i64 {
         if byte < '0' || byte > '9' {
             return -1;
         }
-        let digit = (byte - '0')as i64;
+        let digit = (byte - '0') as i64;
         if digit > upper || value > (upper - digit) / 10 {
             return -1;
         }

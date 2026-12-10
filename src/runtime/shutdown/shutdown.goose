@@ -56,7 +56,7 @@ fn resume_shutdown(handle: ShutdownHandle&, timeout_ms: i64) -> ServerResult {
         let fds: i32[1] = [owned.reports_reader.fd];
         let interests: i32[1] = [silly_transport::READ];
         var events: i32[1] = [0];
-        let ready = silly_transport::poll(fds, interests, events, min(100, deadline - now.count)as i32);
+        let ready = silly_transport::poll(fds, interests, events, min(100, deadline - now.count) as i32);
         if ready.status != silly_transport::IoStatus.Ready && ready.status != silly_transport::IoStatus.Interrupted {
             if owned.prior_ok {
                 owned.prior_ok = false;
@@ -162,13 +162,13 @@ fn mark_aborted_owners(handle: ShutdownHandle&) {
     for index in handle.worker_count {
         if handle.workers[index].aborted
             || (handle.workers[index].exited && !handle.workers[index].terminal_reported) {
-            handle.unrecovered_owners |= (1 << index)as u8;
+            handle.unrecovered_owners |= (1 << index) as u8;
         }
     }
     for index in handle.lane_count {
         if handle.lanes[index].aborted
             || (handle.lanes[index].exited && !handle.lanes[index].terminal_reported) {
-            handle.unrecovered_owners |= (1 << (index + 4))as u8;
+            handle.unrecovered_owners |= (1 << (index + 4)) as u8;
         }
     }
     if handle.unrecovered_owners != 0 {

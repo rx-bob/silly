@@ -35,7 +35,7 @@ fn target(ctx: Context&, options: silly_client::ProxyOptions&) -> u8[>..] {
     if value == "/reset" || value == "/connect-stall" || value == "/stall-upload"
         || value == "/stall-header" || value == "/stall-body" {
         assert(ctx.app.cancellation_cases < 13);
-        options.tag = (3 + ctx.app.cancellation_cases)as u64;
+        options.tag = (3 + ctx.app.cancellation_cases) as u64;
         ctx.app.cancellation_cases += 1;
     }
     var path: u8[>..] = [];

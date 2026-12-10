@@ -100,16 +100,16 @@ fn parse_frame_header(input: u8[:], maximum_payload_bytes: i64) -> FrameParse {
             ..
         };
     }
-    let payload_bytes = (input[0]as i64 << 16) | (input[1]as i64 << 8) | input[2];
+    let payload_bytes = (input[0] as i64 << 16) | (input[1] as i64 << 8) | input[2];
     if payload_bytes > maximum_payload_bytes {
         return FrameParse {
             error: FrameError.FrameSize,
             ..
         };
     }
-    let stream_id = ((input[5] & 127)as i64 << 24)
-        | (input[6]as i64 << 16)
-        | (input[7]as i64 << 8)
+    let stream_id = ((input[5] & 127) as i64 << 24)
+        | (input[6] as i64 << 16)
+        | (input[7] as i64 << 8)
         | input[8];
     let header = FrameHeader {
         payload_bytes: payload_bytes,
@@ -199,14 +199,14 @@ fn encode_frame_header_bytes(target: u8[:], header: FrameHeader) -> FrameError {
     if header.payload_bytes > DEFAULT_MAX_FRAME_BYTES {
         return FrameError.FrameSize;
     }
-    target[0] = (header.payload_bytes >> 16)as! u8;
-    target[1] = (header.payload_bytes >> 8)as! u8;
+    target[0] = (header.payload_bytes >> 16) as! u8;
+    target[1] = (header.payload_bytes >> 8) as! u8;
     target[2] = header.payload_bytes as! u8;
     target[3] = header.kind;
     target[4] = header.flags;
-    target[5] = ((header.stream_id >> 24) & 127)as! u8;
-    target[6] = (header.stream_id >> 16)as! u8;
-    target[7] = (header.stream_id >> 8)as! u8;
+    target[5] = ((header.stream_id >> 24) & 127) as! u8;
+    target[6] = (header.stream_id >> 16) as! u8;
+    target[7] = (header.stream_id >> 8) as! u8;
     target[8] = header.stream_id as! u8;
     return FrameError.None;
 }

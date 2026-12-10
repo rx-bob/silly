@@ -93,7 +93,7 @@ fn connect(address: u8[:], port: i32) -> OpenResult {
         return OpenResult {
             status: IoStatus.WouldBlock,
             descriptor: Descriptor {
-                fd: (raw - 4294967296)as i32,
+                fd: (raw - 4294967296) as i32,
             },
             ..
         };
@@ -206,7 +206,7 @@ fn decoded(raw: i64) -> IoResult {
     };
     return IoResult {
         status: status,
-        error: (code / 256)as i32,
+        error: (code / 256) as i32,
     };
 }
 

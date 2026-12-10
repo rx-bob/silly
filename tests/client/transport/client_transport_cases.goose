@@ -73,7 +73,7 @@ fn pause_resume() {
     assert(state.status == silly_client::ClientStatus.Complete);
     assert(output.len == 131072);
     for index in output.len {
-        assert(output[index] == (index % 251)as u8);
+        assert(output[index] == (index % 251) as u8);
     }
     assert(silly_client::release(submitted.request).ok);
     client_test::finish(started.client);

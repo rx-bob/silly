@@ -77,7 +77,7 @@ fn finish_transfer_with<D, O, Q>(connection: Connection&, driver: D&, hooks: Hoo
 }
 
 fn access_record(logger: const quill::Logger&, data: const CompletionData&, owner: i64, started: bool) {
-    guard quill::enabled(logger, quill::INFO)else {
+    guard quill::enabled(logger, quill::INFO) else {
         return;
     }
     logger.info("http access") {
@@ -117,7 +117,7 @@ fn access_record(logger: const quill::Logger&, data: const CompletionData&, owne
 }
 
 fn route_inventory<R>(logger: const quill::Logger&, plan: RoutePlan<R>&, owner: i64) {
-    guard quill::enabled(logger, quill::INFO)else {
+    guard quill::enabled(logger, quill::INFO) else {
         return;
     }
     for id in plan.entries.len {
@@ -152,7 +152,7 @@ fn log_driver_routes<R, A>(logger: const quill::Logger&, driver: LifecycleDriver
         route_inventory(logger, driver.plan, -1);
         return -1;
     }
-    guard quill::enabled(logger, quill::INFO)else {
+    guard quill::enabled(logger, quill::INFO) else {
         return -1;
     }
     var key: u8[>..] = [];

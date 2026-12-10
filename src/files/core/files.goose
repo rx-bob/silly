@@ -21,7 +21,7 @@ fn start_file_executor(options: FileExecutorOptions = FileExecutorOptions {
             },
         },
         error: if epoch < 0 {
-            (-epoch)as i32
+            (-epoch) as i32
         } else {
             0
         },
@@ -40,7 +40,7 @@ fn open_file_root(path: u8[:]) -> FileRootResult {
             }
         },
         error: if raw < 0 {
-            (-raw)as i32
+            (-raw) as i32
         } else {
             0
         },
@@ -81,7 +81,7 @@ fn open_file(executor: FileExecutor, root: FileRoot, path: u8[:]) -> FileOpenRes
             },
         },
         error: if token < 0 {
-            (-token)as i32
+            (-token) as i32
         } else {
             0
         },
@@ -93,7 +93,7 @@ fn file_status(file: OwnedFile) -> FileResult {
     if raw < 0 {
         return FileResult {
             status: FileStatus.Failed,
-            error: (-raw)as i32,
+            error: (-raw) as i32,
             ..
         };
     }
@@ -107,7 +107,7 @@ fn file_status(file: OwnedFile) -> FileResult {
     if size < 0 {
         return FileResult {
             status: FileStatus.Failed,
-            error: (-size)as i32,
+            error: (-size) as i32,
             ..
         };
     }
@@ -159,7 +159,7 @@ fn finish_file_executor(executor: FileExecutor&) -> FileFinishResult {
     return FileFinishResult {
         complete: raw == 1,
         error: if raw < 0 {
-            (-raw)as i32
+            (-raw) as i32
         } else {
             0
         },
@@ -179,7 +179,7 @@ fn file_operation(raw: i64) -> FileOperation {
             0
         },
         error: if raw < 0 {
-            (-raw)as i32
+            (-raw) as i32
         } else {
             0
         },

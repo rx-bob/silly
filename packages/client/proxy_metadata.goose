@@ -339,7 +339,7 @@ fn proxy_representation_length(head: ClientResponse&) -> i64 {
         if byte < '0' || byte > '9' {
             return -1;
         }
-        let digit = (byte - '0')as i64;
+        let digit = (byte - '0') as i64;
         if length > (9223372036854775807 - digit) / 10 {
             return -1;
         }

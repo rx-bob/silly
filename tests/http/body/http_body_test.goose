@@ -117,7 +117,7 @@ fn stream_large(framing: silly::BodyFraming, wire: u8[:], expected: u8[:]) {
 fn large_binary() {
     var payload: u8[>..] = [];
     for index in 262145 {
-        payload.push((index % 251)as u8);
+        payload.push((index % 251) as u8);
     }
     var fixed: u8[>..] = [];
     fixed.append(payload);

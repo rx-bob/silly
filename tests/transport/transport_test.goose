@@ -104,7 +104,7 @@ fn pressure() {
     assert(pair.status == silly_transport::IoStatus.Ready);
     var body: u8[>..] = [];
     for index in 1024 * 1024 {
-        body.push((index % 251)as u8);
+        body.push((index % 251) as u8);
     }
     let head = "header bytes\r\n\r\n";
     let sent = fill_pressure(pair.writer, head, body);

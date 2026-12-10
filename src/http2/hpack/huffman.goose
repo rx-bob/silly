@@ -28,7 +28,7 @@ fn decode_huffman(input: u8[:], output: u8[..16384]&) -> HpackResult {
                 if output.len == 16384 {
                     return HpackResult.OutputLimit;
                 }
-                output.push((symbol - 1)as u8);
+                output.push((symbol - 1) as u8);
                 node_index = 0;
                 tail = 0;
                 tail_bits = 0;

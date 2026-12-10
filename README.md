@@ -11,7 +11,7 @@ Silly is an HTTP/1.0 and HTTP/1.1 library for Goose on Linux and macOS. You can 
 
 ## Getting started
 
-Install [Goose v2026.5](https://github.com/aardappel/goose/releases/tag/v2026.5) and a C compiler. Clone Silly with its Quill dependency and create a sibling directory for the example.
+Install [Goose v2026.6](https://github.com/aardappel/goose/releases/tag/v2026.6) and a C compiler. Clone Silly with its Quill dependency and create a sibling directory for the example.
 
 ```sh
 git clone --recurse-submodules https://github.com/rx-bob/silly.git

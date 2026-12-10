@@ -45,7 +45,7 @@ fn select_file_multipart(state: FileTransfer&, plan: RangePlan, target: StreamMe
     var random: u8[16] = [0; 16];
     let result = silly_files_random(random);
     if result < 0 {
-        state.system_error = (-result)as i32;
+        state.system_error = (-result) as i32;
         return false;
     }
     let hex = "0123456789abcdef";

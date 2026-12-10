@@ -132,7 +132,7 @@ fn token(replay: i64, reader: silly::BodyReader&, input: TokenInput) {
         assert(produced == 0);
     }
     compare(replay, input.name, input.args, chunk_snapshot(reader, if produced == 1 {
-            output[0]as! i64
+            output[0] as! i64
         } else {
             256
         }));

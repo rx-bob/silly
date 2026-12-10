@@ -129,7 +129,7 @@ fn retire_pid_with<Stat, PathStat, Read, Unlink, Close>(lease: PidLease&) -> boo
 fn pid_replace_stale<Open, Stat, PathStat, Uid, Lock, Dead, Read, Publish, Close>(lease: PidLease&) -> i64 {
     var before: u64[5] = [0; 5];
     let found = PathStat(lease.dir, lease.name, before);
-    if found != 0 || before[4] != 1 || before[3] != 1 || before[2] != Uid()as u64 {
+    if found != 0 || before[4] != 1 || before[3] != 1 || before[2] != Uid() as u64 {
         return 1;
     }
     let opened = Open(lease.dir, lease.name, 0);
@@ -141,7 +141,7 @@ fn pid_replace_stale<Open, Stat, PathStat, Uid, Lock, Dead, Read, Publish, Close
     var entry: u64[5] = [0; 5];
     var error = Stat(old, info);
     if error == 0 {
-        if !pid_identity_matches(before, info) || info[4] != 1 || info[3] != 1 || info[2] != Uid()as u64 {
+        if !pid_identity_matches(before, info) || info[4] != 1 || info[3] != 1 || info[2] != Uid() as u64 {
             error = 1;
         } else {
             error = Lock(old);
@@ -151,7 +151,7 @@ fn pid_replace_stale<Open, Stat, PathStat, Uid, Lock, Dead, Read, Publish, Close
         error = PathStat(lease.dir, lease.name, entry);
     }
     if error == 0 {
-        if !pid_identity_matches(info, entry) || entry[3] != 1 || entry[4] != 1 || entry[2] != Uid()as u64
+        if !pid_identity_matches(info, entry) || entry[3] != 1 || entry[4] != 1 || entry[2] != Uid() as u64
             || Dead(pid_read(old, Read)) != 1 {
             error = 1;
         } else {
@@ -196,7 +196,7 @@ fn stage_pid<Open, Collision, Stat, Uid, Lock, Write>(lease: PidLease&) -> i64 {
     lease.device = identity[0];
     lease.serial = identity[1];
     lease.identity_known = true;
-    if identity[2] != Uid()as u64 || identity[3] != 1 || identity[4] != 1 {
+    if identity[2] != Uid() as u64 || identity[3] != 1 || identity[4] != 1 {
         return 1;
     }
     let locked = Lock(lease.inode);

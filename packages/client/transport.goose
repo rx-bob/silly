@@ -141,7 +141,7 @@ fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> Clien
             _ => ClientPhase.Complete,
         },
         native_code: fields[3],
-        status_code: fields[4]as i32,
+        status_code: fields[4] as i32,
         pending_bytes: fields[5],
         received_bytes: fields[6],
         new_connections: fields[7],

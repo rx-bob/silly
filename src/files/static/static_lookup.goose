@@ -44,7 +44,7 @@ fn open_static_file(executor: FileExecutor, root: FileRoot, path: u8[:],
             },
         },
         error: if token < 0 {
-            (-token)as i32
+            (-token) as i32
         } else {
             0
         },
@@ -58,7 +58,7 @@ fn static_file_info(file: OwnedFile) -> StaticFileInfo {
         directory: raw == 2,
         gzip: raw == 3,
         error: if raw < 0 {
-            (-raw)as i32
+            (-raw) as i32
         } else {
             0
         },

@@ -171,7 +171,7 @@ fn managed_ticket_receive(prepared: PreparedSite&, control: silly_transport::Des
             return -1;
         }
         managed_ticket_maintain(prepared);
-        let received = managed_receive(control, min(100, deadline - now)as i32);
+        let received = managed_receive(control, min(100, deadline - now) as i32);
         if received != -2 {
             return received;
         }

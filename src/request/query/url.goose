@@ -29,10 +29,10 @@ fn path_hex(byte: u8) -> i32 {
         return byte - '0';
     }
     if byte >= 'a' && byte <= 'f' {
-        return (byte - 'a')as i32 + 10;
+        return (byte - 'a') as i32 + 10;
     }
     if byte >= 'A' && byte <= 'F' {
-        return (byte - 'A')as i32 + 10;
+        return (byte - 'A') as i32 + 10;
     }
     return -1;
 }
@@ -79,7 +79,7 @@ fn decode_url(out: u8[>..]&, raw: u8[:], cap: i64, policy: UrlDecodePolicy) -> U
     var cursor: i64 = 0;
     while cursor < raw.len {
         if raw[cursor] == '%' && url_escape_valid(raw, cursor) {
-            out.push((path_hex(raw[cursor + 1]) * 16 + path_hex(raw[cursor + 2]))as u8);
+            out.push((path_hex(raw[cursor + 1]) * 16 + path_hex(raw[cursor + 2])) as u8);
             cursor += 3;
         } else {
             out.push(if raw[cursor] == '+' && policy.plus_as_space {

@@ -99,9 +99,9 @@ fn h2c_header_settings(value: u8[:], settings: http2_wire::ConnectionSettings&) 
             }
             word = (word << 6) | digit;
         }
-        payload.push((word >> 16)as u8);
-        payload.push(((word >> 8) & 255)as u8);
-        payload.push((word & 255)as u8);
+        payload.push((word >> 16) as u8);
+        payload.push(((word >> 8) & 255) as u8);
+        payload.push((word & 255) as u8);
     }
     let result = http2_wire::apply_settings(settings, payload, 0);
     if result.error != http2_wire::FrameError.None {

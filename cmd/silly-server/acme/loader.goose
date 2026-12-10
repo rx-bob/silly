@@ -109,7 +109,7 @@ fn acme_loader_service(config: Config&, directory: u8[:], control: silly_transpo
             if remaining <= 0 {
                 break;
             }
-            wait_loader(service, min(remaining, 1000)as i32, false);
+            wait_loader(service, min(remaining, 1000) as i32, false);
         }
     }
     return true;

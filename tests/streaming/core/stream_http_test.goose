@@ -44,7 +44,7 @@ fn head(socket: silly_transport::Descriptor) -> u8[>..] {
 }
 
 fn pattern(offset: i64) -> u8 {
-    return (offset % 251)as u8;
+    return (offset % 251) as u8;
 }
 
 fn decode_to(socket: silly_transport::Descriptor, reader: silly::BodyReader&, target: i64) {

@@ -88,10 +88,10 @@ fn acme_stage_set(directory: const u8[:], hosts: const HostConfig[:], previous: 
     }
     let set = acme_version_path(directory, version);
     var from_dir = silly_transport::Descriptor {
-        fd: silly_acme_open_private(source)as i32,
+        fd: silly_acme_open_private(source) as i32,
     };
     var to_dir = silly_transport::Descriptor {
-        fd: silly_acme_open_private(set)as i32,
+        fd: silly_acme_open_private(set) as i32,
     };
     defer silly_transport::close(from_dir);
     defer silly_transport::close(to_dir);

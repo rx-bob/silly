@@ -78,7 +78,7 @@ fn step(state: State&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> s
         return silly::StreamStep.Done;
     }
     state.emitted += 1;
-    let bytes: u8[4096] = [(state.emitted % 251)as u8; 4096];
+    let bytes: u8[4096] = [(state.emitted % 251) as u8; 4096];
     assert(silly::append(out, bytes));
     return silly::StreamStep.Chunk {
         flush: false,

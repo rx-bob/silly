@@ -20,7 +20,7 @@ from pathlib import Path
 
 
 VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
-GOOSE_VERSION_RE = re.compile(r"\bgoose v2026\.5 \(runtime ([^)]+)\)")
+GOOSE_VERSION_RE = re.compile(r"\bgoose v2026\.6 \(runtime ([^)]+)\)")
 EXPECTED_FILES = ("LICENSE", "docs/standalone.md", "scripts/distribution/install.sh",
                   "scripts/distribution/example/silly.conf",
                   "scripts/distribution/example/a/index.txt",
@@ -96,11 +96,11 @@ def platform_identity() -> tuple[str, str, str]:
 def capture_toolchain(repo: Path, env: dict[str, str], target: str) -> dict[str, object]:
     goose_path = shutil.which("goose", path=env.get("PATH"))
     if not goose_path:
-        raise BuildError("Goose v2026.5 is required on PATH")
+        raise BuildError("Goose v2026.6 is required on PATH")
     goose_version = run([goose_path, "--version"], cwd=repo, env=env).stdout.strip()
     match = GOOSE_VERSION_RE.search(goose_version)
     if not match:
-        raise BuildError(f"expected Goose v2026.5; found {goose_version!r}")
+        raise BuildError(f"expected Goose v2026.6; found {goose_version!r}")
     goose_home = env.get("GOOSE_HOME")
     if not goose_home:
         raise BuildError("GOOSE_HOME must point to a populated local cache for offline builds")

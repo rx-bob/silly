@@ -80,7 +80,7 @@ fn directory_names(records: u8[:], names: DirectoryName[>..]&) -> bool {
             return false;
         }
         let kind = records[at];
-        let length: i64 = records[at + 1] + records[at + 2]as i64 * 256;
+        let length: i64 = records[at + 1] + records[at + 2] as i64 * 256;
         at += 3;
         if (kind != 1 && kind != 2) || length < 1 || length > 255 || length > records.len - at {
             return false;

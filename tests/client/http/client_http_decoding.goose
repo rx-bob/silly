@@ -168,7 +168,7 @@ fn decoded_pause() {
         let output = client_http::body(client, request);
         assert(output.len == 131072);
         for index in output.len {
-            assert(output[index] == (index % 251)as u8);
+            assert(output[index] == (index % 251) as u8);
         }
         assert(silly_client::release(request).ok);
     }

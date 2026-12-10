@@ -32,7 +32,7 @@ fn range_number(value: u8[:]) -> RangeNumber {
             return RangeNumber {
             };
         }
-        let digit = (byte - '0')as i64;
+        let digit = (byte - '0') as i64;
         if number > (9223372036854775807 - digit) / 10 {
             return RangeNumber {
             };

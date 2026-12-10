@@ -159,7 +159,7 @@ fn decode(socket: silly_transport::Descriptor, count: i64, offset: i64, zip: boo
             let expected = if zip {
                 archive[at]
             } else {
-                ((offset + at) % 251)as u8
+                ((offset + at) % 251) as u8
             };
             assert(output[0] == expected);
         }

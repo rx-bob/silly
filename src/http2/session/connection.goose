@@ -250,8 +250,8 @@ fn h2_control(session: H2ConnectionState&, kind: u8, flags: u8, stream_id: i64, 
 }
 
 fn h2_u32(value: i64) -> u8[4] {
-    return [((value >> 24) & 255)as u8, ((value >> 16) & 255)as u8,
-        ((value >> 8) & 255)as u8, (value & 255)as u8];
+    return [((value >> 24) & 255) as u8, ((value >> 16) & 255) as u8,
+        ((value >> 8) & 255) as u8, (value & 255) as u8];
 }
 
 fn h2_frame_error_code(error: http2_wire::FrameError) -> i64 {

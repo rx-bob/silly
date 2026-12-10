@@ -63,13 +63,13 @@ fn json_bind_magnitude(value: JsonValue, maximum: u64, negative: bool, state: Js
 fn json_bind_signed(value: JsonValue, minimum: i64, maximum: i64, state: JsonBindState&) -> i64 {
     let negative = value.raw.len > 0 && value.raw[0] == '-';
     let cap: u64 = if negative {
-        (-(minimum + 1))as u64 + 1
+        (-(minimum + 1)) as u64 + 1
     } else {
         maximum as u64
     };
     let magnitude = json_bind_magnitude(value, cap, negative, state);
     if negative && magnitude > 0 {
-        return -((magnitude - 1)as i64) - 1;
+        return -((magnitude - 1) as i64) - 1;
     }
     return magnitude as i64;
 }
@@ -79,15 +79,15 @@ fn json_bind_unsigned(value: JsonValue, maximum: u64, state: JsonBindState&) -> 
 }
 
 fn json_bind_value(value: JsonValue, seed: i8, options: JsonBindOptions, state: JsonBindState&) -> i8 {
-    return json_bind_signed(value, -128, 127, state)as i8;
+    return json_bind_signed(value, -128, 127, state) as i8;
 }
 
 fn json_bind_value(value: JsonValue, seed: i16, options: JsonBindOptions, state: JsonBindState&) -> i16 {
-    return json_bind_signed(value, -32768, 32767, state)as i16;
+    return json_bind_signed(value, -32768, 32767, state) as i16;
 }
 
 fn json_bind_value(value: JsonValue, seed: i32, options: JsonBindOptions, state: JsonBindState&) -> i32 {
-    return json_bind_signed(value, -2147483648, 2147483647, state)as i32;
+    return json_bind_signed(value, -2147483648, 2147483647, state) as i32;
 }
 
 fn json_bind_value(value: JsonValue, seed: i64, options: JsonBindOptions, state: JsonBindState&) -> i64 {
@@ -95,15 +95,15 @@ fn json_bind_value(value: JsonValue, seed: i64, options: JsonBindOptions, state:
 }
 
 fn json_bind_value(value: JsonValue, seed: u8, options: JsonBindOptions, state: JsonBindState&) -> u8 {
-    return json_bind_unsigned(value, 255, state)as u8;
+    return json_bind_unsigned(value, 255, state) as u8;
 }
 
 fn json_bind_value(value: JsonValue, seed: u16, options: JsonBindOptions, state: JsonBindState&) -> u16 {
-    return json_bind_unsigned(value, 65535, state)as u16;
+    return json_bind_unsigned(value, 65535, state) as u16;
 }
 
 fn json_bind_value(value: JsonValue, seed: u32, options: JsonBindOptions, state: JsonBindState&) -> u32 {
-    return json_bind_unsigned(value, 4294967295, state)as u32;
+    return json_bind_unsigned(value, 4294967295, state) as u32;
 }
 
 fn json_bind_value(value: JsonValue, seed: u64, options: JsonBindOptions, state: JsonBindState&) -> u64 {
