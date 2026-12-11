@@ -135,9 +135,14 @@ fn append_header_name(doc: YamlDocument&, id: i64, config: Config&, result: Conf
         return true;
     }
 
-fn append_header_value(doc: YamlDocument&, id: i64, operation: silly::HeaderRewrite,
-    phase: silly::HeaderRewritePhase, config: Config&, result: ConfigResult&,
-    policy: silly::HeaderRewritePolicy = silly::HeaderRewritePolicy.Response) -> bool {
+struct HeaderDirectiveSpec {
+    operation: silly::HeaderRewrite,
+    phase: silly::HeaderRewritePhase,
+    policy: silly::HeaderRewritePolicy = silly::HeaderRewritePolicy.Response,
+}
+
+fn append_header_value(doc: YamlDocument&, id: i64, spec: HeaderDirectiveSpec, config: Config&,
+    result: ConfigResult&) -> bool {
         if !is_string(doc, id) {
             return compile_error(result, doc, id, "header directive operands must be strings");
         }
@@ -153,7 +158,7 @@ fn append_header_value(doc: YamlDocument&, id: i64, operation: silly::HeaderRewr
             return compile_error(result, doc, id, "header directive requires Name: value");
         }
         let name = operand[..name_end];
-        if !silly::header_rewrite_name_valid(name, policy) {
+        if !silly::header_rewrite_name_valid(name, spec.policy) {
             return compile_error(result, doc, id, "invalid or protected header name");
         }
         let value = silly::trim_http_space(operand[name_end + 1..]);
@@ -161,7 +166,7 @@ fn append_header_value(doc: YamlDocument&, id: i64, operation: silly::HeaderRewr
             return compile_error(result, doc, id, "invalid header value");
         }
         if config.header_names.len >= CONFIG_HEADER_REWRITES_MAX
-            || header_rewrites_count(config, policy) >= CONFIG_HEADER_REWRITES_MAX
+            || header_rewrites_count(config, spec.policy) >= CONFIG_HEADER_REWRITES_MAX
             || name.len + value.len > CONFIG_HEADER_REWRITE_BYTES_MAX
             || config.header_bytes.len > CONFIG_HEADER_REWRITE_BYTES_MAX - name.len - value.len {
                 return compile_error(result, doc, id, "header rewrite configuration budget exceeded");
@@ -175,9 +180,9 @@ fn append_header_value(doc: YamlDocument&, id: i64, operation: silly::HeaderRewr
         });
         let stored_value_start = config.header_bytes.len;
         config.header_bytes.append(value);
-        push_header_rewrite_config(config, policy, HeaderRewriteConfig {
-            operation: operation,
-            phase: phase,
+        push_header_rewrite_config(config, spec.policy, HeaderRewriteConfig {
+            operation: spec.operation,
+            phase: spec.phase,
             names_start: name_index,
             names_count: 1,
             value_start: stored_value_start,
@@ -187,51 +192,50 @@ fn append_header_value(doc: YamlDocument&, id: i64, operation: silly::HeaderRewr
         return true;
     }
 
-fn append_header_name_operation(doc: YamlDocument&, id: i64, operation: silly::HeaderRewrite,
-    phase: silly::HeaderRewritePhase, config: Config&, result: ConfigResult&,
-    policy: silly::HeaderRewritePolicy = silly::HeaderRewritePolicy.Response) -> bool {
+fn append_header_name_operation(doc: YamlDocument&, id: i64, spec: HeaderDirectiveSpec, config: Config&,
+    result: ConfigResult&) -> bool {
         let names_start = config.header_names.len;
-        let allow_protected = operation == silly::HeaderRewrite.CookieUnset
-            || operation == silly::HeaderRewrite.CookieUnsetUnless;
+        let allow_protected = spec.operation == silly::HeaderRewrite.CookieUnset
+            || spec.operation == silly::HeaderRewrite.CookieUnsetUnless;
         if is_sequence(doc, id) {
             var edge = doc.nodes[id].first;
             for step in doc.edges.len {
                 if edge < 0 {
                     break;
                 }
-                if !append_header_name(doc, doc.edges[edge].value, config, result, policy, allow_protected) {
+                if !append_header_name(doc, doc.edges[edge].value, config, result, spec.policy, allow_protected) {
                     return false;
                 }
                 edge = doc.edges[edge].next;
             }
             assert(edge < 0);
-        } else if !append_header_name(doc, id, config, result, policy, allow_protected) {
+        } else if !append_header_name(doc, id, config, result, spec.policy, allow_protected) {
             return false;
         }
         let count = config.header_names.len - names_start;
-        if operation == silly::HeaderRewrite.UnsetUnless
-            || operation == silly::HeaderRewrite.CookieUnsetUnless {
+        if spec.operation == silly::HeaderRewrite.UnsetUnless
+            || spec.operation == silly::HeaderRewrite.CookieUnsetUnless {
                 if count == 0 && !is_sequence(doc, id) {
                     return compile_error(result, doc, id, "unsetunless requires a name or sequence of names");
                 }
-                if header_rewrites_count(config, policy) >= CONFIG_HEADER_REWRITES_MAX {
+                if header_rewrites_count(config, spec.policy) >= CONFIG_HEADER_REWRITES_MAX {
                     return compile_error(result, doc, id, "header rewrite configuration budget exceeded");
                 }
-                push_header_rewrite_config(config, policy, HeaderRewriteConfig {
-                    operation: operation,
-                    phase: phase,
+                push_header_rewrite_config(config, spec.policy, HeaderRewriteConfig {
+                    operation: spec.operation,
+                    phase: spec.phase,
                     names_start: names_start,
                     names_count: count,
                     mark: config_mark(doc, id),
                 });
         } else {
             for index in count {
-                if header_rewrites_count(config, policy) >= CONFIG_HEADER_REWRITES_MAX {
+                if header_rewrites_count(config, spec.policy) >= CONFIG_HEADER_REWRITES_MAX {
                     return compile_error(result, doc, id, "header rewrite configuration budget exceeded");
                 }
-                push_header_rewrite_config(config, policy, HeaderRewriteConfig {
-                    operation: operation,
-                    phase: phase,
+                push_header_rewrite_config(config, spec.policy, HeaderRewriteConfig {
+                    operation: spec.operation,
+                    phase: spec.phase,
                     names_start: names_start + index,
                     names_count: 1,
                     mark: config_mark(doc, id),
@@ -263,10 +267,15 @@ fn read_header_directive(doc: YamlDocument&, key: i64, id: i64, config: Config&,
             return false;
         }
     }
+    let spec = HeaderDirectiveSpec {
+        operation: operation,
+        phase: phase,
+        policy: policy,
+    };
     if operation == silly::HeaderRewrite.Unset || operation == silly::HeaderRewrite.UnsetUnless
         || operation == silly::HeaderRewrite.CookieUnset
         || operation == silly::HeaderRewrite.CookieUnsetUnless {
-            return append_header_name_operation(doc, operands, operation, phase, config, result, policy);
+            return append_header_name_operation(doc, operands, spec, config, result);
     }
     if is_sequence(doc, operands) {
         var edge = doc.nodes[operands].first;
@@ -274,7 +283,7 @@ fn read_header_directive(doc: YamlDocument&, key: i64, id: i64, config: Config&,
             if edge < 0 {
                 break;
             }
-            if !append_header_value(doc, doc.edges[edge].value, operation, phase, config, result, policy) {
+            if !append_header_value(doc, doc.edges[edge].value, spec, config, result) {
                 return false;
             }
             edge = doc.edges[edge].next;
@@ -282,7 +291,7 @@ fn read_header_directive(doc: YamlDocument&, key: i64, id: i64, config: Config&,
         assert(edge < 0);
         return true;
     }
-    return append_header_value(doc, operands, operation, phase, config, result, policy);
+    return append_header_value(doc, operands, spec, config, result);
 }
 
 fn read_header_rules(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {

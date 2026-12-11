@@ -47,7 +47,8 @@ fn append_proxy_rewrite_range(prepared: PreparedSite&, config: Config&, start: i
         let name_bytes = prepared.proxy_header_bytes.len - name_start;
         let value_start = prepared.proxy_header_bytes.len;
         if rule.value_bytes > 0 {
-            prepared.proxy_header_bytes.append(config.header_bytes[rule.value_start..rule.value_start + rule.value_bytes]);
+            let value_end = rule.value_start + rule.value_bytes;
+            prepared.proxy_header_bytes.append(config.header_bytes[rule.value_start..value_end]);
         }
         prepared.proxy_header_commands.push(silly::HeaderRewriteCommand {
             operation: rule.operation,

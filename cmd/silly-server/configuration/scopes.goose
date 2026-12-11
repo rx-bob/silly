@@ -111,7 +111,8 @@ fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult
         if !is_string(doc, handler)
             || !resolve_config_path(config.crash_path, config_dir(yaml_source(doc, handler)), yaml_text(doc, handler))
             || config.crash_path.len >= CONFIG_PATH_BYTES_MAX {
-                return compile_error(result, doc, handler, "crash-handler requires a nonempty executable path without NUL");
+                return compile_error(result, doc, handler,
+                    "crash-handler requires a nonempty executable path without NUL");
         }
     }
     let wait = member(doc, doc.root, "crash-handler.wait-pipe-close");

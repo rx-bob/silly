@@ -151,7 +151,7 @@ fn build_program(rules: silly::UpstreamHeaderRules&, tc: TraceCase) {
     }
 }
 
-fn trace_case(data: u8[>..]&, state: ProjectedState&, tc: TraceCase) {
+fn trace_configure_if_changed(data: u8[>..]&, state: ProjectedState&, tc: TraceCase) {
     if tc.host_mode != state.host_mode || tc.auth_mode != state.auth_mode
         || tc.auto_decode != state.auto_decode || tc.emit_via != state.emit_via {
             state.host_mode = tc.host_mode;
@@ -162,6 +162,53 @@ fn trace_case(data: u8[>..]&, state: ProjectedState&, tc: TraceCase) {
                 json_bool(tc.auto_decode), ",", json_bool(tc.emit_via), "]}");
             data.append(str(tc.label, "-cfg\t", cfg_act, "\t", json_state(state), "\n"));
     }
+}
+
+fn record_apply_outcome(
+    data: u8[>..]&,
+    state: ProjectedState&,
+    tc: TraceCase,
+    fwd: silly_client::ForwardHeaders
+) {
+    let rejected = fwd.error != silly_client::ClientError.None;
+    let cookie_val = header_value_of(fwd, "Cookie");
+    state.has_host_out = !rejected && has_header(fwd, "Host");
+    state.has_auth_out = !rejected && has_header(fwd, "Authorization");
+    state.has_hop_out = !rejected && has_header(fwd, "HTTP2-Settings");
+    state.has_conn_token_out = !rejected && has_header(fwd, "X-Conn-Hop");
+    state.has_via_out = !rejected && has_header(fwd, "Via");
+    state.cookie_case_exact = if rejected || !tc.has_cookie_unset || tc.cookie_exhausted {
+        true
+    } else {
+        cookie_val == "Session=b; locale=en"
+    };
+    state.empty_cookie_dropped = if rejected || !tc.cookie_exhausted {
+        true
+    } else {
+        !has_header(fwd, "Cookie")
+    };
+    state.non_cookie_untouched = if rejected || !tc.has_cookie_unset {
+        true
+    } else {
+        has_header(fwd, "X-Keep")
+    };
+    state.fast_path_exact = if rejected {
+        false
+    } else {
+        tc.empty_program
+    };
+    state.override_accepted = !rejected && !tc.empty_program;
+    state.last_rejected = rejected;
+    let apply_act = str("{\"name\":\"apply_rules\",\"args\":[", json_bool(tc.has_cookie_unset), ",",
+        json_bool(tc.cookie_exhausted), ",", json_bool(tc.has_unsetunless), ",",
+        json_bool(tc.targets_prohibited), ",", json_bool(tc.targets_conn_token), ",",
+        json_bool(tc.targets_ae), ",", json_bool(tc.mutates_via), ",",
+        json_bool(tc.empty_program), "]}");
+    data.append(str(tc.label, "\t", apply_act, "\t", json_state(state), "\n"));
+}
+
+fn trace_case(data: u8[>..]&, state: ProjectedState&, tc: TraceCase) {
+    trace_configure_if_changed(data, state, tc);
     let views = build_request_views(tc.cookie_exhausted);
     let req = silly::Request {
         http_version: silly::HttpVersion.Http11,
@@ -208,39 +255,5 @@ fn trace_case(data: u8[>..]&, state: ProjectedState&, tc: TraceCase) {
         header_rules: rules.program(),
         ..
     });
-    let rejected = fwd.error != silly_client::ClientError.None;
-    let cookie_val = header_value_of(fwd, "Cookie");
-    state.has_host_out = !rejected && has_header(fwd, "Host");
-    state.has_auth_out = !rejected && has_header(fwd, "Authorization");
-    state.has_hop_out = !rejected && has_header(fwd, "HTTP2-Settings");
-    state.has_conn_token_out = !rejected && has_header(fwd, "X-Conn-Hop");
-    state.has_via_out = !rejected && has_header(fwd, "Via");
-    state.cookie_case_exact = if rejected || !tc.has_cookie_unset || tc.cookie_exhausted {
-        true
-    } else {
-        cookie_val == "Session=b; locale=en"
-    };
-    state.empty_cookie_dropped = if rejected || !tc.cookie_exhausted {
-        true
-    } else {
-        !has_header(fwd, "Cookie")
-    };
-    state.non_cookie_untouched = if rejected || !tc.has_cookie_unset {
-        true
-    } else {
-        has_header(fwd, "X-Keep")
-    };
-    state.fast_path_exact = if rejected {
-        false
-    } else {
-        tc.empty_program
-    };
-    state.override_accepted = !rejected && !tc.empty_program;
-    state.last_rejected = rejected;
-    let apply_act = str("{\"name\":\"apply_rules\",\"args\":[", json_bool(tc.has_cookie_unset), ",",
-        json_bool(tc.cookie_exhausted), ",", json_bool(tc.has_unsetunless), ",",
-        json_bool(tc.targets_prohibited), ",", json_bool(tc.targets_conn_token), ",",
-        json_bool(tc.targets_ae), ",", json_bool(tc.mutates_via), ",",
-        json_bool(tc.empty_program), "]}");
-    data.append(str(tc.label, "\t", apply_act, "\t", json_state(state), "\n"));
+    record_apply_outcome(data, state, tc, fwd);
 }

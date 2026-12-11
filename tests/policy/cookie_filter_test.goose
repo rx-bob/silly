@@ -5,8 +5,8 @@ import silly from "../..";
 
 import std;
 
-fn run_cookie_cmd(fields: silly::HeaderField[:], in_bytes: u8[:], op: silly::HeaderRewrite,
-    names: u8[:], policy: silly::HeaderRewritePolicy = silly::HeaderRewritePolicy.UpstreamRequest) -> silly::ResponseError, u8[>..] {
+fn run_cookie_cmd(fields: silly::HeaderField[:], in_bytes: u8[:], op: silly::HeaderRewrite, names: u8[:],
+    policy: silly::HeaderRewritePolicy = silly::HeaderRewritePolicy.UpstreamRequest) -> silly::ResponseError, u8[>..] {
         var work = silly::HeaderRewriteWork {
             limits: silly::Limits {
             },
@@ -42,7 +42,8 @@ fn case_sensitive_and_multiline() {
     var bytes: u8[>..] = [];
     let lim = silly::HeaderLimits {
     };
-    assert(silly::append_header(fields, bytes, "Cookie", "session=a; Session=b;  \ttheme=dark ; ; ", lim) == silly::HeaderResult.Ok);
+    assert(silly::append_header(fields, bytes, "Cookie", "session=a; Session=b;  \ttheme=dark ; ; ", lim)
+        == silly::HeaderResult.Ok);
     assert(silly::append_header(fields, bytes, "cookie", "session=c", lim) == silly::HeaderResult.Ok);
     assert(silly::append_header(fields, bytes, "X-Trace", "123", lim) == silly::HeaderResult.Ok);
 
@@ -60,7 +61,8 @@ fn protected_cookie_names_and_malformed() {
     var bytes: u8[>..] = [];
     let lim = silly::HeaderLimits {
     };
-    assert(silly::append_header(fields, bytes, "Cookie", "Host=edge; Server=s1; broken; =empty; locale=en", lim) == silly::HeaderResult.Ok);
+    assert(silly::append_header(fields, bytes, "Cookie", "Host=edge; Server=s1; broken; =empty; locale=en", lim)
+        == silly::HeaderResult.Ok);
     assert(silly::append_header(fields, bytes, "X-Other", "ok", lim) == silly::HeaderResult.Ok);
 
     let err1, out1 = run_cookie_cmd(fields, bytes, silly::HeaderRewrite.CookieUnset, "Host,Server");

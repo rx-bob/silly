@@ -29,11 +29,7 @@ fn check_negative_control(bundle: i64, data: u8[:], ctrl: NegativeControl) {
     assert(observations::replay_observations(bundle, spec, data, true) > 0);
 }
 
-fn build_cases(data: u8[>..]&) {
-    var state = upstream_headers_subject::ProjectedState {
-        ..
-    };
-    data.append(str("init\t[]\t", upstream_headers_subject::json_state(state), "\n"));
+fn positive_cases(data: u8[>..]&, state: upstream_headers_subject::ProjectedState&) {
     let cases = [
         upstream_headers_subject::TraceCase {
             label: "cookie-case-and-unsetunless-incoming",
@@ -80,6 +76,14 @@ fn build_cases(data: u8[>..]&) {
             mutates_via: false,
             empty_program: true,
         },
+    ];
+    for tc in cases {
+        upstream_headers_subject::trace_case(data, state, tc);
+    }
+}
+
+fn rejection_cases(data: u8[>..]&, state: upstream_headers_subject::ProjectedState&) {
+    let cases = [
         upstream_headers_subject::TraceCase {
             label: "prohibited-override-rejected",
             host_mode: 1,
@@ -129,6 +133,15 @@ fn build_cases(data: u8[>..]&) {
     for tc in cases {
         upstream_headers_subject::trace_case(data, state, tc);
     }
+}
+
+fn build_cases(data: u8[>..]&) {
+    var state = upstream_headers_subject::ProjectedState {
+        ..
+    };
+    data.append(str("init\t[]\t", upstream_headers_subject::json_state(state), "\n"));
+    positive_cases(data, state);
+    rejection_cases(data, state);
 }
 
 fn::main() {

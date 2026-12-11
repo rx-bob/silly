@@ -114,7 +114,8 @@ fn test_unsetunless_and_ordering() {
     assert(silly::append_header(fields, bytes, "Authorization", "Bearer tok", lim) == silly::HeaderResult.Ok);
     assert(silly::append_header(fields, bytes, "X-Keep", "1", lim) == silly::HeaderResult.Ok);
     assert(silly::append_header(fields, bytes, "X-Drop", "2", lim) == silly::HeaderResult.Ok);
-    assert(silly::append_header(fields, bytes, "Cookie", "session=s1; Session=s2; locale=en", lim) == silly::HeaderResult.Ok);
+    assert(silly::append_header(fields, bytes, "Cookie", "session=s1; Session=s2; locale=en", lim)
+        == silly::HeaderResult.Ok);
     assert(silly::append_header(fields, bytes, "Cookie", "session=s3", lim) == silly::HeaderResult.Ok);
     let views = build_views(fields, bytes);
     let req = make_request(views);

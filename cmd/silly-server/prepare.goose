@@ -242,8 +242,8 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
         if live {
             let decision = live_descriptor_budget(budget);
             if !descriptor_startup_allowed(decision) {
-                var failure = prepare_failure_at(config, config.max_connections_mark, descriptor_stage_text(decision.stage),
-                    decision.error as i32);
+                var failure = prepare_failure_at(config, config.max_connections_mark,
+                    descriptor_stage_text(decision.stage), decision.error as i32);
                 failure.descriptor_failure = true;
                 failure.descriptor_connections = config.max_connections;
                 failure.descriptor_decision = decision;
