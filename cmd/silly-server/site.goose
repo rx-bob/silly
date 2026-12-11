@@ -17,6 +17,8 @@ struct SiteAction {
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     forward_close_connection: bool = false,
     proxy_protocol: bool = false,
+    header_rules: silly::HeaderRewriteProgram = silly::HeaderRewriteProgram {
+    },
 }
 
 const EMPTY_SITE_ACTIONS: SiteAction[0] = [];

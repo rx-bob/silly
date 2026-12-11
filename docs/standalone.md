@@ -415,6 +415,7 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | `hosts` | global | host map |
 | `paths` | host | prefix map |
 | `header.add`, `header.append`, `header.merge`, `header.set`, `header.setifempty`, `header.unset`, `header.unsetunless` | global, host, path | scalar, sequence, or `header` / `when` mapping |
+| `proxy.header.add`, `proxy.header.append`, `proxy.header.merge`, `proxy.header.set`, `proxy.header.setifempty`, `proxy.header.unset`, `proxy.header.unsetunless`, `proxy.header.cookie.unset`, `proxy.header.cookie.unsetunless` | global, host, path | scalar or sequence (upstream request headers and case-sensitive cookie pairs) |
 | `file.dir` | path | directory path |
 | `file.dirlisting` | global, host, path | ON/OFF, default OFF |
 | `file.custom-handler` | global, host, path | extension map |

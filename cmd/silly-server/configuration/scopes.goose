@@ -21,24 +21,24 @@ import yaml.reader;
 
 fn read_on_off_flag(doc: YamlDocument&, id: i64, name: const u8[:], error_msg: const u8[:],
     result: ConfigResult&, value_out: bool&) -> bool {
-    let node = member(doc, id, name);
-    if node < 0 {
-        return true;
-    }
-    if !is_scalar(doc, node) {
+        let node = member(doc, id, name);
+        if node < 0 {
+            return true;
+        }
+        if !is_scalar(doc, node) {
+            return compile_error(result, doc, node, error_msg);
+        }
+        let value = yaml_text(doc, node);
+        if silly::header_name_equal(value, "ON") {
+            value_out = true;
+            return true;
+        }
+        if silly::header_name_equal(value, "OFF") {
+            value_out = false;
+            return true;
+        }
         return compile_error(result, doc, node, error_msg);
     }
-    let value = yaml_text(doc, node);
-    if silly::header_name_equal(value, "ON") {
-        value_out = true;
-        return true;
-    }
-    if silly::header_name_equal(value, "OFF") {
-        value_out = false;
-        return true;
-    }
-    return compile_error(result, doc, node, error_msg);
-}
 
 fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let name = member(doc, doc.root, "server-name");
@@ -76,8 +76,8 @@ fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigRes
         if !read_on_off_flag(doc, doc.root, "proxy.emit-missing-date-header",
             "proxy.emit-missing-date-header requires ON or OFF", result,
             config.emit_missing_proxy_date) {
-            return false;
-        }
+                return false;
+            }
     }
     return read_on_off_flag(doc, doc.root, "proxy.emit-via-header",
         "proxy.emit-via-header requires ON or OFF", result, config.emit_via_header)
@@ -95,7 +95,7 @@ fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult
         let text = yaml_text(doc, log);
         if !is_string(doc, log) || !copy_bounded(config.error_log, text, CONFIG_PATH_BYTES_MAX - 1)
             || starts_with(text, "|") {
-            return compile_error(result, doc, log, "error-log requires a file path; pipes are unsupported");
+                return compile_error(result, doc, log, "error-log requires a file path; pipes are unsupported");
         }
     }
     let pid = member(doc, doc.root, "pid-file");
@@ -111,7 +111,7 @@ fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult
         if !is_string(doc, handler)
             || !resolve_config_path(config.crash_path, config_dir(yaml_source(doc, handler)), yaml_text(doc, handler))
             || config.crash_path.len >= CONFIG_PATH_BYTES_MAX {
-            return compile_error(result, doc, handler, "crash-handler requires a nonempty executable path without NUL");
+                return compile_error(result, doc, handler, "crash-handler requires a nonempty executable path without NUL");
         }
     }
     let wait = member(doc, doc.root, "crash-handler.wait-pipe-close");
@@ -127,10 +127,10 @@ fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult
         }
         for byte in input {
             value.push(if byte >= 'a' && byte <= 'z' {
-                    byte - 32
-                } else {
-                    byte
-                });
+                byte - 32
+            } else {
+                byte
+            });
         }
         if value != "ON" && value != "OFF" {
             return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
@@ -190,49 +190,49 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
     if !read_on_off_flag(doc, id, "proxy.forward.close-connection",
         "proxy.forward.close-connection requires ON or OFF", result,
         settings.forward_close_connection) {
-        return false;
-    }
+            return false;
+        }
     return read_on_off_flag(doc, id, "proxy.proxy-protocol",
         "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol);
 }
 
 fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: Settings&,
     result: ConfigResult&) -> bool {
-    if !is_mapping(doc, id) {
-        return compile_error(result, doc, id, "scope must be a mapping");
-    }
-    var edge = doc.nodes[id].first;
-    while edge >= 0 {
-        let key = doc.edges[edge].key;
-        if !directive_allowed(yaml_text(doc, key), scope, doc.nodes[doc.edges[edge].value].kind) {
-            return compile_error(result, doc, key, "unknown, wrong-scope or wrong-shape directive");
+        if !is_mapping(doc, id) {
+            return compile_error(result, doc, id, "scope must be a mapping");
         }
-        edge = doc.edges[edge].next;
-    }
-    let listing = member(doc, id, "file.dirlisting");
-    if listing >= 0 {
-        if !is_scalar(doc, listing) {
-            return compile_error(result, doc, listing, "file.dirlisting requires ON or OFF");
+        var edge = doc.nodes[id].first;
+        while edge >= 0 {
+            let key = doc.edges[edge].key;
+            if !directive_allowed(yaml_text(doc, key), scope, doc.nodes[doc.edges[edge].value].kind) {
+                return compile_error(result, doc, key, "unknown, wrong-scope or wrong-shape directive");
+            }
+            edge = doc.edges[edge].next;
         }
-        let value = yaml_text(doc, listing);
-        if value != "ON" && value != "OFF" {
-            return compile_error(result, doc, listing, "file.dirlisting requires ON or OFF");
+        let listing = member(doc, id, "file.dirlisting");
+        if listing >= 0 {
+            if !is_scalar(doc, listing) {
+                return compile_error(result, doc, listing, "file.dirlisting requires ON or OFF");
+            }
+            let value = yaml_text(doc, listing);
+            if value != "ON" && value != "OFF" {
+                return compile_error(result, doc, listing, "file.dirlisting requires ON or OFF");
+            }
+            settings.listing = if value == "ON" {
+                silly::DirectoryPolicy.List
+            } else {
+                silly::DirectoryPolicy.Reject
+            };
         }
-        settings.listing = if value == "ON" {
-            silly::DirectoryPolicy.List
-        } else {
-            silly::DirectoryPolicy.Reject
-        };
+        if !read_proxy_policy(doc, id, settings, result) {
+            return false;
+        }
+        let handler = member(doc, id, "file.custom-handler");
+        if !read_extensions(doc, handler, settings) {
+            return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
+        }
+        return true;
     }
-    if !read_proxy_policy(doc, id, settings, result) {
-        return false;
-    }
-    let handler = member(doc, id, "file.custom-handler");
-    if !read_extensions(doc, handler, settings) {
-        return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
-    }
-    return true;
-}
 
 fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config&, result: ConfigResult&) -> bool {
     var settings = inherit_settings(parent);
@@ -265,86 +265,88 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
 
 fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
-    var path = PathConfig {
-        mark: config_mark(doc, key),
-        action_start: config.actions.len,
-        header_start: config.header_rewrites.len,
-    };
-    if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
-        return compile_error(result, doc, key, "invalid path prefix");
-    }
-    if config.paths.len >= CONFIG_PATHS_MAX {
-        return compile_error(result, doc, key, "compiled path budget exceeded");
-    }
-    if doc.nodes[id].kind == YamlKind.Sequence {
-        var edge = doc.nodes[id].first;
-        while edge >= 0 {
-            if config.actions.len - path.action_start >= 64 {
-                return compile_error(result, doc, id, "path action chain budget exceeded");
+        var path = PathConfig {
+            mark: config_mark(doc, key),
+            action_start: config.actions.len,
+            header_start: config.header_rewrites.len,
+            proxy_header_start: config.proxy_header_rewrites.len,
+        };
+        if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
+            return compile_error(result, doc, key, "invalid path prefix");
+        }
+        if config.paths.len >= CONFIG_PATHS_MAX {
+            return compile_error(result, doc, key, "compiled path budget exceeded");
+        }
+        if doc.nodes[id].kind == YamlKind.Sequence {
+            var edge = doc.nodes[id].first;
+            while edge >= 0 {
+                if config.actions.len - path.action_start >= 64 {
+                    return compile_error(result, doc, id, "path action chain budget exceeded");
+                }
+                if !compile_action(doc, doc.edges[edge].value, settings, config, result) {
+                    return false;
+                }
+                edge = doc.edges[edge].next;
             }
-            if !compile_action(doc, doc.edges[edge].value, settings, config, result) {
+        } else if !compile_action(doc, id, settings, config, result) {
+            return false;
+        }
+        path.action_count = config.actions.len - path.action_start;
+        end_path_header_scope(path, config);
+        if path.action_count == 0 {
+            return compile_error(result, doc, id, "path requires at least one action");
+        }
+        config.paths.push(path);
+        return true;
+    }
+
+fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
+    config: Config&, result: ConfigResult&) -> bool {
+        var settings = inherit_settings(global);
+        if !read_settings(doc, id, DirectiveScope.Host, settings, result) {
+            return false;
+        }
+        var host = HostConfig {
+            mark: config_mark(doc, key),
+            path_start: config.paths.len,
+            header_start: config.header_rewrites.len,
+            proxy_header_start: config.proxy_header_rewrites.len,
+        };
+        if !read_header_rules(doc, id, config, result) {
+            return false;
+        }
+        let listen = member(doc, id, "listen");
+        if listen < 0 && !global.has_listener {
+            return compile_error(result, doc, id, "host requires a compatible listener");
+        }
+        if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
+            return compile_error(result, doc, key, "invalid host or host budget exceeded");
+        }
+        if listen >= 0 {
+            if !merge_listener(doc, listen, config, host, result) {
+                return false;
+            }
+        } else {
+            host.ocsp = config.ocsp;
+            host.tls_chain_path = config.tls_chain_path;
+            host.tls_key_path = config.tls_key_path;
+        }
+        let paths = member(doc, id, "paths");
+        if !is_mapping(doc, paths) || doc.nodes[paths].first < 0 {
+            return compile_error(result, doc, id, "host requires nonempty paths");
+        }
+        end_host_header_scope(host, config);
+        var edge = doc.nodes[paths].first;
+        while edge >= 0 {
+            if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
                 return false;
             }
             edge = doc.edges[edge].next;
         }
-    } else if !compile_action(doc, id, settings, config, result) {
-        return false;
+        host.path_count = config.paths.len - host.path_start;
+        config.hosts.push(host);
+        return true;
     }
-    path.action_count = config.actions.len - path.action_start;
-    path.header_count = config.header_rewrites.len - path.header_start;
-    if path.action_count == 0 {
-        return compile_error(result, doc, id, "path requires at least one action");
-    }
-    config.paths.push(path);
-    return true;
-}
-
-fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
-    config: Config&, result: ConfigResult&) -> bool {
-    var settings = inherit_settings(global);
-    if !read_settings(doc, id, DirectiveScope.Host, settings, result) {
-        return false;
-    }
-    var host = HostConfig {
-        mark: config_mark(doc, key),
-        path_start: config.paths.len,
-        header_start: config.header_rewrites.len,
-    };
-    if !read_header_rules(doc, id, config, result) {
-        return false;
-    }
-    let listen = member(doc, id, "listen");
-    if listen < 0 && !global.has_listener {
-        return compile_error(result, doc, id, "host requires a compatible listener");
-    }
-    if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
-        return compile_error(result, doc, key, "invalid host or host budget exceeded");
-    }
-    if listen >= 0 {
-        if !merge_listener(doc, listen, config, host, result) {
-            return false;
-        }
-    } else {
-        host.ocsp = config.ocsp;
-        host.tls_chain_path = config.tls_chain_path;
-        host.tls_key_path = config.tls_key_path;
-    }
-    let paths = member(doc, id, "paths");
-    if !is_mapping(doc, paths) || doc.nodes[paths].first < 0 {
-        return compile_error(result, doc, id, "host requires nonempty paths");
-    }
-    host.header_count = config.header_rewrites.len - host.header_start;
-    var edge = doc.nodes[paths].first;
-    while edge >= 0 {
-        if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
-            return false;
-        }
-        edge = doc.edges[edge].next;
-    }
-    host.path_count = config.paths.len - host.path_start;
-    config.hosts.push(host);
-    return true;
-}
 
 fn compile_config(doc: YamlDocument&, config: Config&) -> ConfigResult {
     clear_config(config);
@@ -385,11 +387,7 @@ fn clear_config(config: Config&) {
     config.paths.clear();
     config.actions.clear();
     clear_backend_config(config);
-    config.header_rewrites.clear();
-    config.header_names.clear();
-    config.header_bytes.clear();
-    config.global_header_start = 0;
-    config.global_header_count = 0;
+    clear_header_rewrites(config);
     config.extensions.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
@@ -452,14 +450,14 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_header_rules(doc, doc.root, config, result) {
         return result;
     }
-    config.global_header_count = config.header_rewrites.len;
+    end_global_header_scope(config);
     if !read_named_pools(doc, config, result)
         || !read_response_identity(doc, config, result)
         || !read_acme(doc, config.acme, result)
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)
         || !read_ticket_settings(doc, config.tickets, result)
         || !read_ocsp_cap(doc, config, result) {
-        return result;
+            return result;
     }
     let listener = member(doc, doc.root, "listen");
     global.has_listener = listener >= 0;

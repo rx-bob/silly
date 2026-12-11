@@ -371,7 +371,11 @@ base, path, query)` joins an approved HTTP/HTTPS base and selected path without 
 or reordering query bytes. Target selection, prefix rewriting, allowlists, credentials,
 status policy and audit logging belong to the application. Redirects remain responses;
 the proxy never follows them automatically. Incoming method and binary body bytes are
-preserved. Ordered header overrides use `ProxyOptions.headers`.
+preserved. Ordered header overrides use `ProxyOptions.headers`, and compiled
+upstream header/cookie rules use `ProxyOptions.header_rules` (or route-scoped
+`ctx.upstream_headers`), running after forwarding metadata (`Via`,
+`X-Forwarded-For`, `X-Forwarded-Proto`) with `Host`, `Authorization`, hop-by-hop,
+`Connection`-nominated tokens, and `Automatic` `Accept-Encoding` protected.
 
 Authorization defaults to removal (`ProxyAuthorization.None`); `Incoming` explicitly
 forwards it, and `Override` uses `authorization_value`. Host defaults to the target URL

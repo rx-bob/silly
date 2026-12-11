@@ -92,6 +92,7 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
         emit_x_forwarded_headers: ctx.app.emit_x_forwarded_headers,
         preserve_x_forwarded_proto: ctx.app.preserve_x_forwarded_proto,
         proxy_protocol: action.proxy_protocol,
+        header_rules: action.header_rules,
         ..
     });
     if result != silly::ResponseError.None {
