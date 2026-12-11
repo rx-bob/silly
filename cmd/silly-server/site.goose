@@ -16,6 +16,7 @@ struct SiteAction {
     proxy_fallback: bool = false,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     forward_close_connection: bool = false,
+    proxy_protocol: bool = false,
 }
 
 const EMPTY_SITE_ACTIONS: SiteAction[0] = [];
@@ -25,6 +26,9 @@ struct SiteApp {
     },
     pools: silly_client::BackendPool[..64] = [],
     actions: const SiteAction[:] = EMPTY_SITE_ACTIONS,
+    emit_via_header: bool = true,
+    emit_x_forwarded_headers: bool = true,
+    preserve_x_forwarded_proto: bool = false,
     mounts: silly::FileMount[>..] = [],
 }
 

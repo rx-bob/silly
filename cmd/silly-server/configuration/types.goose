@@ -127,6 +127,7 @@ struct ActionConfig {
     },
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     forward_close_connection: bool = false,
+    proxy_protocol: bool = false,
     root_path: u8[..4096] = [],
     directory_policy: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     extension_start: i64 = 0,
@@ -138,5 +139,6 @@ struct Settings {
     listing: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     forward_close_connection: bool = false,
+    proxy_protocol: bool = false,
     extensions: silly::StaticExtension[>..] = [],
 }

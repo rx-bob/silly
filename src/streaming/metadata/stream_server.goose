@@ -257,6 +257,7 @@ fn dispatch_stream_route<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: Buff
         logger: ctx.logger,
         route_captures: ctx.route_captures,
         status_source: ctx.status_source,
+        endpoint_cache: ctx.endpoint_cache,
     };
     dispatch_route(driver.lifecycle.plan, typed, H);
     if slot.start.selected && slot.start.defer_headers {

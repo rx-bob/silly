@@ -2,6 +2,7 @@ namespace silly;
 
 import src.observability.status.options;
 import src.observability.status.snapshot;
+import src.server.proxy_protocol.address;
 import src.server.proxy_protocol.types;
 
 enum AttemptDisposition {
@@ -27,6 +28,7 @@ struct Context<A, S> {
     prefix_attempt: bool = false,
     attempt_disposition: AttemptDisposition = AttemptDisposition.Final,
     prefix_suffix_start: i64 = -1,
+    endpoint_cache: EndpointCache? = null,
 }
 
 fn param<A, S>(ctx: Context<A, S> & , name: u8[:]) -> FieldValue {
@@ -47,6 +49,54 @@ fn client_ip<A, S>(ctx: Context<A, S> & ) -> const u8[:] {
 
 fn actual_peer_ip<A, S>(ctx: Context<A, S> & ) -> const u8[:] {
     return ctx.request.actual_peer_addr.text;
+}
+
+fn resolve_forwarding_endpoints<A, S>(ctx: Context<A, S> & , need_peer: bool,
+    need_local: bool) -> ForwardingEndpoints {
+    let cache = ctx.endpoint_cache;
+    if cache {
+        if need_peer && !cache.peer_resolved && ctx.request.client_addr.origin == PeerOrigin.None
+            && cache.socket.fd >= 0 {
+            let os_peer = capture_os_peer(cache.socket);
+            cache.actual_peer_addr = os_peer;
+            cache.client_addr = os_peer;
+            cache.peer_resolved = true;
+        }
+        if need_local && !cache.local_resolved && ctx.request.dst_addr.family == PeerFamily.Unspecified
+            && cache.socket.fd >= 0 {
+            cache.dst_addr = capture_os_local(cache.socket);
+            cache.local_resolved = true;
+        }
+    }
+    let client = if ctx.request.client_addr.origin != PeerOrigin.None {
+        ctx.request.client_addr
+    } else if cache && cache.peer_resolved {
+        cache.client_addr
+    } else {
+        PeerAddress {
+        }
+    };
+    let actual_peer = if ctx.request.actual_peer_addr.origin != PeerOrigin.None {
+        ctx.request.actual_peer_addr
+    } else if cache && cache.peer_resolved {
+        cache.actual_peer_addr
+    } else {
+        PeerAddress {
+        }
+    };
+    let dst = if ctx.request.dst_addr.family != PeerFamily.Unspecified {
+        ctx.request.dst_addr
+    } else if cache && cache.local_resolved {
+        cache.dst_addr
+    } else {
+        PeerAddress {
+        }
+    };
+    return ForwardingEndpoints {
+        client_addr: client,
+        actual_peer_addr: actual_peer,
+        dst_addr: dst,
+    };
 }
 
 fn start_stream<A, S>(ctx: Context<A, S> & , status: i32, state: S) -> ResponseError {

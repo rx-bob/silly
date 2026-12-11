@@ -11,6 +11,12 @@ struct FieldValue {
     value: const u8[:] = "",
 }
 
+enum HttpVersion {
+    Http10,
+    Http11,
+    Http2,
+}
+
 enum BodyError {
     Unavailable,
     Limit,
@@ -35,6 +41,10 @@ struct Request {
     },
     actual_peer_addr: PeerAddress = PeerAddress {
     },
+    dst_addr: PeerAddress = PeerAddress {
+    },
+    http_version: HttpVersion = HttpVersion.Http11,
+    tls: bool = false,
     host: const u8[:] = "",
     host_selection: HostSelection = HostSelection {
     },

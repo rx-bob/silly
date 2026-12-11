@@ -559,39 +559,32 @@ int64_t silly_native_endpoint_text(int32_t family, silly_bytes bytes, silly_byte
     return (int64_t)strlen((char *)output.data);
 }
 
-int64_t silly_native_peer_endpoint(int32_t fd, silly_ints fields, silly_bytes bytes) {
-    if (fields.len < 3 || bytes.len < 16) {
-        return silly_failure(EINVAL);
-    }
-    struct sockaddr_storage addr;
-    socklen_t len = sizeof addr;
-    if (getpeername(fd, (struct sockaddr *)&addr, &len) < 0) {
-        return silly_failure(errno);
-    }
+static int64_t silly_sockaddr_to_fields(
+    const struct sockaddr_storage *addr, socklen_t len, silly_ints fields, silly_bytes bytes) {
     fields.data[0] = 0;
     fields.data[1] = 0;
     fields.data[2] = 0;
-    if (addr.ss_family == AF_INET && len >= sizeof(struct sockaddr_in)) {
-        const struct sockaddr_in *a = (const struct sockaddr_in *)&addr;
+    if (addr->ss_family == AF_INET && len >= sizeof(struct sockaddr_in)) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *)addr;
         fields.data[0] = SILLY_ENDPOINT_IPV4;
         fields.data[1] = (int32_t)ntohs(a->sin_port);
         fields.data[2] = 4;
         memcpy(bytes.data, &a->sin_addr, 4);
         return 0;
     }
-    if (addr.ss_family == AF_INET6 && len >= sizeof(struct sockaddr_in6)) {
-        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&addr;
+    if (addr->ss_family == AF_INET6 && len >= sizeof(struct sockaddr_in6)) {
+        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)addr;
         fields.data[0] = SILLY_ENDPOINT_IPV6;
         fields.data[1] = (int32_t)ntohs(a->sin6_port);
         fields.data[2] = 16;
         memcpy(bytes.data, &a->sin6_addr, 16);
         return 0;
     }
-    if (addr.ss_family == AF_UNIX) {
+    if (addr->ss_family == AF_UNIX) {
         fields.data[0] = 1;
         size_t offset = offsetof(struct sockaddr_un, sun_path);
         if (len > offset) {
-            const struct sockaddr_un *u = (const struct sockaddr_un *)&addr;
+            const struct sockaddr_un *u = (const struct sockaddr_un *)addr;
             size_t avail = (size_t)len - offset;
             if (avail > sizeof(u->sun_path)) {
                 avail = sizeof(u->sun_path);
@@ -608,4 +601,28 @@ int64_t silly_native_peer_endpoint(int32_t fd, silly_ints fields, silly_bytes by
         return 0;
     }
     return 0;
+}
+
+int64_t silly_native_peer_endpoint(int32_t fd, silly_ints fields, silly_bytes bytes) {
+    if (fields.len < 3 || bytes.len < 16) {
+        return silly_failure(EINVAL);
+    }
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof addr;
+    if (getpeername(fd, (struct sockaddr *)&addr, &len) < 0) {
+        return silly_failure(errno);
+    }
+    return silly_sockaddr_to_fields(&addr, len, fields, bytes);
+}
+
+int64_t silly_native_local_endpoint(int32_t fd, silly_ints fields, silly_bytes bytes) {
+    if (fields.len < 3 || bytes.len < 16) {
+        return silly_failure(EINVAL);
+    }
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof addr;
+    if (getsockname(fd, (struct sockaddr *)&addr, &len) < 0) {
+        return silly_failure(errno);
+    }
+    return silly_sockaddr_to_fields(&addr, len, fields, bytes);
 }

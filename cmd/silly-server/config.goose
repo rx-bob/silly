@@ -96,6 +96,9 @@ root struct Config {
     emit_missing_proxy_date: bool = true,
     emit_missing_proxy_date_mark: ConfigMark = ConfigMark {
     },
+    emit_via_header: bool = true,
+    emit_x_forwarded_headers: bool = true,
+    preserve_x_forwarded_proto: bool = false,
 }
 
 struct ConfigResult {

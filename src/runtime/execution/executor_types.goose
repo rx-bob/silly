@@ -26,6 +26,9 @@ struct ExecWork {
     },
     actual_peer_addr: PeerAddress = PeerAddress {
     },
+    dst_addr: PeerAddress = PeerAddress {
+    },
+    tls: bool = false,
     host_selection: HostSelection = HostSelection {
     },
     key: TransferKey,

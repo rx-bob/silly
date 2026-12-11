@@ -86,6 +86,20 @@ fn service_proxy_header(storage: ServerStorage&, options: ServerOptions, index: 
     } else {
         parsed.src
     };
+    connection.dst_addr = if parsed.command == ProxyCommand.Local
+        || parsed.dst.family == PeerFamily.Unspecified {
+        PeerAddress {
+        }
+    } else {
+        parsed.dst
+    };
+    connection.endpoint_cache.peer_resolved = true;
+    connection.endpoint_cache.client_addr = connection.client_addr;
+    connection.endpoint_cache.actual_peer_addr = connection.actual_peer_addr;
+    if connection.dst_addr.family != PeerFamily.Unspecified {
+        connection.endpoint_cache.local_resolved = true;
+        connection.endpoint_cache.dst_addr = connection.dst_addr;
+    }
     if connection.tls_provider != 0 {
         return finish_proxy_header_tls(storage, options, connection, staging, parsed.consumed, now);
     }

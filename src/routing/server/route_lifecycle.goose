@@ -74,6 +74,7 @@ fn dispatch_lifecycle_route<R, A, H>(driver: LifecycleDriver<R, A> & , ctx: Buff
         audit: ctx.audit,
         logger: ctx.logger,
         route_captures: ctx.route_captures,
+        endpoint_cache: ctx.endpoint_cache,
     };
     dispatch_route(driver.plan, typed, H);
 }

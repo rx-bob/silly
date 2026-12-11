@@ -50,6 +50,10 @@ struct Connection {
     },
     actual_peer_addr: PeerAddress = PeerAddress {
     },
+    dst_addr: PeerAddress = PeerAddress {
+    },
+    endpoint_cache: EndpointCache = EndpointCache {
+    },
     generation: u64 = 0,
     poll_generation: u64 = 0,
     request_generation: u64 = 1,
@@ -152,6 +156,8 @@ fn reset_connection(connection: Connection&) {
         socket: connection.socket,
         client_addr: connection.client_addr,
         actual_peer_addr: connection.actual_peer_addr,
+        dst_addr: connection.dst_addr,
+        endpoint_cache: connection.endpoint_cache,
         generation: connection.generation,
         request_generation: connection.request_generation + 1,
         slot: connection.slot,

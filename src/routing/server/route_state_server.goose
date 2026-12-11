@@ -178,6 +178,7 @@ fn dispatch_state_route<R, A, H, C>(driver: RouteDriver<R, A> & , ctx: BufferedC
         logger: ctx.logger,
         route_captures: ctx.route_captures,
         stream_start: ctx.stream_start,
+        endpoint_cache: ctx.endpoint_cache,
     };
     dispatch_route_with_cleanup(driver.plan, typed, H, C);
 }

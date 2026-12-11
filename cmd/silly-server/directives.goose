@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[33] = [
+const DIRECTIVES: DirectiveEntry[37] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -140,6 +140,16 @@ const DIRECTIVES: DirectiveEntry[33] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "proxy.emit-via-header",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.emit-x-forwarded-headers",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "proxy.forward.close-connection",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
@@ -148,6 +158,16 @@ const DIRECTIVES: DirectiveEntry[33] = [
         name: "proxy.pools",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "proxy.preserve-x-forwarded-proto",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.proxy-protocol",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "proxy.reverse.url",

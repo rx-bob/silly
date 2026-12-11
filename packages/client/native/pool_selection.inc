@@ -29,8 +29,8 @@ static void backend_plan(struct client_slot *slot) {
     if (slot->direct_backend && slot->lease.terminal) {
         silly_pool_recycle(&slot->lease);
     }
-    for (int i = 0;
-        slot->keepalive_timeout_ms > 0 && client_pool.idle_count && i < 3 * client_pool.options[0];
+    for (int i = 0; !slot->proxy_protocol && slot->keepalive_timeout_ms > 0 && client_pool.idle_count &&
+        i < 3 * client_pool.options[0];
         ++i) {
         struct backend_ticket *ticket = &client_pool.tickets[i];
         if (ticket->pool != pool || ticket->member < 0 ||

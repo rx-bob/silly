@@ -106,6 +106,9 @@ fn install_accepted_connection(connections: Connection[:], accepted: AcceptedSoc
         tls_provider: provider,
         tls_session: session,
         socket: descriptor,
+        endpoint_cache: EndpointCache {
+            socket: descriptor,
+        },
         generation: connections[index].generation + 1,
         phase: phase,
         active_ms: now,

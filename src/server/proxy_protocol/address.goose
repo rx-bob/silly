@@ -300,6 +300,28 @@ fn parse_ipv6_bytes(input: u8[:], raw: u8[:]) -> bool {
     return true;
 }
 
+fn decode_endpoint_fields(fields: i32[:], raw: u8[:], origin: PeerOrigin) -> PeerAddress {
+    let family = fields[0];
+    let port = fields[1] as u16;
+    let raw_len = fields[2] as i64;
+    if family == 4 && raw_len == 4 {
+        return peer_address_ipv4(raw[..4], port, origin);
+    }
+    if family == 6 && raw_len == 16 {
+        return peer_address_ipv6(raw[..16], port, origin);
+    }
+    if family == 1 {
+        let len = if raw_len > 0 && raw_len <= 108 {
+            raw_len
+        } else {
+            0
+        };
+        return peer_address_unix(raw[..len], origin);
+    }
+    return PeerAddress {
+    };
+}
+
 fn capture_os_peer(socket: silly_transport::Descriptor) -> PeerAddress {
     if socket.fd < 0 {
         return PeerAddress {
@@ -312,23 +334,20 @@ fn capture_os_peer(socket: silly_transport::Descriptor) -> PeerAddress {
         return PeerAddress {
         };
     }
-    let family = fields[0];
-    let port = fields[1] as u16;
-    let raw_len = fields[2] as i64;
-    if family == 4 && raw_len == 4 {
-        return peer_address_ipv4(raw[..4], port, PeerOrigin.OsPeer);
-    }
-    if family == 6 && raw_len == 16 {
-        return peer_address_ipv6(raw[..16], port, PeerOrigin.OsPeer);
-    }
-    if family == 1 {
-        let len = if raw_len > 0 && raw_len <= 108 {
-            raw_len
-        } else {
-            0
+    return decode_endpoint_fields(fields, raw, PeerOrigin.OsPeer);
+}
+
+fn capture_os_local(socket: silly_transport::Descriptor) -> PeerAddress {
+    if socket.fd < 0 {
+        return PeerAddress {
         };
-        return peer_address_unix(raw[..len], PeerOrigin.OsPeer);
     }
-    return PeerAddress {
-    };
+    var fields: i32[3] = [0; 3];
+    var raw: u8[108] = [0; 108];
+    let res = silly_transport::local_endpoint(socket, fields, raw);
+    if res.status != silly_transport::IoStatus.Ready {
+        return PeerAddress {
+        };
+    }
+    return decode_endpoint_fields(fields, raw, PeerOrigin.OsPeer);
 }

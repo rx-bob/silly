@@ -71,6 +71,9 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
         listener_id: request.completion.listener_id,
         client_addr: request.client_addr,
         actual_peer_addr: request.actual_peer_addr,
+        dst_addr: request.dst_addr,
+        http_version: HttpVersion.Http2,
+        tls: request.tls,
         host: driver_selected_host(driver, request.admission.host),
         host_selection: request.admission.host,
         route_id: request.admission.route_id,
@@ -99,6 +102,7 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
             request: app_request,
             streaming_input: false,
             queued_outcome: ExecutionOutcome.None,
+            endpoint_cache: session.endpoint_cache,
         }, H, default_response_error, O) {
         cancel_stream_slot(slot, F);
         h2_reset_request(storage.http2, session, key.stream_id, 2, driver, storage.hooks, O);

@@ -35,6 +35,9 @@ extern fn silly_client_finish(epoch: i64) -> i64;
 extern fn silly_client_request(epoch: i64, url: const u8[:], method: const u8[:],
     headers: const u8[:], body: const u8[:], options: const i64[:]) -> i64;
 
+extern fn silly_client_request_with_proxy(owner: const i64[:], url: const u8[:],
+    method: const u8[:], headers: const u8[:], body: const u8[:], options: const i64[:]) -> i64;
+
 extern fn silly_client_upload(epoch: i64, token: i64, bytes: const u8[:]) -> i64;
 
 extern fn silly_client_upload_end(epoch: i64, token: i64) -> i64;

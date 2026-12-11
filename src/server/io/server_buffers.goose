@@ -11,6 +11,7 @@ import src.server.core.server_loop;
 import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_body;
+import src.server.io.server_request;
 import src.server.policy.server_request_errors;
 import src.streaming.stream_flow.stream_stage;
 
@@ -52,29 +53,7 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
         request_head_error(connection, buffers, options, parsed.result, E);
         return;
     }
-    let request = Request {
-        server_timing: connection.response_policy.server_timing,
-        listener_id: connection.listener_id,
-        client_addr: connection.client_addr,
-        actual_peer_addr: connection.actual_peer_addr,
-        host: driver_selected_host(driver, connection.host_selection),
-        host_selection: connection.host_selection,
-        route_id: connection.completion.route_id,
-        raw_suffix_start: connection.completion.raw_suffix_start,
-        method: parsed.method,
-        target: parsed.target,
-        headers: fields,
-        header_index: index,
-        body_framing: parsed.framing,
-        body_state: if connection.streamed_input {
-            RequestBody.Streamed
-        } else {
-            RequestBody.Buffered {
-                bytes: buffers.request[..connection.request_bytes],
-            }
-        },
-        ..
-    };
+    let request = build_buffered_request(connection, buffers, parsed, fields, index, driver);
     let wire_options = ResponseWireOptions {
         http_minor: parsed.http_minor,
         request_method: parsed.method,
@@ -168,6 +147,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         audit: connection.completion,
         logger: options.resolved_logger,
         status_source: buffers.hooks.status_source,
+        endpoint_cache: connection.endpoint_cache,
     };
     if !permit_inline(driver) {
         release_connection(connection);

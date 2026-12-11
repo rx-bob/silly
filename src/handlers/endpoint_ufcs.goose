@@ -40,3 +40,8 @@ fn client_ip<A, S>(ctx: silly::Context<A, S> & ) -> const u8[:] {
 fn actual_peer_ip<A, S>(ctx: silly::Context<A, S> & ) -> const u8[:] {
     return silly::actual_peer_ip(ctx);
 }
+
+fn resolve_forwarding_endpoints<A, S>(ctx: silly::Context<A, S> & , need_peer: bool,
+    need_local: bool) -> silly::ForwardingEndpoints {
+    return silly::resolve_forwarding_endpoints(ctx, need_peer, need_local);
+}

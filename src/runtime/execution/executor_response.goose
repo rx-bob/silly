@@ -46,16 +46,17 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
     return execute_h1_lane_work(start, work, driver, hooks, date_cache, H, L, E);
 }
 
-fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
-    hooks: HookState&, date_cache: ResponseDateCache[:]) -> LaneReply {
-    let options = lane_server_options(start);
-    var head: u8[16384] = [0; 16384];
-    var body: u8[65536] = [0; 65536];
-    var staging: u8[1] = [0];
+fn init_lane_connection(start: LaneStart, work: ExecWork) -> Connection {
     var connection = Connection {
         listener_id: work.listener_id,
+        tls_provider: if work.tls {
+            1
+        } else {
+            0
+        },
         client_addr: work.client_addr,
         actual_peer_addr: work.actual_peer_addr,
+        dst_addr: work.dst_addr,
         request_bytes: work.body.len,
         close_after_reply: work.close_after_reply,
         completion: work.completion,
@@ -64,13 +65,23 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         rewrite_leaf: work.rewrite_leaf,
         ..
     };
+    connection.informational.lane_key = work.key;
+    connection.informational.lane_wake = start.owner_writers[work.key.owner];
+    connection.completion.execution = ExecutionOutcome.Completed;
+    return connection;
+}
+
+fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
+    hooks: HookState&, date_cache: ResponseDateCache[:]) -> LaneReply {
+    let options = lane_server_options(start);
+    var head: u8[16384] = [0; 16384];
+    var body: u8[65536] = [0; 65536];
+    var staging: u8[1] = [0];
+    var connection = init_lane_connection(start, work);
     var timing: TimingFacts[1] = [work.timing];
     if work.response_policy.server_timing != ServerTiming.Off {
         connection.timing = timing;
     }
-    connection.informational.lane_key = work.key;
-    connection.informational.lane_wake = start.owner_writers[work.key.owner];
-    connection.completion.execution = ExecutionOutcome.Completed;
     scan_head(connection.scan, work.head, options.limits);
     var input = work.head;
     var request = work.body;
@@ -141,6 +152,13 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
         listener_id: connection.listener_id,
         client_addr: connection.client_addr,
         actual_peer_addr: connection.actual_peer_addr,
+        dst_addr: connection.dst_addr,
+        http_version: if parsed.http_minor == 0 {
+            HttpVersion.Http10
+        } else {
+            HttpVersion.Http11
+        },
+        tls: connection.tls_provider != 0,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,

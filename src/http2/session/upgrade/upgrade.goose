@@ -202,6 +202,24 @@ fn h2c_decode_head(head: H2UpgradeHead, settings: http2_wire::ConnectionSettings
     return H2UpgradeResult.Reserved;
 }
 
+fn h2c_init_session(session: H2ConnectionState&, connection: Connection&,
+    settings: http2_wire::ConnectionSettings) {
+    session = H2ConnectionState {
+        generation: connection.generation,
+        limits: connection.http2_limits,
+        settings: settings,
+        streams: H2StreamConnection {
+            slot: connection.slot,
+            generation: connection.generation,
+            max_streams: connection.http2_limits.max_streams,
+            initial_send: settings.initial_window_size,
+            ..
+        },
+        endpoint_cache: connection.endpoint_cache,
+        ..
+    };
+}
+
 fn h2c_reserve<D>(owner: H2OwnerStorage&, connection: Connection&, buffers: ConnectionBuffers,
     options: ServerOptions, head: H2UpgradeHead, driver: D&) -> H2UpgradeResult {
     if !connection.h2_allowed || !connection.allow_h2c_upgrade || connection.tls_provider != 0
@@ -225,19 +243,7 @@ fn h2c_reserve<D>(owner: H2OwnerStorage&, connection: Connection&, buffers: Conn
     if session.generation != 0 {
         return H2UpgradeResult.Fallback;
     }
-    session = H2ConnectionState {
-        generation: connection.generation,
-        limits: connection.http2_limits,
-        settings: settings,
-        streams: H2StreamConnection {
-            slot: connection.slot,
-            generation: connection.generation,
-            max_streams: connection.http2_limits.max_streams,
-            initial_send: settings.initial_window_size,
-            ..
-        },
-        ..
-    };
+    h2c_init_session(session, connection, settings);
     let key = h2_stream_open(owner.streams, session.streams, connection.slot, connection.generation, 1);
     if key.slot < 0 {
         session.generation = 0;

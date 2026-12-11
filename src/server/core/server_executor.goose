@@ -49,6 +49,8 @@ fn queue_execution<R, A>(driver: LifecycleDriver<R, A> & , connection: Connectio
         listener_id: connection.listener_id,
         client_addr: connection.client_addr,
         actual_peer_addr: connection.actual_peer_addr,
+        dst_addr: connection.dst_addr,
+        tls: connection.tls_provider != 0,
         host_selection: connection.host_selection,
         key: TransferKey {
             owner: executor.owner,
