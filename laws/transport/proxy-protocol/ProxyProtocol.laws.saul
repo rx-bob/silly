@@ -1,0 +1,77 @@
+# phase: 0 Init, 1 ProxyHeader, 2 TlsHandshake, 3 HttpReady, 4 Closed
+# outcome: 0 NeedMore, 1 CompleteProxy, 2 Invalid, 3 EofOrTimeout, 4 CompleteLocal
+# peer_kind: 0 None, 1 OsPeer, 2 AssertedIp, 3 AssertedUnix
+machine ProxyProtocol
+  field phase: Nat
+  field proxy_enabled: Bool
+  field tls: Bool
+  field proxy_parsed: Bool
+  field tls_started: Bool
+  field http_started: Bool
+  field prefix_bio: Bool
+  field actual_peer: Nat
+  field client_peer: Nat
+  field bytes_written: Nat
+
+  init()
+  action accept(proxy_enabled: Bool, tls: Bool, os_peer: Nat)
+  action feed_proxy(outcome: Nat, asserted_peer: Nat, has_trailing: Bool)
+  action start_tls()
+  action start_http()
+
+  law :disabled_bypass do |s: ProxyProtocol, proxy_enabled: Bool, tls: Bool, os_peer: Nat|
+    case s.accept(proxy_enabled, tls, os_peer)
+    when StepResult.accepted(n) then implies not proxy_enabled, n.phase != 1 and not n.proxy_parsed and not n.prefix_bio
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :pre_tls_http_isolation do |s: ProxyProtocol, outcome: Nat, asserted_peer: Nat, has_trailing: Bool|
+    case s.feed_proxy(outcome, asserted_peer, has_trailing)
+    when StepResult.accepted(n) then implies n.phase == 1, not n.tls_started and not n.http_started
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :fail_closed_rejection do |s: ProxyProtocol, outcome: Nat, asserted_peer: Nat, has_trailing: Bool|
+    case s.feed_proxy(outcome, asserted_peer, has_trailing)
+    when StepResult.accepted(n) then implies outcome == 2 or outcome == 3, n.phase == 4 and not n.tls_started and not n.http_started and n.bytes_written == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :actual_peer_preservation do |s: ProxyProtocol, outcome: Nat, asserted_peer: Nat, has_trailing: Bool|
+    case s.feed_proxy(outcome, asserted_peer, has_trailing)
+    when StepResult.accepted(n) then n.actual_peer == s.actual_peer
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :local_unknown_retention do |s: ProxyProtocol, outcome: Nat, asserted_peer: Nat, has_trailing: Bool|
+    case s.feed_proxy(outcome, asserted_peer, has_trailing)
+    when StepResult.accepted(n) then if outcome == 4 then n.client_peer == s.actual_peer and n.proxy_parsed else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :proxy_asserted_identity do |s: ProxyProtocol, outcome: Nat, asserted_peer: Nat, has_trailing: Bool|
+    case s.feed_proxy(outcome, asserted_peer, has_trailing)
+    when StepResult.accepted(n) then if outcome == 1 then n.client_peer == asserted_peer and n.proxy_parsed else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :tls_prefix_bio_only_when_trailing do |s: ProxyProtocol, outcome: Nat, asserted_peer: Nat, has_trailing: Bool|
+    case s.feed_proxy(outcome, asserted_peer, has_trailing)
+    when StepResult.accepted(n) then implies n.prefix_bio, s.tls and has_trailing and (outcome == 1 or outcome == 4)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :terminal_irreversibility do |s: ProxyProtocol, outcome: Nat, asserted_peer: Nat, has_trailing: Bool|
+    case s.feed_proxy(outcome, asserted_peer, has_trailing)
+    when StepResult.accepted(n) then s.phase == 1 and n.phase != 0
+    when StepResult.rejected(_) then true
+    end
+  end
+end
