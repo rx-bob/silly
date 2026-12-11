@@ -316,7 +316,7 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
 }
 
 fn header_rewrite_leaf<R>(plan: RoutePlan<R>, scope: i64, route_id: i64, path: u8[:]) -> i64 {
-    if plan.rewrite_selections.len == 0 {
+    if plan.rewrite_selections.len == 0 && plan.upstream_rewrite_selections.len == 0 {
         return -1;
     }
     if route_id >= 0 && route_id < plan.rewrite_route_scopes.len {

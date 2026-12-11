@@ -1,8 +1,9 @@
-import.cors_types;
-import.header_rewrite.header_rewrite;
-import.header_rewrite.header_rewrite_types;
-import.response_policy;
-import.response_policy_types;
+import .cors_types;
+import .header_rewrite.header_rewrite;
+import .header_rewrite.header_rewrite_types;
+import .header_rewrite.upstream_rules;
+import .response_policy;
+import .response_policy_types;
 import src.routing.types.route_types;
 
 fn cors<R>(router: silly::Router<R>&, policy: silly::CorsPolicy) {
@@ -23,15 +24,77 @@ fn server_timing<R>(router: silly::Router<R>&, mode: silly::ServerTiming) {
 
 fn rewrite_header<R>(router: silly::Router<R>&, operation: silly::HeaderRewrite,
     name: u8[:], value: u8[:], phase: silly::HeaderRewritePhase = silly::HeaderRewritePhase.Final) {
-    silly::rewrite_header(router, operation, name, value, phase);
-}
+        silly::rewrite_header(router, operation, name, value, phase);
+    }
 
 fn remove_header<R>(router: silly::Router<R>&, name: u8[:],
     phase: silly::HeaderRewritePhase = silly::HeaderRewritePhase.Final) {
-    silly::remove_header(router, name, phase);
-}
+        silly::remove_header(router, name, phase);
+    }
 
 fn retain_headers<R>(router: silly::Router<R>&, names: const u8[:][:],
     phase: silly::HeaderRewritePhase = silly::HeaderRewritePhase.Final) {
-    silly::retain_headers(router, names, phase);
+        silly::retain_headers(router, names, phase);
+    }
+
+fn proxy_rewrite_header<R>(router: silly::Router<R>&, operation: silly::HeaderRewrite,
+    name: u8[:], value: u8[:]) {
+        silly::proxy_rewrite_header(router, operation, name, value);
+    }
+
+fn proxy_remove_header<R>(router: silly::Router<R>&, name: u8[:]) {
+    silly::proxy_remove_header(router, name);
+}
+
+fn proxy_retain_headers<R>(router: silly::Router<R>&, names: const u8[:][:]) {
+    silly::proxy_retain_headers(router, names);
+}
+
+fn proxy_remove_cookies<R>(router: silly::Router<R>&, names: const u8[:][:]) {
+    silly::proxy_remove_cookies(router, names);
+}
+
+fn proxy_retain_cookies<R>(router: silly::Router<R>&, names: const u8[:][:]) {
+    silly::proxy_retain_cookies(router, names);
+}
+
+fn add(rules: silly::UpstreamHeaderRules&, name: u8[:], value: u8[:]) {
+    silly::upstream_rules_field(rules, silly::HeaderRewrite.Add, name, value);
+}
+
+fn append(rules: silly::UpstreamHeaderRules&, name: u8[:], value: u8[:]) {
+    silly::upstream_rules_field(rules, silly::HeaderRewrite.Append, name, value);
+}
+
+fn merge(rules: silly::UpstreamHeaderRules&, name: u8[:], value: u8[:]) {
+    silly::upstream_rules_field(rules, silly::HeaderRewrite.Merge, name, value);
+}
+
+fn set(rules: silly::UpstreamHeaderRules&, name: u8[:], value: u8[:]) {
+    silly::upstream_rules_field(rules, silly::HeaderRewrite.Set, name, value);
+}
+
+fn set_if_empty(rules: silly::UpstreamHeaderRules&, name: u8[:], value: u8[:]) {
+    silly::upstream_rules_field(rules, silly::HeaderRewrite.SetIfEmpty, name, value);
+}
+
+fn unset(rules: silly::UpstreamHeaderRules&, name: u8[:]) {
+    let names: const u8[:][1] = [name];
+    silly::upstream_rules_name_list(rules, silly::HeaderRewrite.Unset, names, false, true);
+}
+
+fn unset_unless(rules: silly::UpstreamHeaderRules&, names: const u8[:][:]) {
+    silly::upstream_rules_name_list(rules, silly::HeaderRewrite.UnsetUnless, names, false, true);
+}
+
+fn unset_cookies(rules: silly::UpstreamHeaderRules&, names: const u8[:][:]) {
+    silly::upstream_rules_name_list(rules, silly::HeaderRewrite.CookieUnset, names, true, false);
+}
+
+fn unset_cookies_unless(rules: silly::UpstreamHeaderRules&, names: const u8[:][:]) {
+    silly::upstream_rules_name_list(rules, silly::HeaderRewrite.CookieUnsetUnless, names, true, false);
+}
+
+fn program(rules: silly::UpstreamHeaderRules&) -> silly::HeaderRewriteProgram {
+    return silly::upstream_rules_program(rules);
 }

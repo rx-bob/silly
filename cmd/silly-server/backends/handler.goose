@@ -64,6 +64,7 @@ fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAc
         prefix_attempt: ctx.prefix_attempt,
         prefix_suffix_start: ctx.prefix_suffix_start,
         endpoint_cache: ctx.endpoint_cache,
+        upstream_headers: ctx.upstream_headers,
         ..
     };
     silly::endpoint(leaf, action.mount, handle_site);
@@ -83,16 +84,16 @@ fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & 
 
 fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , action: SiteAction) {
     let result = silly_client::proxy_response(ctx, silly_client::ProxyOptions {
-            client: ctx.app.client,
-            pool: ctx.app.pools[action.pool],
-            keepalive_timeout_ms: action.keepalive_timeout_ms,
-            forward_close_connection: action.forward_close_connection,
-            emit_via_header: ctx.app.emit_via_header,
-            emit_x_forwarded_headers: ctx.app.emit_x_forwarded_headers,
-            preserve_x_forwarded_proto: ctx.app.preserve_x_forwarded_proto,
-            proxy_protocol: action.proxy_protocol,
-            ..
-        });
+        client: ctx.app.client,
+        pool: ctx.app.pools[action.pool],
+        keepalive_timeout_ms: action.keepalive_timeout_ms,
+        forward_close_connection: action.forward_close_connection,
+        emit_via_header: ctx.app.emit_via_header,
+        emit_x_forwarded_headers: ctx.app.emit_x_forwarded_headers,
+        preserve_x_forwarded_proto: ctx.app.preserve_x_forwarded_proto,
+        proxy_protocol: action.proxy_protocol,
+        ..
+    });
     if result != silly::ResponseError.None {
         silly::fail_response(ctx.response, result);
     }
@@ -117,6 +118,7 @@ fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteA
         prefix_attempt: ctx.prefix_attempt,
         prefix_suffix_start: ctx.prefix_suffix_start,
         endpoint_cache: ctx.endpoint_cache,
+        upstream_headers: ctx.upstream_headers,
         ..
     };
     prepare_pool_response(leaf, action);

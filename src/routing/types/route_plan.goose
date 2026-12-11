@@ -58,7 +58,7 @@ fn sort_host_bindings<R>(router: Router<R>&) {
 
 fn build_host_listeners<R>(router: Router<R>&) -> ListenerHostIndex[HOST_LISTENERS_MAX] {
     var listeners: ListenerHostIndex[HOST_LISTENERS_MAX] = [ListenerHostIndex {
-        }; HOST_LISTENERS_MAX];
+    }; HOST_LISTENERS_MAX];
     for listener_id in HOST_LISTENERS_MAX {
         let def = router.listener_defaults[listener_id];
         listeners[listener_id].default_scope = def;
@@ -98,6 +98,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         router.host_scopes[scope].prefix_count += 1;
     }
     prepare_header_rewrites(router);
+    prepare_upstream_header_rewrites(router);
     let access = prepare_access_logs(router);
     sort_host_bindings(router);
     let host_listeners = build_host_listeners(router);
@@ -118,6 +119,8 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         early_fields: router.early_fields,
         rewrite_commands: router.rewrite_commands,
         rewrite_selections: router.rewrite_selections,
+        upstream_rewrite_commands: router.upstream_rewrite_commands,
+        upstream_rewrite_selections: router.upstream_rewrite_selections,
         rewrite_path_scopes: router.access_log_path_scopes,
         rewrite_route_scopes: router.access_log_route_scopes,
         prefix_actions: router.prefix_actions,

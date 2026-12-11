@@ -213,6 +213,9 @@ root struct Router<R> {
     rewrite_declarations: HeaderRewriteDeclaration[>..] = [],
     rewrite_commands: HeaderRewriteCommand[>..] = [],
     rewrite_selections: HeaderRewriteSelection[>..] = [],
+    upstream_rewrite_declarations: HeaderRewriteDeclaration[>..] = [],
+    upstream_rewrite_commands: HeaderRewriteCommand[>..] = [],
+    upstream_rewrite_selections: HeaderRewriteSelection[>..] = [],
 }
 struct RoutePlan<R> {
     server_timing_enabled: bool = false,
@@ -227,6 +230,8 @@ struct RoutePlan<R> {
     early_fields: const HeaderField[:] = EMPTY_INFORMATIONAL_FIELDS,
     rewrite_commands: const HeaderRewriteCommand[:] = EMPTY_HEADER_REWRITE_COMMANDS,
     rewrite_selections: const HeaderRewriteSelection[:] = EMPTY_HEADER_REWRITE_SELECTIONS,
+    upstream_rewrite_commands: const HeaderRewriteCommand[:] = EMPTY_HEADER_REWRITE_COMMANDS,
+    upstream_rewrite_selections: const HeaderRewriteSelection[:] = EMPTY_HEADER_REWRITE_SELECTIONS,
     rewrite_path_scopes: const AccessLogPathScope[:] = EMPTY_ACCESS_LOG_PATH_SCOPES,
     rewrite_route_scopes: const i64[:] = EMPTY_ACCESS_LOG_ROUTE_SCOPES,
     prefix_actions: const R[:],
@@ -236,7 +241,7 @@ struct RoutePlan<R> {
     host_scopes: const HostScope[:] = EMPTY_HOST_SCOPES,
     host_bindings: const HostBinding[:] = EMPTY_HOST_BINDINGS,
     host_listeners: ListenerHostIndex[HOST_LISTENERS_MAX] = [ListenerHostIndex {
-        }; HOST_LISTENERS_MAX],
+    }; HOST_LISTENERS_MAX],
 }
 
 struct HostScopeRegistry {
