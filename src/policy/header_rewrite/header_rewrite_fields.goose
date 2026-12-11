@@ -1,7 +1,8 @@
 namespace silly;
 
-import.header_rewrite;
-import.header_rewrite_types;
+import .cookie_filter;
+import .header_rewrite;
+import .header_rewrite_types;
 import src.http.core.http_headers;
 import src.http.response.http_writer;
 import src.limits;
@@ -58,13 +59,13 @@ fn rewrite_operand(source: HeaderRewriteSource, start: i64, bytes: i64) -> Heade
 
 fn rewrite_operand_bytes(sources: HeaderRewriteSources, scratch: u8[:],
     operand: HeaderRewriteOperand) -> const u8[:] {
-    let bytes = match operand.source {
-        Input => sources.input,
-        Plan => sources.plan,
-        Scratch => scratch,
-    };
-    return bytes[operand.start..operand.start + operand.bytes];
-}
+        let bytes = match operand.source {
+            Input => sources.input,
+            Plan => sources.plan,
+            Scratch => scratch,
+        };
+        return bytes[operand.start..operand.start + operand.bytes];
+    }
 
 fn rewrite_field_view(sources: HeaderRewriteSources, scratch: u8[:], field: HeaderRewriteField) -> HeaderView {
     return HeaderView {
@@ -124,9 +125,9 @@ fn rewrite_stage_input(work: HeaderRewriteWork&, fields: HeaderField[:], bytes: 
         used += count;
         if index < heads {
             work.fields.push(HeaderRewriteField {
-                    name: rewrite_operand(HeaderRewriteSource.Input, field.name_start, field.name_bytes),
-                    value: rewrite_operand(HeaderRewriteSource.Input, field.value_start, field.value_bytes),
-                });
+                name: rewrite_operand(HeaderRewriteSource.Input, field.name_start, field.name_bytes),
+                value: rewrite_operand(HeaderRewriteSource.Input, field.value_start, field.value_bytes),
+            });
             work.live_count += 1;
         } else {
             work.trailer_bytes += count;
@@ -143,8 +144,8 @@ fn rewrite_validate_live(work: HeaderRewriteWork&) -> ResponseError {
     for field in work.fields[..work.live_count] {
         if !rewrite_fits(field.name.bytes, field.value.bytes, work.limits.header_bytes_max - used,
             work.limits.header_line_bytes_max) {
-            return ResponseError.HeaderBytesLimit;
-        }
+                return ResponseError.HeaderBytesLimit;
+            }
         used += field.name.bytes + field.value.bytes;
     }
     return ResponseError.None;
@@ -160,23 +161,24 @@ fn rewrite_first(work: HeaderRewriteWork&, sources: HeaderRewriteSources, name: 
     return -1;
 }
 
-fn rewrite_remove(work: HeaderRewriteWork&, sources: HeaderRewriteSources, name: u8[:], retain: bool) {
-    var next: i64 = 0;
-    for index in work.live_count {
-        let field = work.fields[index];
-        let field_name = rewrite_operand_bytes(sources, work.scratch, field.name);
-        let keep = if retain {
-            header_rewrite_protected(field_name) || header_rewrite_token(name, field_name)
-        } else {
-            !header_name_equal(field_name, name)
-        };
-        if keep {
-            work.fields[next] = field;
-            next += 1;
+fn rewrite_remove(work: HeaderRewriteWork&, sources: HeaderRewriteSources, name: u8[:],
+    retain: bool, policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) {
+        var next: i64 = 0;
+        for index in work.live_count {
+            let field = work.fields[index];
+            let field_name = rewrite_operand_bytes(sources, work.scratch, field.name);
+            let keep = if retain {
+                header_rewrite_protected_for(field_name, policy) || header_rewrite_token(name, field_name)
+            } else {
+                !header_name_equal(field_name, name)
+            };
+            if keep {
+                work.fields[next] = field;
+                next += 1;
+            }
         }
+        work.live_count = next;
     }
-    work.live_count = next;
-}
 
 fn rewrite_add(work: HeaderRewriteWork&, command: HeaderRewriteCommand) -> ResponseError {
     if work.live_count >= work.limits.header_count_max - work.trailer_count {
@@ -197,106 +199,139 @@ fn rewrite_add(work: HeaderRewriteWork&, command: HeaderRewriteCommand) -> Respo
 
 fn rewrite_join(work: HeaderRewriteWork&, sources: HeaderRewriteSources, index: i64,
     command: HeaderRewriteCommand) -> ResponseError {
-    var field = work.fields[index];
-    let limit = work.limits.header_bytes_max;
-    let separator = if field.value.bytes == 0 {
-        0
-    } else {
-        2
-    };
-    if field.value.bytes > limit || separator > limit - field.value.bytes
-        || command.value_bytes > limit - field.value.bytes - separator {
-        return ResponseError.HeaderBytesLimit;
+        var field = work.fields[index];
+        let limit = work.limits.header_bytes_max;
+        let separator = if field.value.bytes == 0 {
+            0
+        } else {
+            2
+        };
+        if field.value.bytes > limit || separator > limit - field.value.bytes
+            || command.value_bytes > limit - field.value.bytes - separator {
+                return ResponseError.HeaderBytesLimit;
+        }
+        let length = field.value.bytes + separator + command.value_bytes;
+        if work.scratch.len > 9223372036854775807 - length {
+            return ResponseError.HeaderBytesLimit;
+        }
+        let start = work.scratch.len;
+        if field.value.bytes == 0 {
+            field.value = rewrite_operand(HeaderRewriteSource.Plan, command.value_start, command.value_bytes);
+        } else {
+            var joined: u8[..] = [..length];
+            joined.append(rewrite_operand_bytes(sources, work.scratch, field.value));
+            joined.append(", ");
+            joined.append(sources.plan[command.value_start..command.value_start + command.value_bytes]);
+            work.scratch.append(joined);
+            field.value = rewrite_operand(HeaderRewriteSource.Scratch, start, length);
+        }
+        work.fields[index] = field;
+        return ResponseError.None;
     }
-    let length = field.value.bytes + separator + command.value_bytes;
-    if work.scratch.len > 9223372036854775807 - length {
-        return ResponseError.HeaderBytesLimit;
-    }
-    let start = work.scratch.len;
-    if field.value.bytes == 0 {
-        field.value = rewrite_operand(HeaderRewriteSource.Plan, command.value_start, command.value_bytes);
-    } else {
-        var joined: u8[..] = [..length];
-        joined.append(rewrite_operand_bytes(sources, work.scratch, field.value));
-        joined.append(", ");
-        joined.append(sources.plan[command.value_start..command.value_start + command.value_bytes]);
-        work.scratch.append(joined);
-        field.value = rewrite_operand(HeaderRewriteSource.Scratch, start, length);
-    }
-    work.fields[index] = field;
-    return ResponseError.None;
-}
 
-fn rewrite_step(work: HeaderRewriteWork&, sources: HeaderRewriteSources,
-    command: HeaderRewriteCommand) -> ResponseError {
-    let name = sources.plan[command.name_start..command.name_start + command.name_bytes];
-    let value = sources.plan[command.value_start..command.value_start + command.value_bytes];
-    if command.operation == HeaderRewrite.Unset || command.operation == HeaderRewrite.UnsetUnless {
-        rewrite_remove(work, sources, name, command.operation == HeaderRewrite.UnsetUnless);
-        return ResponseError.None;
-    }
-    if command.operation == HeaderRewrite.Set {
-        rewrite_remove(work, sources, name, false);
-        return rewrite_add(work, command);
-    }
-    if command.operation == HeaderRewrite.Add {
-        return rewrite_add(work, command);
-    }
-    let index = rewrite_first(work, sources, name);
-    if index < 0 {
-        return rewrite_add(work, command);
-    }
-    if command.operation == HeaderRewrite.SetIfEmpty {
-        return ResponseError.None;
-    }
-    if command.operation == HeaderRewrite.Merge {
-        let old = rewrite_operand_bytes(sources, work.scratch, work.fields[index].value);
-        if header_rewrite_token(old, value) {
+fn rewrite_command_allowed(command: HeaderRewriteCommand, name: u8[:],
+    policy: HeaderRewritePolicy) -> ResponseError {
+        if command.operation == HeaderRewrite.CookieUnset
+            || command.operation == HeaderRewrite.CookieUnsetUnless {
+                if policy != HeaderRewritePolicy.UpstreamRequest
+                    || !header_rewrite_token_list_valid(name, policy, true) {
+                        return ResponseError.InvalidHeader;
+                }
+                return ResponseError.None;
+        }
+        if command.operation == HeaderRewrite.UnsetUnless {
+            if !header_rewrite_token_list_valid(name, policy, false) {
+                return ResponseError.InvalidHeader;
+            }
             return ResponseError.None;
         }
-    }
-    return rewrite_join(work, sources, index, command);
-}
-
-fn rewrite_run(work: HeaderRewriteWork&, sources: HeaderRewriteSources,
-    commands: HeaderRewriteCommand[:]) -> ResponseError {
-    for command in commands {
-        let offsets = HeaderField {
-            name_start: command.name_start,
-            name_bytes: command.name_bytes,
-            value_start: command.value_start,
-            value_bytes: command.value_bytes,
-        };
-        if !valid_response_offsets(offsets, sources.plan.len) {
+        if !header_rewrite_name_valid(name, policy) {
             return ResponseError.InvalidHeader;
         }
-        let error = rewrite_step(work, sources, command);
-        if error != ResponseError.None {
-            return error;
-        }
-        let live_error = rewrite_validate_live(work);
-        if live_error != ResponseError.None {
-            return live_error;
-        }
+        return ResponseError.None;
     }
-    return ResponseError.None;
-}
+
+fn rewrite_step(work: HeaderRewriteWork&, sources: HeaderRewriteSources,
+    command: HeaderRewriteCommand,
+    policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) -> ResponseError {
+        let name = sources.plan[command.name_start..command.name_start + command.name_bytes];
+        let value = sources.plan[command.value_start..command.value_start + command.value_bytes];
+        let allowed = rewrite_command_allowed(command, name, policy);
+        if allowed != ResponseError.None {
+            return allowed;
+        }
+        if command.operation == HeaderRewrite.CookieUnset
+            || command.operation == HeaderRewrite.CookieUnsetUnless {
+                return cookie_filter_work(work, sources, name,
+                    command.operation == HeaderRewrite.CookieUnsetUnless);
+        }
+        if command.operation == HeaderRewrite.Unset || command.operation == HeaderRewrite.UnsetUnless {
+            rewrite_remove(work, sources, name, command.operation == HeaderRewrite.UnsetUnless, policy);
+            return ResponseError.None;
+        }
+        if command.operation == HeaderRewrite.Set {
+            rewrite_remove(work, sources, name, false);
+            return rewrite_add(work, command);
+        }
+        if command.operation == HeaderRewrite.Add {
+            return rewrite_add(work, command);
+        }
+        let index = rewrite_first(work, sources, name);
+        if index < 0 {
+            return rewrite_add(work, command);
+        }
+        if command.operation == HeaderRewrite.SetIfEmpty {
+            return ResponseError.None;
+        }
+        if command.operation == HeaderRewrite.Merge {
+            let old = rewrite_operand_bytes(sources, work.scratch, work.fields[index].value);
+            if header_rewrite_token(old, value) {
+                return ResponseError.None;
+            }
+        }
+        return rewrite_join(work, sources, index, command);
+    }
+
+fn rewrite_run(work: HeaderRewriteWork&, sources: HeaderRewriteSources,
+    commands: HeaderRewriteCommand[:],
+    policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) -> ResponseError {
+        for command in commands {
+            let offsets = HeaderField {
+                name_start: command.name_start,
+                name_bytes: command.name_bytes,
+                value_start: command.value_start,
+                value_bytes: command.value_bytes,
+            };
+            if !valid_response_offsets(offsets, sources.plan.len) {
+                return ResponseError.InvalidHeader;
+            }
+            let error = rewrite_step(work, sources, command, policy);
+            if error != ResponseError.None {
+                return error;
+            }
+            let live_error = rewrite_validate_live(work);
+            if live_error != ResponseError.None {
+                return live_error;
+            }
+        }
+        return ResponseError.None;
+    }
 
 fn rewrite_capture(stage: HeaderRewriteStage&, work: HeaderRewriteWork&,
     sources: HeaderRewriteSources) -> ResponseError {
-    let limits = HeaderLimits {
-        count_max: stage.limits.header_count_max,
-        bytes_max: stage.limits.header_bytes_max,
-    };
-    for item in work.fields[..work.live_count] {
-        let field = rewrite_field_view(sources, work.scratch, item);
-        let result = append_header(stage.fields, stage.bytes, field.name, field.value, limits);
-        if result != HeaderResult.Ok {
-            return header_rewrite_append_error(result);
+        let limits = HeaderLimits {
+            count_max: stage.limits.header_count_max,
+            bytes_max: stage.limits.header_bytes_max,
+        };
+        for item in work.fields[..work.live_count] {
+            let field = rewrite_field_view(sources, work.scratch, item);
+            let result = append_header(stage.fields, stage.bytes, field.name, field.value, limits);
+            if result != HeaderResult.Ok {
+                return header_rewrite_append_error(result);
+            }
         }
+        return ResponseError.None;
     }
-    return ResponseError.None;
-}
 
 fn rewrite_capture_trailers(stage: HeaderRewriteStage&, fields: HeaderField[:], bytes: u8[:]) -> ResponseError {
     var output: u8[>..] = [];
@@ -361,36 +396,36 @@ fn apply_header_rewrite(response: Response&, program: HeaderRewriteProgram) -> R
 
 fn rewrite_informational_stage(stage: HeaderRewriteStage&, fields: HeaderView[:],
     program: HeaderRewriteProgram) -> ResponseError {
-    var input_fields: HeaderField[>..] = [];
-    var input_bytes: u8[>..] = [];
-    for field in fields {
-        let result = append_header(input_fields, input_bytes, field.name, field.value, HeaderLimits {
+        var input_fields: HeaderField[>..] = [];
+        var input_bytes: u8[>..] = [];
+        for field in fields {
+            let result = append_header(input_fields, input_bytes, field.name, field.value, HeaderLimits {
                 count_max: stage.limits.header_count_max,
                 bytes_max: stage.limits.header_bytes_max,
             });
-        if result != HeaderResult.Ok {
-            return header_rewrite_append_error(result);
+            if result != HeaderResult.Ok {
+                return header_rewrite_append_error(result);
+            }
         }
+        var work = HeaderRewriteWork {
+            limits: stage.limits,
+            trailer_count: 0,
+            ..
+        };
+        let input = rewrite_stage_input(work, input_fields, input_bytes);
+        if input != ResponseError.None {
+            return input;
+        }
+        let sources = HeaderRewriteSources {
+            input: input_bytes,
+            plan: program.bytes
+        };
+        let error = rewrite_run(work, sources, program.commands);
+        if error != ResponseError.None {
+            return error;
+        }
+        return rewrite_capture(stage, work, sources);
     }
-    var work = HeaderRewriteWork {
-        limits: stage.limits,
-        trailer_count: 0,
-        ..
-    };
-    let input = rewrite_stage_input(work, input_fields, input_bytes);
-    if input != ResponseError.None {
-        return input;
-    }
-    let sources = HeaderRewriteSources {
-        input: input_bytes,
-        plan: program.bytes
-    };
-    let error = rewrite_run(work, sources, program.commands);
-    if error != ResponseError.None {
-        return error;
-    }
-    return rewrite_capture(stage, work, sources);
-}
 
 fn header_rewrite_append_error(result: HeaderResult) -> ResponseError {
     return match result {

@@ -84,6 +84,7 @@ fn::main() {
     header_rewrite_test::retain_empty();
     header_rewrite_test::host_scopes();
     header_rewrite_test::byte_line_limits();
+    header_rewrite_test::upstream_policy();
     print("header rewrite field ordering passed");
 }
 
@@ -111,10 +112,10 @@ fn scope_order() {
     value[0] = 'x';
     router.scope("/api") {
         api =>
-        api.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "api", silly::HeaderRewritePhase.All);
+            api.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "api", silly::HeaderRewritePhase.All);
         api.scope("/v1") {
             v1 =>
-            v1.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "v1");
+                v1.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "v1");
             v1.get("/:id", 1);
         };
         api.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "late");
@@ -122,7 +123,7 @@ fn scope_order() {
     };
     router.scope("/other") {
         other =>
-        other.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "other", silly::HeaderRewritePhase.Early);
+            other.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "other", silly::HeaderRewritePhase.Early);
         other.get("/info", 3);
     };
     router.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "root");
@@ -249,12 +250,12 @@ fn shared_span_budget() {
         router.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "root", silly::HeaderRewritePhase.All);
         router.scope("/child") {
             child =>
-            child.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "child");
+                child.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "child");
             child.get("/info", 1);
         };
         router.scope("/sibling") {
             sibling =>
-            sibling.get("/info", 2);
+                sibling.get("/info", 2);
         };
         let plan = silly::prepare(router);
         if budget == 3 {
@@ -316,14 +317,14 @@ fn retain_empty() {
 
 fn host_program(plan: silly::RoutePlan<i64>, authority: u8[:], method: u8[:], target: u8[:],
     expected: u8[:]) -> silly::RouteMatchResult {
-    let selected = silly::match_host_route(plan, silly::HostContext {
+        let selected = silly::match_host_route(plan, silly::HostContext {
             authority: authority
         }, method, target);
-    let headers: silly::HeaderView[0] = [];
-    let policy = silly::response_policy_for_match(plan, selected, method, target, headers);
-    check_program(policy.rewrite_final, expected);
-    return selected.result;
-}
+        let headers: silly::HeaderView[0] = [];
+        let policy = silly::response_policy_for_match(plan, selected, method, target, headers);
+        check_program(policy.rewrite_final, expected);
+        return selected.result;
+    }
 
 fn host_scopes() {
     var entries: silly::RouteEntry<i64>[>..] = [];
@@ -338,12 +339,12 @@ fn host_scopes() {
     router.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "root");
     router.host("api") {
         api =>
-        api.alias("api.example.test");
+            api.alias("api.example.test");
         api.alias("alias.example.test");
         api.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "api");
         api.scope("/v1") {
             v1 =>
-            v1.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "v1");
+                v1.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "v1");
             v1.policy = silly::RoutePolicy {
                 automatic_options: true,
                 method_not_allowed: true,
@@ -353,13 +354,13 @@ fn host_scopes() {
         };
         api.scope("/assets") {
             assets =>
-            assets.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "assets");
+                assets.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "assets");
             assets.prefix("", [2]);
         };
     };
     router.host("web") {
         web =>
-        web.alias("web.example.test");
+            web.alias("web.example.test");
         web.rewrite_header(silly::HeaderRewrite.Add, "X-Scope", "web");
         web.get("/v1/info", 3);
     };
@@ -438,4 +439,49 @@ fn byte_line_limits() {
             assert(field_vector(response) == "x:a\n");
         }
     }
+}
+
+fn upstream_policy() {
+    let upstream = silly::HeaderRewritePolicy.UpstreamRequest;
+    assert(!silly::header_rewrite_name_valid("Host", upstream));
+    assert(!silly::header_rewrite_name_valid("Authorization", upstream));
+    assert(!silly::header_rewrite_name_valid("HTTP2-Settings", upstream));
+    assert(!silly::header_rewrite_name_valid("Proxy-Authorization", upstream));
+    assert(silly::header_rewrite_name_valid("Server", upstream));
+    assert(silly::header_rewrite_name_valid("Date", upstream));
+    assert(!silly::header_rewrite_name_valid("Server", silly::HeaderRewritePolicy.Response));
+
+    var in_fields: silly::HeaderField[>..] = [];
+    var in_bytes: u8[>..] = [];
+    let lim = silly::HeaderLimits {
+    };
+    assert(silly::append_header(in_fields, in_bytes, "Host", "api.example.com", lim) == silly::HeaderResult.Ok);
+    assert(silly::append_header(in_fields, in_bytes, "Authorization", "Bearer tok", lim) == silly::HeaderResult.Ok);
+    assert(silly::append_header(in_fields, in_bytes, "Server", "edge", lim) == silly::HeaderResult.Ok);
+    assert(silly::append_header(in_fields, in_bytes, "X-Keep", "1", lim) == silly::HeaderResult.Ok);
+    assert(silly::append_header(in_fields, in_bytes, "X-Drop", "2", lim) == silly::HeaderResult.Ok);
+    var work = silly::HeaderRewriteWork {
+        limits: silly::Limits {
+        },
+        trailer_count: 0,
+        ..
+    };
+    assert(silly::rewrite_stage_input(work, in_fields, in_bytes) == silly::ResponseError.None);
+    var plan_bytes: u8[>..] = "X-Keep";
+    let cmd = silly::HeaderRewriteCommand {
+        operation: silly::HeaderRewrite.UnsetUnless,
+        name_start: 0,
+        name_bytes: 6,
+        value_start: 0,
+        value_bytes: 0,
+    };
+    let sources = silly::HeaderRewriteSources {
+        input: in_bytes,
+        plan: plan_bytes,
+    };
+    assert(silly::rewrite_run(work, sources, [cmd], upstream) == silly::ResponseError.None);
+    assert(work.live_count == 3);
+    assert(silly::rewrite_field_view(sources, work.scratch, work.fields[0]).name == "Host");
+    assert(silly::rewrite_field_view(sources, work.scratch, work.fields[1]).name == "Authorization");
+    assert(silly::rewrite_field_view(sources, work.scratch, work.fields[2]).name == "X-Keep");
 }

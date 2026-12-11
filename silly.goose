@@ -90,6 +90,7 @@ import src.policy.cors;
 import src.policy.cors_config;
 import src.policy.cors_metadata;
 import src.policy.cors_types;
+import src.policy.header_rewrite.cookie_filter;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.header_rewrite.header_rewrite_fields;
 import src.policy.header_rewrite.header_rewrite_types;
