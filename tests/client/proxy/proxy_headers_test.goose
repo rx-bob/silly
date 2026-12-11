@@ -195,12 +195,17 @@ fn forwarding_via_and_xff() {
         });
     assert(res.error == silly_client::ClientError.None);
     let has_via, via_val = find_forward_header(res, "Via");
-    assert(has_via && via_val == "1.0 a, 1.1 b, 2 edge.test:8443");
+    assert(has_via);
+    assert(via_val == "1.0 a, 1.1 b, 2 edge.test:8443");
     let has_xff, xff_val = find_forward_header(res, "X-Forwarded-For");
-    assert(has_xff && xff_val == "198.51.100.1, 203.0.113.9");
+    assert(has_xff);
+    assert(xff_val == "198.51.100.1, 203.0.113.9");
     let has_xfp, xfp_val = find_forward_header(res, "X-Forwarded-Proto");
-    assert(has_xfp && xfp_val == "https");
+    assert(has_xfp);
+    assert(xfp_val == "https");
+}
 
+fn forwarding_unix_peer_omits_xff() {
     var unix_peer = silly::PeerAddress {
         family: silly::PeerFamily.Unix,
         origin: silly::PeerOrigin.OsPeer,
@@ -219,11 +224,13 @@ fn forwarding_via_and_xff() {
             ..
         });
     let u_via_ok, u_via = find_forward_header(unix_res, "Via");
-    assert(u_via_ok && u_via == "1.0 -");
+    assert(u_via_ok);
+    assert(u_via == "1.0 -");
     let u_xff_ok, _ = find_forward_header(unix_res, "X-Forwarded-For");
     assert(!u_xff_ok);
     let u_xfp_ok, u_xfp = find_forward_header(unix_res, "X-Forwarded-Proto");
-    assert(u_xfp_ok && u_xfp == "http");
+    assert(u_xfp_ok);
+    assert(u_xfp == "http");
 }
 
 fn forwarding_xfp_matrix_and_limits() {
@@ -244,7 +251,8 @@ fn forwarding_xfp_matrix_and_limits() {
             ..
         });
     let c1_ok, c1_val = find_forward_header(c1, "X-Forwarded-Proto");
-    assert(c1_ok && c1_val == "https");
+    assert(c1_ok);
+    assert(c1_val == "https");
 
     let c2 = silly_client::forward_request_headers(req, [], silly_client::ForwardPolicy {
             emit_x_forwarded_headers: false,
@@ -260,7 +268,8 @@ fn forwarding_xfp_matrix_and_limits() {
             ..
         });
     let c3_ok, c3_val = find_forward_header(c3, "X-Forwarded-Proto");
-    assert(c3_ok && c3_val == "https");
+    assert(c3_ok);
+    assert(c3_val == "https");
 
     let c4 = silly_client::forward_request_headers(req, [], silly_client::ForwardPolicy {
             emit_x_forwarded_headers: true,
@@ -268,7 +277,8 @@ fn forwarding_xfp_matrix_and_limits() {
             ..
         });
     let c4_ok, c4_val = find_forward_header(c4, "X-Forwarded-Proto");
-    assert(c4_ok && c4_val == "http");
+    assert(c4_ok);
+    assert(c4_val == "http");
 
     var long_via: u8[>..] = [];
     long_via.resize(4095, 'x');
@@ -297,6 +307,7 @@ fn::main() {
     proxy_headers_test::invalid_and_limits();
     proxy_headers_test::targets();
     proxy_headers_test::forwarding_via_and_xff();
+    proxy_headers_test::forwarding_unix_peer_omits_xff();
     proxy_headers_test::forwarding_xfp_matrix_and_limits();
     print("proxy header policies, hop filtering and target composition passed");
 }

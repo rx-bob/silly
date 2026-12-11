@@ -140,24 +140,52 @@ fn json_state(s: ProjectedState) -> u8[>..] {
         ",\"local_syscalls\":", s.local_syscalls, "}}");
 }
 
-fn trace_case(data: u8[>..]&, prev: ProjectedState&, tc: TraceCase) {
-    let src = make_addr(tc.src_family, true);
-    let dst = make_addr(tc.dst_family, false);
+fn forward_xfp_code(fwd: silly_client::ForwardHeaders) -> i64 {
+    let has_xfp, xfp_val = header_value(fwd, "X-Forwarded-Proto");
+    if !has_xfp {
+        return 0;
+    }
+    if xfp_val == "spoofed" {
+        return 1;
+    }
+    if xfp_val == "http" {
+        return 2;
+    }
+    return 3;
+}
+
+fn record_case_states(data: u8[>..]&, prev: ProjectedState&, tc: TraceCase, next: ProjectedState) {
+    prev.emit_via = tc.emit_via;
+    prev.emit_xff = tc.emit_xff;
+    prev.preserve_xfp = tc.preserve_xfp;
+    prev.proxy_protocol = tc.proxy_protocol;
+    let cfg_act = str("{\"name\":\"configure\",\"args\":[", tc.emit_via, ",", tc.emit_xff, ",",
+        tc.preserve_xfp, ",", tc.proxy_protocol, "]}");
+    data.append(str(tc.label, "-cfg\t", cfg_act, "\t", json_state(prev), "\n"));
+    let fwd_act = str("{\"name\":\"forward_request\",\"args\":[", tc.tls, ",", tc.http_ver, ",",
+        tc.src_family, ",", tc.dst_family, ",", tc.has_in_xfp, ",", tc.peer_cached, ",",
+        tc.local_cached, "]}");
+    data.append(str(tc.label, "\t", fwd_act, "\t", json_state(next), "\n"));
+    prev = next;
+}
+
+const SPOOFED_XFP_HEADERS: silly::HeaderView[1] = [silly::HeaderView {
+        name: "X-Forwarded-Proto",
+        value: "spoofed",
+    }];
+
+fn build_trace_request(tc: TraceCase, src: silly::PeerAddress, dst: silly::PeerAddress) -> silly::Request {
     let version = match tc.http_ver {
         0 => silly::HttpVersion.Http10,
         2 => silly::HttpVersion.Http2,
         _ => silly::HttpVersion.Http11,
     };
-    let spoofed_headers = [silly::HeaderView {
-            name: "X-Forwarded-Proto",
-            value: "spoofed"
-        }];
     let in_headers: const silly::HeaderView[:] = if tc.has_in_xfp {
-        spoofed_headers
+        SPOOFED_XFP_HEADERS
     } else {
         silly::EMPTY_REQUEST_HEADERS
     };
-    let req = silly::Request {
+    return silly::Request {
         http_version: version,
         tls: tc.tls,
         host: "proxy.test",
@@ -168,6 +196,12 @@ fn trace_case(data: u8[>..]&, prev: ProjectedState&, tc: TraceCase) {
         headers: in_headers,
         ..
     };
+}
+
+fn trace_case(data: u8[>..]&, prev: ProjectedState&, tc: TraceCase) {
+    let src = make_addr(tc.src_family, true);
+    let dst = make_addr(tc.dst_family, false);
+    let req = build_trace_request(tc, src, dst);
     let fwd = silly_client::forward_request_headers(req, [], silly_client::ForwardPolicy {
             emit_via_header: tc.emit_via,
             emit_x_forwarded_headers: tc.emit_xff,
@@ -178,22 +212,11 @@ fn trace_case(data: u8[>..]&, prev: ProjectedState&, tc: TraceCase) {
     assert(fwd.error == silly_client::ClientError.None);
     let has_via, _ = header_value(fwd, "Via");
     let has_xff, _ = header_value(fwd, "X-Forwarded-For");
-    let has_xfp, xfp_val = header_value(fwd, "X-Forwarded-Proto");
-    let xfp_out: i64 = if !has_xfp {
-        0
-    } else if xfp_val == "spoofed" {
-        1
-    } else if xfp_val == "http" {
-        2
-    } else {
-        3
-    };
     let pp_line: u8[..112] = if tc.proxy_protocol {
         silly_client::format_proxy_v1_header(src, dst)
     } else {
         []
     };
-    let pp_kind = pp_kind_code(pp_line);
     let peer_calls: i64 = if (tc.emit_xff || tc.proxy_protocol) && !tc.peer_cached {
         1
     } else {
@@ -204,13 +227,6 @@ fn trace_case(data: u8[>..]&, prev: ProjectedState&, tc: TraceCase) {
     } else {
         0
     };
-    prev.emit_via = tc.emit_via;
-    prev.emit_xff = tc.emit_xff;
-    prev.preserve_xfp = tc.preserve_xfp;
-    prev.proxy_protocol = tc.proxy_protocol;
-    let cfg_act = str("{\"name\":\"configure\",\"args\":[", tc.emit_via, ",", tc.emit_xff, ",",
-        tc.preserve_xfp, ",", tc.proxy_protocol, "]}");
-    data.append(str(tc.label, "-cfg\t", cfg_act, "\t", json_state(prev), "\n"));
     let next = ProjectedState {
         emit_via: tc.emit_via,
         emit_xff: tc.emit_xff,
@@ -224,17 +240,13 @@ fn trace_case(data: u8[>..]&, prev: ProjectedState&, tc: TraceCase) {
         via_emitted: has_via,
         xff_emitted: has_xff,
         xff_has_peer: has_xff,
-        xfp_out: xfp_out,
-        pp_line_kind: pp_kind,
+        xfp_out: forward_xfp_code(fwd),
+        pp_line_kind: pp_kind_code(pp_line),
         conn_reused: false,
         fresh_connect: tc.proxy_protocol,
         forbid_reuse: tc.proxy_protocol,
         peer_syscalls: peer_calls,
         local_syscalls: local_calls,
     };
-    let fwd_act = str("{\"name\":\"forward_request\",\"args\":[", tc.tls, ",", tc.http_ver, ",",
-        tc.src_family, ",", tc.dst_family, ",", tc.has_in_xfp, ",", tc.peer_cached, ",",
-        tc.local_cached, "]}");
-    data.append(str(tc.label, "\t", fwd_act, "\t", json_state(next), "\n"));
-    prev = next;
+    record_case_states(data, prev, tc, next);
 }

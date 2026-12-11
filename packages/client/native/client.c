@@ -2231,9 +2231,38 @@ int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes metho
         epoch, 0, url, method, headers, body, options, (client_bytes){ NULL, 0 });
 }
 
-int64_t silly_client_request_with_proxy(int64_t epoch, client_bytes url, client_bytes method,
-    client_bytes headers, client_bytes body, client_ints options, client_bytes proxy_header) {
-    return client_request(epoch, 0, url, method, headers, body, options, proxy_header);
+int64_t silly_client_request_with_proxy(client_ints owner, client_bytes url, client_bytes method,
+    client_bytes headers, client_bytes body, client_ints options) {
+    if (!owner.data || owner.len != 2 || owner.data[1] < 0 || !options.data || options.len < 7) {
+        return -C_INVALID;
+    }
+    int64_t proxy_len = options.data[6];
+    if (proxy_len < 0 || proxy_len > 107 || options.len < 7 + proxy_len) {
+        return -C_INVALID;
+    }
+    int64_t corr_len = options.len - (7 + proxy_len);
+    if (corr_len > 128) {
+        return -C_INVALID;
+    }
+    uint8_t proxy_buf[112];
+    for (int64_t i = 0; i < proxy_len; ++i) {
+        int64_t b = options.data[7 + i];
+        if (b < 0 || b > 255) {
+            return -C_INVALID;
+        }
+        proxy_buf[i] = (uint8_t)b;
+    }
+    int64_t base_opts[134];
+    for (int64_t i = 0; i < 6; ++i) {
+        base_opts[i] = options.data[i];
+    }
+    for (int64_t i = 0; i < corr_len; ++i) {
+        base_opts[6 + i] = options.data[7 + proxy_len + i];
+    }
+    client_ints opts_slice = { base_opts, 6 + corr_len };
+    client_bytes proxy_slice = { proxy_buf, proxy_len };
+    return client_request(
+        owner.data[0], owner.data[1], url, method, headers, body, opts_slice, proxy_slice);
 }
 
 int64_t silly_client_pool_request(client_ints owner, client_bytes suffix, client_bytes method,
@@ -2243,16 +2272,6 @@ int64_t silly_client_pool_request(client_ints owner, client_bytes suffix, client
     }
     return client_request(owner.data[0], owner.data[1], suffix, method, headers, body, options,
         (client_bytes){ NULL, 0 });
-}
-
-int64_t silly_client_pool_request_with_proxy(client_ints owner, client_bytes suffix,
-    client_bytes method, client_bytes headers, client_bytes body, client_ints options,
-    client_bytes proxy_header) {
-    if (!owner.data || owner.len != 2 || owner.data[1] <= 0) {
-        return -C_INVALID;
-    }
-    return client_request(
-        owner.data[0], owner.data[1], suffix, method, headers, body, options, proxy_header);
 }
 
 int64_t silly_client_submit(int64_t epoch, client_bytes url) {

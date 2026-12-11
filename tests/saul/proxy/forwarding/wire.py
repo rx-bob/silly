@@ -126,7 +126,9 @@ def wait_port(port, proc=None, timeout=5.0):
             raise RuntimeError(f"server exited early ({proc.returncode}): {proc.stderr.read()}")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return
+                pass
+            time.sleep(0.05)
+            return
         except OSError:
             time.sleep(0.05)
     err = proc.stderr.read() if proc is not None and proc.poll() is not None else ""

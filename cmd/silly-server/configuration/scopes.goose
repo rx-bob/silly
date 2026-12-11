@@ -19,8 +19,8 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
-fn read_on_off_flag(doc: YamlDocument&, id: i64, name: const u8[:],
-    error_msg: const u8[:], result: ConfigResult&, value_out: bool&) -> bool {
+fn read_on_off_flag(doc: YamlDocument&, id: i64, name: const u8[:], error_msg: const u8[:],
+    result: ConfigResult&, value_out: bool&) -> bool {
     let node = member(doc, id, name);
     if node < 0 {
         return true;
@@ -196,13 +196,8 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
         "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol);
 }
 
-fn read_settings(
-    doc: YamlDocument&,
-    id: i64,
-    scope: DirectiveScope,
-    settings: Settings&,
-    result: ConfigResult&,
-) -> bool {
+fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: Settings&,
+    result: ConfigResult&) -> bool {
     if !is_mapping(doc, id) {
         return compile_error(result, doc, id, "scope must be a mapping");
     }

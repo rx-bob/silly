@@ -26,8 +26,15 @@ struct H2ApplicationRequest {
     endpoint_cache: EndpointCache? = null,
 }
 
-fn h2_build_app_request<D>(request: H2Request&, session: H2ConnectionState&, parsed: H2ParsedHeaders,
-    views: HeaderView[:], index: HeaderIndex, body_state: RequestBody, driver: D&) -> Request {
+struct H2AppRequestInputs {
+    parsed: ParsedHead,
+    views: HeaderView[:],
+    index: HeaderIndexEntry[:],
+    body_state: RequestBody,
+}
+
+fn h2_build_app_request<D>(request: H2Request&, session: H2ConnectionState&,
+    inputs: H2AppRequestInputs, driver: D&) -> Request {
     return Request {
         server_timing: request.policy.server_timing,
         listener_id: request.completion.listener_id,
@@ -52,12 +59,12 @@ fn h2_build_app_request<D>(request: H2Request&, session: H2ConnectionState&, par
         host_selection: request.admission.host,
         route_id: request.admission.route_id,
         raw_suffix_start: request.admission.raw_suffix_start,
-        method: parsed.method,
-        target: parsed.target,
-        headers: views,
-        header_index: index,
-        body_framing: parsed.framing,
-        body_state: body_state,
+        method: inputs.parsed.method,
+        target: inputs.parsed.target,
+        headers: inputs.views,
+        header_index: inputs.index,
+        body_framing: inputs.parsed.framing,
+        body_state: inputs.body_state,
     };
 }
 
@@ -92,7 +99,12 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
             bytes: body[..request.request_count],
         }
     };
-    let app_request = h2_build_app_request(request, session, parsed, views, index, body_state, driver);
+    let app_request = h2_build_app_request(request, session, H2AppRequestInputs {
+            parsed: parsed,
+            views: views,
+            index: index,
+            body_state: body_state,
+        }, driver);
     var queued_outcome = ExecutionOutcome.None;
     if request.admission.status == 0 && request.policy.error == ResponseError.None
         && !request.policy.method_not_allowed && request.policy.cors.early_status == 0

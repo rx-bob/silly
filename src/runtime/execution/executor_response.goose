@@ -46,12 +46,7 @@ fn execute_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork,
     return execute_h1_lane_work(start, work, driver, hooks, date_cache, H, L, E);
 }
 
-fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
-    hooks: HookState&, date_cache: ResponseDateCache[:]) -> LaneReply {
-    let options = lane_server_options(start);
-    var head: u8[16384] = [0; 16384];
-    var body: u8[65536] = [0; 65536];
-    var staging: u8[1] = [0];
+fn init_lane_connection(start: LaneStart, work: ExecWork) -> Connection {
     var connection = Connection {
         listener_id: work.listener_id,
         tls_provider: if work.tls {
@@ -70,13 +65,23 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         rewrite_leaf: work.rewrite_leaf,
         ..
     };
+    connection.informational.lane_key = work.key;
+    connection.informational.lane_wake = start.owner_writers[work.key.owner];
+    connection.completion.execution = ExecutionOutcome.Completed;
+    return connection;
+}
+
+fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver: LifecycleDriver<R, A> & ,
+    hooks: HookState&, date_cache: ResponseDateCache[:]) -> LaneReply {
+    let options = lane_server_options(start);
+    var head: u8[16384] = [0; 16384];
+    var body: u8[65536] = [0; 65536];
+    var staging: u8[1] = [0];
+    var connection = init_lane_connection(start, work);
     var timing: TimingFacts[1] = [work.timing];
     if work.response_policy.server_timing != ServerTiming.Off {
         connection.timing = timing;
     }
-    connection.informational.lane_key = work.key;
-    connection.informational.lane_wake = start.owner_writers[work.key.owner];
-    connection.completion.execution = ExecutionOutcome.Completed;
     scan_head(connection.scan, work.head, options.limits);
     var input = work.head;
     var request = work.body;

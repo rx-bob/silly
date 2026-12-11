@@ -190,21 +190,27 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
     if capture_proxy_timing {
         settings[4] += 8;
     }
-    for byte in options.correlation {
-        settings.push(byte);
-    }
     let result = if options.proxy_protocol {
-        if pool != 0 {
-            silly_client_pool_request_with_proxy([client.epoch, pool], url, options.method,
-                headers, options.body, settings, options.proxy_header)
-        } else {
-            silly_client_request_with_proxy(client.epoch, url, options.method, headers,
-                options.body, settings, options.proxy_header)
+        settings.push(options.proxy_header.len);
+        for byte in options.proxy_header {
+            settings.push(byte);
         }
-    } else if pool != 0 {
-        silly_client_pool_request([client.epoch, pool], url, options.method, headers, options.body, settings)
+        for byte in options.correlation {
+            settings.push(byte);
+        }
+        silly_client_request_with_proxy([client.epoch, pool], url, options.method, headers,
+            options.body, settings)
     } else {
-        silly_client_request(client.epoch, url, options.method, headers, options.body, settings)
+        for byte in options.correlation {
+            settings.push(byte);
+        }
+        if pool != 0 {
+            silly_client_pool_request([client.epoch, pool], url, options.method, headers,
+                options.body, settings)
+        } else {
+            silly_client_request(client.epoch, url, options.method, headers, options.body,
+                settings)
+        }
     };
     if result < 0 {
         outbound_failure(client, -result, hops, options.correlation);
