@@ -187,11 +187,93 @@ fn test_forward_headers_rewrite_and_limit() {
     assert(silly_client::rewrite_response_locations(big, t_long) == silly_client::ClientError.Limit);
 }
 
+struct MountCaptureApp {
+    mount: u8[>..] = [],
+}
+
+fn capture_mount_handler(ctx: silly::Context<MountCaptureApp, silly::NoStream> & , action: i64) {
+    ctx.app.mount.append(ctx.mount_prefix);
+    assert(silly::respond_text(ctx, 200, "ok") == silly::ResponseError.None);
+}
+
+fn dispatch_mount(plan: silly::RoutePlan<i64>&, target: u8[:], host_header: u8[:] = "") -> MountCaptureApp {
+    var app = MountCaptureApp {
+    };
+    var fields: silly::HeaderField[>..] = [];
+    var bytes: u8[>..] = [];
+    var views: silly::HeaderView[>..] = [];
+    if host_header.len > 0 {
+        let lim = silly::HeaderLimits {
+        };
+        assert(silly::append_header(fields, bytes, "Host", host_header, lim) == silly::HeaderResult.Ok);
+        views.push(silly::HeaderView {
+            name: bytes[fields[0].name_start..fields[0].name_start + fields[0].name_bytes],
+            value: bytes[fields[0].value_start..fields[0].value_start + fields[0].value_bytes],
+        });
+    }
+    var req = silly::Request {
+        http_version: silly::HttpVersion.Http11,
+        host: host_header,
+        method: "GET",
+        target: target,
+        headers: views,
+        ..
+    };
+    var out_fields: silly::HeaderField[>..] = [];
+    var out_bytes: u8[>..] = [];
+    var output: u8[>..] = [];
+    var resp = silly::Response {
+        header_fields: out_fields,
+        header_bytes: out_bytes,
+        output: output,
+        ..
+    };
+    var ctx = silly::Context<MountCaptureApp, silly::NoStream> {
+        request: req,
+        response: resp,
+        app: app,
+        ..
+    };
+    silly::dispatch_route(plan, ctx, capture_mount_handler);
+    return app;
+}
+
+fn test_mount_prefix_propagation() {
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    router.get("/exact", 1);
+    router.prefix("/app", [3]);
+    router.prefix("/slash/", [4]);
+    router.prefix("/", [2]);
+    router.host("api.example.com") {
+        host =>
+            host.alias("api.example.com");
+        host.prefix("/edge", [5]);
+    };
+    var plan = silly::prepare(router);
+    assert(plan.issue.error == silly::RouteError.None);
+
+    assert(dispatch_mount(plan, "/exact").mount == "");
+    assert(dispatch_mount(plan, "/other").mount == "/");
+    assert(dispatch_mount(plan, "/app/items").mount == "/app");
+    assert(dispatch_mount(plan, "/slash/items").mount == "/slash/");
+    assert(dispatch_mount(plan, "/edge/x", "api.example.com").mount == "/edge");
+    assert(dispatch_mount(plan, "https://api.example.com/edge/x").mount == "/edge");
+}
+
 fn::main() {
     location_rewrite_test::test_passthrough_cases();
     location_rewrite_test::test_ports_and_ipv6();
     location_rewrite_test::test_boundaries_and_mounts();
     location_rewrite_test::test_proxy_host_and_unix();
     location_rewrite_test::test_forward_headers_rewrite_and_limit();
+    location_rewrite_test::test_mount_prefix_propagation();
     print("location rewrite unit tests passed");
 }

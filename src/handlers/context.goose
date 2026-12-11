@@ -28,6 +28,7 @@ struct Context<A, S> {
     prefix_attempt: bool = false,
     attempt_disposition: AttemptDisposition = AttemptDisposition.Final,
     prefix_suffix_start: i64 = -1,
+    mount_prefix: const u8[:] = "",
     endpoint_cache: EndpointCache? = null,
     upstream_headers: HeaderRewriteProgram = HeaderRewriteProgram {
     },
