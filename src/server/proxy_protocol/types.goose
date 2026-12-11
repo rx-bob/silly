@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.transport.transport;
+
 let PROXY_V1_MAX_LEN: i64 = 107;
 let PROXY_V2_HEADER_LEN: i64 = 16;
 let PROXY_V2_MAX_LEN: i64 = 2048;
@@ -53,5 +55,27 @@ struct ProxyParseResult {
     src: PeerAddress = PeerAddress {
     },
     dst: PeerAddress = PeerAddress {
+    },
+}
+
+struct EndpointCache {
+    socket: silly_transport::Descriptor = silly_transport::Descriptor {
+    },
+    peer_resolved: bool = false,
+    local_resolved: bool = false,
+    client_addr: PeerAddress = PeerAddress {
+    },
+    actual_peer_addr: PeerAddress = PeerAddress {
+    },
+    dst_addr: PeerAddress = PeerAddress {
+    },
+}
+
+struct ForwardingEndpoints {
+    client_addr: PeerAddress = PeerAddress {
+    },
+    actual_peer_addr: PeerAddress = PeerAddress {
+    },
+    dst_addr: PeerAddress = PeerAddress {
     },
 }

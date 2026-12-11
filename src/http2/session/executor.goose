@@ -60,6 +60,8 @@ fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStor
         listener_id: request.completion.listener_id,
         client_addr: request.client_addr,
         actual_peer_addr: request.actual_peer_addr,
+        dst_addr: request.dst_addr,
+        tls: request.tls,
         host_selection: request.admission.host,
         key: TransferKey {
             owner: executor.owner,
@@ -132,6 +134,9 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         listener_id: work.listener_id,
         client_addr: work.client_addr,
         actual_peer_addr: work.actual_peer_addr,
+        dst_addr: work.dst_addr,
+        http_version: HttpVersion.Http2,
+        tls: work.tls,
         host: driver_selected_host(driver, work.host_selection),
         host_selection: work.host_selection,
         route_id: work.completion.route_id,

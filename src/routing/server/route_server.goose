@@ -208,6 +208,7 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
             route_captures(plan, selected.route_id, ctx.request.target)
         },
         prefix_attempt: entry.is_prefix,
+        endpoint_cache: ctx.endpoint_cache,
         prefix_suffix_start: selected.raw_suffix_start,
         ..
     };

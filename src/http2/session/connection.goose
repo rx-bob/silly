@@ -78,6 +78,8 @@ struct H2ConnectionState {
     drain_half_close_ms: i64 = -1,
     drain_cutoff: i64 = 0,
     drain_cutoff_frozen: bool = false,
+    endpoint_cache: EndpointCache = EndpointCache {
+    },
     acted_stream_id: i64 = 0,
     last_goaway_stream_id: i64 = 0,
     peer_last_stream_id: i64 = H2_MAX_CREDIT,
@@ -109,6 +111,9 @@ struct H2RequestSlot {
     },
     actual_peer_addr: PeerAddress = PeerAddress {
     },
+    dst_addr: PeerAddress = PeerAddress {
+    },
+    tls: bool = false,
     request_count: i64 = 0,
     request_received: i64 = 0,
     response_count: i64 = 0,

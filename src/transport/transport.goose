@@ -291,8 +291,14 @@ extern fn silly_native_access_peer(fd: i32, output: u8[:]) -> i64;
 
 extern fn silly_native_peer_endpoint(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
 
+extern fn silly_native_local_endpoint(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
+
 fn peer_endpoint(descriptor: Descriptor, fields: i32[:], bytes: u8[:]) -> IoResult {
     return decoded(silly_native_peer_endpoint(descriptor.fd, fields, bytes));
+}
+
+fn local_endpoint(descriptor: Descriptor, fields: i32[:], bytes: u8[:]) -> IoResult {
+    return decoded(silly_native_local_endpoint(descriptor.fd, fields, bytes));
 }
 
 fn access_log_registry_create() -> i64 {

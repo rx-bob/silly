@@ -56,6 +56,7 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         listener_id: work.listener_id,
         client_addr: work.client_addr,
         actual_peer_addr: work.actual_peer_addr,
+        dst_addr: work.dst_addr,
         request_bytes: work.body.len,
         close_after_reply: work.close_after_reply,
         completion: work.completion,
@@ -141,6 +142,13 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
         listener_id: connection.listener_id,
         client_addr: connection.client_addr,
         actual_peer_addr: connection.actual_peer_addr,
+        dst_addr: connection.dst_addr,
+        http_version: if parsed.http_minor == 0 {
+            HttpVersion.Http10
+        } else {
+            HttpVersion.Http11
+        },
+        tls: work.tls,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,

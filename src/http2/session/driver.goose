@@ -81,6 +81,7 @@ fn h2_detect_preface<D, O>(owner: H2OwnerStorage&, connection: Connection&, stag
             max_streams: connection.http2_limits.max_streams,
             ..
         },
+        endpoint_cache: connection.endpoint_cache,
         ..
     };
     connection.h2_active = true;

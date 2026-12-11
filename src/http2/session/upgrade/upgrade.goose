@@ -236,6 +236,7 @@ fn h2c_reserve<D>(owner: H2OwnerStorage&, connection: Connection&, buffers: Conn
             initial_send: settings.initial_window_size,
             ..
         },
+        endpoint_cache: connection.endpoint_cache,
         ..
     };
     let key = h2_stream_open(owner.streams, session.streams, connection.slot, connection.generation, 1);

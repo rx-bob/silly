@@ -66,6 +66,8 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
     request.policy = flat_response_policy(response_policy);
     request.client_addr = connection.client_addr;
     request.actual_peer_addr = connection.actual_peer_addr;
+    request.dst_addr = connection.dst_addr;
+    request.tls = connection.tls_provider != 0;
     h2_capture_access(request, connection, driver, parsed, admission);
     request.head_valid = true;
     return true;

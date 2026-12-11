@@ -55,8 +55,27 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     let request = Request {
         server_timing: connection.response_policy.server_timing,
         listener_id: connection.listener_id,
-        client_addr: connection.client_addr,
-        actual_peer_addr: connection.actual_peer_addr,
+        client_addr: if connection.client_addr.origin != PeerOrigin.None {
+            connection.client_addr
+        } else {
+            connection.endpoint_cache.client_addr
+        },
+        actual_peer_addr: if connection.actual_peer_addr.origin != PeerOrigin.None {
+            connection.actual_peer_addr
+        } else {
+            connection.endpoint_cache.actual_peer_addr
+        },
+        dst_addr: if connection.dst_addr.family != PeerFamily.Unspecified {
+            connection.dst_addr
+        } else {
+            connection.endpoint_cache.dst_addr
+        },
+        http_version: if parsed.http_minor == 0 {
+            HttpVersion.Http10
+        } else {
+            HttpVersion.Http11
+        },
+        tls: connection.tls_provider != 0,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,
@@ -168,6 +187,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         audit: connection.completion,
         logger: options.resolved_logger,
         status_source: buffers.hooks.status_source,
+        endpoint_cache: connection.endpoint_cache,
     };
     if !permit_inline(driver) {
         release_connection(connection);
