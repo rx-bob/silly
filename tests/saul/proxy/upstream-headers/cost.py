@@ -93,7 +93,7 @@ fn main() {
         ..
     };
     var total: i64 = 0;
-    for _ in 50000 {
+    for _ in 250000 {
         let fwd = silly_client::forward_request_headers(req, [], silly_client::ForwardPolicy {});
         total += fwd.fields.len;
     }
@@ -178,7 +178,7 @@ def check_throughput(work: Path) -> None:
         subprocess.run([str(cand_bin)], check=True, stdout=subprocess.DEVNULL)
         t_cand = min(t_cand, time.perf_counter() - t0)
     delta_pct = ((t_cand - t_base) / t_base) * 100.0
-    print(f"fast-path benchmark (50k calls): base={t_base*1000:.2f}ms cand={t_cand*1000:.2f}ms delta={delta_pct:+.2f}%")
+    print(f"fast-path benchmark (250k calls): base={t_base*1000:.2f}ms cand={t_cand*1000:.2f}ms delta={delta_pct:+.2f}%")
     assert delta_pct <= 2.0, f"fast-path regression {delta_pct:.2f}% > 2.0%"
 
 
