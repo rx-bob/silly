@@ -63,6 +63,7 @@ fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAc
         logger: ctx.logger,
         prefix_attempt: ctx.prefix_attempt,
         prefix_suffix_start: ctx.prefix_suffix_start,
+        mount_prefix: ctx.mount_prefix,
         endpoint_cache: ctx.endpoint_cache,
         upstream_headers: ctx.upstream_headers,
         ..
@@ -86,6 +87,11 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
     let result = silly_client::proxy_response(ctx, silly_client::ProxyOptions {
         client: ctx.app.client,
         pool: ctx.app.pools[action.pool],
+        host: if action.preserve_host {
+            silly_client::ProxyHost.Incoming
+        } else {
+            silly_client::ProxyHost.Target
+        },
         keepalive_timeout_ms: action.keepalive_timeout_ms,
         forward_close_connection: action.forward_close_connection,
         emit_via_header: ctx.app.emit_via_header,
@@ -93,6 +99,10 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
         preserve_x_forwarded_proto: ctx.app.preserve_x_forwarded_proto,
         proxy_protocol: action.proxy_protocol,
         header_rules: action.header_rules,
+        location_rewrite: silly_client::LocationRewriteOptions {
+            mount_prefix: ctx.mount_prefix,
+            ..
+        },
         ..
     });
     if result != silly::ResponseError.None {
@@ -118,6 +128,7 @@ fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteA
         logger: ctx.logger,
         prefix_attempt: ctx.prefix_attempt,
         prefix_suffix_start: ctx.prefix_suffix_start,
+        mount_prefix: ctx.mount_prefix,
         endpoint_cache: ctx.endpoint_cache,
         upstream_headers: ctx.upstream_headers,
         ..

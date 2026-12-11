@@ -16,6 +16,7 @@ struct SiteAction {
     proxy_fallback: bool = false,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     forward_close_connection: bool = false,
+    preserve_host: bool = false,
     proxy_protocol: bool = false,
     header_rules: silly::HeaderRewriteProgram = silly::HeaderRewriteProgram {
     },

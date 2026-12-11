@@ -777,6 +777,17 @@ final upstream HTTP/1 response makes the server finish the downstream response
 and close that HTTP/1 connection. A silent upstream close, idle expiry or
 interim response does not trigger it. HTTP/2 streams remain independent.
 
+`proxy.preserve-host` accepts case-insensitive `ON` or `OFF` and defaults to
+`OFF` (global, host, or path scope). When `ON`, the proxy forwards the incoming
+client `Host` / authority to the upstream (`ProxyHost.Incoming`) instead of the
+backend URL's host.
+
+Standalone `proxy.reverse.url` routes automatically rewrite matching final-response
+`Location` headers back to the client-facing scheme, public authority, and
+mounted path prefix (including `proxy.preserve-host: ON` behind TLS termination,
+Unix-domain backends, and pooled failover retries) before response `header.rewrite`
+rules run, while leaving relative and unrelated-origin redirects untouched.
+
 Both settings can be set globally, per host, or per path/action. More specific
 values override inherited ones, including explicit `0` and `OFF`. Ordered path
 action lists compile each action with its own inherited values; a file-first

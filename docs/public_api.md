@@ -444,7 +444,11 @@ with hop-by-hop and Connection-nominated fields removed, while `UpstreamHeaderRu
 and `Router` `.proxy_rewrite_header` / `.proxy_remove_header` / `.proxy_retain_headers` /
 `.proxy_remove_cookies` / `.proxy_retain_cookies` compile upstream request header
 and case-sensitive cookie-pair rules into `HeaderRewriteProgram`. Authorization and Host have
-explicit policy enums. `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
+explicit policy enums. `ProxyOptions.location_rewrite` (`LocationRewriteOptions` with
+`LocationRewriteMode.{Auto, Enabled, Disabled}`) defaults to `Auto` using
+`Context.mount_prefix` and rewrites matching upstream `Location` headers (with
+`rewrite_location` and `LocationRewriteTarget` / `LocationRewriteResult` also
+exported directly on `silly_client`). `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
 `ProxyInspection` supports audit/status policy before response publication. Errors after the first wire write
 terminate the stream without replacing its response. `abandon` transfers live request
 cleanup to the native worker without requiring a later release callback.

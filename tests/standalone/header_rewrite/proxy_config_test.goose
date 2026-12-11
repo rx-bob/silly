@@ -113,8 +113,52 @@ fn check_proxy_header_rejections() {
     assert(!standalone::parse_config("bad_ext.conf", bad_ext, c5).ok);
 }
 
+fn check_proxy_preserve_host_scoping() {
+    let input = str(
+        "listen: 8080\n",
+        "proxy.preserve-host: ON\n",
+        "hosts:\n",
+        "  one.test:\n",
+        "    proxy.preserve-host: OFF\n",
+        "    paths:\n",
+        "      /inherited-off:\n",
+        "        proxy.reverse.url: 'http://127.0.0.1:9001/v1'\n",
+        "      /override-on:\n",
+        "        proxy.preserve-host: ON\n",
+        "        proxy.reverse.url: 'http://127.0.0.1:9001/v1'\n",
+        "  two.test:\n",
+        "    paths:\n",
+        "      /global-on:\n",
+        "        proxy.reverse.url: 'http://127.0.0.1:9001/v1'\n");
+    var config = standalone::Config {
+    };
+    let result = standalone::parse_config("preserve_host.conf", input, config);
+    assert(result.ok);
+    assert(config.actions.len == 3);
+    assert(!config.actions[0].preserve_host);
+    assert(config.actions[1].preserve_host);
+    assert(config.actions[2].preserve_host);
+
+    var prepared = standalone::PreparedSite {
+    };
+    standalone::prepare_proxy_routes(prepared, config);
+    assert(prepared.site_actions.len == 3);
+    assert(!prepared.site_actions[0].preserve_host);
+    assert(prepared.site_actions[1].preserve_host);
+    assert(prepared.site_actions[2].preserve_host);
+
+    let bad_val = str(
+        "listen: 8080\n",
+        "proxy.preserve-host: MAYBE\n",
+        "hosts:\n  one.test:\n    paths:\n      /:\n        file.dir: public\n");
+    var bad_cfg = standalone::Config {
+    };
+    assert(!standalone::parse_config("bad_ph.conf", bad_val, bad_cfg).ok);
+}
+
 fn::main() {
     standalone_proxy_header_rewrite_test::check_proxy_header_directives_and_layering();
     standalone_proxy_header_rewrite_test::check_proxy_header_rejections();
+    standalone_proxy_header_rewrite_test::check_proxy_preserve_host_scoping();
     print("standalone proxy header rewrite config tests passed");
 }

@@ -20,32 +20,35 @@ fn test_compiled_route_policy() {
     };
     assert(default_settings.keepalive_timeout_ms == 2000);
     assert(!default_settings.forward_close_connection);
+    assert(!default_settings.preserve_host);
     assert(default_action.keepalive_timeout_ms == 2000);
     assert(!default_action.forward_close_connection);
+    assert(!default_action.preserve_host);
     assert(default_site_action.keepalive_timeout_ms == 2000);
     assert(!default_site_action.forward_close_connection);
+    assert(!default_site_action.preserve_host);
 
     var config = standalone::Config {
     };
     config.paths.push(standalone::PathConfig {
-            action_start: 0,
-            action_count: 3,
-        });
+        action_start: 0,
+        action_count: 3,
+    });
     config.actions.push(standalone::ActionConfig {
-            pool: -1,
-            keepalive_timeout_ms: 0,
-            forward_close_connection: false,
-        });
+        pool: -1,
+        keepalive_timeout_ms: 0,
+        forward_close_connection: false,
+    });
     config.actions.push(standalone::ActionConfig {
-            pool: 0,
-            keepalive_timeout_ms: 25,
-            forward_close_connection: true,
-        });
+        pool: 0,
+        keepalive_timeout_ms: 25,
+        forward_close_connection: true,
+    });
     config.actions.push(standalone::ActionConfig {
-            pool: 1,
-            keepalive_timeout_ms: 400,
-            forward_close_connection: false,
-        });
+        pool: 1,
+        keepalive_timeout_ms: 400,
+        forward_close_connection: false,
+    });
     var routes = standalone::PreparedSite {
     };
     standalone::prepare_proxy_routes(routes, config);
@@ -88,10 +91,10 @@ fn::main() {
     let url = "http://127.0.0.1:1";
     prepared.backend_bytes.append(url);
     prepared.backend_members.push(standalone::BackendMemberConfig {
-            start: 0,
-            length: url.len,
-            weight: 1
-        });
+        start: 0,
+        length: url.len,
+        weight: 1
+    });
     var pool = standalone::BackendPoolConfig {
         count: 1,
         ..
@@ -134,11 +137,13 @@ fn test_proxy_forwarding_directives() {
 
     var scoped_off = standalone::Config {
     };
-    let scoped_yaml = str("listen: 8080\nproxy.proxy-protocol: ON\n",
+    let scoped_yaml = str("listen: 8080\nproxy.proxy-protocol: ON\nproxy.preserve-host: ON\n",
         "hosts:\n  localhost:\n    paths:\n      /:\n        proxy.proxy-protocol: OFF\n",
+        "        proxy.preserve-host: OFF\n",
         "        proxy.reverse.url: http://127.0.0.1:8081\n");
     assert(standalone::parse_config("site.conf", scoped_yaml, scoped_off).ok);
     assert(!scoped_off.actions[0].proxy_protocol);
+    assert(!scoped_off.actions[0].preserve_host);
 
     var bad_scope = standalone::Config {
     };

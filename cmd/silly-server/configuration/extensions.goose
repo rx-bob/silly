@@ -125,6 +125,7 @@ fn inherit_settings(parent: Settings&) -> Settings {
         listing: parent.listing,
         keepalive_timeout_ms: parent.keepalive_timeout_ms,
         forward_close_connection: parent.forward_close_connection,
+        preserve_host: parent.preserve_host,
         proxy_protocol: parent.proxy_protocol,
     };
     settings.extensions.append(parent.extensions);

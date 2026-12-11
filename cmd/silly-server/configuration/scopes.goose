@@ -19,27 +19,6 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
-fn read_on_off_flag(doc: YamlDocument&, id: i64, name: const u8[:], error_msg: const u8[:],
-    result: ConfigResult&, value_out: bool&) -> bool {
-        let node = member(doc, id, name);
-        if node < 0 {
-            return true;
-        }
-        if !is_scalar(doc, node) {
-            return compile_error(result, doc, node, error_msg);
-        }
-        let value = yaml_text(doc, node);
-        if silly::header_name_equal(value, "ON") {
-            value_out = true;
-            return true;
-        }
-        if silly::header_name_equal(value, "OFF") {
-            value_out = false;
-            return true;
-        }
-        return compile_error(result, doc, node, error_msg);
-    }
-
 fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let name = member(doc, doc.root, "server-name");
     if name >= 0 {
@@ -176,25 +155,6 @@ fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResu
         }
     }
     return true;
-}
-
-fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: ConfigResult&) -> bool {
-    let keepalive = member(doc, id, "proxy.timeout.keepalive");
-    if keepalive >= 0 {
-        let value = read_bounded_decimal(doc, keepalive, silly_client::PROXY_KEEPALIVE_MAX_MS);
-        if value < 0 {
-            return compile_error(result, doc, keepalive,
-                "proxy.timeout.keepalive requires a decimal integer from 0 through 2147483647 milliseconds");
-        }
-        settings.keepalive_timeout_ms = value;
-    }
-    if !read_on_off_flag(doc, id, "proxy.forward.close-connection",
-        "proxy.forward.close-connection requires ON or OFF", result,
-        settings.forward_close_connection) {
-            return false;
-        }
-    return read_on_off_flag(doc, id, "proxy.proxy-protocol",
-        "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol);
 }
 
 fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: Settings&,

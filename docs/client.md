@@ -386,6 +386,17 @@ side. The server regenerates response framing. Raw content decoding is the defau
 and length metadata. Duplicate end-to-end headers, redirects and HTTP error response
 bodies remain intact.
 
+By default (`LocationRewriteMode.Auto`), `proxy_response` rewrites final-response
+`Location` headers whose scheme, host (including default-port and IPv6 equivalence),
+and upstream base path match the selected upstream (or preserved forwarded host) back
+to the client-facing scheme, public authority, and `Context.mount_prefix` (or explicit
+`ProxyOptions.location_rewrite` overrides), leaving relative, non-HTTP, malformed,
+and unrelated-origin redirects verbatim and performing zero URL parses when no
+`Location` header is present. Set `LocationRewriteOptions.mode` to
+`LocationRewriteMode.Disabled` to leave `Location` untouched, or call
+`rewrite_location(location, LocationRewriteTarget { ... })` directly for explicit
+application-side rewriting.
+
 The default proxy also relays eligible upstream informational sections before the final
 response. It enables upstream capture at submission only if the actual downstream
 transport and server selector permit informational output and the first matching
