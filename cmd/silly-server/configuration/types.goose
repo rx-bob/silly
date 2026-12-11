@@ -79,6 +79,8 @@ struct HostConfig {
     path_count: i64 = 0,
     header_start: i64 = 0,
     header_count: i64 = 0,
+    proxy_header_start: i64 = 0,
+    proxy_header_count: i64 = 0,
 }
 
 struct PathConfig {
@@ -89,6 +91,8 @@ struct PathConfig {
     action_count: i64 = 0,
     header_start: i64 = 0,
     header_count: i64 = 0,
+    proxy_header_start: i64 = 0,
+    proxy_header_count: i64 = 0,
 }
 
 struct HeaderNameConfig {

@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[37] = [
+const DIRECTIVES: DirectiveEntry[46] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -153,6 +153,51 @@ const DIRECTIVES: DirectiveEntry[37] = [
         name: "proxy.forward.close-connection",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.header.add",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.append",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.cookie.unset",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.cookie.unsetunless",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.merge",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.set",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.setifempty",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.unset",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "proxy.header.unsetunless",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
     },
     DirectiveEntry {
         name: "proxy.pools",

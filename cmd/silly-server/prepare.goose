@@ -27,6 +27,8 @@ root struct PreparedSite {
     backend_members: BackendMemberConfig[>..] = [],
     backend_bytes: u8[>..] = [],
     proxy_actions: i64 = 0,
+    proxy_header_commands: silly::HeaderRewriteCommand[>..] = [],
+    proxy_header_bytes: u8[>..] = [],
     tickets: TicketSettings = TicketSettings {
     },
     ocsp_gate: silly_transport::Descriptor = silly_transport::Descriptor {
@@ -222,37 +224,37 @@ fn configured_descriptor_budget(
 
 fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool,
     inherited: i64 = 0) -> PrepareResult {
-    let unix = config.listen_kind == ListenKind.Unix;
-    let listeners = listener_budget(unix, config.has_address, config.address);
-    let roots = config.actions.len - config.proxy_actions;
-    var budget = configured_descriptor_budget(static_site_options(prepared, config), roots,
-        listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0)
-        + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
-        + backend_descriptor_count(config));
-    if inherited > 0 {
-        budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
-            prepared.ticket_inherited);
-    }
-    if !budget.valid {
-        return prepare_failure_at(config, config.max_connections_mark,
-            "max-connections exceeds application or poll capacity");
-    }
-    if live {
-        let decision = live_descriptor_budget(budget);
-        if !descriptor_startup_allowed(decision) {
-            var failure = prepare_failure_at(config, config.max_connections_mark, descriptor_stage_text(decision.stage),
-                decision.error as i32);
-            failure.descriptor_failure = true;
-            failure.descriptor_connections = config.max_connections;
-            failure.descriptor_decision = decision;
-            return failure;
+        let unix = config.listen_kind == ListenKind.Unix;
+        let listeners = listener_budget(unix, config.has_address, config.address);
+        let roots = config.actions.len - config.proxy_actions;
+        var budget = configured_descriptor_budget(static_site_options(prepared, config), roots,
+            listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0)
+            + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
+            + backend_descriptor_count(config));
+        if inherited > 0 {
+            budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
+                prepared.ticket_inherited);
         }
+        if !budget.valid {
+            return prepare_failure_at(config, config.max_connections_mark,
+                "max-connections exceeds application or poll capacity");
+        }
+        if live {
+            let decision = live_descriptor_budget(budget);
+            if !descriptor_startup_allowed(decision) {
+                var failure = prepare_failure_at(config, config.max_connections_mark,
+                    descriptor_stage_text(decision.stage), decision.error as i32);
+                failure.descriptor_failure = true;
+                failure.descriptor_connections = config.max_connections;
+                failure.descriptor_decision = decision;
+                return failure;
+            }
+        }
+        return PrepareResult {
+            ok: true,
+            ..
+        };
     }
-    return PrepareResult {
-        ok: true,
-        ..
-    };
-}
 
 fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
     if config.proxy_actions > 0 {
@@ -381,59 +383,59 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
     router: silly::Router<Route>&, live: bool = false, inherited: i64 = 0,
     control: silly_transport::Descriptor = silly_transport::Descriptor {
     }) -> silly::RoutePlan<Route>, PrepareResult {
-    var config = Config {
-    };
-    let loaded = load_config(path, config);
-    var result = PrepareResult {
-    };
-    var mark = ConfigMark {
-    };
-    if loaded.ok {
-        prepare_settings(prepared, config);
-        mark = configure_routes(router, config);
-    } else {
-        result = PrepareResult {
-            error: loaded.error,
-            offset: loaded.offset,
-            source: loaded.source,
-            line: loaded.line,
-            column: loaded.column,
-            parent_source: loaded.parent_source,
-            parent_line: loaded.parent_line,
+        var config = Config {
         };
-    }
-    let plan = silly::prepare(router);
-    if loaded.ok {
-        if plan.issue.error != silly::RouteError.None {
-            result = prepare_failure_at(config, mark, "hosts key does not identify a valid host or route");
+        let loaded = load_config(path, config);
+        var result = PrepareResult {
+        };
+        var mark = ConfigMark {
+        };
+        if loaded.ok {
+            prepare_settings(prepared, config);
+            mark = configure_routes(router, config);
         } else {
-            result = prepare_descriptor_budget(prepared, config, live, inherited);
-            if result.ok && inherited > 0 && config.acme.enabled {
-                prepared.acme_candidate_version = managed_candidate_version(control);
-                if prepared.acme_candidate_version <= 0 {
-                    result = prepare_failure("invalid pinned ACME candidate version");
+            result = PrepareResult {
+                error: loaded.error,
+                offset: loaded.offset,
+                source: loaded.source,
+                line: loaded.line,
+                column: loaded.column,
+                parent_source: loaded.parent_source,
+                parent_line: loaded.parent_line,
+            };
+        }
+        let plan = silly::prepare(router);
+        if loaded.ok {
+            if plan.issue.error != silly::RouteError.None {
+                result = prepare_failure_at(config, mark, "hosts key does not identify a valid host or route");
+            } else {
+                result = prepare_descriptor_budget(prepared, config, live, inherited);
+                if result.ok && inherited > 0 && config.acme.enabled {
+                    prepared.acme_candidate_version = managed_candidate_version(control);
+                    if prepared.acme_candidate_version <= 0 {
+                        result = prepare_failure("invalid pinned ACME candidate version");
+                    }
+                }
+                if result.ok {
+                    result = prepare_resources(prepared, config, inherited);
+                }
+                if result.ok && prepared.ocsp_count > 0 {
+                    result = prepare_descriptor_budget(prepared, config, live, inherited);
+                }
+                if result.ok {
+                    prepared.extensions.append(config.extensions);
                 }
             }
-            if result.ok {
-                result = prepare_resources(prepared, config, inherited);
-            }
-            if result.ok && prepared.ocsp_count > 0 {
-                result = prepare_descriptor_budget(prepared, config, live, inherited);
-            }
-            if result.ok {
-                prepared.extensions.append(config.extensions);
+        }
+        if !result.ok {
+            let closed = close_prepared_site(prepared);
+            if !closed {
+                result = prepare_failure("failed to release partially prepared site");
             }
         }
+        return plan,
+        result;
     }
-    if !result.ok {
-        let closed = close_prepared_site(prepared);
-        if !closed {
-            result = prepare_failure("failed to release partially prepared site");
-        }
-    }
-    return plan,
-    result;
-}
 
 fn close_prepared_site(site: PreparedSite&) -> bool {
     if site.ocsp_gate.fd >= 0 {

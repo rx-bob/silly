@@ -440,7 +440,10 @@ It exposes `ProxyOptions`, `ProxyTransfer`, `proxy_response`,
 `proxy_step` and `proxy_step_with_policy`. Applications select the target URL, forwarding
 policy and optional bounded inspection. `proxy_target` preserves raw query ordering;
 `forward_request_headers` and `forward_response_headers` provide bounded ordered fields
-with hop-by-hop and Connection-nominated fields removed. Authorization and Host have
+with hop-by-hop and Connection-nominated fields removed, while `UpstreamHeaderRules`
+and `Router` `.proxy_rewrite_header` / `.proxy_remove_header` / `.proxy_retain_headers` /
+`.proxy_remove_cookies` / `.proxy_retain_cookies` compile upstream request header
+and case-sensitive cookie-pair rules into `HeaderRewriteProgram`. Authorization and Host have
 explicit policy enums. `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
 `ProxyInspection` supports audit/status policy before response publication. Errors after the first wire write
 terminate the stream without replacing its response. `abandon` transfers live request

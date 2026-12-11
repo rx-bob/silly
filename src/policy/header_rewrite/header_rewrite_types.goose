@@ -8,6 +8,13 @@ enum HeaderRewrite {
     SetIfEmpty,
     Unset,
     UnsetUnless,
+    CookieUnset,
+    CookieUnsetUnless,
+}
+
+enum HeaderRewritePolicy {
+    Response,
+    UpstreamRequest,
 }
 
 enum HeaderRewritePhase {

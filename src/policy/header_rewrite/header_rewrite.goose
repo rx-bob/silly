@@ -1,6 +1,6 @@
 namespace silly;
 
-import.header_rewrite_types;
+import .header_rewrite_types;
 import src.handlers.state;
 import src.http.core.http_headers;
 import src.policy.response_policy;
@@ -12,14 +12,30 @@ import src.routing.types.route_types;
 import src.runtime.lifecycle.lifecycle_driver;
 import src.streaming.core.stream_driver;
 
-fn header_rewrite_protected(name: u8[:]) -> bool {
-    for protected in["Content-Length", "Transfer-Encoding", "Connection", "Trailer",
-        "Upgrade", "TE", "Keep-Alive", "Proxy-Connection", "HTTP2-Settings", "Server", "Date"] {
-        if header_name_equal(name, protected) {
-            return true;
+fn header_rewrite_protected_for(name: u8[:],
+    policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) -> bool {
+        if policy == HeaderRewritePolicy.UpstreamRequest {
+            for protected in["Host", "Authorization", "Connection", "Keep-Alive",
+                "Proxy-Authenticate", "Proxy-Authorization", "TE", "Trailer",
+                "Transfer-Encoding", "Upgrade", "Proxy-Connection", "Content-Length",
+                "Expect", "HTTP2-Settings"] {
+                    if header_name_equal(name, protected) {
+                        return true;
+                    }
+                }
+            return false;
         }
+        for protected in["Content-Length", "Transfer-Encoding", "Connection", "Trailer",
+            "Upgrade", "TE", "Keep-Alive", "Proxy-Connection", "HTTP2-Settings", "Server", "Date"] {
+                if header_name_equal(name, protected) {
+                    return true;
+                }
+            }
+        return false;
     }
-    return false;
+
+fn header_rewrite_protected(name: u8[:]) -> bool {
+    return header_rewrite_protected_for(name, HeaderRewritePolicy.Response);
 }
 
 fn header_rewrite_ready<R>(router: Router<R>&, phase: HeaderRewritePhase) -> bool {
@@ -35,31 +51,56 @@ fn header_rewrite_ready<R>(router: Router<R>&, phase: HeaderRewritePhase) -> boo
     } else if router.current_access_path_scope < 0 || !literal_policy_prefix(router)
         || (phase != HeaderRewritePhase.Final && phase != HeaderRewritePhase.Early
         && phase != HeaderRewritePhase.All) {
-        route_fail(router, RouteError.InvalidPolicy);
+            route_fail(router, RouteError.InvalidPolicy);
     }
     return router.issue.error == RouteError.None;
 }
 
-fn header_rewrite_name_valid(name: u8[:]) -> bool {
-    return valid_header_name(name) && !header_rewrite_protected(name);
-}
+fn header_rewrite_name_valid(name: u8[:],
+    policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) -> bool {
+        return valid_header_name(name) && !header_rewrite_protected_for(name, policy);
+    }
+
+fn header_rewrite_token_list_valid(names: u8[:], policy: HeaderRewritePolicy,
+    allow_protected: bool) -> bool {
+        if names.len == 0 {
+            return true;
+        }
+        var start: i64 = 0;
+        for end in names.len + 1 {
+            if end < names.len && names[end] != ',' {
+                continue;
+            }
+            let token = names[start..end];
+            let valid = if allow_protected {
+                valid_header_name(token)
+            } else {
+                header_rewrite_name_valid(token, policy)
+            };
+            if !valid {
+                return false;
+            }
+            start = end + 1;
+        }
+        return true;
+    }
 
 fn register_header_rewrite<R>(router: Router<R>&, operation: HeaderRewrite,
     name: u8[:], value: u8[:], phase: HeaderRewritePhase) {
-    if router.bytes.len > router.limits.storage_bytes_max
-        || name.len > router.limits.storage_bytes_max - router.bytes.len
-        || value.len > router.limits.storage_bytes_max - router.bytes.len - name.len {
-        route_fail(router, RouteError.StorageLimit);
-        return;
-    }
-    access_log_scope_root(router);
-    let name_start = router.bytes.len;
-    for byte in name {
-        router.bytes.push(header_lower(byte));
-    }
-    let value_start = router.bytes.len;
-    router.bytes.append(value);
-    router.rewrite_declarations.push(HeaderRewriteDeclaration {
+        if router.bytes.len > router.limits.storage_bytes_max
+            || name.len > router.limits.storage_bytes_max - router.bytes.len
+            || value.len > router.limits.storage_bytes_max - router.bytes.len - name.len {
+                route_fail(router, RouteError.StorageLimit);
+                return;
+        }
+        access_log_scope_root(router);
+        let name_start = router.bytes.len;
+        for byte in name {
+            router.bytes.push(header_lower(byte));
+        }
+        let value_start = router.bytes.len;
+        router.bytes.append(value);
+        router.rewrite_declarations.push(HeaderRewriteDeclaration {
             command: HeaderRewriteCommand {
                 operation: operation,
                 name_start: name_start,
@@ -70,54 +111,37 @@ fn register_header_rewrite<R>(router: Router<R>&, operation: HeaderRewrite,
             phase: phase,
             scope: router.current_access_path_scope,
         });
-}
+    }
 
 fn rewrite_header<R>(router: Router<R>&, operation: HeaderRewrite, name: u8[:],
-    value: u8[:], phase: HeaderRewritePhase = HeaderRewritePhase.Final) {
-    if !header_rewrite_ready(router, phase) {
-        return;
+    value: u8[:], phase: HeaderRewritePhase = HeaderRewritePhase.Final,
+    policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) {
+        if !header_rewrite_ready(router, phase) {
+            return;
+        }
+        if (operation != HeaderRewrite.Add && operation != HeaderRewrite.Append
+            && operation != HeaderRewrite.Merge && operation != HeaderRewrite.Set
+            && operation != HeaderRewrite.SetIfEmpty)
+            || !header_rewrite_name_valid(name, policy) || !valid_header_value(value) {
+                route_fail(router, RouteError.InvalidPolicy);
+                return;
+        }
+        let trimmed = trim_http_space(value);
+        let available = router.limits.header_rewrite_line_bytes_max - 4;
+        if name.len > available || trimmed.len > available - name.len {
+            route_fail(router, RouteError.StorageLimit);
+            return;
+        }
+        register_header_rewrite(router, operation, name, trimmed, phase);
     }
-    if (operation != HeaderRewrite.Add && operation != HeaderRewrite.Append
-        && operation != HeaderRewrite.Merge && operation != HeaderRewrite.Set
-        && operation != HeaderRewrite.SetIfEmpty)
-        || !header_rewrite_name_valid(name) || !valid_header_value(value) {
-        route_fail(router, RouteError.InvalidPolicy);
-        return;
-    }
-    let trimmed = trim_http_space(value);
-    let available = router.limits.header_rewrite_line_bytes_max - 4;
-    if name.len > available || trimmed.len > available - name.len {
-        route_fail(router, RouteError.StorageLimit);
-        return;
-    }
-    register_header_rewrite(router, operation, name, trimmed, phase);
-}
 
 fn remove_header<R>(router: Router<R>&, name: u8[:],
-    phase: HeaderRewritePhase = HeaderRewritePhase.Final) {
-    if !header_rewrite_ready(router, phase) {
-        return;
-    }
-    if !header_rewrite_name_valid(name) {
-        route_fail(router, RouteError.InvalidPolicy);
-        return;
-    }
-    if name.len > router.limits.header_rewrite_line_bytes_max - 4 {
-        route_fail(router, RouteError.StorageLimit);
-        return;
-    }
-    register_header_rewrite(router, HeaderRewrite.Unset, name, "", phase);
-}
-
-fn retain_headers<R>(router: Router<R>&, names: const u8[:][:],
-    phase: HeaderRewritePhase = HeaderRewritePhase.Final) {
-    if !header_rewrite_ready(router, phase) {
-        return;
-    }
-    var joined: u8[>..] = [];
-    for index in names.len {
-        let name = names[index];
-        if !header_rewrite_name_valid(name) {
+    phase: HeaderRewritePhase = HeaderRewritePhase.Final,
+    policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) {
+        if !header_rewrite_ready(router, phase) {
+            return;
+        }
+        if !header_rewrite_name_valid(name, policy) {
             route_fail(router, RouteError.InvalidPolicy);
             return;
         }
@@ -125,30 +149,50 @@ fn retain_headers<R>(router: Router<R>&, names: const u8[:][:],
             route_fail(router, RouteError.StorageLimit);
             return;
         }
-        let separator = if index > 0 {
-            1
-        } else {
-            0
-        };
-        let available = router.limits.storage_bytes_max - router.bytes.len - joined.len;
-        if separator > available || name.len > available - separator {
-            route_fail(router, RouteError.StorageLimit);
+        register_header_rewrite(router, HeaderRewrite.Unset, name, "", phase);
+    }
+
+fn retain_headers<R>(router: Router<R>&, names: const u8[:][:],
+    phase: HeaderRewritePhase = HeaderRewritePhase.Final,
+    policy: HeaderRewritePolicy = HeaderRewritePolicy.Response) {
+        if !header_rewrite_ready(router, phase) {
             return;
         }
-        if index > 0 {
-            joined.push(',');
+        var joined: u8[>..] = [];
+        for index in names.len {
+            let name = names[index];
+            if !header_rewrite_name_valid(name, policy) {
+                route_fail(router, RouteError.InvalidPolicy);
+                return;
+            }
+            if name.len > router.limits.header_rewrite_line_bytes_max - 4 {
+                route_fail(router, RouteError.StorageLimit);
+                return;
+            }
+            let separator = if index > 0 {
+                1
+            } else {
+                0
+            };
+            let available = router.limits.storage_bytes_max - router.bytes.len - joined.len;
+            if separator > available || name.len > available - separator {
+                route_fail(router, RouteError.StorageLimit);
+                return;
+            }
+            if index > 0 {
+                joined.push(',');
+            }
+            joined.append(name);
         }
-        joined.append(name);
+        register_header_rewrite(router, HeaderRewrite.UnsetUnless, joined, "", phase);
     }
-    register_header_rewrite(router, HeaderRewrite.UnsetUnless, joined, "", phase);
-}
 
 fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRewritePhase) -> i64 {
     var count: i64 = 0;
     for declaration in router.rewrite_declarations {
         if declaration.scope == leaf
             && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
-            count += 1;
+                count += 1;
         }
     }
     return count;
@@ -156,35 +200,35 @@ fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRew
 
 fn preflight_header_rewrite_phase<R>(router: Router<R>&, counts: HeaderRewriteSelection[:],
     leaf: i64, phase: HeaderRewritePhase, remaining: i64&) -> HeaderRewriteSpan {
-    let parent = router.access_log_path_scopes[leaf].parent;
-    assert(parent < leaf);
-    var inherited: i64 = 0;
-    if parent >= 0 {
-        inherited = if phase == HeaderRewritePhase.Early {
-            counts[parent].early.count
-        } else {
-            counts[parent].final.count
-        };
-    }
-    let local = header_rewrite_local_count(router, leaf, phase);
-    if local == 0 {
+        let parent = router.access_log_path_scopes[leaf].parent;
+        assert(parent < leaf);
+        var inherited: i64 = 0;
+        if parent >= 0 {
+            inherited = if phase == HeaderRewritePhase.Early {
+                counts[parent].early.count
+            } else {
+                counts[parent].final.count
+            };
+        }
+        let local = header_rewrite_local_count(router, leaf, phase);
+        if local == 0 {
+            return HeaderRewriteSpan {
+                count: inherited,
+                ..
+            };
+        }
+        if inherited > remaining || local > remaining - inherited {
+            route_fail(router, RouteError.PolicyLimit);
+            return HeaderRewriteSpan {
+            };
+        }
+        let count = inherited + local;
+        remaining -= count;
         return HeaderRewriteSpan {
-            count: inherited,
+            count: count,
             ..
         };
     }
-    if inherited > remaining || local > remaining - inherited {
-        route_fail(router, RouteError.PolicyLimit);
-        return HeaderRewriteSpan {
-        };
-    }
-    let count = inherited + local;
-    remaining -= count;
-    return HeaderRewriteSpan {
-        count: count,
-        ..
-    };
-}
 
 fn preflight_header_rewrites<R>(router: Router<R>&) -> bool {
     var remaining = router.limits.header_rewrite_commands_max;
@@ -196,63 +240,63 @@ fn preflight_header_rewrites<R>(router: Router<R>&) -> bool {
             return false;
         }
         counts.push(HeaderRewriteSelection {
-                final: final,
-                early: early,
-            });
+            final: final,
+            early: early,
+        });
     }
     return true;
 }
 
 fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
     phase: HeaderRewritePhase) -> HeaderRewriteSpan {
-    let parent = router.access_log_path_scopes[leaf].parent;
-    let has_local = header_rewrite_local_count(router, leaf, phase) != 0;
-    if !has_local {
-        if parent < 0 {
-            return HeaderRewriteSpan {
+        let parent = router.access_log_path_scopes[leaf].parent;
+        let has_local = header_rewrite_local_count(router, leaf, phase) != 0;
+        if !has_local {
+            if parent < 0 {
+                return HeaderRewriteSpan {
+                };
+            }
+            let inherited = router.rewrite_selections[parent];
+            return if phase == HeaderRewritePhase.Early {
+                inherited.early
+            } else {
+                inherited.final
             };
         }
-        let inherited = router.rewrite_selections[parent];
-        return if phase == HeaderRewritePhase.Early {
-            inherited.early
-        } else {
-            inherited.final
-        };
-    }
-    var lineage: i64[..] = [..router.access_log_path_scopes.len];
-    var current = leaf;
-    for step in router.access_log_path_scopes.len {
-        if current < 0 {
-            break;
+        var lineage: i64[..] = [..router.access_log_path_scopes.len];
+        var current = leaf;
+        for step in router.access_log_path_scopes.len {
+            if current < 0 {
+                break;
+            }
+            assert(current < router.access_log_path_scopes.len);
+            lineage.push(current);
+            let parent_scope = router.access_log_path_scopes[current].parent;
+            assert(parent_scope < current);
+            current = parent_scope;
         }
-        assert(current < router.access_log_path_scopes.len);
-        lineage.push(current);
-        let parent_scope = router.access_log_path_scopes[current].parent;
-        assert(parent_scope < current);
-        current = parent_scope;
-    }
-    assert(current < 0);
-    let start = router.rewrite_commands.len;
-    for step in lineage.len {
-        let index = lineage.len - step - 1;
-        for declaration in router.rewrite_declarations {
-            if declaration.scope == lineage[index]
-                && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
-                assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
-                router.rewrite_commands.push(declaration.command);
+        assert(current < 0);
+        let start = router.rewrite_commands.len;
+        for step in lineage.len {
+            let index = lineage.len - step - 1;
+            for declaration in router.rewrite_declarations {
+                if declaration.scope == lineage[index]
+                    && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
+                        assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
+                        router.rewrite_commands.push(declaration.command);
+                }
             }
         }
+        return HeaderRewriteSpan {
+            start: start,
+            count: router.rewrite_commands.len - start
+        };
     }
-    return HeaderRewriteSpan {
-        start: start,
-        count: router.rewrite_commands.len - start
-    };
-}
 
 fn prepare_header_rewrites<R>(router: Router<R>&) {
     if router.rewrite_declarations.len == 0 || router.issue.error != RouteError.None
         || router.rewrite_selections.len != 0 {
-        return;
+            return;
     }
     if router.access_scope_overflow {
         route_fail(router, RouteError.PolicyLimit);
@@ -265,14 +309,14 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
         let final = prepare_header_rewrite_phase(router, leaf, HeaderRewritePhase.Final);
         let early = prepare_header_rewrite_phase(router, leaf, HeaderRewritePhase.Early);
         router.rewrite_selections.push(HeaderRewriteSelection {
-                final: final,
-                early: early
-            });
+            final: final,
+            early: early
+        });
     }
 }
 
 fn header_rewrite_leaf<R>(plan: RoutePlan<R>, scope: i64, route_id: i64, path: u8[:]) -> i64 {
-    if plan.rewrite_selections.len == 0 {
+    if plan.rewrite_selections.len == 0 && plan.upstream_rewrite_selections.len == 0 {
         return -1;
     }
     if route_id >= 0 && route_id < plan.rewrite_route_scopes.len {
