@@ -148,15 +148,9 @@ def check_instrumentation(work: Path) -> None:
     print("instrumentation checks passed: rule_free=(0,0,0) static=(0,0,0) field=(1,1,0) cookie=(1,1,1)")
 
 
-def bench_binary(source: Path, binary: Path) -> float:
+def build_bench_binary(source: Path, binary: Path) -> None:
     (source / "bench_probe.goose").write_text(BENCH_PROBE)
     subprocess.run(["goose", "build", "bench_probe.goose", "--offline", "-o", str(binary)], cwd=source, check=True)
-    best = float("inf")
-    for _ in range(5):
-        t0 = time.perf_counter()
-        subprocess.run([str(binary)], check=True, stdout=subprocess.DEVNULL)
-        best = min(best, time.perf_counter() - t0)
-    return best
 
 
 def check_throughput(work: Path) -> None:
@@ -170,8 +164,19 @@ def check_throughput(work: Path) -> None:
                     dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
     cand = work / "cand"
     shutil.copytree(ROOT, cand, ignore=shutil.ignore_patterns(".git", "__pycache__"))
-    t_base = bench_binary(base, work / "bench_base")
-    t_cand = bench_binary(cand, work / "bench_cand")
+    base_bin = work / "bench_base"
+    cand_bin = work / "bench_cand"
+    build_bench_binary(base, base_bin)
+    build_bench_binary(cand, cand_bin)
+    t_base = float("inf")
+    t_cand = float("inf")
+    for _ in range(5):
+        t0 = time.perf_counter()
+        subprocess.run([str(base_bin)], check=True, stdout=subprocess.DEVNULL)
+        t_base = min(t_base, time.perf_counter() - t0)
+        t0 = time.perf_counter()
+        subprocess.run([str(cand_bin)], check=True, stdout=subprocess.DEVNULL)
+        t_cand = min(t_cand, time.perf_counter() - t0)
     delta_pct = ((t_cand - t_base) / t_base) * 100.0
     print(f"fast-path benchmark (50k calls): base={t_base*1000:.2f}ms cand={t_cand*1000:.2f}ms delta={delta_pct:+.2f}%")
     assert delta_pct <= 2.0, f"fast-path regression {delta_pct:.2f}% > 2.0%"
