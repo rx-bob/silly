@@ -37,6 +37,8 @@ struct RequestOptions {
     suppress_default_accept: bool = false,
     correlation: const u8[:] = "",
     capture_informational: bool = false,
+    proxy_protocol: bool = false,
+    proxy_header: u8[..112] = [],
 }
 
 struct NativeSubmitOptions {
@@ -191,7 +193,15 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
     for byte in options.correlation {
         settings.push(byte);
     }
-    let result = if pool != 0 {
+    let result = if options.proxy_protocol {
+        if pool != 0 {
+            silly_client_pool_request_with_proxy([client.epoch, pool], url, options.method,
+                headers, options.body, settings, options.proxy_header)
+        } else {
+            silly_client_request_with_proxy(client.epoch, url, options.method, headers,
+                options.body, settings, options.proxy_header)
+        }
+    } else if pool != 0 {
         silly_client_pool_request([client.epoch, pool], url, options.method, headers, options.body, settings)
     } else {
         silly_client_request(client.epoch, url, options.method, headers, options.body, settings)

@@ -93,6 +93,15 @@ static curl_socket_t backend_open_socket(
                     &client_pool.metrics_peak_backend_sockets, client_pool.backend_socket_count);
             }
 #endif
+            if (slot->proxy_protocol && !client_connect_and_send_proxy(slot, created, address)) {
+                silly_idle_cleanup(&entry->lifetime, entry->lifetime.ticket_generation);
+                entry->share = NULL;
+                entry->pool = NULL;
+                --slot->backend->sockets;
+                --client_pool.backend_socket_count;
+                close(created);
+                return CURL_SOCKET_BAD;
+            }
         }
         return created;
     }
@@ -108,7 +117,7 @@ static void backend_remember(struct client_slot *slot) {
         return;
     }
     struct backend_socket *entry = backend_socket_entry(slot->backend, socket, 0);
-    if (!entry || !entry->generation || entry->share ||
+    if (slot->proxy_protocol || !entry || !entry->generation || entry->share ||
         entry->lifetime.state != SILLY_IDLE_ACTIVE || slot->keepalive_timeout_ms <= 0 ||
         slot->keepalive_timeout_ms > INT_MAX) {
         return;
@@ -289,7 +298,7 @@ static int backend_unix_socket_matches(curl_socket_t socket, const char *expecte
 static CURLcode backend_configure_transport(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
-    code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->share);
+    code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->proxy_protocol ? NULL : slot->share);
     if (code != CURLE_OK) {
         return code;
     }
@@ -312,7 +321,7 @@ static CURLcode backend_configure_transport(struct client_slot *slot) {
         }
     }
     long fresh = 1L;
-    if (slot->reuse_only) {
+    if (slot->reuse_only && !slot->proxy_protocol) {
         fresh = 0L;
     }
     code = curl_easy_setopt(easy, CURLOPT_FRESH_CONNECT, fresh);
@@ -361,7 +370,7 @@ static void backend_trim_idle(void) {
 }
 
 static int backend_share_prepare(struct client_slot *slot) {
-    if (slot->share) {
+    if (slot->proxy_protocol || slot->share) {
         return 1;
     }
     if (!slot->reuse_only) {

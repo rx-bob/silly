@@ -35,6 +35,10 @@ extern fn silly_client_finish(epoch: i64) -> i64;
 extern fn silly_client_request(epoch: i64, url: const u8[:], method: const u8[:],
     headers: const u8[:], body: const u8[:], options: const i64[:]) -> i64;
 
+extern fn silly_client_request_with_proxy(epoch: i64, url: const u8[:], method: const u8[:],
+    headers: const u8[:], body: const u8[:], options: const i64[:],
+    proxy_header: const u8[:]) -> i64;
+
 extern fn silly_client_upload(epoch: i64, token: i64, bytes: const u8[:]) -> i64;
 
 extern fn silly_client_upload_end(epoch: i64, token: i64) -> i64;
@@ -53,6 +57,10 @@ extern fn silly_client_register_pool(epoch: i64, name: const u8[:], urls: const 
 
 extern fn silly_client_pool_request(owner: const i64[:], suffix: const u8[:], method: const u8[:],
     headers: const u8[:], body: const u8[:], options: const i64[:]) -> i64;
+
+extern fn silly_client_pool_request_with_proxy(owner: const i64[:], suffix: const u8[:],
+    method: const u8[:], headers: const u8[:], body: const u8[:], options: const i64[:],
+    proxy_header: const u8[:]) -> i64;
 
 extern fn silly_client_pool_selection(epoch: i64, fields: i64[:], weights: i64[:],
     leases: i64[:], tried: u64[:]) -> i64;

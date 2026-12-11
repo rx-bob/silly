@@ -6,6 +6,7 @@ import std;
 
 import.backend_pool;
 import.header_forwarding;
+import.proxy_protocol_v1;
 import.proxy_step;
 import.proxy_target;
 import.proxy_types;
@@ -71,7 +72,7 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
             client.has_logger = true;
         }
         state.failure.error = admit_proxy_request(state, ctx.request, options, client, fields,
-            capture_informational);
+            capture_informational, endpoints);
     }
     let result = silly::start_stream(ctx, 200, state);
     if result != silly::ResponseError.None {
@@ -87,7 +88,14 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
 
 fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
     options: ProxyOptions, client: Client, fields: RequestHeader[:],
-    capture_informational: bool = false) -> ClientError {
+    capture_informational: bool = false,
+    endpoints: silly::ForwardingEndpoints = silly::ForwardingEndpoints {
+    }) -> ClientError {
+    let proxy_header: u8[..112] = if options.proxy_protocol {
+        format_proxy_v1_header(endpoints.client_addr, endpoints.dst_addr)
+    } else {
+        []
+    };
     var outgoing = RequestOptions {
         method: request.method,
         headers: fields,
@@ -95,6 +103,8 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
         suppress_default_accept: options.suppress_default_accept,
         correlation: options.correlation,
         capture_informational: capture_informational,
+        proxy_protocol: options.proxy_protocol,
+        proxy_header: proxy_header,
         ..
     };
     match request.body_state {

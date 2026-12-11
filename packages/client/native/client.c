@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -139,6 +140,9 @@ struct client_slot {
     int reuse_failed;
     int direct_backend;
     int direct_uncached;
+    int proxy_protocol;
+    size_t proxy_header_len;
+    char proxy_header[112];
     int64_t last_provider_code;
     curl_socket_t expected_socket;
     uint64_t expected_generation;
@@ -879,6 +883,96 @@ static CURLSH *backend_take_idle(
     struct client_slot *slot, struct backend_ticket *ticket, int64_t now_ms);
 
 #include "pool_selection.inc"
+static int client_wait_writable(curl_socket_t fd, int64_t deadline_ms) {
+    int64_t remaining = deadline_ms - client_now();
+    if (remaining <= 0) {
+        return 0;
+    }
+    struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+    for (;;) {
+        int rc = poll(&pfd, 1, (int)remaining);
+        if (rc > 0) {
+            return (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) ? 0 : 1;
+        }
+        if (rc < 0 && errno == EINTR) {
+            remaining = deadline_ms - client_now();
+            if (remaining <= 0) {
+                return 0;
+            }
+            continue;
+        }
+        return 0;
+    }
+}
+
+static int client_connect_and_send_proxy(
+    struct client_slot *slot, curl_socket_t fd, const struct curl_sockaddr *address) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        return 0;
+    }
+#ifdef SO_NOSIGPIPE
+    int nosigpipe = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, sizeof nosigpipe);
+#endif
+    int64_t timeout_ms = client_pool.options[5] > 0 ? client_pool.options[5] : 5000;
+    int64_t deadline_ms = client_now() + timeout_ms;
+    int rc = connect(fd, &address->addr, address->addrlen);
+    if (rc < 0) {
+        if (errno != EINPROGRESS || !client_wait_writable(fd, deadline_ms)) {
+            return 0;
+        }
+        int err = 0;
+        socklen_t errlen = sizeof err;
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen) < 0 || err != 0) {
+            return 0;
+        }
+    }
+    size_t sent = 0;
+    while (sent < slot->proxy_header_len) {
+        ssize_t n = send(fd, slot->proxy_header + sent, slot->proxy_header_len - sent, 0);
+        if (n > 0) {
+            sent += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) &&
+            client_wait_writable(fd, deadline_ms)) {
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+static curl_socket_t client_open_proxy_socket(
+    void *opaque, curlsocktype purpose, struct curl_sockaddr *address) {
+    struct client_slot *slot = opaque;
+    if (purpose != CURLSOCKTYPE_IPCXN) {
+        return CURL_SOCKET_BAD;
+    }
+    curl_socket_t created = socket(address->family, address->socktype, address->protocol);
+    if (created == CURL_SOCKET_BAD) {
+        return CURL_SOCKET_BAD;
+    }
+    if (slot->proxy_protocol && !client_connect_and_send_proxy(slot, created, address)) {
+        close(created);
+        return CURL_SOCKET_BAD;
+    }
+    return created;
+}
+
+static int client_sockopt_proxy(void *opaque, curl_socket_t curlfd, curlsocktype purpose) {
+    (void)curlfd;
+    struct client_slot *slot = opaque;
+    if (slot && slot->proxy_protocol && purpose == CURLSOCKTYPE_IPCXN) {
+        return CURL_SOCKOPT_ALREADY_CONNECTED;
+    }
+    return CURL_SOCKOPT_OK;
+}
+
 #include "pool_provider.inc"
 
 static int backend_socket_matches_expected(struct client_slot *slot, char *primary, char *local,
@@ -942,7 +1036,7 @@ static int client_prereq(void *opaque, char *primary, char *local, int port, int
 static CURLcode client_configure_connection_policy(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
-    if (slot->direct_uncached) {
+    if (slot->direct_uncached || slot->proxy_protocol) {
         code = curl_easy_setopt(easy, CURLOPT_FRESH_CONNECT, 1L);
         if (code != CURLE_OK) {
             return code;
@@ -983,6 +1077,30 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
         }
     } else if (slot->unix_path[0]) {
         code = curl_easy_setopt(easy, CURLOPT_UNIX_SOCKET_PATH, slot->unix_path);
+        if (code != CURLE_OK) {
+            return code;
+        }
+    }
+    if (slot->proxy_protocol) {
+        if (!slot->backend) {
+            code = curl_easy_setopt(easy, CURLOPT_SHARE, NULL);
+            if (code != CURLE_OK) {
+                return code;
+            }
+            code = curl_easy_setopt(easy, CURLOPT_OPENSOCKETFUNCTION, client_open_proxy_socket);
+            if (code != CURLE_OK) {
+                return code;
+            }
+            code = curl_easy_setopt(easy, CURLOPT_OPENSOCKETDATA, slot);
+            if (code != CURLE_OK) {
+                return code;
+            }
+        }
+        code = curl_easy_setopt(easy, CURLOPT_SOCKOPTFUNCTION, client_sockopt_proxy);
+        if (code != CURLE_OK) {
+            return code;
+        }
+        code = curl_easy_setopt(easy, CURLOPT_SOCKOPTDATA, slot);
         if (code != CURLE_OK) {
             return code;
         }
@@ -1176,7 +1294,7 @@ static CURLcode client_configure_headers(struct client_slot *slot) {
     if (code != CURLE_OK) {
         return code;
     }
-    if (slot->log_proxy_owned && slot->keepalive_timeout_ms == 0) {
+    if (slot->log_proxy_owned && (slot->keepalive_timeout_ms == 0 || slot->proxy_protocol)) {
         struct curl_slist *next = curl_slist_append(slot->custom_headers, "Connection: close");
         if (!next) {
             return CURLE_OUT_OF_MEMORY;
@@ -1924,7 +2042,7 @@ static int64_t client_request_metadata(client_ints options) {
 
 static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const char *copied,
     int64_t url_length, client_bytes method, client_bytes headers, client_bytes body,
-    client_ints options, int64_t metadata) {
+    client_ints options, int64_t metadata, client_bytes proxy_header) {
     int mode = (int)options.data[0];
     int decode = (int)options.data[2];
     char *suffix = NULL;
@@ -1984,6 +2102,12 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
     if (options.len >= 6) {
         slot->keepalive_timeout_ms = options.data[5];
     }
+    if (proxy_header.len > 0) {
+        slot->proxy_protocol = 1;
+        slot->proxy_header_len = (size_t)proxy_header.len;
+        memcpy(slot->proxy_header, proxy_header.data, slot->proxy_header_len);
+        slot->keepalive_timeout_ms = 0;
+    }
     slot->timing_start_ms = -1;
     slot->timing_ready_ms = -1;
     slot->timing_send_event_ms = -1;
@@ -2022,7 +2146,11 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
 }
 
 static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, client_bytes method,
-    client_bytes headers, client_bytes body, client_ints options) {
+    client_bytes headers, client_bytes body, client_ints options, client_bytes proxy_header) {
+    if (proxy_header.len < 0 || proxy_header.len > 107 ||
+        (proxy_header.len > 0 && !proxy_header.data)) {
+        return -C_INVALID;
+    }
     int64_t metadata = client_request_metadata(options);
     if (metadata < 0) {
         return metadata;
@@ -2088,7 +2216,8 @@ static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, 
         return -C_LIMIT;
     }
     struct client_slot *slot = &client_pool.slots[index];
-    client_prepare_slot(slot, pool_id, copied, url.len, method, headers, body, options, metadata);
+    client_prepare_slot(
+        slot, pool_id, copied, url.len, method, headers, body, options, metadata, proxy_header);
     int64_t token = slot->token;
     client_wakeup();
     client_notify();
@@ -2098,7 +2227,13 @@ static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, 
 
 int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes method,
     client_bytes headers, client_bytes body, client_ints options) {
-    return client_request(epoch, 0, url, method, headers, body, options);
+    return client_request(
+        epoch, 0, url, method, headers, body, options, (client_bytes){ NULL, 0 });
+}
+
+int64_t silly_client_request_with_proxy(int64_t epoch, client_bytes url, client_bytes method,
+    client_bytes headers, client_bytes body, client_ints options, client_bytes proxy_header) {
+    return client_request(epoch, 0, url, method, headers, body, options, proxy_header);
 }
 
 int64_t silly_client_pool_request(client_ints owner, client_bytes suffix, client_bytes method,
@@ -2106,7 +2241,18 @@ int64_t silly_client_pool_request(client_ints owner, client_bytes suffix, client
     if (!owner.data || owner.len != 2 || owner.data[1] <= 0) {
         return -C_INVALID;
     }
-    return client_request(owner.data[0], owner.data[1], suffix, method, headers, body, options);
+    return client_request(owner.data[0], owner.data[1], suffix, method, headers, body, options,
+        (client_bytes){ NULL, 0 });
+}
+
+int64_t silly_client_pool_request_with_proxy(client_ints owner, client_bytes suffix,
+    client_bytes method, client_bytes headers, client_bytes body, client_ints options,
+    client_bytes proxy_header) {
+    if (!owner.data || owner.len != 2 || owner.data[1] <= 0) {
+        return -C_INVALID;
+    }
+    return client_request(
+        owner.data[0], owner.data[1], suffix, method, headers, body, options, proxy_header);
 }
 
 int64_t silly_client_submit(int64_t epoch, client_bytes url) {
