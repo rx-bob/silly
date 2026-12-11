@@ -7,11 +7,13 @@
 #include <netdb.h>
 #include <poll.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
@@ -547,4 +549,55 @@ int64_t silly_native_endpoint_text(int32_t family, silly_bytes bytes, silly_byte
         return 0;
     }
     return (int64_t)strlen((char *)output.data);
+}
+
+int64_t silly_native_peer_endpoint(int32_t fd, silly_ints fields, silly_bytes bytes) {
+    if (fields.len < 3 || bytes.len < 16) {
+        return silly_failure(EINVAL);
+    }
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof addr;
+    if (getpeername(fd, (struct sockaddr *)&addr, &len) < 0) {
+        return silly_failure(errno);
+    }
+    fields.data[0] = 0;
+    fields.data[1] = 0;
+    fields.data[2] = 0;
+    if (addr.ss_family == AF_INET && len >= sizeof(struct sockaddr_in)) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *)&addr;
+        fields.data[0] = SILLY_ENDPOINT_IPV4;
+        fields.data[1] = (int32_t)ntohs(a->sin_port);
+        fields.data[2] = 4;
+        memcpy(bytes.data, &a->sin_addr, 4);
+        return 0;
+    }
+    if (addr.ss_family == AF_INET6 && len >= sizeof(struct sockaddr_in6)) {
+        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&addr;
+        fields.data[0] = SILLY_ENDPOINT_IPV6;
+        fields.data[1] = (int32_t)ntohs(a->sin6_port);
+        fields.data[2] = 16;
+        memcpy(bytes.data, &a->sin6_addr, 16);
+        return 0;
+    }
+    if (addr.ss_family == AF_UNIX) {
+        fields.data[0] = 1;
+        size_t offset = offsetof(struct sockaddr_un, sun_path);
+        if (len > offset) {
+            const struct sockaddr_un *u = (const struct sockaddr_un *)&addr;
+            size_t avail = (size_t)len - offset;
+            if (avail > 108) {
+                avail = 108;
+            }
+            if (avail > (size_t)bytes.len) {
+                avail = (size_t)bytes.len;
+            }
+            size_t path_len = strnlen(u->sun_path, avail);
+            if (path_len > 0) {
+                memcpy(bytes.data, u->sun_path, path_len);
+                fields.data[2] = (int32_t)path_len;
+            }
+        }
+        return 0;
+    }
+    return 0;
 }
