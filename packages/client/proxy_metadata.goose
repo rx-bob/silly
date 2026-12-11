@@ -4,14 +4,17 @@ import silly from "../..";
 
 import std;
 
-import.forward_tokens;
-import.header_forwarding;
-import.proxy_step;
-import.proxy_types;
-import.request;
-import.response;
-import.transport;
-import.types;
+import .errors;
+import .forward_tokens;
+import .header_forwarding;
+import .location_rewrite;
+import .native;
+import .proxy_step;
+import .proxy_types;
+import .request;
+import .response;
+import .transport;
+import .types;
 import silly;
 
 fn proxy_prepare<F, I>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::StreamStep {
@@ -56,15 +59,15 @@ fn proxy_prepare<F, I>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly
         state.upstream_close = original.connection_close;
     }
     let inspected = I(ProxyInspection {
-            status_code: state.head.status_code,
-            tag: state.tag,
-            decoded: state.head.decoded,
-            buffered: state.inspection_bytes_max > 0,
-        }, state.head, if state.inspection_bytes_max > 0 {
-            state.body
-        } else {
-            ""
-        });
+        status_code: state.head.status_code,
+        tag: state.tag,
+        decoded: state.head.decoded,
+        buffered: state.inspection_bytes_max > 0,
+    }, state.head, if state.inspection_bytes_max > 0 {
+        state.body
+    } else {
+        ""
+    });
     state.inspected = true;
     if inspected != 0 {
         state.head.status_code = inspected;
@@ -84,6 +87,29 @@ fn proxy_prepare<F, I>(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly
     };
 }
 
+fn apply_proxy_location_rewrite(state: ProxyTransfer&, forwarded: ForwardHeaders&) -> ClientError {
+    var pool_base: u8[4096] = [0; 4096];
+    var base_len: i64 = 0;
+    if state.location_has_pool {
+        base_len = silly_client_upstream_base(state.upstream.epoch, state.upstream.token, pool_base);
+        if base_len < 0 {
+            return client_error(-base_len);
+        }
+    }
+    return rewrite_response_locations(forwarded, LocationRewriteTarget {
+        public_scheme: state.location_bytes[..state.location_public_scheme_end],
+        public_authority: state.location_bytes[state.location_public_scheme_end..state.location_public_auth_end],
+        mount_prefix: state.location_bytes[state.location_public_auth_end..state.location_mount_end],
+        upstream_url: if state.location_has_pool {
+            pool_base[..base_len]
+        } else {
+            state.location_bytes[state.location_incoming_end..state.location_upstream_end]
+        },
+        host_mode: state.location_host_mode,
+        incoming_authority: state.location_bytes[state.location_mount_end..state.location_incoming_end],
+    });
+}
+
 fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError {
     let metadata = out.metadata;
     guard metadata else {
@@ -93,6 +119,14 @@ fn proxy_publish(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError
     var forwarded = forward_response_headers(state.head);
     if forwarded.error != ClientError.None {
         return forwarded.error;
+    }
+    if state.location_mode != LocationRewriteMode.Disabled
+        && state.location_public_auth_end > state.location_public_scheme_end
+        && has_location_header(forwarded.fields, forwarded.bytes) {
+            let lr_err = apply_proxy_location_rewrite(state, forwarded);
+            if lr_err != ClientError.None {
+                return lr_err;
+            }
     }
     var announced = ForwardHeaders {
     };
@@ -164,31 +198,31 @@ fn proxy_trailer_allowed(head: ClientResponse&, connections: ConnectionTokens, n
 
 fn append_available_trailer_names(names: ForwardHeaders&, tail: ClientTrailers,
     head: ClientResponse&) -> ClientError {
-    if tail.fields.len == 0 {
-        return ClientError.None;
-    }
-    var incoming: RequestHeader[..128] = [];
-    for index in head.fields.len {
-        let field = response_header(head, index);
-        incoming.push(RequestHeader {
+        if tail.fields.len == 0 {
+            return ClientError.None;
+        }
+        var incoming: RequestHeader[..128] = [];
+        for index in head.fields.len {
+            let field = response_header(head, index);
+            incoming.push(RequestHeader {
                 name: field.name,
                 value: field.value,
             });
-    }
-    let connections = connection_tokens(incoming);
-    if connections.error != ClientError.None {
-        return connections.error;
-    }
-    for index in tail.fields.len {
-        let field = trailer_header(tail, index);
-        if proxy_trailer_allowed(head, connections, field.name)
-            && !forward_contains_name(names, field.name)
-            && !append_forward_header(names, field.name, "") {
-            return names.error;
         }
+        let connections = connection_tokens(incoming);
+        if connections.error != ClientError.None {
+            return connections.error;
+        }
+        for index in tail.fields.len {
+            let field = trailer_header(tail, index);
+            if proxy_trailer_allowed(head, connections, field.name)
+                && !forward_contains_name(names, field.name)
+                && !append_forward_header(names, field.name, "") {
+                    return names.error;
+            }
+        }
+        return ClientError.None;
     }
-    return ClientError.None;
-}
 
 fn forward_response_trailer_names(request: ClientRequest, head: ClientResponse&) -> ForwardHeaders {
     var out = ForwardHeaders {
@@ -197,9 +231,9 @@ fn forward_response_trailer_names(request: ClientRequest, head: ClientResponse&)
     for index in head.fields.len {
         let field = response_header(head, index);
         incoming.push(RequestHeader {
-                name: field.name,
-                value: field.value,
-            });
+            name: field.name,
+            value: field.value,
+        });
     }
     let connections = connection_tokens(incoming);
     if connections.error != ClientError.None {
@@ -243,31 +277,31 @@ fn forward_response_trailer_names(request: ClientRequest, head: ClientResponse&)
 
 fn append_announced_trailer_names(out: ForwardHeaders&, value: u8[:], head: ClientResponse&,
     connections: ConnectionTokens) {
-    var item: i64 = 0;
-    while item < value.len {
-        var separator = item;
-        while separator < value.len && value[separator] != ',' {
-            separator += 1;
-        }
-        var start = item;
-        var end = separator;
-        while start < end && (value[start] == ' ' || value[start] == '\t') {
-            start += 1;
-        }
-        while end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') {
-            end -= 1;
-        }
-        let name = value[start..end];
-        if request_token(name) && proxy_trailer_allowed(head, connections, name)
-            && !forward_contains_name(out, name) && !append_forward_header(out, name, "") {
-            return;
-        }
-        item = separator;
-        if separator < value.len {
-            item += 1;
+        var item: i64 = 0;
+        while item < value.len {
+            var separator = item;
+            while separator < value.len && value[separator] != ',' {
+                separator += 1;
+            }
+            var start = item;
+            var end = separator;
+            while start < end && (value[start] == ' ' || value[start] == '\t') {
+                start += 1;
+            }
+            while end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') {
+                end -= 1;
+            }
+            let name = value[start..end];
+            if request_token(name) && proxy_trailer_allowed(head, connections, name)
+                && !forward_contains_name(out, name) && !append_forward_header(out, name, "") {
+                    return;
+            }
+            item = separator;
+            if separator < value.len {
+                item += 1;
+            }
         }
     }
-}
 
 fn proxy_finish_trailers(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError {
     let metadata = out.metadata;
@@ -292,9 +326,9 @@ fn proxy_finish_trailers(state: ProxyTransfer&, out: silly::ChunkWriter&) -> Cli
     for index in state.head.fields.len {
         let field = response_header(state.head, index);
         incoming.push(RequestHeader {
-                name: field.name,
-                value: field.value,
-            });
+            name: field.name,
+            value: field.value,
+        });
     }
     let connections = connection_tokens(incoming);
     if connections.error != ClientError.None {
@@ -319,9 +353,9 @@ fn proxy_representation_length(head: ClientResponse&) -> i64 {
     for index in head.fields.len {
         let field = response_header(head, index);
         headers.push(RequestHeader {
-                name: field.name,
-                value: field.value,
-            });
+            name: field.name,
+            value: field.value,
+        });
         if request_name_equal(field.name, "Content-Length") {
             lengths += 1;
         }

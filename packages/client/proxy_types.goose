@@ -4,6 +4,7 @@ import silly from "../..";
 
 import .backend_pool;
 import .header_forwarding;
+import .location_rewrite;
 import .request;
 import .response;
 import .types;
@@ -34,6 +35,8 @@ struct ProxyOptions {
     preserve_x_forwarded_proto: bool = false,
     proxy_protocol: bool = false,
     header_rules: silly::HeaderRewriteProgram = silly::HeaderRewriteProgram {
+    },
+    location_rewrite: LocationRewriteOptions = LocationRewriteOptions {
     },
 }
 struct ProxyFailure {
@@ -85,6 +88,15 @@ struct ProxyTransfer {
     },
     error_response: ProxyErrorResponse = ProxyErrorResponse {
     },
+    location_mode: LocationRewriteMode = LocationRewriteMode.Auto,
+    location_host_mode: ProxyHost = ProxyHost.Target,
+    location_has_pool: bool = false,
+    location_public_scheme_end: i64 = 0,
+    location_public_auth_end: i64 = 0,
+    location_mount_end: i64 = 0,
+    location_incoming_end: i64 = 0,
+    location_upstream_end: i64 = 0,
+    location_bytes: u8[..4096] = [],
 }
 
 fn default_proxy_error(failure: ProxyFailure) -> ProxyErrorResponse {

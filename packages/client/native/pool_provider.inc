@@ -218,6 +218,7 @@ static int backend_url(struct client_slot *slot) {
     }
     struct backend_pool *pool = slot->backend;
     int64_t member = slot->lease.member;
+    slot->selected_member = member;
     const char *base = pool->urls + pool->offsets[member];
     const char *suffix = slot->suffix;
     size_t length = pool->lengths[member];
