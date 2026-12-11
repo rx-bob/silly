@@ -30,12 +30,19 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
     if sink.selected {
         return silly::ResponseError.AlreadyStarted;
     }
+    let need_peer = options.emit_x_forwarded_headers || options.proxy_protocol;
+    let need_local = options.proxy_protocol;
+    let endpoints = silly::resolve_forwarding_endpoints(ctx, need_peer, need_local);
     var forwarded = forward_request_headers(ctx.request, options.headers, ForwardPolicy {
             authorization: options.authorization,
             authorization_value: options.authorization_value,
             host: options.host,
             host_value: options.host_value,
             decoding: options.decoding,
+            emit_via_header: options.emit_via_header,
+            emit_x_forwarded_headers: options.emit_x_forwarded_headers,
+            preserve_x_forwarded_proto: options.preserve_x_forwarded_proto,
+            client_addr: endpoints.client_addr,
         });
     var state = ProxyTransfer {
         tag: options.tag,

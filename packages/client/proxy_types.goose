@@ -29,6 +29,10 @@ struct ProxyOptions {
     correlation: const u8[:] = "",
     forward_close_connection: bool = false,
     keepalive_timeout_ms: i64 = PROXY_KEEPALIVE_DEFAULT_MS,
+    emit_via_header: bool = true,
+    emit_x_forwarded_headers: bool = true,
+    preserve_x_forwarded_proto: bool = false,
+    proxy_protocol: bool = false,
 }
 struct ProxyFailure {
     error: ClientError,
