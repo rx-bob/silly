@@ -284,6 +284,14 @@ int64_t silly_native_tls_create(int64_t p, int64_t c, int32_t fd) {
     return tls_provider(p)->create(c, fd);
 }
 
+int64_t silly_native_tls_create_buffered(int64_t p, int64_t c, int32_t fd, silly_bytes prefix) {
+    const struct silly_tls_dispatch *provider = tls_provider(p);
+    if (provider->create_buffered && prefix.data && prefix.len > 0) {
+        return provider->create_buffered(c, fd, prefix.data, prefix.len);
+    }
+    return provider->create(c, fd);
+}
+
 void silly_native_tls_release(int64_t p, int64_t s) {
     tls_provider(p)->release(s);
 }

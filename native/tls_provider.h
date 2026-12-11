@@ -31,6 +31,8 @@ struct silly_tls_dispatch {
     int64_t (*ticket_state)(int64_t context, struct silly_ticket_rotation *state);
     int64_t (*ticket_rotate)(
         int64_t context, int64_t expected, int64_t start, int64_t issue_end, int64_t accept_end);
+    int64_t (*create_buffered)(
+        int64_t context, int32_t fd, const uint8_t *prefix, int64_t prefix_len);
 };
 
 typedef struct {

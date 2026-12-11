@@ -132,25 +132,26 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
             continue;
         }
         let provider = options.listener_tls_provider[message.listener_id];
+        let proxy_enabled = listener_proxy_protocol_enabled(options, message.listener_id);
         var session: i64 = 0;
         let accepted = if message.accepted_ms < 0 {
             now
         } else {
             message.accepted_ms
         };
-        if provider != 0 {
-            if timeout_elapsed(now, accepted, options.handshake_timeout_ms) {
-                status_failed_handshake(status);
-                handshake_failure(error_destination(options), "timeout", 0);
-                silly_transport::close(socket);
-                continue;
-            }
-            if !handshake_slot_available(connections, options.handshakes_max) {
-                status_failed_handshake(status);
-                handshake_failure(error_destination(options), "capacity", 0);
-                silly_transport::close(socket);
-                continue;
-            }
+        if (provider != 0 || proxy_enabled) && timeout_elapsed(now, accepted, options.handshake_timeout_ms) {
+            status_failed_handshake(status);
+            handshake_failure(error_destination(options), "timeout", 0);
+            silly_transport::close(socket);
+            continue;
+        }
+        if (provider != 0 || proxy_enabled) && !handshake_slot_available(connections, options.handshakes_max) {
+            status_failed_handshake(status);
+            handshake_failure(error_destination(options), "capacity", 0);
+            silly_transport::close(socket);
+            continue;
+        }
+        if provider != 0 && !proxy_enabled {
             session = silly_transport::create_tls_session(provider,
                 options.listener_tls_context[message.listener_id], socket.fd);
             if session == 0 {
@@ -164,10 +165,11 @@ fn drain_worker_tls_accepts<Tag>(connections: Connection[:], options: ServerOpti
                 listener_id: message.listener_id,
                 provider: provider,
                 session: session,
+                proxy_enabled: proxy_enabled,
                 accepted: accepted,
                 now: now,
             });
-        if session == 0 {
+        if !proxy_enabled && session == 0 {
             status_plain_setup(status, accepted);
         }
     }
@@ -178,6 +180,7 @@ struct WorkerAcceptFacts {
     listener_id: i64,
     provider: i64,
     session: i64,
+    proxy_enabled: bool,
     accepted: i64,
     now: i64,
 }
@@ -188,22 +191,25 @@ fn admit_worker_connection(connection: Connection&, options: ServerOptions,
     let generation = connection.generation + 1;
     let timing = connection.timing;
     reset_timing(timing);
+    let phase = if accept.proxy_enabled {
+        ConnectionPhase.ProxyHeader
+    } else if session == 0 {
+        ConnectionPhase.Reading
+    } else {
+        ConnectionPhase.Handshake
+    };
     connection = Connection {
         listener_id: accept.listener_id,
         accepted_ms: accept.accepted,
         h2_allowed: h2_listener(options.listener_protocols[accept.listener_id]),
         allow_h2c_upgrade: protocol_allow_h2c_upgrade(options.listener_protocols[accept.listener_id]),
-        h2_detecting: h2_listener(options.listener_protocols[accept.listener_id]) && session == 0,
+        h2_detecting: h2_listener(options.listener_protocols[accept.listener_id]) && accept.provider == 0,
         http2_limits: protocol_http2_limits(options.listener_protocols[accept.listener_id]),
         tls_provider: accept.provider,
         tls_session: session,
         socket: socket,
         generation: generation,
-        phase: if session == 0 {
-            ConnectionPhase.Reading
-        } else {
-            ConnectionPhase.Handshake
-        },
+        phase: phase,
         active_ms: accept.now,
         phase_started_ms: accept.now,
         ..

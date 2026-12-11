@@ -179,6 +179,7 @@ import src.server.io.server_io;
 import src.server.policy.server_policy;
 import src.server.policy.server_request_errors;
 import src.server.proxy_protocol.address;
+import src.server.proxy_protocol.handshake;
 import src.server.proxy_protocol.parser;
 import src.server.proxy_protocol.types;
 import src.server.server;

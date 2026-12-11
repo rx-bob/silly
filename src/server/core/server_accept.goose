@@ -13,7 +13,7 @@ import src.server.core.server_options;
 fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
     var used: i64 = 0;
     for &connection in connections {
-        if connection.phase == ConnectionPhase.Handshake {
+        if connection.phase == ConnectionPhase.Handshake || connection.phase == ConnectionPhase.ProxyHeader {
             used += 1;
         }
     }
@@ -21,7 +21,7 @@ fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
 }
 
 fn accept_connections(connections: Connection[:], listener: silly_transport::Descriptor,
-    options: ServerOptions, now: i64, status: StatusSource? = null) -> silly_transport::IoResult {
+    options: ServerOptions, now: i64, status: StatusSource? = null, listener_id: i64 = 0) -> silly_transport::IoResult {
     var accepted_count: i64 = 0;
     for attempt in options.accepts_per_turn {
         let index = available_connection(connections);
@@ -38,7 +38,7 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             };
         }
         accepted_count += 1;
-        install_accepted_connection(connections, index, result.descriptor, options, now, status);
+        install_accepted_connection(connections, index, result.descriptor, options, now, status, listener_id);
     }
     return silly_transport::IoResult {
         status: silly_transport::IoStatus.Ready,
@@ -48,9 +48,17 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
 }
 
 fn install_accepted_connection(connections: Connection[:], index: i64,
-    descriptor: silly_transport::Descriptor, options: ServerOptions, now: i64, status: StatusSource?) {
-    let provider = server_tls_provider(options);
-    if provider != 0 && !handshake_slot_available(connections, options.handshakes_max) {
+    descriptor: silly_transport::Descriptor, options: ServerOptions, now: i64, status: StatusSource?,
+    listener_id: i64 = 0) {
+    let provider = listener_tls_provider_for(options, listener_id);
+    let tls_ctx = listener_tls_context_for(options, listener_id);
+    let proxy_enabled = listener_proxy_protocol_enabled(options, listener_id);
+    let protocols = if listener_id >= 0 && listener_id < 4 {
+        options.listener_protocols[listener_id]
+    } else {
+        options.protocols
+    };
+    if (provider != 0 || proxy_enabled) && !handshake_slot_available(connections, options.handshakes_max) {
         status_failed_handshake(status);
         handshake_failure(error_destination(options), "capacity", 0);
         var excess = descriptor;
@@ -58,8 +66,8 @@ fn install_accepted_connection(connections: Connection[:], index: i64,
         return;
     }
     var session: i64 = 0;
-    if provider != 0 {
-        session = silly_transport::create_tls_session(provider, options.tls_context, descriptor.fd);
+    if provider != 0 && !proxy_enabled {
+        session = silly_transport::create_tls_session(provider, tls_ctx, descriptor.fd);
         if session == 0 {
             status_failed_handshake(status);
             handshake_failure(error_destination(options), "session_create", 0);
@@ -70,26 +78,30 @@ fn install_accepted_connection(connections: Connection[:], index: i64,
     }
     let timing = connections[index].timing;
     reset_timing(timing);
+    let phase = if proxy_enabled {
+        ConnectionPhase.ProxyHeader
+    } else if session == 0 {
+        ConnectionPhase.Reading
+    } else {
+        ConnectionPhase.Handshake
+    };
     connections[index] = Connection {
+        listener_id: listener_id,
         accepted_ms: now,
-        h2_allowed: h2_listener(options.protocols),
-        allow_h2c_upgrade: protocol_allow_h2c_upgrade(options.protocols),
-        h2_detecting: h2_listener(options.protocols) && session == 0,
-        http2_limits: protocol_http2_limits(options.protocols),
+        h2_allowed: h2_listener(protocols),
+        allow_h2c_upgrade: protocol_allow_h2c_upgrade(protocols),
+        h2_detecting: h2_listener(protocols) && provider == 0,
+        http2_limits: protocol_http2_limits(protocols),
         tls_provider: provider,
         tls_session: session,
         socket: descriptor,
         generation: connections[index].generation + 1,
-        phase: if session == 0 {
-            ConnectionPhase.Reading
-        } else {
-            ConnectionPhase.Handshake
-        },
+        phase: phase,
         active_ms: now,
         ..
     };
     connections[index].timing = timing;
-    if session == 0 {
+    if !proxy_enabled && session == 0 {
         status_plain_setup(status, now);
     }
 }

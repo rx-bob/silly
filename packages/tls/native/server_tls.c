@@ -2470,7 +2470,85 @@ static long bio_control(BIO *b, int command, long number, void *ptr) {
     return 0;
 }
 
-static int64_t create_ssl(int64_t context, int32_t fd, bool http2) {
+typedef struct {
+    int32_t fd;
+    size_t offset;
+    size_t len;
+    uint8_t *buf;
+} tls_prefix_bio;
+
+static int bio_destroy_prefix(BIO *b) {
+    if (b) {
+        tls_prefix_bio *state = (tls_prefix_bio *)BIO_get_data(b);
+        if (state) {
+            free(state->buf);
+            free(state);
+            BIO_set_data(b, NULL);
+        }
+        BIO_set_init(b, 0);
+    }
+    return 1;
+}
+
+static int bio_read_prefix(BIO *b, char *out, int len) {
+    BIO_clear_retry_flags(b);
+    tls_prefix_bio *state = (tls_prefix_bio *)BIO_get_data(b);
+    if (!state || len <= 0) {
+        return -1;
+    }
+    if (state->offset < state->len) {
+        size_t avail = state->len - state->offset;
+        size_t take = (size_t)len < avail ? (size_t)len : avail;
+        memcpy(out, state->buf + state->offset, take);
+        state->offset += take;
+        if (state->offset == state->len) {
+            free(state->buf);
+            state->buf = NULL;
+        }
+        return (int)take;
+    }
+    int r = (int)recv(state->fd, out, (size_t)len, 0);
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        BIO_set_retry_read(b);
+    }
+    return r;
+}
+
+static int bio_write_prefix(BIO *b, const char *in, int len) {
+    BIO_clear_retry_flags(b);
+    tls_prefix_bio *state = (tls_prefix_bio *)BIO_get_data(b);
+    if (!state) {
+        return -1;
+    }
+#ifdef MSG_NOSIGNAL
+    int r = (int)send(state->fd, in, (size_t)len, MSG_NOSIGNAL);
+#else
+    int r = (int)send(state->fd, in, (size_t)len, 0);
+#endif
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        BIO_set_retry_write(b);
+    }
+    return r;
+}
+
+static long bio_control_prefix(BIO *b, int command, long number, void *ptr) {
+    (void)number;
+    tls_prefix_bio *state = (tls_prefix_bio *)BIO_get_data(b);
+    if (command == BIO_C_GET_FD) {
+        int fd = state ? state->fd : -1;
+        if (ptr) {
+            *(int *)ptr = fd;
+        }
+        return fd;
+    }
+    if (command == BIO_CTRL_FLUSH) {
+        return 1;
+    }
+    return 0;
+}
+
+static int64_t create_ssl_mode(
+    int64_t context, int32_t fd, bool http2, const uint8_t *prefix, int64_t prefix_len) {
     if (!context || fd < 0) {
         return 0;
     }
@@ -2499,10 +2577,13 @@ static int64_t create_ssl(int64_t context, int32_t fd, bool http2) {
         return 0;
     }
 #endif
-    BIO_METHOD *method = BIO_meth_new(BIO_TYPE_SOURCE_SINK, "silly socket");
+    bool has_prefix = prefix && prefix_len > 0;
+    BIO_METHOD *method = BIO_meth_new(BIO_TYPE_SOURCE_SINK, has_prefix ? "silly prefix socket" : "silly socket");
     if (!method || !BIO_meth_set_create(method, bio_create) ||
-        !BIO_meth_set_destroy(method, bio_destroy) || !BIO_meth_set_read(method, bio_read_socket) ||
-        !BIO_meth_set_write(method, bio_write_socket) || !BIO_meth_set_ctrl(method, bio_control)) {
+        !BIO_meth_set_destroy(method, has_prefix ? bio_destroy_prefix : bio_destroy) ||
+        !BIO_meth_set_read(method, has_prefix ? bio_read_prefix : bio_read_socket) ||
+        !BIO_meth_set_write(method, has_prefix ? bio_write_prefix : bio_write_socket) ||
+        !BIO_meth_set_ctrl(method, has_prefix ? bio_control_prefix : bio_control)) {
         BIO_meth_free(method);
         SSL_free(s);
         return 0;
@@ -2513,7 +2594,25 @@ static int64_t create_ssl(int64_t context, int32_t fd, bool http2) {
         SSL_free(s);
         return 0;
     }
-    BIO_set_data(bio, (void *)(intptr_t)fd);
+    if (has_prefix) {
+        tls_prefix_bio *state = calloc(1, sizeof(*state));
+        uint8_t *copy = state ? malloc((size_t)prefix_len) : NULL;
+        if (!state || !copy) {
+            free(copy);
+            free(state);
+            BIO_free(bio);
+            BIO_meth_free(method);
+            SSL_free(s);
+            return 0;
+        }
+        memcpy(copy, prefix, (size_t)prefix_len);
+        state->fd = fd;
+        state->len = (size_t)prefix_len;
+        state->buf = copy;
+        BIO_set_data(bio, state);
+    } else {
+        BIO_set_data(bio, (void *)(intptr_t)fd);
+    }
     SSL_set_bio(s, bio, bio);
 
     if (!SSL_set_app_data(s, method)) {
@@ -2537,7 +2636,8 @@ static void free_ssl(int64_t session) {
 
 #define TLS_SESSION_LIMIT ((size_t)1024 * 1024)
 
-static int64_t session_create_mode(int64_t context, int32_t fd, size_t limit, bool http2) {
+static int64_t session_create_mode(
+    int64_t context, int32_t fd, size_t limit, bool http2, const uint8_t *prefix, int64_t prefix_len) {
     if (!context || fd < 0 || h2_mode_slot() < 0 ||
         limit <= sizeof(tls_session) + sizeof(struct tls_budget)) {
         return 0;
@@ -2554,7 +2654,7 @@ static int64_t session_create_mode(int64_t context, int32_t fd, size_t limit, bo
     }
     session->budget = budget;
     tls_current_budget = budget;
-    session->ssl = create_ssl(context, fd, http2);
+    session->ssl = create_ssl_mode(context, fd, http2, prefix, prefix_len);
     if (!session->ssl) {
         tls_current_budget = NULL;
         tls_return_account(budget);
@@ -2566,11 +2666,21 @@ static int64_t session_create_mode(int64_t context, int32_t fd, size_t limit, bo
 }
 
 int64_t silly_tls_session_create_limited(int64_t context, int32_t fd, size_t limit) {
-    return session_create_mode(context, fd, limit, false);
+    return session_create_mode(context, fd, limit, false, NULL, 0);
 }
 
 static int64_t session_create_http2(int64_t context, int32_t fd) {
-    return session_create_mode(context, fd, TLS_SESSION_LIMIT, true);
+    return session_create_mode(context, fd, TLS_SESSION_LIMIT, true, NULL, 0);
+}
+
+static int64_t session_create_buffered(
+    int64_t context, int32_t fd, const uint8_t *prefix, int64_t prefix_len) {
+    return session_create_mode(context, fd, TLS_SESSION_LIMIT, false, prefix, prefix_len);
+}
+
+static int64_t session_create_buffered_http2(
+    int64_t context, int32_t fd, const uint8_t *prefix, int64_t prefix_len) {
+    return session_create_mode(context, fd, TLS_SESSION_LIMIT, true, prefix, prefix_len);
 }
 
 int64_t silly_tls_session_create(int64_t context, int32_t fd) {
@@ -2869,7 +2979,8 @@ int64_t silly_tls_dispatch(void) {
     static const struct silly_tls_dispatch table = { silly_tls_session_create,
         silly_tls_session_free, silly_tls_handshake, table_read, table_write, silly_tls_pending,
         table_protocol, silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
-        silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate };
+        silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate,
+        session_create_buffered };
     return (int64_t)(intptr_t)&table;
 }
 
@@ -2877,6 +2988,7 @@ int64_t silly_tls_dispatch_http2(void) {
     static const struct silly_tls_dispatch table = { session_create_http2, silly_tls_session_free,
         silly_tls_handshake, table_read, table_write, silly_tls_pending, table_protocol,
         silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
-        silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate };
+        silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate,
+        session_create_buffered_http2 };
     return (int64_t)(intptr_t)&table;
 }

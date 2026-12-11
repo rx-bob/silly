@@ -60,6 +60,7 @@ fn run_runtime_entry<C, W, S>(options: RuntimeOptions, listeners: silly_transpor
             options.listener_protocols[index], options.listener_tls_provider[index]);
     }
     validation.worker.listener_tls_context = options.listener_tls_context;
+    validation.worker.listener_proxy_protocol = options.listener_proxy_protocol;
     if registry_ready && log_options.error_log_system_error == 0
         && valid_runtime_options(validation) && (executor || options.executor.lanes == 0)
         && valid_runtime_listeners(listeners, wake) && valid_runtime_tls(options, listeners.len) {
@@ -211,6 +212,7 @@ fn spawn_runtime_workers<C, W>(options: RuntimeOptions, handle: ShutdownHandle&,
             options.listener_protocols[index], options.listener_tls_provider[index]);
     }
     worker_settings.listener_tls_context = options.listener_tls_context;
+    worker_settings.listener_proxy_protocol = options.listener_proxy_protocol;
     for owner in workers.len {
         workers[owner].thread = thread_spawn_contained(W, WorkerStart {
                 control_epoch: handle.epoch,

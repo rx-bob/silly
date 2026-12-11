@@ -212,6 +212,8 @@ fn decoded(raw: i64) -> IoResult {
 
 extern fn silly_native_tls_create(provider: i64, context: i64, fd: i32) -> i64;
 
+extern fn silly_native_tls_create_buffered(provider: i64, context: i64, fd: i32, prefix: const u8[:]) -> i64;
+
 extern fn silly_native_tls_ticket_state(provider: i64, context: i64,
     state: silly_ticket_rotation::RotationState&) -> i64;
 
@@ -232,6 +234,25 @@ fn create_tls_session(provider: i64, context: i64, fd: i32) -> i64 {
         }
     }
     return silly_native_tls_create(provider, context, fd);
+}
+
+fn create_tls_session_buffered(provider: i64, context: i64, fd: i32, prefix: const u8[:]) -> i64 {
+    if prefix.len <= 0 {
+        return create_tls_session(provider, context, fd);
+    }
+    for attempt in 2 {
+        var state = silly_ticket_rotation::RotationState {
+        };
+        if silly_native_tls_ticket_state(provider, context, state) == 0 {
+            break;
+        }
+        let window = silly_ticket_rotation::next_window(state);
+        if !window.due || silly_native_tls_ticket_rotate(provider, context, state.start, window.start,
+            window.issue_end, window.accept_end) == 0 {
+            break;
+        }
+    }
+    return silly_native_tls_create_buffered(provider, context, fd, prefix);
 }
 
 extern fn silly_native_tls_release(provider: i64, session: i64);
