@@ -1,0 +1,209 @@
+require "LAWS"
+
+implement UpstreamHeaders
+  def init() : StepResult(UpstreamHeaders)
+    StepResult.accepted(UpstreamHeaders.new(
+      host_mode: 0,
+      auth_mode: 0,
+      auto_decode: false,
+      emit_via: true,
+      has_host_out: false,
+      has_auth_out: false,
+      has_hop_out: false,
+      has_conn_token_out: false,
+      has_via_out: false,
+      cookie_case_exact: true,
+      empty_cookie_dropped: true,
+      non_cookie_untouched: true,
+      fast_path_exact: true,
+      override_accepted: false,
+      last_rejected: false
+    ))
+  end
+
+  on configure(host_mode: Nat, auth_mode: Nat, auto_decode: Bool, emit_via: Bool) do
+    guard host_mode <= 2, :invalid_host_mode
+    guard auth_mode <= 2, :invalid_auth_mode
+    self.with(
+      host_mode: host_mode,
+      auth_mode: auth_mode,
+      auto_decode: auto_decode,
+      emit_via: emit_via
+    )
+  end
+
+  on apply_rules(has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool) do
+    rejected = if targets_prohibited
+      true
+    elsif targets_conn_token
+      true
+    elsif self.auto_decode
+      if targets_ae
+        true
+      else
+        false
+      end
+    else
+      false
+    end
+    host_out = if rejected
+      false
+    elsif self.host_mode == 1 or self.host_mode == 2
+      true
+    else
+      false
+    end
+    auth_out = if rejected
+      false
+    elsif self.auth_mode == 1 or self.auth_mode == 2
+      true
+    else
+      false
+    end
+    via_out = if rejected
+      false
+    elsif self.emit_via or mutates_via
+      true
+    else
+      false
+    end
+    fast_exact = if rejected
+      false
+    elsif empty_program
+      true
+    else
+      false
+    end
+    ovr_ok = if rejected
+      false
+    elsif empty_program
+      false
+    else
+      true
+    end
+
+    self.with(
+      has_host_out: host_out,
+      has_auth_out: auth_out,
+      has_hop_out: false,
+      has_conn_token_out: false,
+      has_via_out: via_out,
+      cookie_case_exact: true,
+      empty_cookie_dropped: true,
+      non_cookie_untouched: true,
+      fast_path_exact: fast_exact,
+      override_accepted: ovr_ok,
+      last_rejected: rejected
+    )
+  end
+end
+
+proof :cookie_case_sensitive_match do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program| qed end
+proof :empty_cookie_line_deleted do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program| qed end
+proof :cookie_filter_preserves_non_cookie do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program| qed end
+proof :unsetunless_preserves_policy_host do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program|
+  if targets_prohibited
+    qed
+  elsif targets_conn_token
+    qed
+  elsif s.auto_decode
+    if targets_ae
+      qed
+    elsif s.host_mode == 1
+      qed
+    elsif s.host_mode == 2
+      qed
+    else
+      qed
+    end
+  elsif s.host_mode == 1
+    qed
+  elsif s.host_mode == 2
+    qed
+  else
+    qed
+  end
+end
+proof :unsetunless_preserves_policy_auth do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program|
+  if targets_prohibited
+    qed
+  elsif targets_conn_token
+    qed
+  elsif s.auto_decode
+    if targets_ae
+      qed
+    elsif s.auth_mode == 1
+      qed
+    elsif s.auth_mode == 2
+      qed
+    else
+      qed
+    end
+  elsif s.auth_mode == 1
+    qed
+  elsif s.auth_mode == 2
+    qed
+  else
+    qed
+  end
+end
+proof :target_host_and_none_auth_absent do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program|
+  if s.host_mode == 0
+    if s.auth_mode == 0
+      qed
+    else
+      qed
+    end
+  elsif s.auth_mode == 0
+    qed
+  else
+    qed
+  end
+end
+proof :prohibited_targets_rejected do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program|
+  if targets_prohibited
+    if empty_program
+      qed
+    else
+      qed
+    end
+  elsif targets_conn_token
+    if empty_program
+      qed
+    else
+      qed
+    end
+  elsif s.auto_decode
+    if targets_ae
+      if empty_program
+        qed
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :hop_and_conn_tokens_never_forwarded do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program| qed end
+proof :fast_path_equivalence do |s,has_cookie_unset,cookie_exhausted,has_unsetunless,targets_prohibited,targets_conn_token,targets_ae,mutates_via,empty_program|
+  if empty_program
+    if targets_prohibited
+      qed
+    elsif targets_conn_token
+      qed
+    elsif s.auto_decode
+      if targets_ae
+        qed
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end

@@ -1,0 +1,86 @@
+# host_mode: 0 Target, 1 Incoming, 2 Override
+# auth_mode: 0 None, 1 Incoming, 2 Override
+machine UpstreamHeaders
+  field host_mode: Nat
+  field auth_mode: Nat
+  field auto_decode: Bool
+  field emit_via: Bool
+  field has_host_out: Bool
+  field has_auth_out: Bool
+  field has_hop_out: Bool
+  field has_conn_token_out: Bool
+  field has_via_out: Bool
+  field cookie_case_exact: Bool
+  field empty_cookie_dropped: Bool
+  field non_cookie_untouched: Bool
+  field fast_path_exact: Bool
+  field override_accepted: Bool
+  field last_rejected: Bool
+
+  init()
+  action configure(host_mode: Nat, auth_mode: Nat, auto_decode: Bool, emit_via: Bool)
+  action apply_rules(has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool)
+
+  law :cookie_case_sensitive_match do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then implies has_cookie_unset, n.cookie_case_exact
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :empty_cookie_line_deleted do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then implies cookie_exhausted, n.empty_cookie_dropped
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :cookie_filter_preserves_non_cookie do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then implies has_cookie_unset, n.non_cookie_untouched
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :unsetunless_preserves_policy_host do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then if n.last_rejected then true elsif n.host_mode == 1 or n.host_mode == 2 then n.has_host_out else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :unsetunless_preserves_policy_auth do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then if n.last_rejected then true elsif n.auth_mode == 1 or n.auth_mode == 2 then n.has_auth_out else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :target_host_and_none_auth_absent do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then implies not n.last_rejected, (if n.host_mode == 0 then not n.has_host_out else true end) and (if n.auth_mode == 0 then not n.has_auth_out else true end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :prohibited_targets_rejected do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then if targets_prohibited then n.last_rejected elsif targets_conn_token then n.last_rejected elsif n.auto_decode then (if targets_ae then n.last_rejected else true end) else true end and (if n.last_rejected then not n.override_accepted else true end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :hop_and_conn_tokens_never_forwarded do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then implies not n.last_rejected, not n.has_hop_out and not n.has_conn_token_out
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :fast_path_equivalence do |s: UpstreamHeaders, has_cookie_unset: Bool, cookie_exhausted: Bool, has_unsetunless: Bool, targets_prohibited: Bool, targets_conn_token: Bool, targets_ae: Bool, mutates_via: Bool, empty_program: Bool|
+    case s.apply_rules(has_cookie_unset, cookie_exhausted, has_unsetunless, targets_prohibited, targets_conn_token, targets_ae, mutates_via, empty_program)
+    when StepResult.accepted(n) then if n.last_rejected then true elsif empty_program then n.fast_path_exact else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+end
