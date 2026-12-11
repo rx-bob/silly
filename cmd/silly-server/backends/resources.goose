@@ -60,52 +60,70 @@ fn append_proxy_rewrite_range(prepared: PreparedSite&, config: Config&, start: i
     }
 }
 
+fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig,
+    host_rules: silly::HeaderRewriteSpan, mount: i64&,
+    spans: silly::HeaderRewriteSpan[>..]&) {
+    let cmd_start = prepared.proxy_header_commands.len;
+    append_proxy_rewrite_range(prepared, config, config.global_proxy_header_start,
+        config.global_proxy_header_count);
+    append_proxy_rewrite_range(prepared, config, host_rules.start, host_rules.count);
+    append_proxy_rewrite_range(prepared, config, path.proxy_header_start, path.proxy_header_count);
+    let cmd_count = prepared.proxy_header_commands.len - cmd_start;
+    let start = path.action_start;
+    let end = start + path.action_count;
+    var last_proxy: i64 = -1;
+    for index in start..end {
+        if config.actions[index].pool >= 0 {
+            last_proxy = index;
+        }
+    }
+    for index in start..end {
+        let pool = config.actions[index].pool;
+        prepared.site_actions.push(SiteAction {
+            mount: mount,
+            pool: pool,
+            proxy_fallback: index < last_proxy,
+            keepalive_timeout_ms: config.actions[index].keepalive_timeout_ms,
+            forward_close_connection: config.actions[index].forward_close_connection,
+            proxy_protocol: config.actions[index].proxy_protocol,
+            ..
+        });
+        spans.push(if pool >= 0 && cmd_count > 0 {
+            silly::HeaderRewriteSpan {
+                start: cmd_start,
+                count: cmd_count,
+            }
+        } else {
+            silly::HeaderRewriteSpan {
+            }
+        });
+        if pool < 0 {
+            mount += 1;
+        }
+    }
+}
+
 fn prepare_proxy_routes(prepared: PreparedSite&, config: Config&) {
     prepared.app.emit_via_header = config.emit_via_header;
     prepared.app.emit_x_forwarded_headers = config.emit_x_forwarded_headers;
     prepared.app.preserve_x_forwarded_proto = config.preserve_x_forwarded_proto;
     var mount: i64 = 0;
     var spans: silly::HeaderRewriteSpan[>..] = [];
-    for host in config.hosts {
-        for path in config.paths[host.path_start..host.path_start + host.path_count] {
-            let cmd_start = prepared.proxy_header_commands.len;
-            append_proxy_rewrite_range(prepared, config, config.global_proxy_header_start,
-                config.global_proxy_header_count);
-            append_proxy_rewrite_range(prepared, config, host.proxy_header_start, host.proxy_header_count);
-            append_proxy_rewrite_range(prepared, config, path.proxy_header_start, path.proxy_header_count);
-            let cmd_count = prepared.proxy_header_commands.len - cmd_start;
-            let start = path.action_start;
-            let end = start + path.action_count;
-            var last_proxy: i64 = -1;
-            for index in start..end {
-                if config.actions[index].pool >= 0 {
-                    last_proxy = index;
-                }
+    if config.hosts.len > 0 {
+        for host in config.hosts {
+            let host_rules = silly::HeaderRewriteSpan {
+                start: host.proxy_header_start,
+                count: host.proxy_header_count,
+            };
+            for path in config.paths[host.path_start..host.path_start + host.path_count] {
+                prepare_proxy_path(prepared, config, path, host_rules, mount, spans);
             }
-            for index in start..end {
-                let pool = config.actions[index].pool;
-                prepared.site_actions.push(SiteAction {
-                    mount: mount,
-                    pool: pool,
-                    proxy_fallback: index < last_proxy,
-                    keepalive_timeout_ms: config.actions[index].keepalive_timeout_ms,
-                    forward_close_connection: config.actions[index].forward_close_connection,
-                    proxy_protocol: config.actions[index].proxy_protocol,
-                    ..
-                });
-                spans.push(if pool >= 0 && cmd_count > 0 {
-                    silly::HeaderRewriteSpan {
-                        start: cmd_start,
-                        count: cmd_count,
-                    }
-                } else {
-                    silly::HeaderRewriteSpan {
-                    }
-                });
-                if pool < 0 {
-                    mount += 1;
-                }
-            }
+        }
+    } else {
+        let empty_host_rules = silly::HeaderRewriteSpan {
+        };
+        for path in config.paths {
+            prepare_proxy_path(prepared, config, path, empty_host_rules, mount, spans);
         }
     }
     for index in prepared.site_actions.len {
