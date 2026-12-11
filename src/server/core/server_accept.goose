@@ -10,6 +10,13 @@ import src.server.connection.server_errors;
 import src.server.core.server_http2_options;
 import src.server.core.server_options;
 
+struct AcceptedSocket {
+    index: i64,
+    descriptor: silly_transport::Descriptor,
+    now: i64,
+    listener_id: i64 = 0,
+}
+
 fn handshake_slot_available(connections: Connection[:], limit: i64) -> bool {
     var used: i64 = 0;
     for &connection in connections {
@@ -38,7 +45,12 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
             };
         }
         accepted_count += 1;
-        install_accepted_connection(connections, index, result.descriptor, options, now, status, listener_id);
+        install_accepted_connection(connections, AcceptedSocket {
+                index: index,
+                descriptor: result.descriptor,
+                now: now,
+                listener_id: listener_id,
+            }, options, status);
     }
     return silly_transport::IoResult {
         status: silly_transport::IoStatus.Ready,
@@ -47,9 +59,12 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
     };
 }
 
-fn install_accepted_connection(connections: Connection[:], index: i64,
-    descriptor: silly_transport::Descriptor, options: ServerOptions, now: i64, status: StatusSource?,
-    listener_id: i64 = 0) {
+fn install_accepted_connection(connections: Connection[:], accepted: AcceptedSocket,
+    options: ServerOptions, status: StatusSource?) {
+    let index = accepted.index;
+    let descriptor = accepted.descriptor;
+    let now = accepted.now;
+    let listener_id = accepted.listener_id;
     let provider = listener_tls_provider_for(options, listener_id);
     let tls_ctx = listener_tls_context_for(options, listener_id);
     let proxy_enabled = listener_proxy_protocol_enabled(options, listener_id);

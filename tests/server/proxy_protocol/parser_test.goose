@@ -154,7 +154,9 @@ fn test_v2_valid_and_splits() {
     for split in 1..33 {
         assert(silly::parse_proxy_header(v2_v4[..split]).status == silly::ProxyParseStatus.NeedMore);
     }
+}
 
+fn test_v2_local_and_unix() {
     var v2_local: u8[>..] = [];
     push_v2_sig(v2_local);
     v2_local.push(0x20);
@@ -235,8 +237,8 @@ fn test_os_peer_capture() {
     let unix_peer = silly::capture_os_peer(pair.reader);
     assert(unix_peer.family == silly::PeerFamily.Unix);
     assert(unix_peer.origin == silly::PeerOrigin.OsPeer);
-    let _c1 = silly_transport::close(pair.reader);
-    let _c2 = silly_transport::close(pair.writer);
+    let _ = silly_transport::close(pair.reader);
+    let _ = silly_transport::close(pair.writer);
 
     let listener = silly_transport::listen("127.0.0.1", 0, 8);
     assert(listener.status == silly_transport::IoStatus.Ready);
@@ -249,7 +251,7 @@ fn test_os_peer_capture() {
         var fds: i32[1] = [lfd.fd];
         var interests: i32[1] = [silly_transport::READ];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
         accepted = silly_transport::accept(lfd);
     }
     assert(accepted.status == silly_transport::IoStatus.Ready);
@@ -259,15 +261,16 @@ fn test_os_peer_capture() {
     assert(tcp_peer.origin == silly::PeerOrigin.OsPeer);
     assert(tcp_peer.port > 0);
     assert(bytes_eq(tcp_peer.text, "127.0.0.1"));
-    let _c3 = silly_transport::close(afd);
-    let _c4 = silly_transport::close(client.descriptor);
-    let _c5 = silly_transport::close(lfd);
+    let _ = silly_transport::close(afd);
+    let _ = silly_transport::close(client.descriptor);
+    let _ = silly_transport::close(lfd);
 }
 
 fn::main() {
     proxy_protocol_parser_test::test_v1_valid_and_splits();
     proxy_protocol_parser_test::test_v1_invalid_and_oversized();
     proxy_protocol_parser_test::test_v2_valid_and_splits();
+    proxy_protocol_parser_test::test_v2_local_and_unix();
     proxy_protocol_parser_test::test_v2_invalid();
     proxy_protocol_parser_test::test_os_peer_capture();
     print("proxy_protocol parser_test passed");

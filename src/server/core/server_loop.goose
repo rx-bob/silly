@@ -181,6 +181,25 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
     }
 }
 
+fn handle_tls_write_disconnect<D, O>(storage: ServerStorage&, options: ServerOptions, driver: D&,
+    connection: Connection&, events: i32) -> bool {
+    if connection.tls_operation != 2 || (events & (silly_transport::CLOSED | silly_transport::ERROR)) == 0 {
+        return false;
+    }
+    if connection.h2_active {
+        h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+        return true;
+    }
+    if connection.completion_pending {
+        report_request_failure(connection, error_destination(options), "write_error", false,
+            connection.completion.status, RequestFailureCodes {
+            });
+    }
+    finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+    release_connection(connection);
+    return true;
+}
+
 fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
     now: i64, driver: D&, index: i64, server_work: bool = false) {
     let connection .= storage.connections[index];
@@ -191,18 +210,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     let events = storage.events[index + 2];
-    if connection.tls_operation == 2 && (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
-        if connection.h2_active {
-            h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
-            return;
-        }
-        if connection.completion_pending {
-            report_request_failure(connection, error_destination(options), "write_error", false,
-                connection.completion.status, RequestFailureCodes {
-                });
-        }
-        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
-        release_connection(connection);
+    if handle_tls_write_disconnect(storage, options, driver, connection, events, O) {
         return;
     }
     let buffers = connection_buffers(storage, options, index, header_rewrite_view(driver));

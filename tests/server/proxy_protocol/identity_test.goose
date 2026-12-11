@@ -58,7 +58,7 @@ thread_fn run_identity_server(listener_fd: i32, wake_fd: i32, proxy_on: bool) {
             has_format: true,
         });
     router.get("/", IdentityRoute.Home);
-    let _c = silly::compile_access_log_formats(router);
+    let _ = silly::compile_access_log_formats(router);
     var plan = silly::prepare(router);
     assert(plan.issue.error == silly::RouteError.None);
     var options = silly::ServerOptions {
@@ -102,8 +102,8 @@ fn connect_loopback(port: i32) -> silly_transport::Descriptor {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
-        let _f = silly_transport::finish_connect(sock);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::finish_connect(sock);
     }
     return sock;
 }
@@ -120,7 +120,7 @@ fn send_and_read(port: i32, payload: const u8[:]) -> u8[>..] {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
     }
     var out: u8[>..] = [];
     var buf: u8[1024] = [0; 1024];
@@ -139,7 +139,7 @@ fn send_and_read(port: i32, payload: const u8[:]) -> u8[>..] {
             }
         }
     }
-    let _c = silly_transport::close(sock);
+    let _ = silly_transport::close(sock);
     return out;
 }
 
@@ -161,7 +161,7 @@ fn contains_bytes(haystack: const u8[:], needle: const u8[:]) -> bool {
 fn test_identities_and_access_log() {
     let log_path = ACCESS_LOG_PATH;
     if file_exists(log_path) {
-        let _d = delete_file(log_path);
+        let _ = delete_file(log_path);
     }
     var listener = silly_transport::listen("127.0.0.1", 0, 16);
     assert(listener.status == silly_transport::IoStatus.Ready);
@@ -205,9 +205,9 @@ fn test_identities_and_access_log() {
     let r4 = send_and_read(port, v2_unix);
     assert(contains_bytes(r4, "|127.0.0.1|v2"));
 
-    let _n = silly_transport::notify(wake.writer);
+    let _ = silly_transport::notify(wake.writer);
     assert(thread_wait(t));
-    let _cw = silly_transport::close(wake.writer);
+    let _ = silly_transport::close(wake.writer);
 
     var log_bytes: u8[>..] = [];
     assert(read_file(log_path, log_bytes));
@@ -215,7 +215,7 @@ fn test_identities_and_access_log() {
     assert(contains_bytes(log_bytes, "2001:db8::99 GET 200"));
     assert(contains_bytes(log_bytes, "127.0.0.1 GET 200"));
     assert(contains_bytes(log_bytes, "- GET 200"));
-    let _del = delete_file(log_path);
+    let _ = delete_file(log_path);
 }
 
 fn::main() {

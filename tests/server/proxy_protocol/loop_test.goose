@@ -55,8 +55,8 @@ fn connect_loopback(port: i32) -> silly_transport::Descriptor {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
-        let _f = silly_transport::finish_connect(sock);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::finish_connect(sock);
     }
     return sock;
 }
@@ -72,7 +72,7 @@ fn send_all(sock: silly_transport::Descriptor, data: const u8[:]) {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
     }
 }
 
@@ -110,34 +110,35 @@ fn test_enabled_listener() {
     wake.reader.fd = -1;
 
     var s1 = connect_loopback(port);
-    send_all(s1, "PROXY TCP4 192.0.2.55 127.0.0.1 12345 80\r\nGET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    send_all(s1, "PROXY TCP4 192.0.2.55 127.0.0.1 12345 80\r\n");
+    send_all(s1, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     assert(read_until_eof_or_data(s1, false) > 0);
-    let _c1 = silly_transport::close(s1);
+    let _ = silly_transport::close(s1);
 
     var s2 = connect_loopback(port);
     send_all(s2, "PROXY TCP4 192.0.2.56 ");
     var fds: i32[1] = [s2.fd];
     var interests: i32[1] = [0];
     var events: i32[1] = [0];
-    let _p = silly_transport::poll(fds, interests, events, 20);
+    let _ = silly_transport::poll(fds, interests, events, 20);
     send_all(s2, "127.0.0.1 12346 80\r\n");
     send_all(s2, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     assert(read_until_eof_or_data(s2, false) > 0);
-    let _c2 = silly_transport::close(s2);
+    let _ = silly_transport::close(s2);
 
     var s3 = connect_loopback(port);
     send_all(s3, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert(read_until_eof_or_data(s3, true) == 0);
-    let _c3 = silly_transport::close(s3);
+    let _ = silly_transport::close(s3);
 
     var s4 = connect_loopback(port);
     send_all(s4, "PROXY TCP4 192.0.2.");
     assert(read_until_eof_or_data(s4, true) == 0);
-    let _c4 = silly_transport::close(s4);
+    let _ = silly_transport::close(s4);
 
-    let _n = silly_transport::notify(wake.writer);
+    let _ = silly_transport::notify(wake.writer);
     assert(thread_wait(t));
-    let _cw2 = silly_transport::close(wake.writer);
+    let _ = silly_transport::close(wake.writer);
 }
 
 fn test_disabled_listener() {
@@ -152,7 +153,7 @@ fn test_disabled_listener() {
     var s1 = connect_loopback(port);
     send_all(s1, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     assert(read_until_eof_or_data(s1, false) > 0);
-    let _c1 = silly_transport::close(s1);
+    let _ = silly_transport::close(s1);
 
     var s2 = connect_loopback(port);
     send_all(s2, "PROXY TCP4 192.0.2.55 127.0.0.1 12345 80\r\n");
@@ -160,14 +161,15 @@ fn test_disabled_listener() {
     var fds: i32[1] = [s2.fd];
     var interests: i32[1] = [silly_transport::READ];
     var events: i32[1] = [0];
-    let _p = silly_transport::poll(fds, interests, events, 500);
+    let _ = silly_transport::poll(fds, interests, events, 500);
     let r = silly_transport::read(s2, buf);
-    assert(r.status == silly_transport::IoStatus.Ready && r.count > 0);
-    let _c2 = silly_transport::close(s2);
+    assert(r.status == silly_transport::IoStatus.Ready);
+    assert(r.count > 0);
+    let _ = silly_transport::close(s2);
 
-    let _n = silly_transport::notify(wake.writer);
+    let _ = silly_transport::notify(wake.writer);
     assert(thread_wait(t));
-    let _cw2 = silly_transport::close(wake.writer);
+    let _ = silly_transport::close(wake.writer);
 }
 
 fn::main() {

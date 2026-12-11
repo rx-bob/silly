@@ -74,8 +74,8 @@ fn connect_loopback(port: i32) -> silly_transport::Descriptor {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
-        let _f = silly_transport::finish_connect(sock);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::finish_connect(sock);
     }
     return sock;
 }
@@ -91,7 +91,7 @@ fn send_all(sock: silly_transport::Descriptor, data: const u8[:]) {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
     }
 }
 
@@ -140,8 +140,10 @@ fn test_tls_prefix() {
     send_all(s1, pipelined);
     var resp1: u8[512] = [0; 512];
     let n1 = read_first_bytes(s1, resp1);
-    assert(n1 > 5 && resp1[0] == 0x16 && resp1[1] == 0x03);
-    let _c1 = silly_transport::close(s1);
+    assert(n1 > 5);
+    assert(resp1[0] == 0x16);
+    assert(resp1[1] == 0x03);
+    let _ = silly_transport::close(s1);
 
     var s2 = connect_loopback(port);
     send_all(s2, "PROXY TCP4 198.51.100.10 127.0.0.1 12345 443\r\n");
@@ -149,19 +151,21 @@ fn test_tls_prefix() {
     send_all(s2, CLIENT_HELLO);
     var resp2: u8[512] = [0; 512];
     let n2 = read_first_bytes(s2, resp2);
-    assert(n2 > 5 && resp2[0] == 0x16 && resp2[1] == 0x03);
-    let _c2 = silly_transport::close(s2);
+    assert(n2 > 5);
+    assert(resp2[0] == 0x16);
+    assert(resp2[1] == 0x03);
+    let _ = silly_transport::close(s2);
 
     var s3 = connect_loopback(port);
     send_all(s3, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
     var resp3: u8[256] = [0; 256];
     let n3 = read_first_bytes(s3, resp3);
     assert(n3 == 0);
-    let _c3 = silly_transport::close(s3);
+    let _ = silly_transport::close(s3);
 
-    let _n = silly_transport::notify(wake.writer);
+    let _ = silly_transport::notify(wake.writer);
     assert(thread_wait(t));
-    let _cw = silly_transport::close(wake.writer);
+    let _ = silly_transport::close(wake.writer);
     silly_tls::free_context(ctx);
     assert(delete_file(cert_path));
     assert(delete_file(key_path));

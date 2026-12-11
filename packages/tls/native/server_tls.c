@@ -2471,10 +2471,10 @@ static long bio_control(BIO *b, int command, long number, void *ptr) {
 }
 
 typedef struct {
-    int32_t fd;
+    uint8_t *buf;
     size_t offset;
     size_t len;
-    uint8_t *buf;
+    int32_t fd;
 } tls_prefix_bio;
 
 static int bio_destroy_prefix(BIO *b) {

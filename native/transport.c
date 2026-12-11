@@ -593,8 +593,8 @@ int64_t silly_native_peer_endpoint(int32_t fd, silly_ints fields, silly_bytes by
         if (len > offset) {
             const struct sockaddr_un *u = (const struct sockaddr_un *)&addr;
             size_t avail = (size_t)len - offset;
-            if (avail > 108) {
-                avail = 108;
+            if (avail > sizeof(u->sun_path)) {
+                avail = sizeof(u->sun_path);
             }
             if (avail > (size_t)bytes.len) {
                 avail = (size_t)bytes.len;

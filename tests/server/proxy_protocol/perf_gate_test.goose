@@ -78,8 +78,8 @@ fn connect_loopback(port: i32) -> silly_transport::Descriptor {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
-        let _f = silly_transport::finish_connect(sock);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::finish_connect(sock);
     }
     return sock;
 }
@@ -95,7 +95,7 @@ fn send_all(sock: silly_transport::Descriptor, data: const u8[:]) {
         var fds: i32[1] = [sock.fd];
         var interests: i32[1] = [silly_transport::WRITE];
         var events: i32[1] = [0];
-        let _p = silly_transport::poll(fds, interests, events, 1000);
+        let _ = silly_transport::poll(fds, interests, events, 1000);
     }
 }
 
@@ -132,12 +132,12 @@ fn test_off_plaintext_and_tls() {
         send_all(s, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
         var buf: u8[256] = [0; 256];
         assert(read_some(s, buf) > 0);
-        let _c = silly_transport::close(s);
+        let _ = silly_transport::close(s);
     }
 
-    let _n = silly_transport::notify(wake.writer);
+    let _ = silly_transport::notify(wake.writer);
     assert(thread_wait(t));
-    let _cw = silly_transport::close(wake.writer);
+    let _ = silly_transport::close(wake.writer);
 
     let cert = "-----BEGIN CERTIFICATE-----\nMIICAzCCAagCCQC0uYjV8z0iqTAKBggqhkjOPQQDAjAPMQ0wCwYDVQQDDAR0ZXN0\nMB4XDTI2MTIwNTIyMzIzN1oXDTI2MTIwNjIyMzIzN1owDzENMAsGA1UEAwwEdGVz\ndDCCAUswggEDBgcqhkjOPQIBMIH3AgEBMCwGByqGSM49AQECIQD/////AAAAAQAA\nAAAAAAAAAAAAAP///////////////zBbBCD/////AAAAAQAAAAAAAAAAAAAAAP//\n/////////////AQgWsY12Ko6k+ez671VdpiGvGUdBrDMU7D2O848PifSYEsDFQDE\nnTYIhucEk2pmeOETnSa3gZ9+kARBBGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPSh\nOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfUCIQD/////AAAA\nAP//////////vOb6racXnoTzucrC/GMlUQIBAQNCAATkjGx6lLsrqOC/ut24EYTv\nbKbjepQvKuWSWZKp3foghVAiYGj6Utg8em7fIegDfv8XJcgfJ1KGuSmRYR1M8ker\nMAoGCCqGSM49BAMCA0kAMEYCIQCpDHlrxV8zjetsYT0prqWMLBBfjIl5Sn9hCkA6\nicFyhgIhAK++b58hC2U56Vk/YpgQb2x8Z1snKrdzsIVUaqqY5BwA\n-----END CERTIFICATE-----\n";
     let key = "-----BEGIN PRIVATE KEY-----\nMIIBeQIBADCCAQMGByqGSM49AgEwgfcCAQEwLAYHKoZIzj0BAQIhAP////8AAAAB\nAAAAAAAAAAAAAAAA////////////////MFsEIP////8AAAABAAAAAAAAAAAAAAAA\n///////////////8BCBaxjXYqjqT57PrvVV2mIa8ZR0GsMxTsPY7zjw+J9JgSwMV\nAMSdNgiG5wSTamZ44ROdJreBn36QBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg\n9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP////8A\nAAAA//////////+85vqtpxeehPO5ysL8YyVRAgEBBG0wawIBAQQgQk43d8+QZJGW\nv+c1e9MOxZzjYsvDi5vACao2iM0U+OqhRANCAATkjGx6lLsrqOC/ut24EYTvbKbj\nepQvKuWSWZKp3foghVAiYGj6Utg8em7fIegDfv8XJcgfJ1KGuSmRYR1M8ker\n-----END PRIVATE KEY-----\n";
@@ -161,12 +161,14 @@ fn test_off_plaintext_and_tls() {
     send_all(ts, CLIENT_HELLO);
     var tbuf: u8[512] = [0; 512];
     let tn = read_some(ts, tbuf);
-    assert(tn > 5 && tbuf[0] == 0x16 && tbuf[1] == 0x03);
-    let _tc = silly_transport::close(ts);
+    assert(tn > 5);
+    assert(tbuf[0] == 0x16);
+    assert(tbuf[1] == 0x03);
+    let _ = silly_transport::close(ts);
 
-    let _tn = silly_transport::notify(tls_wake.writer);
+    let _ = silly_transport::notify(tls_wake.writer);
     assert(thread_wait(t2));
-    let _tcw = silly_transport::close(tls_wake.writer);
+    let _ = silly_transport::close(tls_wake.writer);
     silly_tls::free_context(ctx);
     assert(delete_file(cert_path));
     assert(delete_file(key_path));
