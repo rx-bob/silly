@@ -54,6 +54,11 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
     var staging: u8[1] = [0];
     var connection = Connection {
         listener_id: work.listener_id,
+        tls_provider: if work.tls {
+            1
+        } else {
+            0
+        },
         client_addr: work.client_addr,
         actual_peer_addr: work.actual_peer_addr,
         dst_addr: work.dst_addr,
@@ -148,7 +153,7 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
         } else {
             HttpVersion.Http11
         },
-        tls: work.tls,
+        tls: connection.tls_provider != 0,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,
