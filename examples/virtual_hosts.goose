@@ -275,7 +275,7 @@ fn build_mixed_context(raw_key: u8[:], web_cert: u8[:], web_key: u8[:],
 }
 
 fn serve_plain() {
-    var l_http = silly_transport::listen("0.0.0.0", 8080, 128);
+    var l_http = silly_transport::listen("0.0.0.0", 18080, 128);
     var l_admin = silly_transport::listen("127.0.0.1", 8082, 128);
     var wake = silly_transport::wake_pair();
     if l_http.status != silly_transport::IoStatus.Ready
@@ -330,7 +330,7 @@ fn serve_with_tls(argv: u8[:][:]) {
 }
 
 fn serve_tls_context(context: silly_tls::Context) {
-    var l_http = silly_transport::listen("0.0.0.0", 8080, 128);
+    var l_http = silly_transport::listen("0.0.0.0", 18080, 128);
     var l_https = silly_transport::listen("0.0.0.0", 8443, 128);
     var l_admin = silly_transport::listen("127.0.0.1", 8082, 128);
     var wake = silly_transport::wake_pair();

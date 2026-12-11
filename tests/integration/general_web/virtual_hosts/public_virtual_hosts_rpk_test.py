@@ -17,7 +17,7 @@ from pathlib import Path
 
 HOST = "127.0.0.1"
 TLS_PORT = 8443
-RESERVED_PORTS = (("0.0.0.0", 8080), ("0.0.0.0", TLS_PORT), (HOST, 8082))
+RESERVED_PORTS = (("0.0.0.0", 18080), ("0.0.0.0", TLS_PORT), (HOST, 8082))
 HTTP_REQUEST = (
     b"GET /health HTTP/1.1\r\n"
     b"Host: web.silly.test\r\n"
