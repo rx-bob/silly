@@ -19,15 +19,16 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def wait_port(port: int, timeout: float = 5.0) -> None:
+def wait_tls_port(port: int, ctx: ssl.SSLContext, timeout: float = 5.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return
-        except OSError:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5) as raw:
+                with ctx.wrap_socket(raw, server_hostname="localhost"):
+                    return
+        except (OSError, ssl.SSLError):
             time.sleep(0.05)
-    raise RuntimeError(f"port {port} did not open within {timeout}s")
+    raise RuntimeError(f"tls port {port} did not become ready within {timeout}s")
 
 
 def make_cert(directory: Path) -> tuple[Path, Path]:
@@ -112,9 +113,9 @@ hosts:
             text=True,
         )
         try:
-            wait_port(tls_port)
-            # 1. HTTP/1.1 TLS check
             ctx = ssl._create_unverified_context()
+            wait_tls_port(tls_port, ctx)
+            # 1. HTTP/1.1 TLS check
             conn = http.client.HTTPSConnection("127.0.0.1", tls_port, context=ctx, timeout=5)
             conn.request(
                 "GET",
