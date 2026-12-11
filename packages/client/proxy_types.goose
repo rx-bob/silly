@@ -2,11 +2,11 @@ namespace silly_client;
 
 import silly from "../..";
 
-import.backend_pool;
-import.header_forwarding;
-import.request;
-import.response;
-import.types;
+import .backend_pool;
+import .header_forwarding;
+import .request;
+import .response;
+import .types;
 import silly;
 
 const EMPTY_PROXY_HEADERS: RequestHeader[0] = [];
@@ -33,6 +33,8 @@ struct ProxyOptions {
     emit_x_forwarded_headers: bool = true,
     preserve_x_forwarded_proto: bool = false,
     proxy_protocol: bool = false,
+    header_rules: silly::HeaderRewriteProgram = silly::HeaderRewriteProgram {
+    },
 }
 struct ProxyFailure {
     error: ClientError,

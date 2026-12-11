@@ -4,8 +4,8 @@ import silly from "../..";
 
 import std;
 
-import.request;
-import.types;
+import .request;
+import .types;
 
 struct ConnectionToken {
     start: i64,
@@ -19,11 +19,12 @@ struct ConnectionTokens {
 
 fn hop_header(name: u8[:]) -> bool {
     for blocked in["Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
-        "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Proxy-Connection", "Content-Length", "Expect"] {
-        if request_name_equal(name, blocked) {
-            return true;
+        "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Proxy-Connection", "Content-Length",
+        "Expect", "HTTP2-Settings"] {
+            if request_name_equal(name, blocked) {
+                return true;
+            }
         }
-    }
     return false;
 }
 
@@ -65,9 +66,9 @@ fn connection_tokens(headers: RequestHeader[:]) -> ConnectionTokens {
                     return result;
                 }
                 result.fields.push(ConnectionToken {
-                        start: result.bytes.len,
-                        length: name.len
-                    });
+                    start: result.bytes.len,
+                    length: name.len
+                });
                 result.bytes.append(name);
             }
             at = end + 1;
