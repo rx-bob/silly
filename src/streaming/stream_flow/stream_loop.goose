@@ -242,7 +242,7 @@ fn accept_stream_listener_set(storage: ServerStorage&, options: ServerOptions,
             var one = options;
             one.accepts_per_turn = 1;
             let result = accept_connections(storage.connections, listeners[index], one, now,
-                storage.hooks.status_source, index);
+                storage.hooks.status_source);
             if result.status != silly_transport::IoStatus.Ready
                 && result.status != silly_transport::IoStatus.WouldBlock
                 && result.status != silly_transport::IoStatus.Interrupted {
