@@ -348,6 +348,19 @@ fn listener_tls_context_for(options: ServerOptions, listener_id: i64) -> i64 {
     return options.tls_context;
 }
 
+fn listener_protocols_for(options: ServerOptions, listener_id: i64) -> ListenerProtocols {
+    if listener_id == 0 {
+        return match options.protocols {
+            Http1 => options.listener_protocols[0],
+            Http1AndHttp2 => options.protocols,
+        };
+    }
+    if listener_id > 0 && listener_id < 4 {
+        return options.listener_protocols[listener_id];
+    }
+    return options.protocols;
+}
+
 struct ServerResult {
     ok: bool,
     error: ServerError = ServerError.None,

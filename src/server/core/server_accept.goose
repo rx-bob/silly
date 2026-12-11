@@ -68,11 +68,7 @@ fn install_accepted_connection(connections: Connection[:], accepted: AcceptedSoc
     let provider = listener_tls_provider_for(options, listener_id);
     let tls_ctx = listener_tls_context_for(options, listener_id);
     let proxy_enabled = listener_proxy_protocol_enabled(options, listener_id);
-    let protocols = if listener_id >= 0 && listener_id < 4 {
-        options.listener_protocols[listener_id]
-    } else {
-        options.protocols
-    };
+    let protocols = listener_protocols_for(options, listener_id);
     if (provider != 0 || proxy_enabled) && !handshake_slot_available(connections, options.handshakes_max) {
         status_failed_handshake(status);
         handshake_failure(error_destination(options), "capacity", 0);
