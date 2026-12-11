@@ -55,6 +55,8 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     let request = Request {
         server_timing: connection.response_policy.server_timing,
         listener_id: connection.listener_id,
+        client_addr: connection.client_addr,
+        actual_peer_addr: connection.actual_peer_addr,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,

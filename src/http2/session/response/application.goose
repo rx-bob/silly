@@ -25,6 +25,26 @@ struct H2ApplicationRequest {
     queued_outcome: ExecutionOutcome,
 }
 
+fn h2_build_app_request<D>(request: H2Request&, parsed: H2ParsedHeaders, views: HeaderView[:],
+    index: HeaderIndex, body_state: RequestBody, driver: D&) -> Request {
+    return Request {
+        server_timing: request.policy.server_timing,
+        listener_id: request.completion.listener_id,
+        client_addr: request.client_addr,
+        actual_peer_addr: request.actual_peer_addr,
+        host: driver_selected_host(driver, request.admission.host),
+        host_selection: request.admission.host,
+        route_id: request.admission.route_id,
+        raw_suffix_start: request.admission.raw_suffix_start,
+        method: parsed.method,
+        target: parsed.target,
+        headers: views,
+        header_index: index,
+        body_framing: parsed.framing,
+        body_state: body_state,
+    };
+}
+
 fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     turn: H2Turn&, driver: D&, streaming_input: bool = false) -> bool {
     let request .= owner.requests[key.slot];
@@ -49,26 +69,14 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     h2_request_views(request.headers, parsed, cookie, views);
     let index = h2_request_index(views);
     let body = h2_request_payload(owner, key.slot);
-    let app_request = Request {
-        server_timing: request.policy.server_timing,
-        listener_id: request.completion.listener_id,
-        host: driver_selected_host(driver, request.admission.host),
-        host_selection: request.admission.host,
-        route_id: request.admission.route_id,
-        raw_suffix_start: request.admission.raw_suffix_start,
-        method: parsed.method,
-        target: parsed.target,
-        headers: views,
-        header_index: index,
-        body_framing: parsed.framing,
-        body_state: if streaming_input {
-            RequestBody.Streamed
-        } else {
-            RequestBody.Buffered {
-                bytes: body[..request.request_count],
-            }
-        },
+    let body_state: RequestBody = if streaming_input {
+        RequestBody.Streamed
+    } else {
+        RequestBody.Buffered {
+            bytes: body[..request.request_count],
+        }
     };
+    let app_request = h2_build_app_request(request, parsed, views, index, body_state, driver);
     var queued_outcome = ExecutionOutcome.None;
     if request.admission.status == 0 && request.policy.error == ResponseError.None
         && !request.policy.method_not_allowed && request.policy.cors.early_status == 0

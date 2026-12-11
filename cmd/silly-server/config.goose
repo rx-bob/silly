@@ -58,6 +58,7 @@ root struct Config {
     extensions: silly::StaticExtension[>..] = [],
     materialized_rules: i64 = 0,
     tls_enabled: bool = false,
+    proxy_protocol: bool = false,
     tickets: TicketSettings = TicketSettings {
     },
     ocsp_updaters: i64 = 10,

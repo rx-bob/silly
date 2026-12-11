@@ -19,6 +19,7 @@ import src.server.io.server_body;
 import src.server.io.server_buffers;
 import src.server.io.server_io;
 import src.server.policy.server_request_errors;
+import src.server.proxy_protocol.handshake;
 
 struct ServerStorage {
     connections: Connection[:],
@@ -180,6 +181,25 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
     }
 }
 
+fn handle_tls_write_disconnect<D, O>(storage: ServerStorage&, options: ServerOptions, driver: D&,
+    connection: Connection&, events: i32) -> bool {
+    if connection.tls_operation != 2 || (events & (silly_transport::CLOSED | silly_transport::ERROR)) == 0 {
+        return false;
+    }
+    if connection.h2_active {
+        h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+        return true;
+    }
+    if connection.completion_pending {
+        report_request_failure(connection, error_destination(options), "write_error", false,
+            connection.completion.status, RequestFailureCodes {
+            });
+    }
+    finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+    release_connection(connection);
+    return true;
+}
+
 fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
     now: i64, driver: D&, index: i64, server_work: bool = false) {
     let connection .= storage.connections[index];
@@ -190,18 +210,7 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         return;
     }
     let events = storage.events[index + 2];
-    if connection.tls_operation == 2 && (events & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
-        if connection.h2_active {
-            h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
-            return;
-        }
-        if connection.completion_pending {
-            report_request_failure(connection, error_destination(options), "write_error", false,
-                connection.completion.status, RequestFailureCodes {
-                });
-        }
-        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
-        release_connection(connection);
+    if handle_tls_write_disconnect(storage, options, driver, connection, events, O) {
         return;
     }
     let buffers = connection_buffers(storage, options, index, header_rewrite_view(driver));
@@ -209,6 +218,19 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
     if connection.phase == ConnectionPhase.Closing {
         drive_tls_close(connection);
         return;
+    }
+    if connection.phase == ConnectionPhase.ProxyHeader {
+        if !service_proxy_header(storage, options, index, buffers.staging, now) {
+            return;
+        }
+        if connection.phase == ConnectionPhase.Handshake {
+            service_tls_handshake(connection, now, error_destination(options));
+            status_tls(storage.hooks, connection);
+            return;
+        }
+        if connection.staged_bytes == 0 {
+            return;
+        }
     }
     if connection.phase == ConnectionPhase.Handshake {
         service_tls_handshake(connection, now, error_destination(options));
@@ -282,7 +304,8 @@ fn service_protocol_connection<D, H, E, O>(storage: ServerStorage&, options: Ser
 fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerOptions, now: i64,
     driver: D&, index: i64) {
     let connection .= storage.connections[index];
-    if connection.h2_active || connection.h2_detecting || connection.h2_upgrading {
+    if connection.phase != ConnectionPhase.ProxyHeader
+        && (connection.h2_active || connection.h2_detecting || connection.h2_upgrading) {
         service_h2_timeout(storage, options, now, driver, index, O);
         return;
     }
@@ -290,7 +313,7 @@ fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerO
         release_connection(connection);
         return;
     }
-    if connection.phase == ConnectionPhase.Handshake {
+    if connection.phase == ConnectionPhase.Handshake || connection.phase == ConnectionPhase.ProxyHeader {
         status_failed_handshake(storage.hooks.status_source);
     }
     connection.completion.timeout = connection_timeout(connection, options, now);

@@ -2,9 +2,11 @@ namespace silly;
 
 import src.observability.access_log.types;
 import src.policy.response_policy_types;
+import src.server.proxy_protocol.types;
 
 enum ConnectionPhase {
     Free,
+    ProxyHeader,
     Handshake,
     Closing,
     Reading,
@@ -43,6 +45,10 @@ struct Connection {
     tls_write_start: i64 = 0,
     tls_ready: bool = false,
     socket: silly_transport::Descriptor = silly_transport::Descriptor {
+    },
+    client_addr: PeerAddress = PeerAddress {
+    },
+    actual_peer_addr: PeerAddress = PeerAddress {
     },
     generation: u64 = 0,
     poll_generation: u64 = 0,
@@ -144,6 +150,8 @@ fn reset_connection(connection: Connection&) {
         tls_protocol: connection.tls_protocol,
         tls_scope_guard: connection.tls_scope_guard,
         socket: connection.socket,
+        client_addr: connection.client_addr,
+        actual_peer_addr: connection.actual_peer_addr,
         generation: connection.generation,
         request_generation: connection.request_generation + 1,
         slot: connection.slot,

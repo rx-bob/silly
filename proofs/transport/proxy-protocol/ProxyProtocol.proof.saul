@@ -1,0 +1,139 @@
+require "LAWS"
+
+implement ProxyProtocol
+  def init() : StepResult(ProxyProtocol)
+    StepResult.accepted(ProxyProtocol.new(phase: 0, proxy_enabled: false, tls: false, proxy_parsed: false, tls_started: false, http_started: false, prefix_bio: false, actual_peer: 0, client_peer: 0, bytes_written: 0))
+  end
+
+  on accept(proxy_enabled: Bool, tls: Bool, os_peer: Nat) do
+    guard self.phase == 0 and os_peer >= 1 and os_peer <= 3, :already_accepted
+    if proxy_enabled
+      self.with(phase: 1, proxy_enabled: true, tls: tls, proxy_parsed: false, tls_started: false, http_started: false, prefix_bio: false, actual_peer: os_peer, client_peer: 0, bytes_written: 0)
+    elsif tls
+      self.with(phase: 2, proxy_enabled: false, tls: true, proxy_parsed: false, tls_started: false, http_started: false, prefix_bio: false, actual_peer: 0, client_peer: 0, bytes_written: 0)
+    else
+      self.with(phase: 3, proxy_enabled: false, tls: false, proxy_parsed: false, tls_started: false, http_started: false, prefix_bio: false, actual_peer: 0, client_peer: 0, bytes_written: 0)
+    end
+  end
+
+  on feed_proxy(outcome: Nat, asserted_peer: Nat, has_trailing: Bool) do
+    guard self.phase == 1, :not_in_proxy_header
+    guard self.proxy_enabled and outcome <= 4 and asserted_peer <= 3, :invalid_proxy_state
+    if outcome == 0
+      self.with(phase: 1, tls_started: false, http_started: false, prefix_bio: false)
+    elsif outcome == 1
+      if self.tls
+        self.with(phase: 2, proxy_parsed: true, client_peer: asserted_peer, prefix_bio: has_trailing)
+      else
+        self.with(phase: 3, proxy_parsed: true, client_peer: asserted_peer, prefix_bio: false)
+      end
+    elsif outcome == 4
+      if self.tls
+        self.with(phase: 2, proxy_parsed: true, client_peer: self.actual_peer, prefix_bio: has_trailing)
+      else
+        self.with(phase: 3, proxy_parsed: true, client_peer: self.actual_peer, prefix_bio: false)
+      end
+    else
+      self.with(phase: 4, tls_started: false, http_started: false, prefix_bio: false, bytes_written: 0)
+    end
+  end
+
+  on start_tls() do
+    guard self.phase == 2 and self.tls, :invalid_tls_start
+    self.with(phase: 3, tls_started: true)
+  end
+
+  on start_http() do
+    guard self.phase == 3, :invalid_http_start
+    self.with(http_started: true)
+  end
+end
+
+proof :disabled_bypass do |s,proxy_enabled,tls,os_peer| qed end
+proof :pre_tls_http_isolation do |s,outcome,asserted_peer,has_trailing| qed end
+proof :fail_closed_rejection do |s,outcome,asserted_peer,has_trailing| qed end
+proof :actual_peer_preservation do |s,outcome,asserted_peer,has_trailing| qed end
+proof :local_unknown_retention do |s,outcome,asserted_peer,has_trailing|
+  if outcome == 0
+    qed
+  elsif outcome == 1
+    if s.tls
+      qed
+    else
+      qed
+    end
+  elsif outcome == 2
+    qed
+  elsif outcome == 3
+    qed
+  elsif outcome == 4
+    if s.tls
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :proxy_asserted_identity do |s,outcome,asserted_peer,has_trailing|
+  if outcome == 0
+    qed
+  elsif outcome == 1
+    if s.tls
+      qed
+    else
+      qed
+    end
+  elsif outcome == 2
+    qed
+  elsif outcome == 3
+    qed
+  elsif outcome == 4
+    if s.tls
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :tls_prefix_bio_only_when_trailing do |s,outcome,asserted_peer,has_trailing|
+  if outcome == 0
+    qed
+  elsif outcome == 1
+    if s.tls
+      if has_trailing
+        qed
+      else
+        qed
+      end
+    else
+      qed
+    end
+  elsif outcome == 2
+    qed
+  elsif outcome == 3
+    qed
+  elsif outcome == 4
+    if s.tls
+      if has_trailing
+        qed
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :terminal_irreversibility do |s,outcome,asserted_peer,has_trailing|
+  if s.phase == 1
+    qed
+  else
+    qed
+  end
+end

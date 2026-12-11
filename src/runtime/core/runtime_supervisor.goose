@@ -361,6 +361,7 @@ fn runtime_status_distribute(options: RuntimeOptions, handle: ShutdownHandle&) -
             options.listener_protocols[index], options.listener_tls_provider[index]);
     }
     worker.listener_tls_context = options.listener_tls_context;
+    worker.listener_proxy_protocol = options.listener_proxy_protocol;
     let settings = worker_server_options(worker);
     settings.status_modules = modules;
     settings.status_duration_stats = duration_stats;

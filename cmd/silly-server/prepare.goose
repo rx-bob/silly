@@ -13,6 +13,7 @@ import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
 import managed.supervisor;
+import ocsp.prepare;
 import prepare_routes;
 import response_identity;
 import site;
@@ -54,6 +55,7 @@ root struct PreparedSite {
     acme_version: i64 = 0,
     acme_candidate_version: i64 = -1,
     listen_kind: ListenKind = ListenKind.Tcp,
+    proxy_protocol: bool = false,
     unix_path: u8[..UNIX_PATH_STORAGE] = [],
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_group: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
@@ -151,6 +153,7 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
     }
     var options = silly::ServerOptions {
         response_identity: prepared.response_identity,
+        listener_proxy_protocol: [prepared.proxy_protocol; 4],
         tls_provider: if prepared.tls_context.handle != 0 {
             silly_tls::dispatch()
         } else {
@@ -341,6 +344,7 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
         }
     }
     prepared.listen_kind = config.listen_kind;
+    prepared.proxy_protocol = config.proxy_protocol;
     prepared.unix_path = config.unix_path;
     prepared.unix_owner = config.unix_owner;
     prepared.unix_group = config.unix_group;
@@ -481,18 +485,4 @@ fn prepare_ticket_file(prepared: PreparedSite&, config: Config&) -> PrepareResul
     return PrepareResult {
         ok: true
     };
-}
-
-fn prepare_ocsp_context(context: i64, policies: OcspSettings[:]) -> i64 {
-    var flags: i64[..8] = [];
-    var enabled = false;
-    for settings in policies {
-        let flag = ocsp_policy_flag(settings);
-        flags.push(flag);
-        enabled = enabled || flag != 0;
-    }
-    if !enabled {
-        return 0;
-    }
-    return silly_tls::silly_tls_ocsp_context_prepare_policies(context, flags);
 }

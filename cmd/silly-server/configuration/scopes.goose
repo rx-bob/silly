@@ -385,6 +385,7 @@ fn clear_config(config: Config&) {
     config.extensions.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
+    config.proxy_protocol = false;
     config.tickets = TicketSettings {
     };
     config.ocsp_updaters = 10;

@@ -281,6 +281,7 @@ struct ServerOptions {
     listener_protocols: ListenerProtocols[4] = [ListenerProtocols.Http1; 4],
     listener_tls_provider: i64[4] = [0; 4],
     listener_tls_context: i64[4] = [0; 4],
+    listener_proxy_protocol: bool[4] = [false; 4],
     tls_provider: i64 = 0,
     tls_context: i64 = 0,
     address: const u8[:] = "127.0.0.1",
@@ -305,6 +306,59 @@ struct ServerOptions {
     body_read_bytes_max: i64 = 16384,
     route_limits: RouteLimits = RouteLimits {
     },
+}
+
+struct ListenerConfig {
+    protocols: ListenerProtocols = ListenerProtocols.Http1,
+    tls_provider: i64 = 0,
+    tls_context: i64 = 0,
+    proxy_protocol: bool = false,
+}
+
+fn configure_listener(options: ServerOptions&, index: i64, config: ListenerConfig) {
+    if index < 0 || index >= 4 {
+        return;
+    }
+    options.listener_protocols[index] = config.protocols;
+    options.listener_tls_provider[index] = config.tls_provider;
+    options.listener_tls_context[index] = config.tls_context;
+    options.listener_proxy_protocol[index] = config.proxy_protocol;
+    if index == 0 {
+        options.protocols = config.protocols;
+        options.tls_provider = config.tls_provider;
+        options.tls_context = config.tls_context;
+    }
+}
+
+fn listener_proxy_protocol_enabled(options: ServerOptions, listener_id: i64) -> bool {
+    return listener_id >= 0 && listener_id < 4 && options.listener_proxy_protocol[listener_id];
+}
+
+fn listener_tls_provider_for(options: ServerOptions, listener_id: i64) -> i64 {
+    if listener_id >= 0 && listener_id < 4 && options.listener_tls_provider[listener_id] != 0 {
+        return options.listener_tls_provider[listener_id];
+    }
+    return server_tls_provider(options);
+}
+
+fn listener_tls_context_for(options: ServerOptions, listener_id: i64) -> i64 {
+    if listener_id >= 0 && listener_id < 4 && options.listener_tls_context[listener_id] != 0 {
+        return options.listener_tls_context[listener_id];
+    }
+    return options.tls_context;
+}
+
+fn listener_protocols_for(options: ServerOptions, listener_id: i64) -> ListenerProtocols {
+    if listener_id == 0 {
+        return match options.protocols {
+            Http1 => options.listener_protocols[0],
+            Http1AndHttp2 => options.protocols,
+        };
+    }
+    if listener_id > 0 && listener_id < 4 {
+        return options.listener_protocols[listener_id];
+    }
+    return options.protocols;
 }
 
 struct ServerResult {

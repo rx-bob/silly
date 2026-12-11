@@ -53,6 +53,9 @@ fn connection_poll_interest(connection: Connection&, staging_capacity: i64) -> i
         Free => {
             0
         },
+        ProxyHeader => {
+            silly_transport::READ
+        },
         Handshake => {
             if connection.tls_want != 0 {
                 connection.tls_want

@@ -2,6 +2,7 @@ namespace silly;
 
 import src.observability.status.options;
 import src.observability.status.snapshot;
+import src.server.proxy_protocol.types;
 
 enum AttemptDisposition {
     Final,
@@ -30,6 +31,22 @@ struct Context<A, S> {
 
 fn param<A, S>(ctx: Context<A, S> & , name: u8[:]) -> FieldValue {
     return param(ctx.route_captures, name);
+}
+
+fn client_addr<A, S>(ctx: Context<A, S> & ) -> PeerAddress {
+    return ctx.request.client_addr;
+}
+
+fn actual_peer_addr<A, S>(ctx: Context<A, S> & ) -> PeerAddress {
+    return ctx.request.actual_peer_addr;
+}
+
+fn client_ip<A, S>(ctx: Context<A, S> & ) -> const u8[:] {
+    return ctx.request.client_addr.text;
+}
+
+fn actual_peer_ip<A, S>(ctx: Context<A, S> & ) -> const u8[:] {
+    return ctx.request.actual_peer_addr.text;
 }
 
 fn start_stream<A, S>(ctx: Context<A, S> & , status: i32, state: S) -> ResponseError {

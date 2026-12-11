@@ -5,6 +5,7 @@ import src.runtime.execution.execution_types;
 import src.runtime.lifecycle.lifecycle_types;
 import src.runtime.worker.worker_options;
 import src.server.connection.server_errors;
+import src.server.proxy_protocol.types;
 
 struct ExecutorOptions {
     serialized_name: u8[..64] = [],
@@ -21,6 +22,10 @@ struct ExecutorOptions {
 struct ExecWork {
     accepted_h2: bool = false,
     listener_id: i64 = 0,
+    client_addr: PeerAddress = PeerAddress {
+    },
+    actual_peer_addr: PeerAddress = PeerAddress {
+    },
     host_selection: HostSelection = HostSelection {
     },
     key: TransferKey,
