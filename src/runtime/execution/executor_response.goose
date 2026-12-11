@@ -54,6 +54,8 @@ fn execute_h1_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
     var staging: u8[1] = [0];
     var connection = Connection {
         listener_id: work.listener_id,
+        client_addr: work.client_addr,
+        actual_peer_addr: work.actual_peer_addr,
         request_bytes: work.body.len,
         close_after_reply: work.close_after_reply,
         completion: work.completion,
@@ -137,6 +139,8 @@ fn build_lane_response<D, H, O, E>(connection: Connection&, buffers: ConnectionB
     let request = Request {
         server_timing: connection.response_policy.server_timing,
         listener_id: connection.listener_id,
+        client_addr: connection.client_addr,
+        actual_peer_addr: connection.actual_peer_addr,
         host: driver_selected_host(driver, connection.host_selection),
         host_selection: connection.host_selection,
         route_id: connection.completion.route_id,

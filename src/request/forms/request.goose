@@ -2,6 +2,7 @@ namespace silly;
 
 import src.request.headers.header_index;
 import src.request.headers.headers;
+import src.server.proxy_protocol.types;
 
 const EMPTY_REQUEST_HEADERS: HeaderView[0] = [];
 
@@ -30,6 +31,10 @@ enum RequestBody {
 struct Request {
     server_timing: ServerTiming = ServerTiming.Off,
     listener_id: i64 = 0,
+    client_addr: PeerAddress = PeerAddress {
+    },
+    actual_peer_addr: PeerAddress = PeerAddress {
+    },
     host: const u8[:] = "",
     host_selection: HostSelection = HostSelection {
     },

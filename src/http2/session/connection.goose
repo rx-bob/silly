@@ -14,6 +14,7 @@ import src.http2.session.output;
 import src.http2.session.streams;
 import src.http2.wire.frames;
 import src.http2.wire.settings;
+import src.server.proxy_protocol.types;
 
 const H2_HEADER_BLOCK_MAX = 32768;
 const H2_CONTROL_CAP = 64;
@@ -104,6 +105,10 @@ struct H2RequestSlot {
     access_started_us: i64 = -1,
     access_timestamp: u8[..64] = [],
     access_peer: u8[..64] = [],
+    client_addr: PeerAddress = PeerAddress {
+    },
+    actual_peer_addr: PeerAddress = PeerAddress {
+    },
     request_count: i64 = 0,
     request_received: i64 = 0,
     response_count: i64 = 0,

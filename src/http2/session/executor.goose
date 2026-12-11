@@ -58,6 +58,8 @@ fn h2_queue_execution<R, A>(driver: LifecycleDriver<R, A> & , owner: H2OwnerStor
     let work = ExecWork {
         accepted_h2: true,
         listener_id: request.completion.listener_id,
+        client_addr: request.client_addr,
+        actual_peer_addr: request.actual_peer_addr,
         host_selection: request.admission.host,
         key: TransferKey {
             owner: executor.owner,
@@ -128,6 +130,8 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
     let request = Request {
         server_timing: work.response_policy.server_timing,
         listener_id: work.listener_id,
+        client_addr: work.client_addr,
+        actual_peer_addr: work.actual_peer_addr,
         host: driver_selected_host(driver, work.host_selection),
         host_selection: work.host_selection,
         route_id: work.completion.route_id,

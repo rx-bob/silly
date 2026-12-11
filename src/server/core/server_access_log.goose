@@ -20,6 +20,7 @@ import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_options;
 import src.server.io.server_body;
+import src.server.proxy_protocol.types;
 import src.streaming.core.stream_driver;
 
 fn driver_access_plan(driver: NoState&) -> AccessLogPlan {
@@ -63,9 +64,15 @@ fn start_access_capture_with<D, Clock, Timestamp, Peer>(connection: Connection&,
         connection.access_timestamp.append(timestamp[..count]);
     }
     if (connection.access_selection.fields & ACCESS_FIELD_H) != 0 {
-        var peer: u8[64] = [0; 64];
-        let count = Peer(connection.socket.fd, peer);
-        connection.access_peer.append(peer[..count]);
+        if connection.client_addr.origin != PeerOrigin.None {
+            if connection.client_addr.text.len > 0 {
+                connection.access_peer.append(connection.client_addr.text);
+            }
+        } else {
+            var peer: u8[64] = [0; 64];
+            let count = Peer(connection.socket.fd, peer);
+            connection.access_peer.append(peer[..count]);
+        }
     }
 }
 
@@ -116,9 +123,15 @@ fn select_access_capture<D>(connection: Connection&, driver: D&, parsed: const P
         connection.access_line_bytes = connection.scan.request_line_end;
     }
     if (connection.access_selection.fields & ACCESS_FIELD_H) != 0 && connection.access_peer.len == 0 {
-        var peer: u8[64] = [0; 64];
-        let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
-        connection.access_peer.append(peer[..count]);
+        if connection.client_addr.origin != PeerOrigin.None {
+            if connection.client_addr.text.len > 0 {
+                connection.access_peer.append(connection.client_addr.text);
+            }
+        } else {
+            var peer: u8[64] = [0; 64];
+            let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
+            connection.access_peer.append(peer[..count]);
+        }
     }
     if (connection.access_selection.fields & ACCESS_FIELD_V) != 0 {
         capture_access_authority(connection, parsed, index, buffers.input);
@@ -366,9 +379,15 @@ fn h2_capture_access<D>(request: H2RequestSlot&, connection: Connection&, driver
         request.access_timestamp.append(timestamp[..count]);
     }
     if (request.access_selection.fields & ACCESS_FIELD_H) != 0 {
-        var peer: u8[64] = [0; 64];
-        let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
-        request.access_peer.append(peer[..count]);
+        if request.client_addr.origin != PeerOrigin.None {
+            if request.client_addr.text.len > 0 {
+                request.access_peer.append(request.client_addr.text);
+            }
+        } else {
+            var peer: u8[64] = [0; 64];
+            let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
+            request.access_peer.append(peer[..count]);
+        }
     }
 }
 

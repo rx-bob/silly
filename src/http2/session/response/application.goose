@@ -52,6 +52,8 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     let app_request = Request {
         server_timing: request.policy.server_timing,
         listener_id: request.completion.listener_id,
+        client_addr: request.client_addr,
+        actual_peer_addr: request.actual_peer_addr,
         host: driver_selected_host(driver, request.admission.host),
         host_selection: request.admission.host,
         route_id: request.admission.route_id,

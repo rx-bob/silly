@@ -24,3 +24,19 @@ fn reject<A, S>(ctx: silly::Context<A, S> & ) {
 fn decline<A, S>(ctx: silly::Context<A, S> & ) {
     silly::decline(ctx);
 }
+
+fn client_addr<A, S>(ctx: silly::Context<A, S> & ) -> silly::PeerAddress {
+    return silly::client_addr(ctx);
+}
+
+fn actual_peer_addr<A, S>(ctx: silly::Context<A, S> & ) -> silly::PeerAddress {
+    return silly::actual_peer_addr(ctx);
+}
+
+fn client_ip<A, S>(ctx: silly::Context<A, S> & ) -> const u8[:] {
+    return silly::client_ip(ctx);
+}
+
+fn actual_peer_ip<A, S>(ctx: silly::Context<A, S> & ) -> const u8[:] {
+    return silly::actual_peer_ip(ctx);
+}
