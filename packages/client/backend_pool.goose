@@ -40,16 +40,18 @@ fn valid_backend_url(url: u8[:]) -> bool {
         || !backend_escapes_valid(url) {
         return false;
     }
-    let scheme: i64 = if starts_with(url, "http://") {
-        7
-    } else if starts_with(url, "https://") {
-        8
-    } else {
-        0
-    };
-    if scheme == 0 || url.len <= scheme {
+    let parsed = parse_unix_backend_url(url);
+    if !parsed.ok {
         return false;
     }
+    if parsed.unix {
+        return silly_client_validate_backend(url) == 1;
+    }
+    let scheme: i64 = if parsed.https {
+        8
+    } else {
+        7
+    };
     let tail = url[scheme..];
     let slash = find(tail, "/");
     let authority = tail[..if slash < 0 {

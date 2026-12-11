@@ -1,3 +1,64 @@
+static int backend_parse_unix(
+    const char *url, size_t *socket_start, size_t *socket_len, size_t *path_start, int *https) {
+    size_t scheme = 0;
+    int is_https = 0;
+    if (!strncmp(url, "http://", 7)) {
+        scheme = 7;
+    } else if (!strncmp(url, "https://", 8)) {
+        scheme = 8;
+        is_https = 1;
+    } else {
+        return -1;
+    }
+    if (strncmp(url + scheme, "[unix:", 6) != 0) {
+        return 0;
+    }
+    const char *start = url + scheme + 6;
+    const char *close = strchr(start, ']');
+    if (!close || close == start) {
+        return -1;
+    }
+    size_t len = (size_t)(close - start);
+    if (start[0] != '/' || len >= sizeof(((struct sockaddr_un *)0)->sun_path) ||
+        memchr(start, '[', len) || memchr(start, '?', len) || memchr(start, '#', len) ||
+        memchr(start, '\\', len)) {
+        return -1;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        if ((uint8_t)start[i] <= 32 || (uint8_t)start[i] == 127) {
+            return -1;
+        }
+    }
+    if (close[1] != '\0' && close[1] != '/' && close[1] != '?') {
+        return -1;
+    }
+    if (socket_start) {
+        *socket_start = scheme + 6;
+    }
+    if (socket_len) {
+        *socket_len = len;
+    }
+    if (path_start) {
+        *path_start = (size_t)((close + 1) - url);
+    }
+    if (https) {
+        *https = is_https;
+    }
+    return 1;
+}
+
+static int backend_logical_unix_url(const char *url, size_t path_start, int https, char *out) {
+    const char *prefix = https ? "https://localhost" : "http://localhost";
+    size_t prefix_len = https ? 17 : 16;
+    size_t tail_len = strlen(url + path_start);
+    if (prefix_len + tail_len > CLIENT_URL) {
+        return 0;
+    }
+    memcpy(out, prefix, prefix_len);
+    memcpy(out + prefix_len, url + path_start, tail_len + 1);
+    return 1;
+}
+
 int64_t silly_client_validate_backend(client_bytes url) {
 #ifdef SILLY_CLIENT_POOL_METRICS
     pthread_mutex_lock(&client_lock);
@@ -19,6 +80,20 @@ int64_t silly_client_validate_backend(client_bytes url) {
     if (url.len <= (int64_t)authority || copied[authority] == '/') {
         return 0;
     }
+    size_t path_start = 0;
+    int https = 0;
+    int is_unix = backend_parse_unix(copied, NULL, NULL, &path_start, &https);
+    if (is_unix < 0) {
+        return 0;
+    }
+    char logical[CLIENT_URL + 1];
+    const char *check_url = copied;
+    if (is_unix > 0) {
+        if (!backend_logical_unix_url(copied, path_start, https, logical)) {
+            return 0;
+        }
+        check_url = logical;
+    }
     if (!silly_curl_ready()) {
         return 0;
     }
@@ -26,7 +101,7 @@ int64_t silly_client_validate_backend(client_bytes url) {
     if (!parsed) {
         return 0;
     }
-    CURLUcode result = curl_url_set(parsed, CURLUPART_URL, copied, CURLU_DISALLOW_USER);
+    CURLUcode result = curl_url_set(parsed, CURLUPART_URL, check_url, CURLU_DISALLOW_USER);
     char *host = NULL;
     int valid = result == CURLUE_OK &&
                 curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK && host && host[0];
@@ -40,10 +115,13 @@ static void backend_destroy(struct backend_pool *pool) {
         return;
     }
     free(pool->urls);
+    free(pool->unix_paths);
     free(pool->offsets);
     free(pool->name);
     free(pool->lengths);
     free(pool->authorities);
+    free(pool->unix_offsets);
+    free(pool->unix_lengths);
     free(pool->weights);
     free(pool->leases);
     free(pool);
@@ -52,6 +130,7 @@ static void backend_destroy(struct backend_pool *pool) {
 typedef struct {
     size_t name_length;
     size_t url_bytes;
+    size_t unix_bytes;
     size_t count;
 } BackendStorage;
 
@@ -63,13 +142,17 @@ static struct backend_pool *backend_storage(BackendStorage sizes) {
     atomic_init(&pool->sockets, 0);
     pool->name = calloc(sizes.name_length + 1, 1);
     pool->urls = calloc(sizes.url_bytes, 1);
+    pool->unix_paths = calloc(sizes.unix_bytes ? sizes.unix_bytes : 1, 1);
     pool->offsets = calloc(sizes.count, sizeof *pool->offsets);
     pool->lengths = calloc(sizes.count, sizeof *pool->lengths);
     pool->authorities = calloc(sizes.count, sizeof *pool->authorities);
+    pool->unix_offsets = calloc(sizes.count, sizeof *pool->unix_offsets);
+    pool->unix_lengths = calloc(sizes.count, sizeof *pool->unix_lengths);
     pool->weights = calloc(sizes.count, sizeof *pool->weights);
     pool->leases = calloc(sizes.count, sizeof *pool->leases);
-    if (!pool->name || !pool->urls || !pool->offsets || !pool->lengths || !pool->authorities ||
-        !pool->weights || !pool->leases) {
+    if (!pool->name || !pool->urls || !pool->unix_paths || !pool->offsets || !pool->lengths ||
+        !pool->authorities || !pool->unix_offsets || !pool->unix_lengths || !pool->weights ||
+        !pool->leases) {
         backend_destroy(pool);
         return NULL;
     }
@@ -88,6 +171,27 @@ static size_t backend_origin_key(const char *url, char *origin) {
         scheme_length = 8;
     } else {
         return 0;
+    }
+    size_t unix_start = 0;
+    size_t unix_len = 0;
+    size_t unix_path_start = 0;
+    int unix_https = 0;
+    int is_unix =
+        backend_parse_unix(url, &unix_start, &unix_len, &unix_path_start, &unix_https);
+    if (is_unix < 0) {
+        return 0;
+    }
+    if (is_unix > 0) {
+        size_t key_len = scheme_length + 6 + unix_len + 1;
+        if (key_len > CLIENT_URL) {
+            return 0;
+        }
+        memcpy(origin, scheme, scheme_length);
+        memcpy(origin + scheme_length, "[unix:", 6);
+        memcpy(origin + scheme_length + 6, url + unix_start, unix_len);
+        origin[key_len - 1] = ']';
+        origin[key_len] = 0;
+        return key_len;
     }
     size_t authority_end = scheme_length;
     size_t host_start = scheme_length;
@@ -149,17 +253,39 @@ static struct backend_pool *backend_direct_origin(const char *url) {
     if (owner_index >= CLIENT_SLOTS) {
         return NULL;
     }
-    struct backend_pool *pool = backend_storage((BackendStorage){
-        .name_length = origin_length, .url_bytes = origin_length + 2, .count = 1 });
+    size_t unix_start = 0;
+    size_t unix_len = 0;
+    size_t unix_path_start = 0;
+    int unix_https = 0;
+    int is_unix = backend_parse_unix(origin, &unix_start, &unix_len, &unix_path_start, &unix_https);
+    size_t logical_len = origin_length;
+    char logical_origin[CLIENT_URL + 1];
+    const char *stored_origin = origin;
+    if (is_unix > 0) {
+        if (!backend_logical_unix_url(origin, unix_path_start, unix_https, logical_origin)) {
+            return NULL;
+        }
+        stored_origin = logical_origin;
+        logical_len = strlen(logical_origin);
+    }
+    struct backend_pool *pool = backend_storage((BackendStorage){ .name_length = origin_length,
+        .url_bytes = logical_len + 2,
+        .unix_bytes = is_unix > 0 ? unix_len + 1 : 0,
+        .count = 1 });
     if (!pool) {
         return NULL;
     }
     memcpy(pool->name, origin, origin_length);
-    memcpy(pool->urls, origin, origin_length);
+    memcpy(pool->urls, stored_origin, logical_len);
     pool->count = 1;
     pool->offsets[0] = 0;
-    pool->lengths[0] = origin_length;
-    pool->authorities[0] = origin_length;
+    pool->lengths[0] = logical_len;
+    pool->authorities[0] = logical_len;
+    if (is_unix > 0) {
+        memcpy(pool->unix_paths, origin + unix_start, unix_len);
+        pool->unix_offsets[0] = 0;
+        pool->unix_lengths[0] = unix_len;
+    }
     pool->weights[0] = 1;
     client_pool.direct_backends[owner_index] = pool;
     if (owner_index == client_pool.direct_backend_count) {
@@ -172,6 +298,7 @@ static struct backend_pool *backend_allocate(
     client_bytes name, client_bytes urls, client_ints fields, int64_t count) {
     struct backend_pool *pool = backend_storage((BackendStorage){ .name_length = (size_t)name.len,
         .url_bytes = (size_t)(urls.len + count),
+        .unix_bytes = (size_t)(urls.len + count),
         .count = (size_t)count });
     if (!pool) {
         return NULL;
@@ -181,24 +308,60 @@ static struct backend_pool *backend_allocate(
     memcpy(pool->name, name.data, (size_t)name.len);
     size_t source = 0;
     size_t target = 0;
+    size_t unix_target = 0;
     for (int64_t i = 0; i < count; ++i) {
         size_t length = (size_t)fields.data[1 + 2 * i];
-        char *url = pool->urls + target;
-        memcpy(url, urls.data + source, length);
-        pool->offsets[i] = target;
-        pool->lengths[i] = length;
-        size_t scheme_length = 7;
-        if (url[4] == 's') {
-            scheme_length = 8;
+        char raw[CLIENT_URL + 1];
+        if (length > CLIENT_URL) {
+            backend_destroy(pool);
+            return NULL;
         }
-        const char *path = strchr(url + scheme_length, '/');
-        pool->authorities[i] = length;
-        if (path) {
-            pool->authorities[i] = (size_t)(path - url);
+        memcpy(raw, urls.data + source, length);
+        raw[length] = 0;
+        size_t unix_start = 0;
+        size_t unix_len = 0;
+        size_t unix_path_start = 0;
+        int unix_https = 0;
+        int is_unix =
+            backend_parse_unix(raw, &unix_start, &unix_len, &unix_path_start, &unix_https);
+        if (is_unix < 0) {
+            backend_destroy(pool);
+            return NULL;
+        }
+        char *url = pool->urls + target;
+        if (is_unix > 0) {
+            char logical[CLIENT_URL + 1];
+            if (!backend_logical_unix_url(raw, unix_path_start, unix_https, logical)) {
+                backend_destroy(pool);
+                return NULL;
+            }
+            size_t logical_len = strlen(logical);
+            memcpy(url, logical, logical_len);
+            pool->offsets[i] = target;
+            pool->lengths[i] = logical_len;
+            pool->authorities[i] = unix_https ? 17 : 16;
+            memcpy(pool->unix_paths + unix_target, raw + unix_start, unix_len);
+            pool->unix_offsets[i] = unix_target;
+            pool->unix_lengths[i] = unix_len;
+            unix_target += unix_len + 1;
+            target += logical_len + 1;
+        } else {
+            memcpy(url, raw, length);
+            pool->offsets[i] = target;
+            pool->lengths[i] = length;
+            size_t scheme_length = 7;
+            if (url[4] == 's') {
+                scheme_length = 8;
+            }
+            const char *path = strchr(url + scheme_length, '/');
+            pool->authorities[i] = length;
+            if (path) {
+                pool->authorities[i] = (size_t)(path - url);
+            }
+            target += length + 1;
         }
         pool->weights[i] = fields.data[2 + 2 * i];
         source += length;
-        target += length + 1;
     }
     return pool;
 }
