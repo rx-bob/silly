@@ -27,7 +27,7 @@ fn read_permission(doc: YamlDocument&, id: i64) -> i32 {
 }
 
 fn read_unix_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
-    if !allowed_members(doc, id, ["type", "port", "owner", "group", "permission", "ssl"]) {
+    if !allowed_members(doc, id, ["type", "port", "owner", "group", "permission", "ssl", "proxy-protocol"]) {
         return compile_error(result, doc, id, "unknown Unix listen setting");
     }
     let path = member(doc, id, "port");

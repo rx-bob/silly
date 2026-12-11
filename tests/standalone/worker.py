@@ -609,7 +609,159 @@ def run(binary, credentials, helper, consumer):
         endpoint_checks(binary, cwd, site, path, context)
         unix_checks(binary, cwd, site, path, context)
     layered_checks(binary)
+    proxy_protocol_checks(binary, credentials)
     print("standalone executable CLI, pinned roots, HTTP/TLS, offline validation, and signals passed")
+
+
+def proxy_protocol_checks(binary, credentials):
+    import struct
+    with tempfile.TemporaryDirectory() as raw_root:
+        site = Path(raw_root)
+        public = site / "public"
+        public.mkdir()
+        (public / "hello.txt").write_bytes(b"hello\n")
+        for name in ("server.pem", "server.key", "ca.pem"):
+            (site / name).write_bytes((credentials / name).read_bytes())
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        conf = site / "proxy.conf"
+        write_config(conf, {
+            "listen": {"host": "127.0.0.1", "port": port, "proxy-protocol": "ON"},
+            "hosts": {"localhost": {"paths": {"/": {"file.dir": "public"}}}},
+        })
+        invoke(binary, site, "-t", "-c", str(conf), contains="configuration OK")
+        proc = subprocess.Popen([binary, "--mode=master", "--conf", str(conf)], cwd=site,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=1) as s:
+                        s.sendall(b"PROXY TCP4 203.0.113.88 127.0.0.1 1111 80\r\nGET /hello.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        data = b""
+                        while True:
+                            chunk = s.recv(4096)
+                            if not chunk:
+                                break
+                            data += chunk
+                        assert b"200 OK" in data and data.endswith(b"hello\n"), data
+                        break
+                except OSError:
+                    assert time.monotonic() < deadline and proc.poll() is None
+                    time.sleep(0.05)
+
+            v2_hdr = (
+                b"\r\n\r\n\x00\r\nQUIT\n"
+                + bytes([0x21, 0x11])
+                + struct.pack("!H", 12)
+                + socket.inet_aton("198.51.100.77")
+                + socket.inet_aton("127.0.0.1")
+                + struct.pack("!HH", 2222, port)
+            )
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
+                s.sendall(v2_hdr + b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                data = b""
+                while True:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                assert b"200 OK" in data and data.endswith(b"hello\n"), data
+
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
+                s.sendall(b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert s.recv(4096) == b""
+
+            proc.send_signal(signal.SIGHUP)
+            reload_deadline = time.monotonic() + 5
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
+                        s.sendall(b"PROXY TCP4 203.0.113.89 127.0.0.1 3333 80\r\nGET /hello.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        data = b""
+                        while True:
+                            chunk = s.recv(4096)
+                            if not chunk:
+                                break
+                            data += chunk
+                        assert b"200 OK" in data and data.endswith(b"hello\n"), data
+                        break
+                except OSError:
+                    assert time.monotonic() < reload_deadline and proc.poll() is None
+                    time.sleep(0.05)
+            stop(proc, signal.SIGTERM)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+
+        write_config(conf, {
+            "listen": {
+                "host": "127.0.0.1",
+                "port": port,
+                "proxy-protocol": "ON",
+                "ssl": {"certificate-file": "server.pem", "key-file": "server.key"},
+            },
+            "hosts": {"localhost": {"paths": {"/": {"file.dir": "public"}}}},
+        })
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(cafile=str(site / "ca.pem"))
+        proc = subprocess.Popen([binary, "--mode=master", "--conf", str(conf)], cwd=site,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
+                        inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+                        obj = ctx.wrap_bio(inc, out, server_hostname="localhost")
+                        try:
+                            obj.do_handshake()
+                        except ssl.SSLWantReadError:
+                            pass
+                        s.sendall(b"PROXY TCP4 203.0.113.99 127.0.0.1 5555 443\r\n" + out.read())
+                        while True:
+                            try:
+                                obj.do_handshake()
+                                break
+                            except ssl.SSLWantReadError:
+                                data = out.read()
+                                if data:
+                                    s.sendall(data)
+                                chunk = s.recv(4096)
+                                assert chunk
+                                inc.write(chunk)
+                        obj.write(b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        s.sendall(out.read())
+                        resp = b""
+                        while True:
+                            try:
+                                chunk = obj.read(4096)
+                                if not chunk:
+                                    break
+                                resp += chunk
+                            except ssl.SSLWantReadError:
+                                wire = s.recv(4096)
+                                if not wire:
+                                    break
+                                inc.write(wire)
+                            except ssl.SSLEOFError:
+                                break
+                        assert b"200 OK" in resp and resp.endswith(b"hello\n"), resp
+                        break
+                except OSError:
+                    assert time.monotonic() < deadline and proc.poll() is None
+                    time.sleep(0.05)
+
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
+                s.sendall(b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert s.recv(4096) == b""
+            stop(proc, signal.SIGTERM)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
 
 
 if __name__ == "__main__":

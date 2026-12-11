@@ -67,7 +67,7 @@ fn managed_settings(prepared: PreparedSite&, include_tickets: bool = true) -> u8
         prepared.error_log.len, ":", prepared.error_log,
         prepared.unix_owner.len, ":", prepared.unix_owner,
         prepared.unix_group.len, ":", prepared.unix_group,
-        ":", prepared.unix_permission, "\n"));
+        ":", prepared.unix_permission, ":", prepared.proxy_protocol, "\n"));
     if prepared.acme.enabled {
         bytes.append(str("acme:", prepared.port, ":", prepared.address.len, ":", prepared.address,
             ":", prepared.user_name.len, ":", prepared.user_name, ":", prepared.acme.challenge_port, ":",

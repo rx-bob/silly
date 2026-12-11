@@ -14,6 +14,7 @@ fn::main() {
     check_process_policy();
     check_max_connections();
     check_listen_forms();
+    check_proxy_protocol();
     check_unix_forms();
     check_unix_validation();
     check_layered();
@@ -437,4 +438,46 @@ fn check_process_policy() {
     assert(config.crash_path == "/tmp/annotator");
     assert(config.sources[config.crash_mark.source].path == include);
     assert(delete_file(include));
+}
+
+fn check_proxy_protocol() {
+    var default_cfg = standalone::Config {
+    };
+    assert(standalone::parse_config("site.conf",
+        "listen: {port: 8080}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}\n", default_cfg).ok);
+    assert(!default_cfg.proxy_protocol);
+
+    var on_cfg = standalone::Config {
+    };
+    assert(standalone::parse_config("site.conf",
+        "listen: {port: 8080, proxy-protocol: oN}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}\n",
+        on_cfg).ok);
+    assert(on_cfg.proxy_protocol);
+
+    var off_cfg = standalone::Config {
+    };
+    assert(standalone::parse_config("site.conf",
+        "listen: {port: 8080, proxy-protocol: Off}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}\n",
+        off_cfg).ok);
+    assert(!off_cfg.proxy_protocol);
+
+    var unix_on = standalone::Config {
+    };
+    assert(standalone::parse_config("site.conf",
+        "listen: {type: unix, port: /tmp/silly-pp.sock, proxy-protocol: ON}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}\n",
+        unix_on).ok);
+    assert(unix_on.proxy_protocol);
+
+    for bad in["yes", "true", "1", "[]", "{}"] {
+        var bad_cfg = standalone::Config {
+        };
+        let input = str("listen: {port: 8080, proxy-protocol: ", bad,
+            "}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}\n");
+        assert(!standalone::parse_config("site.conf", input, bad_cfg).ok);
+    }
+
+    var mismatch_cfg = standalone::Config {
+    };
+    let mismatch = "hosts:\n  a:\n    listen: {port: 8080, proxy-protocol: ON}\n    paths: {/: {file.dir: public}}\n  b:\n    listen: {port: 8080, proxy-protocol: OFF}\n    paths: {/: {file.dir: public}}\n";
+    assert(!standalone::parse_config("site.conf", mismatch, mismatch_cfg).ok);
 }

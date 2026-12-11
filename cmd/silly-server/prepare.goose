@@ -54,6 +54,7 @@ root struct PreparedSite {
     acme_version: i64 = 0,
     acme_candidate_version: i64 = -1,
     listen_kind: ListenKind = ListenKind.Tcp,
+    proxy_protocol: bool = false,
     unix_path: u8[..UNIX_PATH_STORAGE] = [],
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
     unix_group: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
@@ -151,6 +152,7 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
     }
     var options = silly::ServerOptions {
         response_identity: prepared.response_identity,
+        listener_proxy_protocol: [prepared.proxy_protocol; 4],
         tls_provider: if prepared.tls_context.handle != 0 {
             silly_tls::dispatch()
         } else {
@@ -341,6 +343,7 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
         }
     }
     prepared.listen_kind = config.listen_kind;
+    prepared.proxy_protocol = config.proxy_protocol;
     prepared.unix_path = config.unix_path;
     prepared.unix_owner = config.unix_owner;
     prepared.unix_group = config.unix_group;

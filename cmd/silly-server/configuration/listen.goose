@@ -23,7 +23,7 @@ fn read_resource<Buffer>(doc: YamlDocument&, id: i64, output: Buffer&) -> bool {
 }
 
 fn read_tcp_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
-    if !allowed_members(doc, id, ["type", "host", "port", "ssl"]) {
+    if !allowed_members(doc, id, ["type", "host", "port", "ssl", "proxy-protocol"]) {
         return false;
     }
     let address = member(doc, id, "host");
@@ -36,6 +36,27 @@ fn read_tcp_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
     }
     config.port = read_port(doc, member(doc, id, "port"));
     return config.port > 0;
+}
+
+fn read_proxy_protocol(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
+    let pp = member(doc, id, "proxy-protocol");
+    if pp < 0 {
+        config.proxy_protocol = false;
+        return true;
+    }
+    if !is_string(doc, pp) {
+        return compile_error(result, doc, pp, "listen.proxy-protocol requires ON or OFF");
+    }
+    let value = yaml_text(doc, pp);
+    if silly::header_name_equal(value, "ON") {
+        config.proxy_protocol = true;
+        return true;
+    }
+    if silly::header_name_equal(value, "OFF") {
+        config.proxy_protocol = false;
+        return true;
+    }
+    return compile_error(result, doc, pp, "listen.proxy-protocol requires ON or OFF");
 }
 
 fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
@@ -61,6 +82,9 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigRes
         }
     } else if !read_tcp_listener(doc, id, config) {
         return compile_error(result, doc, id, "TCP listen requires a valid host and numeric port");
+    }
+    if !read_proxy_protocol(doc, id, config, result) {
+        return false;
     }
     let tls = member(doc, id, "ssl");
     if tls < 0 {
@@ -95,7 +119,8 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigRes
 fn equivalent_listener(a: Config&, b: Config&) -> bool {
     return a.listen_kind == b.listen_kind && a.unix_path == b.unix_path && a.unix_owner == b.unix_owner
         && a.unix_group == b.unix_group && a.unix_permission == b.unix_permission && a.address == b.address
-        && a.port == b.port && a.tls_enabled == b.tls_enabled && a.max_tickets == b.max_tickets
+        && a.port == b.port && a.tls_enabled == b.tls_enabled && a.proxy_protocol == b.proxy_protocol
+        && a.max_tickets == b.max_tickets
         && (a.acme.mark.source >= 0 || (a.tls_chain_path == b.tls_chain_path && a.tls_key_path == b.tls_key_path));
 }
 
@@ -142,6 +167,7 @@ fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig
     config.address = candidate.address;
     config.port = candidate.port;
     config.tls_enabled = candidate.tls_enabled;
+    config.proxy_protocol = candidate.proxy_protocol;
     config.max_tickets = candidate.max_tickets;
     config.ocsp = candidate.ocsp;
     config.tls_mark = candidate.tls_mark;
