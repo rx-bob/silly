@@ -166,11 +166,16 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             return false;
         }
     }
+    if settings.proxy_protocol && settings.keepalive_timeout_ms != 0 {
+        return compile_error(result, doc, proxy,
+            "proxy.proxy-protocol requires proxy.timeout.keepalive to be 0");
+    }
     config.actions.push(ActionConfig {
             pool: index,
             mark: config_mark(doc, proxy),
             keepalive_timeout_ms: settings.keepalive_timeout_ms,
             forward_close_connection: settings.forward_close_connection,
+            proxy_protocol: settings.proxy_protocol,
             ..
         });
     config.proxy_actions += 1;

@@ -22,6 +22,9 @@ fn backend_descriptor_count(backend: Config&) -> i64 {
 }
 
 fn prepare_proxy_routes(prepared: PreparedSite&, config: Config&) {
+    prepared.app.emit_via_header = config.emit_via_header;
+    prepared.app.emit_x_forwarded_headers = config.emit_x_forwarded_headers;
+    prepared.app.preserve_x_forwarded_proto = config.preserve_x_forwarded_proto;
     var mount: i64 = 0;
     for path in config.paths {
         let start = path.action_start;
@@ -40,6 +43,7 @@ fn prepare_proxy_routes(prepared: PreparedSite&, config: Config&) {
                     proxy_fallback: index < last_proxy,
                     keepalive_timeout_ms: config.actions[index].keepalive_timeout_ms,
                     forward_close_connection: config.actions[index].forward_close_connection,
+                    proxy_protocol: config.actions[index].proxy_protocol,
                 });
             if pool < 0 {
                 mount += 1;

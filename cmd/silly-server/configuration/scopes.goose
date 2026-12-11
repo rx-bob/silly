@@ -19,6 +19,27 @@ import configuration.types;
 import directives;
 import yaml.reader;
 
+fn read_on_off_flag(doc: YamlDocument&, id: i64, name: const u8[:],
+    error_msg: const u8[:], result: ConfigResult&, value_out: bool&) -> bool {
+    let node = member(doc, id, name);
+    if node < 0 {
+        return true;
+    }
+    if !is_scalar(doc, node) {
+        return compile_error(result, doc, node, error_msg);
+    }
+    let value = yaml_text(doc, node);
+    if silly::header_name_equal(value, "ON") {
+        value_out = true;
+        return true;
+    }
+    if silly::header_name_equal(value, "OFF") {
+        value_out = false;
+        return true;
+    }
+    return compile_error(result, doc, node, error_msg);
+}
+
 fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let name = member(doc, doc.root, "server-name");
     if name >= 0 {
@@ -52,21 +73,20 @@ fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigRes
     let missing_date = member(doc, doc.root, "proxy.emit-missing-date-header");
     if missing_date >= 0 {
         config.emit_missing_proxy_date_mark = config_mark(doc, missing_date);
-        if !is_scalar(doc, missing_date) {
-            return compile_error(result, doc, missing_date,
-                "proxy.emit-missing-date-header requires ON or OFF");
-        }
-        let value = yaml_text(doc, missing_date);
-        if silly::header_name_equal(value, "ON") {
-            config.emit_missing_proxy_date = true;
-        } else if silly::header_name_equal(value, "OFF") {
-            config.emit_missing_proxy_date = false;
-        } else {
-            return compile_error(result, doc, missing_date,
-                "proxy.emit-missing-date-header requires ON or OFF");
+        if !read_on_off_flag(doc, doc.root, "proxy.emit-missing-date-header",
+            "proxy.emit-missing-date-header requires ON or OFF", result,
+            config.emit_missing_proxy_date) {
+            return false;
         }
     }
-    return true;
+    return read_on_off_flag(doc, doc.root, "proxy.emit-via-header",
+        "proxy.emit-via-header requires ON or OFF", result, config.emit_via_header)
+        && read_on_off_flag(doc, doc.root, "proxy.emit-x-forwarded-headers",
+        "proxy.emit-x-forwarded-headers requires ON or OFF", result,
+        config.emit_x_forwarded_headers)
+        && read_on_off_flag(doc, doc.root, "proxy.preserve-x-forwarded-proto",
+        "proxy.preserve-x-forwarded-proto requires ON or OFF", result,
+        config.preserve_x_forwarded_proto);
 }
 
 fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
@@ -167,20 +187,13 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
         }
         settings.keepalive_timeout_ms = value;
     }
-    let close_connection = member(doc, id, "proxy.forward.close-connection");
-    if close_connection >= 0 {
-        if !is_scalar(doc, close_connection) {
-            return compile_error(result, doc, close_connection,
-                "proxy.forward.close-connection requires ON or OFF");
-        }
-        let value = yaml_text(doc, close_connection);
-        if !silly::header_name_equal(value, "ON") && !silly::header_name_equal(value, "OFF") {
-            return compile_error(result, doc, close_connection,
-                "proxy.forward.close-connection requires ON or OFF");
-        }
-        settings.forward_close_connection = silly::header_name_equal(value, "ON");
+    if !read_on_off_flag(doc, id, "proxy.forward.close-connection",
+        "proxy.forward.close-connection requires ON or OFF", result,
+        settings.forward_close_connection) {
+        return false;
     }
-    return true;
+    return read_on_off_flag(doc, id, "proxy.proxy-protocol",
+        "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol);
 }
 
 fn read_settings(
@@ -427,6 +440,9 @@ fn clear_response_identity_config(config: Config&) {
     config.emit_missing_proxy_date = true;
     config.emit_missing_proxy_date_mark = ConfigMark {
     };
+    config.emit_via_header = true;
+    config.emit_x_forwarded_headers = true;
+    config.preserve_x_forwarded_proto = false;
 }
 
 fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {

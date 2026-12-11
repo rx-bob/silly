@@ -1,0 +1,85 @@
+# http_ver: 0 Http10, 1 Http11, 2 Http2
+# family: 0 Unspecified, 1 Unix, 4 Ipv4, 6 Ipv6
+# xfp_out: 0 None, 1 PreservedIn, 2 Http, 3 Https
+# pp_line_kind: 0 None, 1 Tcp4, 2 Tcp6, 3 Unknown
+machine ForwardingMetadata
+  field emit_via: Bool
+  field emit_xff: Bool
+  field preserve_xfp: Bool
+  field proxy_protocol: Bool
+  field tls: Bool
+  field http_ver: Nat
+  field src_family: Nat
+  field dst_family: Nat
+  field has_in_xfp: Bool
+  field via_emitted: Bool
+  field xff_emitted: Bool
+  field xff_has_peer: Bool
+  field xfp_out: Nat
+  field pp_line_kind: Nat
+  field conn_reused: Bool
+  field fresh_connect: Bool
+  field forbid_reuse: Bool
+  field peer_syscalls: Nat
+  field local_syscalls: Nat
+
+  init()
+  action configure(emit_via: Bool, emit_xff: Bool, preserve_xfp: Bool, proxy_protocol: Bool)
+  action forward_request(tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool)
+
+  law :via_emission_matches_policy do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then n.via_emitted == n.emit_via
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :xff_skips_non_ip_peers do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then if n.src_family != 4 and n.src_family != 6 then not n.xff_has_peer else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :xfp_anti_spoofing_preserve_off do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then if not n.preserve_xfp then (if n.emit_xff then (if n.tls then n.xfp_out == 3 else n.xfp_out == 2 end) else n.xfp_out == 0 end) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :xfp_preserve_on_retains_incoming do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then if not n.preserve_xfp then true else (if n.has_in_xfp then n.xfp_out == 1 else true end) end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :pp_v1_family_matching do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then implies n.proxy_protocol, (if n.src_family == 4 and n.dst_family == 4 then n.pp_line_kind == 1 elsif n.src_family == 6 and n.dst_family == 6 then n.pp_line_kind == 2 else n.pp_line_kind == 3 end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :pp_disables_pool_reuse do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then implies n.proxy_protocol, (not n.conn_reused and n.fresh_connect and n.forbid_reuse)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :lazy_peer_syscall_bound do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then (if not n.emit_xff and not n.proxy_protocol then n.peer_syscalls == 0 else true end) and n.peer_syscalls <= 1
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :lazy_local_syscall_bound do |s: ForwardingMetadata, tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool|
+    case s.forward_request(tls, http_ver, src_family, dst_family, has_in_xfp, peer_cached, local_cached)
+    when StepResult.accepted(n) then (if not n.proxy_protocol then n.local_syscalls == 0 else true end) and n.local_syscalls <= 1
+    when StepResult.rejected(_) then true
+    end
+  end
+end

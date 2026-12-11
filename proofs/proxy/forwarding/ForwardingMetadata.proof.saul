@@ -1,0 +1,149 @@
+require "LAWS"
+
+implement ForwardingMetadata
+  def init() : StepResult(ForwardingMetadata)
+    StepResult.accepted(ForwardingMetadata.new(
+      emit_via: true,
+      emit_xff: true,
+      preserve_xfp: false,
+      proxy_protocol: false,
+      tls: false,
+      http_ver: 1,
+      src_family: 0,
+      dst_family: 0,
+      has_in_xfp: false,
+      via_emitted: false,
+      xff_emitted: false,
+      xff_has_peer: false,
+      xfp_out: 0,
+      pp_line_kind: 0,
+      conn_reused: false,
+      fresh_connect: false,
+      forbid_reuse: false,
+      peer_syscalls: 0,
+      local_syscalls: 0
+    ))
+  end
+
+  on configure(emit_via: Bool, emit_xff: Bool, preserve_xfp: Bool, proxy_protocol: Bool) do
+    self.with(
+      emit_via: emit_via,
+      emit_xff: emit_xff,
+      preserve_xfp: preserve_xfp,
+      proxy_protocol: proxy_protocol
+    )
+  end
+
+  on forward_request(tls: Bool, http_ver: Nat, src_family: Nat, dst_family: Nat, has_in_xfp: Bool, peer_cached: Bool, local_cached: Bool) do
+    guard http_ver <= 2, :invalid_http_version
+    guard src_family == 0 or src_family == 1 or src_family == 4 or src_family == 6, :invalid_src_family
+    guard dst_family == 0 or dst_family == 1 or dst_family == 4 or dst_family == 6, :invalid_dst_family
+
+    want_xff_peer = if src_family != 4 and src_family != 6
+      false
+    else
+      self.emit_xff
+    end
+    next_xfp = if not self.preserve_xfp
+      if self.emit_xff
+        if tls then 3 else 2 end
+      else
+        0
+      end
+    elsif has_in_xfp
+      1
+    elsif self.emit_xff
+      if tls then 3 else 2 end
+    else
+      0
+    end
+    next_pp = if not self.proxy_protocol
+      0
+    elsif src_family == 4 and dst_family == 4
+      1
+    elsif src_family == 6 and dst_family == 6
+      2
+    else
+      3
+    end
+    next_peer_calls = if not self.emit_xff and not self.proxy_protocol
+      0
+    elsif peer_cached
+      0
+    else
+      1
+    end
+    next_local_calls = if not self.proxy_protocol
+      0
+    elsif local_cached
+      0
+    else
+      1
+    end
+
+    self.with(
+      tls: tls,
+      http_ver: http_ver,
+      src_family: src_family,
+      dst_family: dst_family,
+      has_in_xfp: has_in_xfp,
+      via_emitted: self.emit_via,
+      xff_emitted: want_xff_peer,
+      xff_has_peer: want_xff_peer,
+      xfp_out: next_xfp,
+      pp_line_kind: next_pp,
+      conn_reused: false,
+      fresh_connect: self.proxy_protocol,
+      forbid_reuse: self.proxy_protocol,
+      peer_syscalls: next_peer_calls,
+      local_syscalls: next_local_calls
+    )
+  end
+end
+
+proof :via_emission_matches_policy do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached| qed end
+proof :xff_skips_non_ip_peers do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached| qed end
+proof :xfp_anti_spoofing_preserve_off do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached| qed end
+proof :xfp_preserve_on_retains_incoming do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached|
+  if s.preserve_xfp
+    if has_in_xfp
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :pp_v1_family_matching do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached|
+  if src_family == 4
+    if dst_family == 4
+      qed
+    else
+      qed
+    end
+  elsif src_family == 6
+    if dst_family == 6
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :pp_disables_pool_reuse do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached| qed end
+proof :lazy_peer_syscall_bound do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached|
+  if peer_cached
+    qed
+  else
+    qed
+  end
+end
+proof :lazy_local_syscall_bound do |s,tls,http_ver,src_family,dst_family,has_in_xfp,peer_cached,local_cached|
+  if local_cached
+    qed
+  else
+    qed
+  end
+end
