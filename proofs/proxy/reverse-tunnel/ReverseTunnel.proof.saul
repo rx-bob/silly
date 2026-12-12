@@ -1,0 +1,440 @@
+require "LAWS"
+
+implement ReverseTunnel
+  def init() : StepResult(ReverseTunnel)
+    StepResult.accepted(ReverseTunnel.new(
+      tunnel_enabled: false,
+      h2_enable_connect_protocol: false,
+      is_connect: false,
+      is_ws: false,
+      is_h2: false,
+      phase: 0,
+      switched: false,
+      socket_pooled: false,
+      upgrade_headers_stripped: false,
+      framing_retained: false,
+      last_status: 0,
+      ring_cap: 16384,
+      ds_buffered: 0,
+      us_buffered: 0,
+      ds_pollin_armed: false,
+      ds_eof: false,
+      us_eof: false,
+      us_shut_wr_sent: false,
+      ds_shut_wr_sent: false,
+      ds_open: false,
+      us_open: false,
+      lease_active: false,
+      fd_open: false
+    ))
+  end
+
+  on configure(enabled: Bool, h2_connect_proto: Bool, cap: Nat) do
+    guard cap > 0, :invalid_cap
+
+    self.with(
+      tunnel_enabled: enabled,
+      h2_enable_connect_protocol: h2_connect_proto,
+      is_connect: false,
+      is_ws: false,
+      is_h2: false,
+      phase: 0,
+      switched: false,
+      socket_pooled: false,
+      upgrade_headers_stripped: false,
+      framing_retained: false,
+      last_status: 0,
+      ring_cap: cap,
+      ds_buffered: 0,
+      us_buffered: 0,
+      ds_pollin_armed: false,
+      ds_eof: false,
+      us_eof: false,
+      us_shut_wr_sent: false,
+      ds_shut_wr_sent: false,
+      ds_open: false,
+      us_open: false,
+      lease_active: false,
+      fd_open: false
+    )
+  end
+
+  on admit_request(is_connect: Bool, is_ws: Bool, is_h2: Bool) do
+    if not self.tunnel_enabled
+      if is_connect
+        self.with(
+          is_connect: true,
+          is_ws: is_ws,
+          is_h2: is_h2,
+          phase: 3,
+          switched: false,
+          socket_pooled: false,
+          upgrade_headers_stripped: false,
+          framing_retained: false,
+          last_status: 405,
+          ds_buffered: 0,
+          us_buffered: 0,
+          ds_pollin_armed: false,
+          ds_eof: false,
+          us_eof: false,
+          us_shut_wr_sent: false,
+          ds_shut_wr_sent: false,
+          ds_open: false,
+          us_open: false,
+          lease_active: false,
+          fd_open: false
+        )
+      elsif is_ws
+        self.with(
+          is_connect: false,
+          is_ws: true,
+          is_h2: is_h2,
+          phase: 3,
+          switched: false,
+          socket_pooled: true,
+          upgrade_headers_stripped: true,
+          framing_retained: true,
+          last_status: 200,
+          ds_buffered: 0,
+          us_buffered: 0,
+          ds_pollin_armed: false,
+          ds_eof: false,
+          us_eof: false,
+          us_shut_wr_sent: false,
+          ds_shut_wr_sent: false,
+          ds_open: false,
+          us_open: false,
+          lease_active: false,
+          fd_open: false
+        )
+      else
+        self.with(
+          is_connect: false,
+          is_ws: false,
+          is_h2: is_h2,
+          phase: 3,
+          switched: false,
+          socket_pooled: true,
+          upgrade_headers_stripped: false,
+          framing_retained: true,
+          last_status: 200,
+          ds_buffered: 0,
+          us_buffered: 0,
+          ds_pollin_armed: false,
+          ds_eof: false,
+          us_eof: false,
+          us_shut_wr_sent: false,
+          ds_shut_wr_sent: false,
+          ds_open: false,
+          us_open: false,
+          lease_active: false,
+          fd_open: false
+        )
+      end
+    elsif is_h2 and is_connect and (not self.h2_enable_connect_protocol)
+      self.with(
+        is_connect: true,
+        is_ws: is_ws,
+        is_h2: true,
+        phase: 3,
+        switched: false,
+        socket_pooled: false,
+        upgrade_headers_stripped: false,
+        framing_retained: false,
+        last_status: 405,
+        ds_buffered: 0,
+        us_buffered: 0,
+        ds_pollin_armed: false,
+        ds_eof: false,
+        us_eof: false,
+        us_shut_wr_sent: false,
+        ds_shut_wr_sent: false,
+        ds_open: false,
+        us_open: false,
+        lease_active: false,
+        fd_open: false
+      )
+    else
+      self.with(
+        is_connect: is_connect,
+        is_ws: is_ws,
+        is_h2: is_h2,
+        phase: 1,
+        switched: false,
+        socket_pooled: false,
+        upgrade_headers_stripped: false,
+        framing_retained: false,
+        last_status: 0,
+        ds_buffered: 0,
+        us_buffered: 0,
+        ds_pollin_armed: false,
+        ds_eof: false,
+        us_eof: false,
+        us_shut_wr_sent: false,
+        ds_shut_wr_sent: false,
+        ds_open: true,
+        us_open: true,
+        lease_active: true,
+        fd_open: true
+      )
+    end
+  end
+
+  on complete_handshake(upstream_status: Nat) do
+    guard self.phase == 1, :not_in_handshake
+
+    if self.is_ws
+      if upstream_status == 101
+        self.with(
+          phase: 2,
+          switched: true,
+          socket_pooled: false,
+          last_status: upstream_status,
+          ds_pollin_armed: true,
+          ds_open: true,
+          us_open: true,
+          lease_active: true,
+          fd_open: true
+        )
+      else
+        self.with(
+          phase: 3,
+          switched: false,
+          socket_pooled: false,
+          last_status: upstream_status,
+          ds_pollin_armed: false,
+          ds_open: false,
+          us_open: false,
+          lease_active: false,
+          fd_open: false
+        )
+      end
+    elsif self.is_connect
+      if upstream_status >= 200 and upstream_status < 300
+        self.with(
+          phase: 2,
+          switched: true,
+          socket_pooled: false,
+          last_status: upstream_status,
+          ds_pollin_armed: true,
+          ds_open: true,
+          us_open: true,
+          lease_active: true,
+          fd_open: true
+        )
+      else
+        self.with(
+          phase: 3,
+          switched: false,
+          socket_pooled: false,
+          last_status: upstream_status,
+          ds_pollin_armed: false,
+          ds_open: false,
+          us_open: false,
+          lease_active: false,
+          fd_open: false
+        )
+      end
+    else
+      self.with(
+        phase: 3,
+        switched: false,
+        socket_pooled: false,
+        last_status: upstream_status,
+        ds_pollin_armed: false,
+        ds_open: false,
+        us_open: false,
+        lease_active: false,
+        fd_open: false
+      )
+    end
+  end
+
+  on read_ds(bytes: Nat) do
+    guard self.phase == 2 and self.switched, :not_in_tunnel
+    guard not self.ds_eof, :ds_already_eof
+    guard bytes > 0, :zero_read
+    guard self.ds_buffered + bytes <= self.ring_cap, :backpressure_cap_exceeded
+
+    self.with(
+      ds_buffered: self.ds_buffered + bytes,
+      ds_pollin_armed: (self.ds_buffered + bytes) < self.ring_cap
+    )
+  end
+
+  on drain_to_us(bytes: Nat) do
+    guard self.phase == 2 and self.switched, :not_in_tunnel
+    guard bytes <= self.ds_buffered, :drain_exceeds_buffered
+
+    self.with(
+      ds_buffered: self.ds_buffered - bytes,
+      ds_pollin_armed: (not self.ds_eof) and ((self.ds_buffered - bytes) < self.ring_cap),
+      us_shut_wr_sent: self.us_shut_wr_sent or (self.ds_eof and ((self.ds_buffered - bytes) == 0))
+    )
+  end
+
+  on read_us(bytes: Nat) do
+    guard self.phase == 2 and self.switched, :not_in_tunnel
+    guard not self.us_eof, :us_already_eof
+    guard bytes > 0, :zero_read
+    guard self.us_buffered + bytes <= self.ring_cap, :us_backpressure_cap_exceeded
+
+    self.with(
+      us_buffered: self.us_buffered + bytes
+    )
+  end
+
+  on drain_to_ds(bytes: Nat) do
+    guard self.phase == 2 and self.switched, :not_in_tunnel
+    guard bytes <= self.us_buffered, :drain_exceeds_buffered
+
+    self.with(
+      us_buffered: self.us_buffered - bytes,
+      ds_shut_wr_sent: self.ds_shut_wr_sent or (self.us_eof and ((self.us_buffered - bytes) == 0))
+    )
+  end
+
+  on on_ds_eof() do
+    guard self.phase == 2 and self.switched, :not_in_tunnel
+    guard not self.ds_eof, :ds_already_eof
+    guard not self.us_shut_wr_sent, :already_shut_wr
+
+    self.with(
+      ds_eof: true,
+      ds_pollin_armed: false,
+      us_shut_wr_sent: self.ds_buffered == 0,
+      us_open: true
+    )
+  end
+
+  on on_us_eof() do
+    guard self.phase == 2 and self.switched, :not_in_tunnel
+    guard not self.us_eof, :us_already_eof
+
+    self.with(
+      us_eof: true,
+      ds_shut_wr_sent: self.ds_shut_wr_sent or (self.us_buffered == 0),
+      ds_open: true
+    )
+  end
+
+  on close_clean() do
+    guard self.phase == 2 and self.switched, :not_in_tunnel
+    guard self.ds_eof and self.us_eof and self.ds_buffered == 0 and self.us_buffered == 0 and self.us_shut_wr_sent and self.ds_shut_wr_sent, :not_ready_for_clean_close
+
+    self.with(
+      phase: 3,
+      switched: false,
+      socket_pooled: false,
+      ds_pollin_armed: false,
+      ds_open: false,
+      us_open: false,
+      lease_active: false,
+      fd_open: false
+    )
+  end
+
+  on cancel_or_timeout(status: Nat) do
+    guard self.phase == 1 or self.phase == 2, :not_active
+
+    self.with(
+      phase: 3,
+      switched: false,
+      socket_pooled: false,
+      last_status: status,
+      ds_buffered: 0,
+      us_buffered: 0,
+      ds_pollin_armed: false,
+      ds_open: false,
+      us_open: false,
+      lease_active: false,
+      fd_open: false
+    )
+  end
+end
+
+proof :disabled_connect_returns_405 do |s,is_h2|
+  if not s.tunnel_enabled
+    qed
+  else
+    qed
+  end
+end
+
+proof :disabled_ws_retains_framing_and_strips_upgrade do |s|
+  if not s.tunnel_enabled
+    qed
+  else
+    qed
+  end
+end
+
+proof :h2_ext_connect_requires_settings_enable do |s,is_ws|
+  if s.tunnel_enabled and (not s.h2_enable_connect_protocol)
+    qed
+  else
+    qed
+  end
+end
+
+proof :exclusive_switch_ws_only_101 do |s,status|
+  if s.is_ws
+    if status == 101
+      qed
+    else
+      qed
+    end
+  elsif s.is_connect
+    qed
+  else
+    qed
+  end
+end
+
+proof :exclusive_switch_connect_only_2xx do |s,status|
+  if s.is_ws
+    qed
+  elsif s.is_connect
+    if status >= 200 and status < 300
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :bounded_backpressure_and_pollin_disarmed do |s,bytes|
+  qed
+end
+
+proof :asymmetric_half_close_defers_shut_wr do |s|
+  if s.ds_buffered == 0
+    qed
+  else
+    qed
+  end
+end
+
+proof :consumed_socket_never_pooled do |s,status|
+  if s.is_ws
+    if status == 101
+      qed
+    else
+      qed
+    end
+  elsif s.is_connect
+    if status >= 200 and status < 300
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :cancel_or_timeout_releases_lease_and_fd do |s,status|
+  qed
+end
