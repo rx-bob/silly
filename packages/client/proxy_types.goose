@@ -3,6 +3,7 @@ namespace silly_client;
 import silly from "../..";
 
 import .backend_pool;
+import .expect_policy;
 import .header_forwarding;
 import .http2_policy;
 import .location_rewrite;
@@ -43,6 +44,8 @@ struct ProxyOptions {
     },
     http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
+    expect: UpstreamExpect = UpstreamExpect.Inherit,
+    expect_timeout_ms: i64 = -1,
 }
 struct ProxyFailure {
     error: ClientError,
@@ -73,6 +76,8 @@ struct ProxyTransfer {
     input_enabled: bool = false,
     input_ended: bool = true,
     upload_finished: bool = true,
+    expect_active: bool = false,
+    awaiting_continue: bool = false,
     input: u8[..4096] = [],
     input_sent: i64 = 0,
     head: ClientResponse = ClientResponse {

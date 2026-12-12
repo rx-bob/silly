@@ -4,6 +4,7 @@ import quill from "../../vendors/quill";
 import silly from "../..";
 
 import .errors;
+import .expect_policy;
 import .http2_policy;
 import .native;
 import .pool_scheduler;
@@ -28,16 +29,37 @@ fn start_client(options: ClientOptions = ClientOptions {
             ..
         };
     }
+    if !valid_expect_timeout(options.expect_timeout_ms, false) {
+        return ClientStartResult {
+            ok: false,
+            error: ClientError.Invalid,
+            ..
+        };
+    }
+    let resolved_expect = resolve_client_expect(options.expect);
     let tls_fields = pack_upstream_tls_fields(resolved.policy);
     let h2_fields = pack_resolved_http2_fields(resolved_http2.policy);
-    let fields: i64[21] = [options.concurrency_max, options.queue_max,
-        options.response_header_bytes_max, options.response_body_bytes_max,
-        options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
-        options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
-        options.request_header_bytes_max, options.request_body_bytes_max,
-        tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
-        h2_fields[0], h2_fields[1], h2_fields[2]];
-    let result = silly_client_start(fields, resolved.policy.ca_file);
+    let result = if resolved_expect != UpstreamExpect.Off
+        || options.expect_timeout_ms != DEFAULT_EXPECT_TIMEOUT_MS {
+            let fields: i64[23] = [options.concurrency_max, options.queue_max,
+                options.response_header_bytes_max, options.response_body_bytes_max,
+                options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
+                options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
+                options.request_header_bytes_max, options.request_body_bytes_max,
+                tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+                h2_fields[0], h2_fields[1], h2_fields[2],
+                pack_client_expect_code(resolved_expect), options.expect_timeout_ms];
+            silly_client_start(fields, resolved.policy.ca_file)
+    } else {
+        let fields: i64[21] = [options.concurrency_max, options.queue_max,
+            options.response_header_bytes_max, options.response_body_bytes_max,
+            options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
+            options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
+            options.request_header_bytes_max, options.request_body_bytes_max,
+            tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+            h2_fields[0], h2_fields[1], h2_fields[2]];
+        silly_client_start(fields, resolved.policy.ca_file)
+    };
     var started = ClientStartResult {
         ok: result > 0,
         client: Client {
@@ -45,7 +67,9 @@ fn start_client(options: ClientOptions = ClientOptions {
                 result
             } else {
                 0
-            }
+            },
+            expect_default: resolved_expect,
+            ..
         },
         error: if result < 0 {
             client_error(-result)
@@ -116,7 +140,7 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
     if request.pool_owned {
         service_pool_selection(request.epoch);
     }
-    var fields: i64[16] = [0; 16];
+    var fields: i64[17] = [0; 17];
     let result = silly_client_poll(request.epoch, request.token, fields);
     return snapshot_result(request, fields, result);
 }
@@ -128,7 +152,7 @@ fn snapshot(request: ClientRequest, capture_timing: bool) -> ClientSnapshot {
     if request.pool_owned {
         service_pool_selection(request.epoch);
     }
-    var fields: i64[16] = [0; 16];
+    var fields: i64[17] = [0; 17];
     let result = silly_client_poll(request.epoch, request.token, fields);
     return snapshot_result(request, fields, result);
 }
@@ -172,6 +196,11 @@ fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> Clien
             client_http_version_from_code(fields[15])
         } else {
             ClientHttpVersion.Unknown
+        },
+        expect_state: if fields.len >= 17 {
+            expect_upload_state(fields[16])
+        } else {
+            ExpectUploadState.None
         },
         proxy_timing: silly::ProxyTimingFacts {
             start_ms: if fields.len >= 15 {

@@ -4,12 +4,13 @@ import silly from "../..";
 
 import std;
 
-import.header_forwarding;
-import.proxy_metadata;
-import.proxy_types;
-import.response;
-import.transport;
-import.types;
+import .expect_policy;
+import .header_forwarding;
+import .proxy_metadata;
+import .proxy_types;
+import .response;
+import .transport;
+import .types;
 import silly;
 
 fn proxy_step(state: ProxyTransfer&, event: silly::StreamEvent, out: silly::ChunkWriter&) -> silly::StreamStep {
@@ -18,60 +19,84 @@ fn proxy_step(state: ProxyTransfer&, event: silly::StreamEvent, out: silly::Chun
 
 fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent,
     out: silly::ChunkWriter&) -> silly::StreamStep {
-    if event == silly::StreamEvent.Cancelled {
-        abandon(state.upstream);
-        state.done = true;
-        return silly::StreamStep.Done;
-    }
-    if !proxy_input(state, event) {
-        abandon(state.upstream);
-        return silly::StreamStep.Failed {
-            reason: silly::StreamError.Input,
-        };
-    }
-    if state.failed {
-        return proxy_error_step(state, out);
-    }
-    if state.failure.error != ClientError.None {
-        return proxy_failure(state, out, F);
-    }
-    let upload = proxy_upload(state);
-    if upload != ClientError.None {
-        state.failure.error = upload;
-        return proxy_failure(state, out, F);
-    }
-    if state.published && state.body_sent < state.body.len && out.bytes.len > 0 {
-        return proxy_emit_owned(state, out);
-    }
-    let status = snapshot(state.upstream, state.capture_timing);
-    proxy_update_timing(state, status);
-    if status.ok && status.informational_pending > 0 {
-        return proxy_forward_informational(state, out, F);
-    }
-    if !status.ok || status.status == ClientStatus.Failed {
-        state.failure.error = status.error;
-        state.failure.phase = status.phase;
-        return proxy_failure(state, out, F);
-    }
-    if !state.head_ready {
-        state.head = response(state.upstream);
-        if state.head.informational_pending > 0 {
-            return proxy_forward_informational(state, out, F);
+        if event == silly::StreamEvent.Cancelled {
+            abandon(state.upstream);
+            state.done = true;
+            return silly::StreamStep.Done;
         }
-        if !state.head.ok {
-            state.failure.error = state.head.error;
+        if !proxy_input(state, event) {
+            abandon(state.upstream);
+            return silly::StreamStep.Failed {
+                reason: silly::StreamError.Input,
+            };
+        }
+        if state.failed {
+            return proxy_error_step(state, out);
+        }
+        if state.failure.error != ClientError.None {
             return proxy_failure(state, out, F);
         }
-        state.head_ready = state.head.ready;
+        if state.awaiting_continue || !state.head_ready || (state.expect_active && !state.upload_finished) {
+            let pre_status = snapshot(state.upstream, state.capture_timing);
+            proxy_update_timing(state, pre_status);
+            if !pre_status.ok || pre_status.status == ClientStatus.Failed {
+                state.failure.error = pre_status.error;
+                state.failure.phase = pre_status.phase;
+                return proxy_failure(state, out, F);
+            }
+            if state.expect_active {
+                if pre_status.expect_state == ExpectUploadState.Continue
+                    || pre_status.expect_state == ExpectUploadState.TimedOut {
+                        state.awaiting_continue = false;
+                } else if pre_status.expect_state == ExpectUploadState.Rejected
+                    || (pre_status.status_code >= 200 && state.awaiting_continue)
+                    || (pre_status.status_code >= 400 && !state.upload_finished) {
+                        state.awaiting_continue = false;
+                        state.upload_finished = true;
+                        state.input.clear();
+                        state.input_sent = 0;
+                }
+            }
+        }
+        if !state.awaiting_continue {
+            let upload = proxy_upload(state);
+            if upload != ClientError.None {
+                state.failure.error = upload;
+                return proxy_failure(state, out, F);
+            }
+        }
+        if state.published && state.body_sent < state.body.len && out.bytes.len > 0 {
+            return proxy_emit_owned(state, out);
+        }
+        let status = snapshot(state.upstream, state.capture_timing);
+        proxy_update_timing(state, status);
+        if status.ok && status.informational_pending > 0 {
+            return proxy_forward_informational(state, out, F);
+        }
+        if !status.ok || status.status == ClientStatus.Failed {
+            state.failure.error = status.error;
+            state.failure.phase = status.phase;
+            return proxy_failure(state, out, F);
+        }
+        if !state.head_ready {
+            state.head = response(state.upstream);
+            if state.head.informational_pending > 0 {
+                return proxy_forward_informational(state, out, F);
+            }
+            if !state.head.ok {
+                state.failure.error = state.head.error;
+                return proxy_failure(state, out, F);
+            }
+            state.head_ready = state.head.ready;
+        }
+        if !state.head_ready || out.bytes.len == 0 {
+            return proxy_wait(state);
+        }
+        if !state.published {
+            return proxy_prepare(state, out, F, I);
+        }
+        return proxy_read_output(state, status, out, F);
     }
-    if !state.head_ready || out.bytes.len == 0 {
-        return proxy_wait(state);
-    }
-    if !state.published {
-        return proxy_prepare(state, out, F, I);
-    }
-    return proxy_read_output(state, status, out, F);
-}
 
 fn proxy_read_output<F>(state: ProxyTransfer&, status: ClientSnapshot, out: silly::ChunkWriter&) -> silly::StreamStep {
     let copied = read(state.upstream, out.bytes);
@@ -124,9 +149,9 @@ fn proxy_forward_informational<F>(state: ProxyTransfer&, out: silly::ChunkWriter
     for index in forwarded.fields.len {
         let field = forward_header(forwarded, index);
         fields.push(silly::HeaderView {
-                name: field.name,
-                value: field.value,
-            });
+            name: field.name,
+            value: field.value,
+        });
     }
     let result = silly::informational(out, head.status_code, fields);
     match result {
@@ -171,17 +196,20 @@ fn proxy_input(state: ProxyTransfer&, event: silly::StreamEvent) -> bool {
 }
 
 fn proxy_upload(state: ProxyTransfer&) -> ClientError {
-    if !state.input_enabled || state.upload_finished || state.upstream.token == 0 {
+    if state.awaiting_continue || !state.input_enabled || state.upload_finished || state.upstream.token == 0 {
         return ClientError.None;
     }
     if state.input_sent < state.input.len {
         let copied = write_upload(state.upstream, state.input[state.input_sent..]);
         if !copied.ok {
             let status = snapshot(state.upstream, state.capture_timing);
-            if status.ok && status.status == ClientStatus.Complete {
-                state.upload_finished = true;
-                state.input.clear();
-                return ClientError.None;
+            if status.ok && (status.status == ClientStatus.Complete
+                || status.expect_state == ExpectUploadState.Rejected) {
+                    state.awaiting_continue = false;
+                    state.upload_finished = true;
+                    state.input.clear();
+                    state.input_sent = 0;
+                    return ClientError.None;
             }
             state.failure.phase = status.phase;
             return copied.error;
@@ -197,9 +225,10 @@ fn proxy_upload(state: ProxyTransfer&) -> ClientError {
         let ended = finish_upload(state.upstream);
         if !ended.ok {
             let status = snapshot(state.upstream, state.capture_timing);
-            if !status.ok || status.status != ClientStatus.Complete {
-                state.failure.phase = status.phase;
-                return ended.error;
+            if !status.ok || (status.status != ClientStatus.Complete
+                && status.expect_state != ExpectUploadState.Rejected) {
+                    state.failure.phase = status.phase;
+                    return ended.error;
             }
         }
         state.upload_finished = true;
@@ -208,6 +237,11 @@ fn proxy_upload(state: ProxyTransfer&) -> ClientError {
 }
 
 fn proxy_wake(state: ProxyTransfer&) -> silly::Wake {
+    if state.awaiting_continue {
+        return silly::Wake.After {
+            delay_ms: state.poll_interval_ms,
+        };
+    }
     if state.input_enabled && !state.input_ended && !state.upload_finished && state.input.len == 0 {
         return silly::Wake.InputAfter {
             delay_ms: state.poll_interval_ms,
