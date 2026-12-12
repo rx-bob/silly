@@ -185,6 +185,52 @@ fn match_host_route<R>(plan: RoutePlan<R>, host: HostContext, method: u8[:], tar
     return match_scoped_route(plan, host_scope(plan, host), method, target);
 }
 
+fn match_connect_route<R>(plan: RoutePlan<R>, scope: i64, target: u8[:]) -> RouteMatch {
+    if target.len > plan.limits.path_bytes_max {
+        return RouteMatch {
+            result: RouteMatchResult.PathLimit,
+            scope: scope,
+        };
+    }
+    var parsed = ParsedHead {
+        method: "CONNECT",
+        target: target,
+        ..
+    };
+    if validate_target(parsed) != HeadResult.Complete {
+        return RouteMatch {
+            result: RouteMatchResult.InvalidPath,
+            scope: scope,
+        };
+    }
+    if !plan.allow_connect {
+        return RouteMatch {
+            result: RouteMatchResult.MethodNotAllowed,
+            scope: scope,
+        };
+    }
+    let explicit = route_find(plan, scope, "/", "CONNECT", false);
+    if explicit >= 0 {
+        return RouteMatch {
+            result: if plan.entries[explicit].captures > plan.limits.captures_max {
+                RouteMatchResult.CaptureLimit
+            } else {
+                RouteMatchResult.Matched
+            },
+            route_id: explicit,
+            scope: scope,
+        };
+    }
+    let prefixed = prefix_select(plan, scope, "/");
+    if prefixed.result == RouteMatchResult.Matched {
+        return prefixed;
+    }
+    return RouteMatch {
+        result: RouteMatchResult.MethodNotAllowed,
+        scope: scope,
+    };
+}
+
 fn match_scoped_route<R>(plan: RoutePlan<R>, scope: i64, method: u8[:], target: u8[:]) -> RouteMatch {
     if plan.issue.error != RouteError.None {
         return RouteMatch {
@@ -192,11 +238,17 @@ fn match_scoped_route<R>(plan: RoutePlan<R>, scope: i64, method: u8[:], target: 
             ..
         };
     }
-    let path = route_request_path(target);
-    var check = route_request_check(path, plan.limits);
     if method.len > plan.limits.method_bytes_max || !valid_header_name(method) {
-        check = RouteMatchResult.InvalidMethod;
+        return RouteMatch {
+            result: RouteMatchResult.InvalidMethod,
+            scope: scope,
+        };
     }
+    if method == "CONNECT" {
+        return match_connect_route(plan, scope, target);
+    }
+    let path = route_request_path(target);
+    let check = route_request_check(path, plan.limits);
     if check != RouteMatchResult.Matched {
         return RouteMatch {
             result: check,

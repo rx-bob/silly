@@ -155,7 +155,8 @@ fn continue_request_body<D, H, E, O>(connection: Connection&, buffers: Connectio
     let parsed = head.parsed;
     let admission = head.admission;
     if admission.complete_response {
-        if parsed.framing == BodyFraming.Chunked || parsed.content_length > 0 {
+        if parsed.framing == BodyFraming.Chunked || parsed.content_length > 0
+            || parsed.method == "CONNECT" {
             connection.close_after_reply = true;
         }
         build_reply(connection, buffers, options, driver, H, E, O);
@@ -306,7 +307,7 @@ fn finish_connection_write<D, O>(connection: Connection&, result: WireWrite, dri
             connection.phase = ConnectionPhase.ReadingBody;
             connection.head_bytes = 0;
             connection.head_sent = 0;
-        } else {
+        } else if connection.phase != ConnectionPhase.Tunnel {
             finish_transfer(connection, driver, hooks, TransferOutcome.Delivered, O);
             if connection.close_after_reply || connection.draining {
                 close_after_transfer(connection);

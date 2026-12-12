@@ -110,6 +110,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     }
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
+        allow_connect: router.allow_connect,
         entries: router.entries,
         segments: router.segments,
         bytes: router.bytes,

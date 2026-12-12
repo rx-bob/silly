@@ -2,6 +2,14 @@ namespace silly;
 
 import src.http.response.response_wire_types;
 
+fn tunnel_handoff_accepted(response: Response&) -> bool {
+    let accept = response.tunnel_accept;
+    guard accept else {
+        return false;
+    }
+    return accept.selected;
+}
+
 fn plan_response_wire(response: Response&, options: ResponseWireOptions) -> ResponseWirePlan {
     var plan = ResponseWirePlan {
         close: options.close,
@@ -9,6 +17,12 @@ fn plan_response_wire(response: Response&, options: ResponseWireOptions) -> Resp
     };
     plan.error = validate_response_wire(response, options);
     if plan.error != ResponseError.None {
+        return plan;
+    }
+    let tunnel_handoff = tunnel_handoff_accepted(response);
+    if response.status == 101
+        || (tunnel_handoff && options.request_method == "CONNECT" && response.status < 300) {
+        plan.close = false;
         return plan;
     }
     if response.status == 204 || response.status == 304 {
@@ -62,17 +76,27 @@ fn validate_response_wire(response: Response&, options: ResponseWireOptions) -> 
     if !valid(response.limits) || options.representation_length < - 1 || options.stream_length < - 1 {
         return ResponseError.InvalidLimits;
     }
-    if response.status < 200 || response.status > 599 {
+    let tunnel_handoff = tunnel_handoff_accepted(response);
+    if response.status == 101 {
+        if !tunnel_handoff || options.http_minor != 1 {
+            return ResponseError.InvalidStatus;
+        }
+    } else if response.status < 200 || response.status > 599 {
         return ResponseError.InvalidStatus;
     }
     if options.request_method == "CONNECT" && response.status < 300 {
-        return ResponseError.InvalidState;
+        if !tunnel_handoff || response.status < 200 {
+            return ResponseError.InvalidState;
+        }
     }
     if response.output.len > response.limits.output_bytes_max {
         return ResponseError.OutputLimit;
     }
     if (response.status == 204 || response.status == 205 || response.status == 304
-        || response.mode == ResponseBodyMode.Stream) && response.output.len != 0 {
+        || response.mode == ResponseBodyMode.Stream
+        || (tunnel_handoff && (response.status == 101
+        || (options.request_method == "CONNECT" && response.status < 300))))
+        && response.output.len != 0 {
         return ResponseError.InvalidState;
     }
     if options.representation_length >= 0 {

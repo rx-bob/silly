@@ -198,21 +198,17 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             ..
         };
     }
+    if tunnel_accept.selected && tunnel_accept.status == 101 {
+        response.status = 101;
+    }
     let error = stage_application_reply(driver, connection, buffers, response, wire_options,
         options.response_head_bytes_max);
     if error == ResponseError.None {
         application_reply_record_generated_status(connection, buffers, response);
         if tunnel_accept.selected {
             let tunnels = buffers.tunnels;
-            var head_101: u8[>..] = [];
-            let head_slice = if tunnel_accept.status == 101 {
-                tunnel_format_101_head(response, head_101);
-                head_101
-            } else {
-                buffers.head[..connection.head_bytes]
-            };
             if !tunnels || !enter_tunnel_phase(tunnels, connection, tunnel_accept,
-                head_slice,
+                buffers.head[..connection.head_bytes],
                 buffers.staging[connection.staged_read..connection.staged_bytes], connection.turn_ms) {
                 return ResponseFailure {
                     kind: ResponseFailureKind.Admission,

@@ -190,6 +190,7 @@ root struct Router<R> {
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
     prepared: bool = false,
+    allow_connect: bool = false,
     policy: RoutePolicy = RoutePolicy {
     },
     current_response_policy: i64 = -1,
@@ -219,6 +220,7 @@ root struct Router<R> {
 }
 struct RoutePlan<R> {
     server_timing_enabled: bool = false,
+    allow_connect: bool = false,
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
     entries: const RouteEntry<R>[:],

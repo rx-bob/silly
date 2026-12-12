@@ -457,6 +457,26 @@ fn options<R>(router: Router<R>&, path: u8[:], action: R) {
         });
 }
 
+fn connect<R>(router: Router<R>&, path: u8[:], action: R, options: RouteOptions) {
+    add(router, "CONNECT", path, action, options);
+    if router.issue.error == RouteError.None {
+        router.allow_connect = true;
+    }
+}
+
+fn connect<R>(router: Router<R>&, path: u8[:], action: R) {
+    connect(router, path, action, RouteOptions {
+        });
+}
+
+fn allow_connect<R>(router: Router<R>&, enabled: bool = true) {
+    if router.prepared {
+        route_fail(router, RouteError.AlreadyPrepared);
+    } else {
+        router.allow_connect = enabled;
+    }
+}
+
 fn any<R>(router: Router<R>&, path: u8[:], action: R, options: RouteOptions) {
     add(router, "", path, action, options);
 }
