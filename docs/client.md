@@ -239,6 +239,32 @@ HTTP/2 sessions use per-session `CURLSH` (`CURL_LOCK_DATA_CONNECT |
 CURL_LOCK_DATA_SSL_SESSION`) and `keepalive: 0` retires idle sessions
 immediately on completion.
 
+## Upstream Expect (`100-continue`)
+
+By default, `ClientOptions.expect` resolves to `UpstreamExpect.Off` (with
+`expect_timeout_ms: 1000`), and `RequestOptions.expect` / `ProxyOptions.expect`
+default to `UpstreamExpect.Inherit` (`expect_timeout_ms: -1`), keeping all
+requests on the zero-overhead fast path (`Expect:` suppressed). Setting
+`UpstreamExpect.On` (with `expect_timeout_ms` in `1..300000`) enables
+`Expect: 100-continue` with `CURLOPT_EXPECT_100_TIMEOUT_MS` on both HTTP/1.1 and
+HTTP/2 (`h2` and `h2c`), while automatically bypassing `Off`, `HEAD`,
+`ClientBodyMode.None`, empty `Buffered` (`""`), and zero-length `Stream`
+(`body_length == 0`) requests.
+
+During `ExpectUploadState.Waiting`, `ProxyTransfer.awaiting_continue` keeps
+`proxy_wake` returning `Wake.After` (halting downstream `read_stream_input` /
+`h2_stream_input` without disabling `input_enabled`), so `0` downstream body
+bytes are read or sent upstream before `100 Continue` or `expect_timeout_ms`
+(`ExpectUploadState.TimedOut`). Interim `103 Early Hints` before `100` are
+relayed without releasing the upload, and upstream `100 Continue` is consumed
+internally by `proxy_forward_informational` so no duplicate `100` is emitted
+downstream. On early (`>= 200` while waiting) or mid-stream (`>= 400` pre-EOF)
+rejection, `ExpectUploadState.Rejected` aborts the upload, rejects
+`write_upload` / `finish_upload` with `ClientError.Invalid`, excludes aborted
+HTTP/1.1 sockets from keepalive pooling (`backend_remember`), and leaves HTTP/2
+sibling streams unaffected. `"Expect"` remains reserved in `request_header_valid`
+and `HeaderRewritePolicy.UpstreamRequest`.
+
 Startup requires libcurl 7.85.0 or newer with SSL and asynchronous DNS support.
 The inspected macOS build is libcurl 8.7.1, SecureTransport/LibreSSL, with
 asynchronous threaded DNS and thread-safe global initialization. Note that

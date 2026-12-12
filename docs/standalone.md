@@ -777,6 +777,20 @@ final upstream HTTP/1 response makes the server finish the downstream response
 and close that HTTP/1 connection. A silent upstream close, idle expiry or
 interim response does not trigger it. HTTP/2 streams remain independent.
 
+`proxy.expect` accepts case-insensitive `ON` or `OFF` and defaults to `OFF`
+across global, host, and path scopes with standard child-scope inheritance
+(including `OFF` overriding a parent `ON`). When `ON`, streaming and non-empty
+uploads send `Expect: 100-continue` to the upstream backend (`1000ms` fallback
+timeout) while pausing downstream body reads until `100 Continue` or timeout;
+bodyless/`HEAD`/`Content-Length: 0` requests bypass `Expect`. Silly continues
+to handle any inbound downstream `Expect: 100-continue` locally and consumes
+upstream `100` internally so downstream clients never receive duplicate `100`
+responses. Setting `Expect` in `proxy.header.*` rules is rejected at compile
+time, and `proxy.expect` is rejected inside `file.custom-handler` `extension`
+blocks consistently with other `proxy.*` directives. H2O's newer
+`proxy.expect: FORWARD` mode (transparent end-to-end forwarding) is not
+implemented (deferred beyond `item-77`).
+
 `proxy.preserve-host` accepts case-insensitive `ON` or `OFF` and defaults to
 `OFF` (global, host, or path scope). When `ON`, the proxy forwards the incoming
 client `Host` / authority to the upstream (`ProxyHost.Incoming`) instead of the

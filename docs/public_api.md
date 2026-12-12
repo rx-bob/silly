@@ -460,7 +460,11 @@ and `ProxyOptions.http2` accept `UpstreamHttp2Options` (`ratio`,
 defaulting to `0`, `Off`, `100`); `ClientSnapshot.http_version` reports
 `ClientHttpVersion.{Unknown, Http10, Http11, Http2}`,
 `upstream_http2_supported()` probes `CURL_VERSION_HTTP2`, and
-`upstream_http2_stats` returns `UpstreamHttp2StatsResult`. `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
+`upstream_http2_stats` returns `UpstreamHttp2StatsResult`. `ClientOptions.expect`
+(`UpstreamExpect.Off` default) / `expect_timeout_ms` (`1000` default) and
+`RequestOptions` / `ProxyOptions` overrides (`UpstreamExpect.{Inherit, Off, On}`,
+`expect_timeout_ms: -1`) enable `Expect: 100-continue` with `ClientSnapshot.expect_state`
+(`ExpectUploadState.{None, Waiting, Continue, TimedOut, Rejected}`). `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
 `ProxyInspection` supports audit/status policy before response publication. Errors after the first wire write
 terminate the stream without replacing its response. `abandon` transfers live request
 cleanup to the native worker without requiring a later release callback.
