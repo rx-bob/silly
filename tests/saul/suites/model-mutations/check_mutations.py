@@ -1,4 +1,5 @@
 """Each reviewed model defect must fail its own proof in an otherwise valid bundle."""
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,7 +11,7 @@ CONTRACTS = {
     "ChunkBody": "http/chunk-body",
     "RequestHead": "http/request-head",
 }
-SAUL = ROOT.parent / "libsaul/zig-out/bin/saul"
+SAUL = Path(os.environ.get("SAUL_DIR") or (ROOT.parent / "libsaul")) / "zig-out/bin/saul"
 MUTATIONS = [
     ("FixedBody", "initial_length", "remaining: length, consumed: 0, complete: length == 0",
      "remaining: 0, consumed: 0, complete: true"),
