@@ -3,14 +3,14 @@ namespace silly_client;
 import quill from "../../vendors/quill";
 import silly from "../..";
 
-import.errors;
-import.native;
-import.pool_scheduler;
-import.request;
-import.types;
+import .errors;
+import .native;
+import .pool_scheduler;
+import .request;
+import .types;
 
 fn start_client(options: ClientOptions = ClientOptions {
-    }) -> ClientStartResult {
+}) -> ClientStartResult {
     let resolved = resolve_client_tls_options(options);
     if !resolved.ok {
         return ClientStartResult {
@@ -60,7 +60,7 @@ fn outbound_log(logger: const quill::Logger&, has_logger: bool, fields: i64[:], 
     }
     logger.debug("outbound attempt") {
         event =>
-        event.int("status", fields[0]);
+            event.int("status", fields[0]);
         event.int("error", fields[1]);
         event.int("phase", fields[2]);
         event.int("status_code", fields[3]);
@@ -82,18 +82,18 @@ fn outbound_failure(client: Client, error: i64, hops: i64, correlation: u8[:]) {
 fn claim_outbound(epoch: i64, token: i64, cancel: bool, logger: const quill::Logger&, has_logger: bool) -> bool {
     if !has_logger || !quill::enabled(logger, quill::DEBUG) {
         return silly_client_log_discard(epoch, token, if cancel {
-                1
-            } else {
-                0
-            }) > 0;
+            1
+        } else {
+            0
+        }) > 0;
     }
     var fields: i64[5] = [0; 5];
     var correlation: u8[128] = [0; 128];
     let claimed = silly_client_log_claim(epoch, token, if cancel {
-            1
-        } else {
-            0
-        }, fields, correlation);
+        1
+    } else {
+        0
+    }, fields, correlation);
     if claimed <= 0 {
         return false;
     }

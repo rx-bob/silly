@@ -36,32 +36,32 @@ fn step_config(output: u8[>..]&, fields: i64[:], label: u8[:], args: i64[:], ca:
 
 fn step_dispatch(output: u8[>..]&, fields: i64[:], label: u8[:], args: i64[:], url: const u8[:],
     ca: const u8[:]) {
-    assert(silly_upstream_tls_replay(fields, 1, args, url, ca) == 0);
-    let bool_idx: i64[5] = [0, 3, 7, 8, 10];
-    var action = str("{\"name\":\"dispatch_request\",\"args\":[");
-    for index in args.len {
-        if index > 0 {
-            action.push(',');
-        }
-        var is_bool = false;
-        for bi in bool_idx {
-            if index == bi {
-                is_bool = true;
+        assert(silly_upstream_tls_replay(fields, 1, args, url, ca) == 0);
+        let bool_idx: i64[5] = [0, 3, 7, 8, 10];
+        var action = str("{\"name\":\"dispatch_request\",\"args\":[");
+        for index in args.len {
+            if index > 0 {
+                action.push(',');
+            }
+            var is_bool = false;
+            for bi in bool_idx {
+                if index == bi {
+                    is_bool = true;
+                }
+            }
+            if is_bool {
+                action.append(if args[index] != 0 {
+                    "true"
+                } else {
+                    "false"
+                });
+            } else {
+                action.append(str(args[index]));
             }
         }
-        if is_bool {
-            action.append(if args[index] != 0 {
-                "true"
-            } else {
-                "false"
-            });
-        } else {
-            action.append(str(args[index]));
-        }
+        action.append("]}");
+        observed(output, label, action, fields);
     }
-    action.append("]}");
-    observed(output, label, action, fields);
-}
 
 fn trace() -> u8[>..] {
     let default_resolved = silly_client::resolve_client_tls_options(silly_client::ClientOptions {

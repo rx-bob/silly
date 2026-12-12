@@ -250,11 +250,11 @@ fn resolve_override_tls_options(tls: UpstreamTlsOptions) -> UpstreamTlsResolveRe
         if tls.session_cache.capacity < 1 || tls.session_cache.capacity > MAX_UPSTREAM_TLS_CACHE_CAPACITY
             || tls.session_cache.lifetime_seconds < 1
             || tls.session_cache.lifetime_seconds > MAX_UPSTREAM_TLS_CACHE_LIFETIME_SECONDS {
-            return UpstreamTlsResolveResult {
-                ok: false,
-                error: ClientError.Invalid,
-                ..
-            };
+                return UpstreamTlsResolveResult {
+                    ok: false,
+                    error: ClientError.Invalid,
+                    ..
+                };
         }
         capacity = tls.session_cache.capacity;
         lifetime = tls.session_cache.lifetime_seconds;

@@ -6,7 +6,7 @@ import silly from "../../../..";
 
 import std;
 
-import.subject;
+import .subject;
 
 fn::main() {
     let spec = observations::ReplaySpec {
