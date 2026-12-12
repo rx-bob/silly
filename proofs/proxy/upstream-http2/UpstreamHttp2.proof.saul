@@ -1,0 +1,277 @@
+require "LAWS"
+
+implement UpstreamHttp2
+  def init() : StepResult(UpstreamHttp2)
+    StepResult.accepted(UpstreamHttp2.new(
+      ratio: 0,
+      force_cleartext: false,
+      max_streams: 100,
+      ratio_acc: 0,
+      sessions_live: 0,
+      sessions_created: 0,
+      session_overflows: 0,
+      last_mode: 0,
+      last_h2_lookup: false,
+      last_session_reused: false,
+      last_session_streams: 0,
+      last_session_max: 0,
+      last_overflow: false
+    ))
+  end
+
+  on configure_root(ratio_opt: Nat, force_opt: Nat, max_streams_opt: Nat) do
+    guard ratio_opt <= 101, :invalid_ratio
+    guard force_opt <= 2, :invalid_force
+
+    eff_ratio = if ratio_opt == 101 then 0 else ratio_opt end
+    eff_force = force_opt == 1
+    eff_max = if max_streams_opt == 0 then 100 else max_streams_opt end
+
+    self.with(
+      ratio: eff_ratio,
+      force_cleartext: eff_force,
+      max_streams: eff_max,
+      ratio_acc: 0,
+      sessions_live: 0
+    )
+  end
+
+  on dispatch_request(is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat) do
+    mode = selected_mode(is_https, eff_ratio, eff_force, self.ratio_acc)
+    enabled = h2_enabled(is_https, eff_ratio, eff_force, self.ratio_acc)
+    acc = next_acc(is_https, eff_ratio, self.ratio_acc)
+    cap = eff_cap(eff_max, sess_max)
+    lookup = if enabled then (if proxy_protocol then false else true end) else false end
+    reused = can_reuse(lookup, same_partition_open, sess_active, cap, now_ms, idle_expires_ms, sess_h1_fallback)
+    overflow = is_overflow(lookup, same_partition_open, sess_active, cap, sess_h1_fallback)
+    new_session = next_new_session(enabled, proxy_protocol, same_partition_open, sess_active, cap, now_ms, idle_expires_ms, sess_h1_fallback)
+    created = if new_session then self.sessions_created + 1 else self.sessions_created end
+    expired = if lookup then (if same_partition_open then (if sess_active == 0 then now_ms >= idle_expires_ms else false end) else false end) else false end
+    live = if expired then self.sessions_live elsif new_session then self.sessions_live + 1 else self.sessions_live end
+    did_overflow = overflow
+    overflows = if did_overflow then self.session_overflows + 1 else self.session_overflows end
+    streams = next_streams(lookup, same_partition_open, sess_active, cap, sess_h1_fallback)
+    smax = next_smax(lookup, same_partition_open, sess_active, eff_max, cap, now_ms, idle_expires_ms, sess_h1_fallback)
+
+    self.with(
+      ratio_acc: acc,
+      sessions_live: live,
+      sessions_created: created,
+      session_overflows: overflows,
+      last_mode: mode,
+      last_h2_lookup: lookup,
+      last_session_reused: reused,
+      last_session_streams: streams,
+      last_session_max: smax,
+      last_overflow: did_overflow
+    )
+  end
+
+  on dispatch_session(h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat) do
+    reused = can_reuse(h2_lookup, same_partition_open, sess_active, cap, now_ms, idle_expires_ms, sess_h1_fallback)
+    overflow = is_overflow(h2_lookup, same_partition_open, sess_active, cap, sess_h1_fallback)
+    new_session = next_new_session(h2_lookup, false, same_partition_open, sess_active, cap, now_ms, idle_expires_ms, sess_h1_fallback)
+    created = if new_session then self.sessions_created + 1 else self.sessions_created end
+    expired = if h2_lookup then (if same_partition_open then (if sess_active == 0 then now_ms >= idle_expires_ms else false end) else false end) else false end
+    live = if expired then self.sessions_live elsif new_session then self.sessions_live + 1 else self.sessions_live end
+    did_overflow = overflow
+    overflows = if did_overflow then self.session_overflows + 1 else self.session_overflows end
+    streams = next_streams(h2_lookup, same_partition_open, sess_active, cap, sess_h1_fallback)
+    smax = next_smax(h2_lookup, same_partition_open, sess_active, eff_max, cap, now_ms, idle_expires_ms, sess_h1_fallback)
+
+    self.with(
+      sessions_live: live,
+      sessions_created: created,
+      session_overflows: overflows,
+      last_h2_lookup: h2_lookup,
+      last_session_reused: reused,
+      last_session_streams: streams,
+      last_session_max: smax,
+      last_overflow: did_overflow
+    )
+  end
+end
+
+proof :root_default_disabled do |s,ratio_opt,force_opt,max_streams_opt|
+  qed
+end
+
+proof :disabled_zero_cost_fast_path do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if eff_ratio == 0
+    qed
+  else
+    qed
+  end
+end
+
+proof :cleartext_requires_force_and_full_ratio do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if eff_ratio == 0
+    if proxy_protocol
+      qed
+    else
+      qed
+    end
+  elsif is_https
+    qed
+  elsif eff_ratio == 100
+    if eff_force
+      qed
+    elsif proxy_protocol
+      qed
+    else
+      qed
+    end
+  elsif proxy_protocol
+    qed
+  else
+    qed
+  end
+end
+
+proof :https_ratio_sampling_bounded do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if s.ratio_acc <= 99
+    if is_https
+      if eff_ratio == 0
+        qed
+      elsif eff_ratio == 100
+        qed
+      elsif s.ratio_acc + eff_ratio <= 99
+        qed
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :https_full_ratio_selects_h2 do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if is_https
+    if eff_ratio == 100
+      if eff_ratio == 0
+        qed
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :stream_cap_preserved_and_overflow do |s,h2_lookup,eff_max,same_partition_open,sess_active,cap,sess_h1_fallback,now_ms,idle_expires_ms|
+  if eff_max >= 1
+    qed
+  else
+    qed
+  end
+end
+
+proof :stream_h1_fallback_cap_preserved do |s,h2_lookup,eff_max,same_partition_open,sess_active,cap,sess_h1_fallback,now_ms,idle_expires_ms|
+  if eff_max >= 1
+    qed
+  else
+    qed
+  end
+end
+
+proof :stream_active_cap_preserved do |s,h2_lookup,eff_max,same_partition_open,sess_active,cap,sess_h1_fallback,now_ms,idle_expires_ms|
+  if eff_max >= 1
+    qed
+  else
+    qed
+  end
+end
+
+proof :stream_overflow_creates_new_session do |s,h2_lookup,eff_max,same_partition_open,sess_active,cap,sess_h1_fallback,now_ms,idle_expires_ms|
+  if h2_lookup
+    qed
+  else
+    qed
+  end
+end
+
+proof :stream_cap_overflow_creates_new_session do |s,h2_lookup,eff_max,same_partition_open,sess_active,cap,sess_h1_fallback,now_ms,idle_expires_ms|
+  if h2_lookup
+    qed
+  else
+    qed
+  end
+end
+
+proof :stream_cap_overflow_forbids_reuse do |s,h2_lookup,eff_max,same_partition_open,sess_active,cap,sess_h1_fallback,now_ms,idle_expires_ms|
+  if h2_lookup
+    qed
+  else
+    qed
+  end
+end
+
+proof :stream_cap_overflow_increments_created do |s,h2_lookup,eff_max,same_partition_open,sess_active,cap,sess_h1_fallback,now_ms,idle_expires_ms|
+  if h2_lookup
+    qed
+  else
+    qed
+  end
+end
+
+proof :session_partition_isolation do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if proxy_protocol
+    qed
+  elsif same_partition_open
+    qed
+  else
+    qed
+  end
+end
+
+proof :proxy_protocol_never_shares_session do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if proxy_protocol
+    if eff_ratio == 0
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :h1_fallback_forbids_multiplexing do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if proxy_protocol
+    qed
+  elsif same_partition_open
+    if sess_active == 0
+      qed
+    elsif sess_h1_fallback
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :idle_deadline_is_exclusive do |s,is_https,eff_ratio,eff_force,eff_max,proxy_protocol,same_partition_open,sess_active,sess_max,sess_h1_fallback,now_ms,idle_expires_ms|
+  if sess_active == 0
+    if now_ms >= idle_expires_ms
+      if proxy_protocol
+        qed
+      elsif same_partition_open
+        qed
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
