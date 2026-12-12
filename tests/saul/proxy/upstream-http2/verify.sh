@@ -41,3 +41,5 @@ done
 goose build cmd/silly-server/main.goose --offline -O2 -o "$work/silly-server"
 py=${PYTHON_TLS13:-python3}
 "$py" tests/saul/proxy/upstream-http2/wire.py "$work/silly-server"
+"$py" tests/saul/proxy/upstream-http2/cost.py "$work/silly-server"
+"$py" tests/saul/proxy/upstream-http2/layout.py
