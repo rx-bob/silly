@@ -156,8 +156,10 @@ one byte at a time. A second incoming callback pauses before consuming any bytes
 the prior stage remains unread; libcurl replays that callback after capacity returns.
 Libcurl can retain the paused callback chunk in addition to the native stage. No
 whole response is accumulated by the adapter, and the configured total body limit
-still applies across every resumed callback. HTTP/1.1 is forced to avoid multiplexed
-stream buffering behind a paused consumer. See libcurl's
+still applies across every resumed callback. By default, upstream requests use
+HTTP/1.1 (`UpstreamHttp2Options.ratio: 0`); when upstream HTTP/2 is enabled,
+each paused stream invokes `CURLPAUSE_RECV` independently on its easy handle so
+other streams on the same HTTP/2 connection continue making progress. See libcurl's
 [pause contract](https://curl.se/libcurl/c/curl_easy_pause.html).
 
 ## Runtime integration and shutdown
@@ -206,6 +208,36 @@ cache_mode, capacity, lifetime, scope, scope_id)` and keyed by canonical
 counters via `upstream_tls_stats(client) -> UpstreamTlsStatsResult`
 (`cache_lookups`, `cache_hits`, `cache_misses`, `cache_evictions`,
 `cache_expiries`, `entries_live`).
+
+## Upstream HTTP/2 sessions
+
+By default, `ClientOptions.http2`, `RequestOptions.http2`, and
+`ProxyOptions.http2` (`UpstreamHttp2Options`) resolve to `ratio: 0`,
+`force_cleartext: UpstreamHttp2Cleartext.Off`, and `max_concurrent_streams: 100`,
+keeping `CURL_HTTP_VERSION_1_1` with zero session-table allocation or lookup.
+Setting `ratio` (`0..100`) enables deterministic Bresenham sampling on `https://`
+(`CURL_HTTP_VERSION_2TLS`, with automatic ALPN fallback to `HTTP/1.1` when the
+origin does not negotiate `h2`); cleartext `http://` uses HTTP/2 prior
+knowledge (`CURL_HTTP_VERSION_2_PRIOR_KNOWLEDGE`) only when `ratio == 100` and
+`force_cleartext == UpstreamHttp2Cleartext.Force` (failing with
+`ClientError.Reset` / HTTP `502` on HTTP/1.1-only servers without silent
+downgrade). `start_client` and request submission fail with
+`ClientError.Unsupported` when `ratio > 0` and the linked libcurl lacks
+`CURL_VERSION_HTTP2` or `nghttp2` (`upstream_http2_supported() -> bool`).
+
+Active HTTP/2 requests are grouped onto lazily allocated, bounded
+`client_h2_session` `CURLSH` boxes partitioned by `(backend, member_or_origin,
+tls_verify_id, force_cleartext)` and excluding `proxy_protocol: true`. Each
+session caps in-flight streams at `min(policy.max_concurrent_streams,
+peer_max_streams)` and overflows excess concurrency onto additional sessions;
+`ClientSnapshot.http_version` (`ClientHttpVersion.{Unknown, Http10, Http11,
+Http2}`) reports the negotiated version, and `upstream_http2_stats(client) ->
+UpstreamHttp2StatsResult` exposes `sessions_live`, `sessions_created`,
+`streams_multiplexed`, `h2_requests`, `h1_fallbacks`, and `session_overflows`.
+Because `libcurl < 8.12` supports one `CURLOPT_SHARE` per easy handle, active
+HTTP/2 sessions use per-session `CURLSH` (`CURL_LOCK_DATA_CONNECT |
+CURL_LOCK_DATA_SSL_SESSION`) and `keepalive: 0` retires idle sessions
+immediately on completion.
 
 Startup requires libcurl 7.85.0 or newer with SSL and asynchronous DNS support.
 The inspected macOS build is libcurl 8.7.1, SecureTransport/LibreSSL, with
@@ -501,11 +533,11 @@ raw header buffer. Interim, final and trailer callbacks share the configured
 cumulative limit. The Goose view parses terminal fields only after success;
 raw `headers` continues to return only the final initial head.
 
-The reverse proxy relays eligible terminal fields from its HTTP/1.1 upstream,
-including duplicate extension fields, on eligible downstream HTTP/1.1 and
-HTTP/2 responses. Connection-specific and connection-nominated fields are
-omitted. Transformation can invalidate integrity fields, so decoded responses
-conservatively preserve only explicitly understood completion metadata.
+The reverse proxy relays eligible terminal fields from its HTTP/1.1 and HTTP/2
+upstreams, including duplicate extension fields, on eligible downstream
+HTTP/1.1 and HTTP/2 responses. Connection-specific and connection-nominated
+fields are omitted. Transformation can invalidate integrity fields, so decoded
+responses conservatively preserve only explicitly understood completion metadata.
 
 ### Named backend pools
 
