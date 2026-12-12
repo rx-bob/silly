@@ -1085,13 +1085,13 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
         &client_pool.tls_policies.policies[slot->tls_policy_id];
     int is_https = strncasecmp(slot->url, "https://", 8) == 0 && !slot->unix_path[0] &&
                    !(slot->backend && slot->lease.member >= 0 &&
-                     slot->backend->unix_lengths[slot->lease.member] > 0);
+                       slot->backend->unix_lengths[slot->lease.member] > 0);
     int use_tls_cache = is_https && tls_policy->cache_mode == CLIENT_TLS_CACHE_ENABLED &&
                         (!slot->backend || slot->keepalive_timeout_ms == 0 || slot->proxy_protocol);
     CURLSH *session_share = NULL;
     if (use_tls_cache) {
-        slot->tls_cache_box = client_tls_cache_acquire(&client_pool.tls_cache, slot->tls_policy_id,
-            tls_policy, slot->url, client_now());
+        slot->tls_cache_box = client_tls_cache_acquire(
+            &client_pool.tls_cache, slot->tls_policy_id, tls_policy, slot->url, client_now());
         if (slot->tls_cache_box > 0) {
             slot->tls_share_mode = CLIENT_TLS_SHARE_SESSION;
             session_share = client_tls_cache_box_share(client_pool.tls_cache, slot->tls_cache_box);

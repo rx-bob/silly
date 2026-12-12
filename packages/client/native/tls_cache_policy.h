@@ -106,17 +106,17 @@ static inline int32_t client_tls_intern_verify(
     return -1;
 }
 
-static inline int client_tls_policy_init(struct client_tls_policy_table *table,
-    int32_t verify_peer, const char *ca_file, int32_t cache_mode, int64_t capacity,
-    int64_t lifetime_seconds, int32_t scope, int64_t scope_id) {
+static inline int client_tls_policy_init(struct client_tls_policy_table *table, int32_t verify_peer,
+    const char *ca_file, int32_t cache_mode, int64_t capacity, int64_t lifetime_seconds,
+    int32_t scope, int64_t scope_id) {
     memset(table, 0, sizeof *table);
     table->next_generation = 1;
-    int32_t v = (verify_peer == CLIENT_TLS_VERIFY_SKIP) ? CLIENT_TLS_VERIFY_SKIP
-                                                        : CLIENT_TLS_VERIFY_PEER;
+    int32_t v =
+        (verify_peer == CLIENT_TLS_VERIFY_SKIP) ? CLIENT_TLS_VERIFY_SKIP : CLIENT_TLS_VERIFY_PEER;
     int32_t cm = (cache_mode == CLIENT_TLS_CACHE_DISABLED) ? CLIENT_TLS_CACHE_DISABLED
                                                            : CLIENT_TLS_CACHE_ENABLED;
-    int64_t cap = (cm == CLIENT_TLS_CACHE_ENABLED && capacity > 0) ? capacity
-                                                                   : CLIENT_TLS_DEFAULT_CAPACITY;
+    int64_t cap =
+        (cm == CLIENT_TLS_CACHE_ENABLED && capacity > 0) ? capacity : CLIENT_TLS_DEFAULT_CAPACITY;
     int64_t life_ms = (cm == CLIENT_TLS_CACHE_ENABLED && lifetime_seconds > 0)
                           ? (lifetime_seconds * 1000)
                           : CLIENT_TLS_DEFAULT_LIFETIME_MS;
@@ -150,6 +150,34 @@ static inline int client_tls_policy_init(struct client_tls_policy_table *table,
     return 1;
 }
 
+static inline int32_t client_tls_policy_find(const struct client_tls_policy_table *table,
+    int32_t verify_peer, const char *ca_file, int32_t cache_mode, int64_t capacity,
+    int64_t lifetime_ms, int32_t scope, int64_t scope_id) {
+    for (int32_t i = 0; i < CLIENT_TLS_POLICY_MAX; ++i) {
+        const struct client_tls_policy *p = &table->policies[i];
+        if (p->in_use && p->verify_peer == verify_peer && p->cache_mode == cache_mode &&
+            p->capacity == capacity && p->lifetime_ms == lifetime_ms && p->scope == scope &&
+            p->scope_id == scope_id && client_tls_str_eq(p->ca_file, ca_file)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static inline int32_t client_tls_policy_alloc_slot(const struct client_tls_policy_table *table) {
+    for (int32_t i = 1; i < CLIENT_TLS_POLICY_MAX; ++i) {
+        if (!table->policies[i].in_use) {
+            return i;
+        }
+    }
+    for (int32_t i = 1; i < CLIENT_TLS_POLICY_MAX; ++i) {
+        if (table->policies[i].in_use && table->policies[i].refs == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 static inline int32_t client_tls_policy_intern(struct client_tls_policy_table *table,
     int32_t verify_peer, const char *ca_file, int32_t cache_mode, int64_t capacity,
     int64_t lifetime_seconds, int32_t scope, int64_t scope_id, int32_t *evicted_slot,
@@ -168,29 +196,11 @@ static inline int32_t client_tls_policy_intern(struct client_tls_policy_table *t
         sc = scope;
         sid = scope_id;
     }
-    for (int32_t i = 0; i < CLIENT_TLS_POLICY_MAX; ++i) {
-        const struct client_tls_policy *p = &table->policies[i];
-        if (p->in_use && p->verify_peer == v && p->cache_mode == cm && p->capacity == cap &&
-            p->lifetime_ms == life_ms && p->scope == sc && p->scope_id == sid &&
-            client_tls_str_eq(p->ca_file, eff_ca)) {
-            return i;
-        }
+    int32_t existing = client_tls_policy_find(table, v, eff_ca, cm, cap, life_ms, sc, sid);
+    if (existing >= 0) {
+        return existing;
     }
-    int32_t target = -1;
-    for (int32_t i = 1; i < CLIENT_TLS_POLICY_MAX; ++i) {
-        if (!table->policies[i].in_use) {
-            target = i;
-            break;
-        }
-    }
-    if (target < 0) {
-        for (int32_t i = 1; i < CLIENT_TLS_POLICY_MAX; ++i) {
-            if (table->policies[i].in_use && table->policies[i].refs == 0) {
-                target = i;
-                break;
-            }
-        }
-    }
+    int32_t target = client_tls_policy_alloc_slot(table);
     if (target < 0) {
         return -1;
     }
@@ -198,12 +208,9 @@ static inline int32_t client_tls_policy_intern(struct client_tls_policy_table *t
     if (vid < 0) {
         return -1;
     }
-    char *dup = NULL;
-    if (eff_ca && eff_ca[0]) {
-        dup = client_tls_strdup_nonempty(eff_ca);
-        if (!dup) {
-            return -1;
-        }
+    char *dup = client_tls_strdup_nonempty(eff_ca);
+    if (eff_ca && eff_ca[0] && !dup) {
+        return -1;
     }
     struct client_tls_policy *slot = &table->policies[target];
     if (slot->in_use) {
