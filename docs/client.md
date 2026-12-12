@@ -184,13 +184,36 @@ poll a borrowed wake descriptor concurrently with its owner's successful finish.
 
 ## TLS, DNS and errors
 
-HTTPS always enables certificate-chain verification and hostname verification.
-There is no insecure option. A configured `ca_file` changes the trust input while
-keeping both verification checks enabled. Startup requires libcurl 7.85.0 or newer
-with SSL and asynchronous DNS support. The inspected macOS build is libcurl 8.7.1,
-SecureTransport/LibreSSL, with asynchronous threaded DNS and thread-safe global
-initialization. Unsupported builds fail explicitly instead of silently blocking the
-application owner on synchronous resolution.
+HTTPS defaults to verified certificate-chain and hostname checks
+(`UpstreamTlsVerify.Verify`) and a bounded LRU+TTL TLS session cache
+(`UpstreamTlsSessionCacheMode.Enabled`, default `capacity: 4096`,
+`lifetime_seconds: 86400`). Configure `ClientOptions.tls`, `RequestOptions.tls`,
+or `ProxyOptions.tls` (`UpstreamTlsOptions`) to override peer verification
+(`UpstreamTlsVerify.Skip` opts out of `CURLOPT_SSL_VERIFYPEER` and
+`CURLOPT_SSL_VERIFYHOST`), set a per-route/per-request `ca_file` (falling back
+to the client-wide `ca_file` or system trust store), or tune/disable
+`session_cache` (`UpstreamTlsSessionCache`). Conflicting non-empty
+`ClientOptions.ca_file` and `ClientOptions.tls.ca_file`, or invalid `Enabled`
+bounds (`capacity` outside `1..1048576` or `lifetime_seconds` outside
+`1..315360000`), fail with `ClientError.Invalid`.
+
+Idle `BackendPool` keepalive sockets are partitioned by `(verify_peer, ca_file)`
+so unverified or alternate-CA sockets are never leased to differently verified
+requests. Session resumption caches are partitioned by `(verify_peer, ca_file,
+cache_mode, capacity, lifetime, scope, scope_id)` and keyed by canonical
+`https://host:port` origin, with zero lookups or heap allocation on
+`UpstreamTlsSessionCacheMode.Disabled` or non-HTTPS requests. Inspect live
+counters via `upstream_tls_stats(client) -> UpstreamTlsStatsResult`
+(`cache_lookups`, `cache_hits`, `cache_misses`, `cache_evictions`,
+`cache_expiries`, `entries_live`).
+
+Startup requires libcurl 7.85.0 or newer with SSL and asynchronous DNS support.
+The inspected macOS build is libcurl 8.7.1, SecureTransport/LibreSSL, with
+asynchronous threaded DNS and thread-safe global initialization. Note that
+macOS LibreSSL libcurl resumes TLS 1.2 session tickets while skipping TLS 1.3
+PSK resumption; Linux OpenSSL 3+ supports both. Unsupported builds fail
+explicitly instead of silently blocking the application owner on synchronous
+resolution.
 
 `ClientError` distinguishes `Dns`, `Connect`, `Tls`, `Timeout`, `Cancelled`, `Reset`,
 `Limit`, `Protocol`, and resource/lifecycle errors. `ClientPhase` identifies queue,

@@ -447,8 +447,14 @@ and case-sensitive cookie-pair rules into `HeaderRewriteProgram`. Authorization 
 explicit policy enums. `ProxyOptions.location_rewrite` (`LocationRewriteOptions` with
 `LocationRewriteMode.{Auto, Enabled, Disabled}`) defaults to `Auto` using
 `Context.mount_prefix` and rewrites matching upstream `Location` headers (with
-`rewrite_location` and `LocationRewriteTarget` / `LocationRewriteResult` also
-exported directly on `silly_client`). `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
+``rewrite_location` and `LocationRewriteTarget` / `LocationRewriteResult` also
+exported directly on `silly_client`). `ClientOptions.tls`, `RequestOptions.tls`,
+and `ProxyOptions.tls` accept `UpstreamTlsOptions` (`UpstreamTlsVerify.{Inherit,
+Verify, Skip}`, `ca_file`, and `UpstreamTlsSessionCache` with
+`UpstreamTlsSessionCacheMode.{Inherit, Enabled, Disabled}` and
+`UpstreamTlsSessionCacheScope.{Default, Client, Listener, Host, Path}`,
+defaulting to `Verify` and `Enabled(4096, 86400s)`), and `upstream_tls_stats`
+returns `UpstreamTlsStatsResult`. `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
 `ProxyInspection` supports audit/status policy before response publication. Errors after the first wire write
 terminate the stream without replacing its response. `abandon` transfers live request
 cleanup to the native worker without requiring a later release callback.
