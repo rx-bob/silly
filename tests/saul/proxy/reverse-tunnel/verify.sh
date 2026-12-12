@@ -33,3 +33,9 @@ do
         exit 1
     fi
 done
+
+goose build cmd/silly-server/main.goose --offline -O2 -o "$work/silly-server"
+py=${PYTHON_TLS13:-python3}
+"$py" tests/saul/proxy/reverse-tunnel/wire.py "$work/silly-server"
+"$py" tests/saul/proxy/reverse-tunnel/cost.py "$work/silly-server"
+"$py" tests/saul/proxy/reverse-tunnel/layout.py

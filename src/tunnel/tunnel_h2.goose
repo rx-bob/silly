@@ -296,6 +296,62 @@ fn h2_tunnel_deliver_end<D, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
     h2_stream_end(owner.streams, session.streams, key, true);
 }
 
+fn h2_tunnel_pump_stream<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&,
+    connection: Connection&, turn: H2Turn&, driver: D&, key: H2StreamKey,
+    stream: H2StreamSlot&, slot: TunnelSlot&, us_events: i32) {
+    if (us_events & silly_transport::ERROR) != 0
+        || timeout_elapsed(turn.now, slot.last_progress_ms, turn.options.tunnel.io_timeout_ms) {
+        h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
+        return;
+    }
+    var progress = false;
+    if slot.connect_phase != TunnelConnectPhase.Connected {
+        if !tunnel_handshake_step(slot, us_events) {
+            h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
+            return;
+        }
+        if slot.connect_phase == TunnelConnectPhase.Connected {
+            progress = true;
+        }
+    }
+    if slot.connect_phase == TunnelConnectPhase.Connected {
+        let before_ds = tunnel_ring_len(slot.ds_to_us);
+        if !tunnel_drain_to_us(slot, turn.options.work_bytes_per_turn, progress) {
+            h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
+            return;
+        }
+        if tunnel_ring_len(slot.ds_to_us) < before_ds {
+            h2_tunnel_update_stream_credit(session, stream, slot);
+            h2_tunnel_restore_connection_credit(owner, session);
+        }
+        let us_read = tunnel_read_us(slot, turn.options.work_bytes_per_turn, progress);
+        if us_read < 0 {
+            h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
+            return;
+        }
+        if us_read > 0 || slot.us_eof {
+            h2_mark_ready(owner, session, key);
+        }
+        if !tunnel_ring_empty(slot.us_to_ds) && min(stream.window.send, session.window.send) <= 0 {
+            slot.us_read_armed = false;
+        }
+        if slot.ds_eof && tunnel_ring_empty(slot.ds_to_us) && !slot.us_write_shutdown {
+            if tunnel_us_shutdown_write(slot) {
+                slot.us_write_shutdown = true;
+                progress = true;
+            }
+        }
+    }
+    if progress {
+        slot.last_progress_ms = turn.now;
+        connection.active_ms = turn.now;
+    }
+    if slot.ds_eof && slot.us_eof && tunnel_ring_empty(slot.ds_to_us)
+        && tunnel_ring_empty(slot.us_to_ds) && slot.ds_write_shutdown && slot.us_write_shutdown {
+        h2_complete_request(owner, session, key, driver, turn.hooks, TransferOutcome.Delivered, O);
+    }
+}
+
 fn h2_tunnel_pump<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, connection: Connection&,
     turn: H2Turn&, driver: D&) {
     let tunnels = owner.tunnels;
@@ -321,56 +377,6 @@ fn h2_tunnel_pump<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, con
         } else {
             0
         };
-        if (us_events & silly_transport::ERROR) != 0
-            || timeout_elapsed(turn.now, slot.last_progress_ms, turn.options.tunnel.io_timeout_ms) {
-            h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
-            continue;
-        }
-        var progress = false;
-        if slot.connect_phase != TunnelConnectPhase.Connected {
-            if !tunnel_handshake_step(slot, us_events) {
-                h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
-                continue;
-            }
-            if slot.connect_phase == TunnelConnectPhase.Connected {
-                progress = true;
-            }
-        }
-        if slot.connect_phase == TunnelConnectPhase.Connected {
-            let before_ds = tunnel_ring_len(slot.ds_to_us);
-            if !tunnel_drain_to_us(slot, turn.options.work_bytes_per_turn, progress) {
-                h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
-                continue;
-            }
-            if tunnel_ring_len(slot.ds_to_us) < before_ds {
-                h2_tunnel_update_stream_credit(session, stream, slot);
-                h2_tunnel_restore_connection_credit(owner, session);
-            }
-            let us_read = tunnel_read_us(slot, turn.options.work_bytes_per_turn, progress);
-            if us_read < 0 {
-                h2_reset_request(owner, session, key.stream_id, 2, driver, turn.hooks, O);
-                continue;
-            }
-            if us_read > 0 || slot.us_eof {
-                h2_mark_ready(owner, session, key);
-            }
-            if !tunnel_ring_empty(slot.us_to_ds) && min(stream.window.send, session.window.send) <= 0 {
-                slot.us_read_armed = false;
-            }
-            if slot.ds_eof && tunnel_ring_empty(slot.ds_to_us) && !slot.us_write_shutdown {
-                if tunnel_us_shutdown_write(slot) {
-                    slot.us_write_shutdown = true;
-                    progress = true;
-                }
-            }
-        }
-        if progress {
-            slot.last_progress_ms = turn.now;
-            connection.active_ms = turn.now;
-        }
-        if slot.ds_eof && slot.us_eof && tunnel_ring_empty(slot.ds_to_us)
-            && tunnel_ring_empty(slot.us_to_ds) && slot.ds_write_shutdown && slot.us_write_shutdown {
-            h2_complete_request(owner, session, key, driver, turn.hooks, TransferOutcome.Delivered, O);
-        }
+        h2_tunnel_pump_stream(owner, session, connection, turn, driver, key, stream, slot, us_events, O);
     }
 }

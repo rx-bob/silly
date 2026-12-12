@@ -132,7 +132,7 @@ fn enter_tunnel_phase(tunnels: TunnelStorage&, connection: Connection&, accept: 
     accept.upstream.fd = -1;
     accept.tls_session = 0;
     accept.selected = false;
-    connection.tunnel_slot = slot_index;
+    connection.tunnel_slot = slot_index as i32;
     connection.phase = ConnectionPhase.Tunnel;
     connection.close_after_reply = true;
     connection.staged_read = connection.staged_bytes;

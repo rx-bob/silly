@@ -109,6 +109,58 @@ fn parse_tunnel_authority(auth: const u8[:], target: TunnelTarget&) -> bool {
     return true;
 }
 
+fn append_tunnel_path(target: TunnelTarget&, tail: const u8[:]) -> bool {
+    if tail.len == 0 {
+        target.path.append("/");
+        return true;
+    }
+    if tail[0] == '?' {
+        if tail.len + 1 > target.path.cap {
+            return false;
+        }
+        target.path.append("/");
+        target.path.append(tail);
+        return true;
+    }
+    if tail.len > target.path.cap {
+        return false;
+    }
+    target.path.append(tail);
+    return true;
+}
+
+fn parse_tunnel_unix_target(rest: const u8[:], unix_path: const u8[:], target: TunnelTarget&) -> bool {
+    var path_tail = rest;
+    if unix_path.len > 0 {
+        if unix_path.len > target.unix_path.cap {
+            return false;
+        }
+        target.unix_path.append(unix_path);
+        var slash: i64 = 0;
+        while slash < rest.len && rest[slash] != '/' && rest[slash] != '?' {
+            slash += 1;
+        }
+        path_tail = rest[slash..];
+    } else {
+        var close: i64 = -1;
+        for i in rest.len {
+            if rest[i] == ']' {
+                close = i;
+                break;
+            }
+        }
+        if close <= 6 || close - 6 > target.unix_path.cap {
+            return false;
+        }
+        target.unix_path.append(rest[6..close]);
+        path_tail = rest[close + 1..];
+    }
+    target.is_unix = true;
+    target.host.append("localhost");
+    target.authority.append("localhost");
+    return append_tunnel_path(target, path_tail);
+}
+
 fn parse_tunnel_target(url: const u8[:], unix_path: const u8[:]) -> TunnelTarget, bool {
     var target = TunnelTarget {
     };
@@ -137,49 +189,8 @@ fn parse_tunnel_target(url: const u8[:], unix_path: const u8[:]) -> TunnelTarget
         return target, false;
     }
     if unix_path.len > 0 || (rest.len >= 6 && rest[..6] == "[unix:") {
-        var path_tail = rest;
-        if unix_path.len > 0 {
-            if unix_path.len > target.unix_path.cap {
-                return target, false;
-            }
-            target.unix_path.append(unix_path);
-            var slash: i64 = 0;
-            while slash < rest.len && rest[slash] != '/' && rest[slash] != '?' {
-                slash += 1;
-            }
-            path_tail = rest[slash..];
-        } else {
-            var close: i64 = -1;
-            for i in rest.len {
-                if rest[i] == ']' {
-                    close = i;
-                    break;
-                }
-            }
-            if close <= 6 || close - 6 > target.unix_path.cap {
-                return target, false;
-            }
-            target.unix_path.append(rest[6..close]);
-            path_tail = rest[close + 1..];
-        }
-        target.is_unix = true;
-        target.host.append("localhost");
-        target.authority.append("localhost");
-        if path_tail.len == 0 {
-            target.path.append("/");
-        } else if path_tail[0] == '?' {
-            if path_tail.len + 1 > target.path.cap {
-                return target, false;
-            }
-            target.path.append("/");
-            target.path.append(path_tail);
-        } else {
-            if path_tail.len > target.path.cap {
-                return target, false;
-            }
-            target.path.append(path_tail);
-        }
-        return target, true;
+        let ok = parse_tunnel_unix_target(rest, unix_path, target);
+        return target, ok;
     }
     var auth_end: i64 = 0;
     while auth_end < rest.len && rest[auth_end] != '/' && rest[auth_end] != '?' {
@@ -188,22 +199,8 @@ fn parse_tunnel_target(url: const u8[:], unix_path: const u8[:]) -> TunnelTarget
     if !parse_tunnel_authority(rest[..auth_end], target) {
         return target, false;
     }
-    let tail = rest[auth_end..];
-    if tail.len == 0 {
-        target.path.append("/");
-    } else if tail[0] == '?' {
-        if tail.len + 1 > target.path.cap {
-            return target, false;
-        }
-        target.path.append("/");
-        target.path.append(tail);
-    } else {
-        if tail.len > target.path.cap {
-            return target, false;
-        }
-        target.path.append(tail);
-    }
-    return target, true;
+    let ok = append_tunnel_path(target, rest[auth_end..]);
+    return target, ok;
 }
 
 fn tunnel_wait_fd(fd: i32, interest: i64, deadline_ms: i64) -> silly_transport::IoStatus {
@@ -345,6 +342,65 @@ fn tunnel_release_dial(dial: TunnelDialResult&) {
     dial.ok = false;
 }
 
+fn dial_tunnel_tls(result: TunnelDialResult&, options: ProxyOptions, deadline_ms: i64) -> bool {
+    let resolved_tls = resolve_override_tls_options(options.tls);
+    if !resolved_tls.ok {
+        tunnel_release_dial(result);
+        result.error = resolved_tls.error;
+        return false;
+    }
+    let verify_flag: i64 = if resolved_tls.policy.verify_peer == UpstreamTlsVerify.Skip {
+        0
+    } else {
+        1
+    };
+    var dispatch_out: i64[2] = [0, 0];
+    if silly_client_tunnel_tls_dispatch(result.target.host, resolved_tls.policy.ca_file, verify_flag,
+        dispatch_out) <= 0 || dispatch_out[0] == 0 || dispatch_out[1] == 0 {
+        tunnel_release_dial(result);
+        result.error = ClientError.Tls;
+        return false;
+    }
+    result.tls_provider = dispatch_out[0];
+    result.tls_context = dispatch_out[1];
+    result.tls_session = silly_transport::create_tls_session(result.tls_provider, result.tls_context,
+        result.descriptor.fd);
+    if result.tls_session == 0 {
+        tunnel_release_dial(result);
+        result.error = ClientError.Tls;
+        return false;
+    }
+    while true {
+        let rc = silly_transport::silly_native_tls_handshake(result.tls_provider, result.tls_session);
+        if rc > 0 {
+            return true;
+        }
+        if rc == -1 || rc == -2 {
+            let interest = if rc == -1 {
+                silly_transport::READ
+            } else {
+                silly_transport::WRITE
+            };
+            let waited = tunnel_wait_fd(result.descriptor.fd, interest, deadline_ms);
+            if waited == silly_transport::IoStatus.WouldBlock {
+                tunnel_release_dial(result);
+                result.error = ClientError.Timeout;
+                return false;
+            }
+            if waited != silly_transport::IoStatus.Ready {
+                tunnel_release_dial(result);
+                result.error = ClientError.Tls;
+                return false;
+            }
+            continue;
+        }
+        tunnel_release_dial(result);
+        result.error = ClientError.Tls;
+        return false;
+    }
+    return true;
+}
+
 fn dial_tunnel_target(target: TunnelTarget, options: ProxyOptions,
     endpoints: silly::ForwardingEndpoints, timeout_ms: i64) -> TunnelDialResult {
     let deadline_ms = silly_transport::monotonic_ms().count + timeout_ms;
@@ -374,63 +430,8 @@ fn dial_tunnel_target(target: TunnelTarget, options: ProxyOptions,
         target: target,
         ..
     };
-    if !target.is_tls {
-        return result;
-    }
-    let resolved_tls = resolve_override_tls_options(options.tls);
-    if !resolved_tls.ok {
-        tunnel_release_dial(result);
-        result.error = resolved_tls.error;
-        return result;
-    }
-    let verify_flag: i64 = if resolved_tls.policy.verify_peer == UpstreamTlsVerify.Skip {
-        0
-    } else {
-        1
-    };
-    var dispatch_out: i64[2] = [0, 0];
-    if silly_client_tunnel_tls_dispatch(target.host, resolved_tls.policy.ca_file, verify_flag,
-        dispatch_out) <= 0 || dispatch_out[0] == 0 || dispatch_out[1] == 0 {
-        tunnel_release_dial(result);
-        result.error = ClientError.Tls;
-        return result;
-    }
-    result.tls_provider = dispatch_out[0];
-    result.tls_context = dispatch_out[1];
-    result.tls_session = silly_transport::create_tls_session(result.tls_provider, result.tls_context,
-        desc.fd);
-    if result.tls_session == 0 {
-        tunnel_release_dial(result);
-        result.error = ClientError.Tls;
-        return result;
-    }
-    while true {
-        let rc = silly_transport::silly_native_tls_handshake(result.tls_provider, result.tls_session);
-        if rc > 0 {
-            return result;
-        }
-        if rc == -1 || rc == -2 {
-            let interest = if rc == -1 {
-                silly_transport::READ
-            } else {
-                silly_transport::WRITE
-            };
-            let waited = tunnel_wait_fd(desc.fd, interest, deadline_ms);
-            if waited == silly_transport::IoStatus.WouldBlock {
-                tunnel_release_dial(result);
-                result.error = ClientError.Timeout;
-                return result;
-            }
-            if waited != silly_transport::IoStatus.Ready {
-                tunnel_release_dial(result);
-                result.error = ClientError.Tls;
-                return result;
-            }
-            continue;
-        }
-        tunnel_release_dial(result);
-        result.error = ClientError.Tls;
-        return result;
+    if target.is_tls {
+        let _ = dial_tunnel_tls(result, options, deadline_ms);
     }
     return result;
 }

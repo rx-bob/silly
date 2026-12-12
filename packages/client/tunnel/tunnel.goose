@@ -39,82 +39,29 @@ fn tunnel_relay_headers(ctx_res: silly::Response&, hs: TunnelHandshakeResult&, i
     return silly::ResponseError.None;
 }
 
-fn proxy_tunnel<A>(ctx: silly::Context<A, ProxyTransfer>&,
-    options: ProxyOptions) -> silly::ResponseError {
-    if options.tunnel_io_timeout_ms < 1 || options.tunnel_io_timeout_ms > 2147483647 {
-        return silly::ResponseError.InvalidLimits;
+fn tunnel_finish_fallback<A>(ctx: silly::Context<A, ProxyTransfer>&,
+    dial: TunnelDialResult&, lease: TunnelLeaseState&,
+    hs: TunnelHandshakeResult&) -> silly::ResponseError {
+    tunnel_release_dial(dial);
+    tunnel_pool_finish(lease, 1);
+    let b_err = silly::begin_response(ctx.response, hs.status);
+    if b_err != silly::ResponseError.None {
+        return b_err;
     }
-    let resolved_tls = resolve_override_tls_options(options.tls);
-    if !resolved_tls.ok {
-        return silly::ResponseError.InvalidLimits;
+    let h_err = tunnel_relay_headers(ctx.response, hs, false, false);
+    if h_err != silly::ResponseError.None {
+        return h_err;
     }
-    let resolved_http2 = resolve_override_http2_options(options.http2);
-    if !resolved_http2.ok {
-        return silly::ResponseError.InvalidLimits;
+    let body_err = silly::append_body(ctx.response, hs.body);
+    if body_err != silly::ResponseError.None {
+        return body_err;
     }
-    if !valid_expect_timeout(options.expect_timeout_ms, true) {
-        return silly::ResponseError.InvalidLimits;
-    }
-    let pending = ctx.response.tunnel_accept;
-    guard pending else {
-        return silly::ResponseError.InvalidState;
-    }
-    if pending.selected {
-        return silly::ResponseError.AlreadyStarted;
-    }
-    let endpoints = silly::resolve_forwarding_endpoints(ctx,
-        options.emit_x_forwarded_headers || options.proxy_protocol, options.proxy_protocol);
-    var lease = TunnelLeaseState {
-        ..
-    };
-    var dial = dial_tunnel_with_pool(options, endpoints, lease);
-    if !dial.ok {
-        tunnel_pool_finish(lease, 2);
-        let status: i32 = if dial.error == ClientError.Timeout {
-            504
-        } else {
-            502
-        };
-        return silly::respond_text(ctx, status, "");
-    }
-    var ws_key: u8[..32] = [];
-    let req_bytes, fmt_err = format_upstream_handshake(ctx.request, options, dial.target,
-        endpoints, ctx.upstream_headers, ws_key);
-    if fmt_err != ClientError.None {
-        tunnel_release_dial(dial);
-        tunnel_pool_finish(lease, 2);
-        return silly::respond_text(ctx, 502, "");
-    }
-    let is_ws = is_ws_tunnel_request(ctx.request);
-    var hs = perform_upstream_handshake(dial, req_bytes, is_ws, ws_key,
-        options.tunnel_io_timeout_ms);
-    if !hs.ok {
-        tunnel_release_dial(dial);
-        tunnel_pool_finish(lease, 2);
-        let status: i32 = if hs.error == ClientError.Timeout {
-            504
-        } else {
-            502
-        };
-        return silly::respond_text(ctx, status, "");
-    }
-    if !hs.is_tunnel {
-        tunnel_release_dial(dial);
-        tunnel_pool_finish(lease, 1);
-        let b_err = silly::begin_response(ctx.response, hs.status);
-        if b_err != silly::ResponseError.None {
-            return b_err;
-        }
-        let h_err = tunnel_relay_headers(ctx.response, hs, false, false);
-        if h_err != silly::ResponseError.None {
-            return h_err;
-        }
-        let body_err = silly::append_body(ctx.response, hs.body);
-        if body_err != silly::ResponseError.None {
-            return body_err;
-        }
-        return silly::prepare_response(ctx.response);
-    }
+    return silly::prepare_response(ctx.response);
+}
+
+fn tunnel_finish_accept<A>(ctx: silly::Context<A, ProxyTransfer>&,
+    dial: TunnelDialResult&, lease: TunnelLeaseState&,
+    hs: TunnelHandshakeResult&) -> silly::ResponseError {
     let _ = tunnel_pool_grant(lease);
     tunnel_pool_finish(lease, 1);
     let is_connect = ctx.request.method == "CONNECT";
@@ -129,11 +76,7 @@ fn proxy_tunnel<A>(ctx: silly::Context<A, ProxyTransfer>&,
         tunnel_release_dial(dial);
         return h_err;
     }
-    let tunnel_status: i32 = if is_connect {
-        200
-    } else {
-        101
-    };
+    let tunnel_status: i32 = if is_connect { 200 } else { 101 };
     let acc_err = silly::accept_tunnel(ctx, dial.descriptor, tunnel_status, false,
         dial.tls_provider, dial.tls_context, dial.tls_session, 0);
     if acc_err != silly::ResponseError.None {
@@ -141,4 +84,48 @@ fn proxy_tunnel<A>(ctx: silly::Context<A, ProxyTransfer>&,
         return acc_err;
     }
     return silly::ResponseError.None;
+}
+
+fn proxy_tunnel<A>(ctx: silly::Context<A, ProxyTransfer>&,
+    options: ProxyOptions) -> silly::ResponseError {
+    if options.tunnel_io_timeout_ms < 1 || options.tunnel_io_timeout_ms > 2147483647
+        || !resolve_override_tls_options(options.tls).ok
+        || !resolve_override_http2_options(options.http2).ok
+        || !valid_expect_timeout(options.expect_timeout_ms, true) {
+        return silly::ResponseError.InvalidLimits;
+    }
+    let pending = ctx.response.tunnel_accept;
+    guard pending else {
+        return silly::ResponseError.InvalidState;
+    }
+    if pending.selected {
+        return silly::ResponseError.AlreadyStarted;
+    }
+    let endpoints = silly::resolve_forwarding_endpoints(ctx,
+        options.emit_x_forwarded_headers || options.proxy_protocol, options.proxy_protocol);
+    var lease = TunnelLeaseState { .. };
+    var dial = dial_tunnel_with_pool(options, endpoints, lease);
+    if !dial.ok {
+        tunnel_pool_finish(lease, 2);
+        return silly::respond_text(ctx, if dial.error == ClientError.Timeout { 504 } else { 502 }, "");
+    }
+    var ws_key: u8[..32] = [];
+    let req_bytes, fmt_err = format_upstream_handshake(ctx.request, options, dial.target,
+        endpoints, ctx.upstream_headers, ws_key);
+    if fmt_err != ClientError.None {
+        tunnel_release_dial(dial);
+        tunnel_pool_finish(lease, 2);
+        return silly::respond_text(ctx, 502, "");
+    }
+    let is_ws = is_ws_tunnel_request(ctx.request);
+    var hs = perform_upstream_handshake(dial, req_bytes, is_ws, ws_key, options.tunnel_io_timeout_ms);
+    if !hs.ok {
+        tunnel_release_dial(dial);
+        tunnel_pool_finish(lease, 2);
+        return silly::respond_text(ctx, if hs.error == ClientError.Timeout { 504 } else { 502 }, "");
+    }
+    if !hs.is_tunnel {
+        return tunnel_finish_fallback(ctx, dial, lease, hs);
+    }
+    return tunnel_finish_accept(ctx, dial, lease, hs);
 }
