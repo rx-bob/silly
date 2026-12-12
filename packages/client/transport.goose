@@ -11,12 +11,22 @@ import.types;
 
 fn start_client(options: ClientOptions = ClientOptions {
     }) -> ClientStartResult {
-    let fields: i64[12] = [options.concurrency_max, options.queue_max,
+    let resolved = resolve_client_tls_options(options);
+    if !resolved.ok {
+        return ClientStartResult {
+            ok: false,
+            error: resolved.error,
+            ..
+        };
+    }
+    let tls_fields = pack_upstream_tls_fields(resolved.policy);
+    let fields: i64[18] = [options.concurrency_max, options.queue_max,
         options.response_header_bytes_max, options.response_body_bytes_max,
         options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
         options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
-        options.request_header_bytes_max, options.request_body_bytes_max];
-    let result = silly_client_start(fields, options.ca_file);
+        options.request_header_bytes_max, options.request_body_bytes_max,
+        tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5]];
+    let result = silly_client_start(fields, resolved.policy.ca_file);
     var started = ClientStartResult {
         ok: result > 0,
         client: Client {
@@ -290,4 +300,28 @@ fn abandon(request: ClientRequest&) -> ClientOperation {
         };
     }
     return result;
+}
+
+fn upstream_tls_stats(client: Client) -> UpstreamTlsStatsResult {
+    var fields: i64[6] = [0; 6];
+    let result = silly_client_upstream_tls_stats(client.epoch, fields);
+    if result < 0 {
+        return UpstreamTlsStatsResult {
+            ok: false,
+            error: client_error(-result),
+            ..
+        };
+    }
+    return UpstreamTlsStatsResult {
+        ok: true,
+        stats: UpstreamTlsStats {
+            cache_lookups: fields[0],
+            cache_hits: fields[1],
+            cache_misses: fields[2],
+            cache_evictions: fields[3],
+            cache_expiries: fields[4],
+            entries_live: fields[5],
+        },
+        error: ClientError.None,
+    };
 }

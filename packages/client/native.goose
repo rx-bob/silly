@@ -63,3 +63,8 @@ extern fn silly_client_pool_selection(epoch: i64, fields: i64[:], weights: i64[:
     leases: i64[:], tried: u64[:]) -> i64;
 
 extern fn silly_client_pool_selected(epoch: i64, token: i64, fields: const i64[:]) -> i64;
+
+extern fn silly_client_request_with_tls(owner: const i64[:], texts: const u8[:], lengths: const i64[:],
+    body: const u8[:], options: const i64[:], tls: const i64[:]) -> i64;
+
+extern fn silly_client_upstream_tls_stats(epoch: i64, fields: i64[:]) -> i64;

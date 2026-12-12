@@ -132,7 +132,8 @@ static void backend_remember(struct client_slot *slot) {
         if (!client_pool.tickets[i].pool) {
             client_pool.tickets[i] =
                 (struct backend_ticket){ slot->backend, slot->lease.member, socket, generation,
-                    entry->lifetime.ticket_generation, now, now + slot->keepalive_timeout_ms };
+                    entry->lifetime.ticket_generation, now, now + slot->keepalive_timeout_ms,
+                    slot->tls_verify_id };
             entry->share = slot->share;
             slot->share = NULL;
             ++client_pool.idle_count;
@@ -299,9 +300,11 @@ static int backend_unix_socket_matches(curl_socket_t socket, const char *expecte
 static CURLcode backend_configure_transport(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
-    code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->proxy_protocol ? NULL : slot->share);
-    if (code != CURLE_OK) {
-        return code;
+    if (slot->tls_share_mode != CLIENT_TLS_SHARE_SESSION) {
+        code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->proxy_protocol ? NULL : slot->share);
+        if (code != CURLE_OK) {
+            return code;
+        }
     }
     if (slot->backend->unix_lengths[slot->lease.member] > 0) {
         code = curl_easy_setopt(easy, CURLOPT_UNIX_SOCKET_PATH,
@@ -371,7 +374,7 @@ static void backend_trim_idle(void) {
 }
 
 static int backend_share_prepare(struct client_slot *slot) {
-    if (slot->proxy_protocol || slot->share) {
+    if (slot->proxy_protocol || slot->keepalive_timeout_ms == 0 || slot->share) {
         return 1;
     }
     if (!slot->reuse_only) {

@@ -8,6 +8,7 @@
 #include "pool_lease.h"
 #include "pool_failure.h"
 #include "pool_lifetime.h"
+#include "tls_cache_policy.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -120,6 +121,7 @@ struct backend_ticket {
     uint64_t ticket_generation;
     int64_t released_ms;
     int64_t expires_ms;
+    int32_t tls_verify_id;
 };
 
 struct backend_socket {
@@ -142,6 +144,7 @@ struct client_slot {
     int direct_backend;
     int direct_uncached;
     int proxy_protocol;
+    int32_t tls_policy_id;
     size_t proxy_header_len;
     char proxy_header[112];
     int64_t last_provider_code;
@@ -153,9 +156,12 @@ struct client_slot {
 
     int log_claimed;
     int log_proxy_owned;
+    int32_t tls_verify_id;
     struct client_receipt *receipt;
     int64_t log_hops;
     char log_correlation[129];
+    uint8_t tls_share_mode;
+    int32_t tls_cache_box;
     size_t log_correlation_len;
     int status;
     int error;
@@ -233,6 +239,8 @@ struct client_pool {
     int active;
     int notification[2];
     char ca_file[CLIENT_URL + 1];
+    struct client_tls_policy_table tls_policies;
+    struct client_tls_session_cache *tls_cache;
     CURLM *multi;
     struct backend_pool *backends[64];
     size_t backend_count;
@@ -273,6 +281,8 @@ static pthread_mutex_t client_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t client_once = PTHREAD_ONCE_INIT;
 static int client_global_error;
 static int64_t client_epoch_counter;
+
+#include "tls_session_cache.inc"
 static int64_t client_token_counter;
 static struct client_receipt *client_receipts;
 static size_t client_receipt_count;
@@ -1047,16 +1057,20 @@ static CURLcode client_configure_connection_policy(struct client_slot *slot) {
             return code;
         }
     }
-    code = curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 1L);
+    const struct client_tls_policy *policy =
+        &client_pool.tls_policies.policies[slot->tls_policy_id];
+    long verify = policy->verify_peer ? 1L : 0L;
+    long verify_host = policy->verify_peer ? 2L : 0L;
+    code = curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, verify);
     if (code != CURLE_OK) {
         return code;
     }
-    code = curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 2L);
+    code = curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, verify_host);
     if (code != CURLE_OK) {
         return code;
     }
-    if (client_pool.ca_file[0]) {
-        code = curl_easy_setopt(easy, CURLOPT_CAINFO, client_pool.ca_file);
+    if (policy->ca_file && policy->ca_file[0]) {
+        code = curl_easy_setopt(easy, CURLOPT_CAINFO, policy->ca_file);
         if (code != CURLE_OK) {
             return code;
         }
@@ -1067,6 +1081,22 @@ static CURLcode client_configure_connection_policy(struct client_slot *slot) {
 static CURLcode client_configure_transport(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
+    const struct client_tls_policy *tls_policy =
+        &client_pool.tls_policies.policies[slot->tls_policy_id];
+    int is_https = strncasecmp(slot->url, "https://", 8) == 0 && !slot->unix_path[0] &&
+                   !(slot->backend && slot->lease.member >= 0 &&
+                     slot->backend->unix_lengths[slot->lease.member] > 0);
+    int use_tls_cache = is_https && tls_policy->cache_mode == CLIENT_TLS_CACHE_ENABLED &&
+                        (!slot->backend || slot->keepalive_timeout_ms == 0 || slot->proxy_protocol);
+    CURLSH *session_share = NULL;
+    if (use_tls_cache) {
+        slot->tls_cache_box = client_tls_cache_acquire(&client_pool.tls_cache, slot->tls_policy_id,
+            tls_policy, slot->url, client_now());
+        if (slot->tls_cache_box > 0) {
+            slot->tls_share_mode = CLIENT_TLS_SHARE_SESSION;
+            session_share = client_tls_cache_box_share(client_pool.tls_cache, slot->tls_cache_box);
+        }
+    }
     code = curl_easy_setopt(easy, CURLOPT_URL, slot->url);
     if (code != CURLE_OK) {
         return code;
@@ -1083,11 +1113,13 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
         }
     }
     if (slot->proxy_protocol) {
-        if (!slot->backend) {
+        if (!slot->backend && !session_share) {
             code = curl_easy_setopt(easy, CURLOPT_SHARE, NULL);
             if (code != CURLE_OK) {
                 return code;
             }
+        }
+        if (!slot->backend) {
             code = curl_easy_setopt(easy, CURLOPT_OPENSOCKETFUNCTION, client_open_proxy_socket);
             if (code != CURLE_OK) {
                 return code;
@@ -1102,6 +1134,12 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
             return code;
         }
         code = curl_easy_setopt(easy, CURLOPT_SOCKOPTDATA, slot);
+        if (code != CURLE_OK) {
+            return code;
+        }
+    }
+    if (session_share) {
+        code = curl_easy_setopt(easy, CURLOPT_SHARE, session_share);
         if (code != CURLE_OK) {
             return code;
         }
@@ -1126,7 +1164,7 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
     if (code != CURLE_OK) {
         return code;
     }
-    code = curl_easy_setopt(easy, CURLOPT_SSL_SESSIONID_CACHE, 0L);
+    code = curl_easy_setopt(easy, CURLOPT_SSL_SESSIONID_CACHE, session_share ? 1L : 0L);
     if (code != CURLE_OK) {
         return code;
     }
@@ -1340,9 +1378,20 @@ static void client_drop_easy(struct client_slot *slot) {
         curl_slist_free_all(slot->custom_headers);
         slot->custom_headers = NULL;
     }
+    if (slot->tls_cache_box > 0) {
+        client_tls_cache_release(client_pool.tls_cache, slot->tls_cache_box);
+        slot->tls_cache_box = 0;
+        slot->tls_share_mode = CLIENT_TLS_SHARE_NONE;
+    }
 }
 
 static void client_reset_slot(struct client_slot *slot) {
+    if (slot->tls_cache_box > 0) {
+        client_tls_cache_release(client_pool.tls_cache, slot->tls_cache_box);
+        slot->tls_cache_box = 0;
+        slot->tls_share_mode = CLIENT_TLS_SHARE_NONE;
+    }
+    client_tls_policy_release(&client_pool.tls_policies, slot->tls_policy_id);
     backend_direct_release(slot);
     client_receipt_free(slot->receipt);
     memset(slot, 0, sizeof *slot);
@@ -1369,6 +1418,10 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
         pthread_mutex_unlock(&client_lock);
         if (remember) {
             backend_remember(slot);
+        }
+        if (slot->tls_cache_box > 0) {
+            client_tls_cache_mark_result(client_pool.tls_cache, slot->tls_cache_box,
+                !error && !slot->cancelled && !slot->error);
         }
         client_drop_easy(slot);
     }
@@ -1834,7 +1887,7 @@ static int client_copy_string(char *target, client_bytes value, int empty) {
 }
 
 static int client_valid_options(client_ints options) {
-    if (!options.data || (options.len != 10 && options.len != 12)) {
+    if (!options.data || (options.len != 10 && options.len != 12 && options.len != 18)) {
         return 0;
     }
     const int64_t *o = options.data;
@@ -1842,8 +1895,19 @@ static int client_valid_options(client_ints options) {
         o[2] > CLIENT_HEADERS || o[3] < 1) {
         return 0;
     }
-    if (options.len == 12 && (o[10] < 1 || o[10] > CLIENT_HEADERS || o[11] < 1)) {
+    if (options.len >= 12 && (o[10] < 1 || o[10] > CLIENT_HEADERS || o[11] < 1)) {
         return 0;
+    }
+    if (options.len == 18) {
+        if ((o[12] != 0 && o[12] != 1) || (o[13] != 0 && o[13] != 1)) {
+            return 0;
+        }
+        if (o[13] == 1 && (o[14] < 1 || o[14] > 1048576 || o[15] < 1 || o[15] > 315360000)) {
+            return 0;
+        }
+        if (o[16] < 0 || o[16] > 4 || o[17] < 0) {
+            return 0;
+        }
     }
     for (int i = 4; i < 8; ++i) {
         if (o[i] < 1 || o[i] > INT_MAX) {
@@ -1903,12 +1967,25 @@ int64_t silly_client_start(client_ints options, client_bytes ca) {
     atomic_init(&client_pool.metrics_peak_idle, 0);
     atomic_init(&client_pool.metrics_peak_backend_sockets, 0);
 #endif
-    memcpy(client_pool.options, options.data, (size_t)options.len * sizeof(int64_t));
+    memcpy(client_pool.options, options.data,
+        ((options.len < 12) ? (size_t)options.len : 12) * sizeof(int64_t));
     if (options.len == 10) {
         client_pool.options[10] = CLIENT_HEADERS;
         client_pool.options[11] = INT64_C(64) * 1024 * 1024;
     }
     memcpy(client_pool.ca_file, ca_file, strlen(ca_file) + 1);
+    int32_t root_verify = (options.len == 18) ? (int32_t)options.data[12] : CLIENT_TLS_VERIFY_PEER;
+    int32_t root_cache = (options.len == 18) ? (int32_t)options.data[13] : CLIENT_TLS_CACHE_ENABLED;
+    int64_t root_cap = (options.len == 18) ? options.data[14] : CLIENT_TLS_DEFAULT_CAPACITY;
+    int64_t root_life = (options.len == 18) ? options.data[15] : INT64_C(86400);
+    int32_t root_scope = (options.len == 18) ? (int32_t)options.data[16] : CLIENT_TLS_SCOPE_DEFAULT;
+    int64_t root_scope_id = (options.len == 18) ? options.data[17] : 0;
+    if (!client_tls_policy_init(&client_pool.tls_policies, root_verify, ca_file, root_cache,
+            root_cap, root_life, root_scope, root_scope_id)) {
+        memset(&client_pool, 0, sizeof client_pool);
+        pthread_mutex_unlock(&client_lock);
+        return -C_INTERNAL;
+    }
     client_pool.capacity = (int)(options.data[0] + options.data[1]);
     for (int i = 0; i < CLIENT_SLOTS; ++i) {
         client_pool.slots[i].status = C_FREE;
@@ -2044,7 +2121,7 @@ static int64_t client_request_metadata(client_ints options) {
 
 static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const char *copied,
     int64_t url_length, client_bytes method, client_bytes headers, client_bytes body,
-    client_ints options, int64_t metadata, client_bytes proxy_header) {
+    client_ints options, int64_t metadata, client_bytes proxy_header, int32_t tls_policy_id) {
     int mode = (int)options.data[0];
     int decode = (int)options.data[2];
     char *suffix = NULL;
@@ -2080,6 +2157,9 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
         ++client_receipt_count;
     }
     memset(slot, 0, sizeof *slot);
+    slot->tls_policy_id = tls_policy_id;
+    slot->tls_verify_id = client_pool.tls_policies.policies[tls_policy_id].verify_id;
+    client_tls_policy_retain(&client_pool.tls_policies, tls_policy_id);
     slot->suffix = suffix;
     slot->selected_member = -1;
     if (pool_id) {
@@ -2148,8 +2228,9 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
     slot->upload_total = body.len;
 }
 
-static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, client_bytes method,
-    client_bytes headers, client_bytes body, client_ints options, client_bytes proxy_header) {
+static int64_t client_request_tls(int64_t epoch, int64_t pool_id, client_bytes url,
+    client_bytes method, client_bytes headers, client_bytes body, client_ints options,
+    client_bytes proxy_header, const int64_t *tls_fields, const char *tls_ca) {
     if (proxy_header.len < 0 || proxy_header.len > 107 ||
         (proxy_header.len > 0 && !proxy_header.data)) {
         return -C_INVALID;
@@ -2218,14 +2299,30 @@ static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, 
         pthread_mutex_unlock(&client_lock);
         return -C_LIMIT;
     }
+    int32_t policy_id = 0;
+    if (tls_fields) {
+        policy_id = client_tls_policy_intern(&client_pool.tls_policies, (int32_t)tls_fields[0],
+            tls_ca, (int32_t)tls_fields[1], tls_fields[2], tls_fields[3], (int32_t)tls_fields[4],
+            tls_fields[5], NULL, NULL);
+        if (policy_id < 0) {
+            pthread_mutex_unlock(&client_lock);
+            return -C_CAPACITY;
+        }
+    }
     struct client_slot *slot = &client_pool.slots[index];
-    client_prepare_slot(
-        slot, pool_id, copied, url.len, method, headers, body, options, metadata, proxy_header);
+    client_prepare_slot(slot, pool_id, copied, url.len, method, headers, body, options, metadata,
+        proxy_header, policy_id);
     int64_t token = slot->token;
     client_wakeup();
     client_notify();
     pthread_mutex_unlock(&client_lock);
     return token;
+}
+
+static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, client_bytes method,
+    client_bytes headers, client_bytes body, client_ints options, client_bytes proxy_header) {
+    return client_request_tls(
+        epoch, pool_id, url, method, headers, body, options, proxy_header, NULL, NULL);
 }
 
 int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes method,
@@ -2275,6 +2372,102 @@ int64_t silly_client_pool_request(client_ints owner, client_bytes suffix, client
     }
     return client_request(owner.data[0], owner.data[1], suffix, method, headers, body, options,
         (client_bytes){ NULL, 0 });
+}
+
+int64_t silly_client_request_with_tls(client_ints owner, client_bytes texts, client_ints lengths,
+    client_bytes body, client_ints options, client_ints tls) {
+    if (!owner.data || owner.len != 3 || owner.data[1] < 0 || !lengths.data || lengths.len != 4 ||
+        !tls.data || tls.len != 6 || texts.len < 0 || (!texts.data && texts.len > 0)) {
+        return -C_INVALID;
+    }
+    int64_t url_len = lengths.data[0];
+    int64_t method_len = lengths.data[1];
+    int64_t headers_len = lengths.data[2];
+    int64_t ca_len = lengths.data[3];
+    if (url_len < 0 || method_len < 0 || headers_len < 0 || ca_len < 0 || ca_len > CLIENT_URL ||
+        url_len + method_len + headers_len + ca_len != texts.len) {
+        return -C_INVALID;
+    }
+    const int64_t *t = tls.data;
+    if ((t[0] < -1 || t[0] > 1) || (t[1] < -1 || t[1] > 1) || (t[4] < 0 || t[4] > 4) || t[5] < 0) {
+        return -C_INVALID;
+    }
+    if (t[1] == 1 && (t[2] < 1 || t[2] > 1048576 || t[3] < 1 || t[3] > 315360000)) {
+        return -C_INVALID;
+    }
+    uint8_t *p = texts.data;
+    client_bytes url = { p, url_len };
+    client_bytes method = { p + url_len, method_len };
+    client_bytes headers = { p + url_len + method_len, headers_len };
+    client_bytes ca = { p + url_len + method_len + headers_len, ca_len };
+    char ca_buf[CLIENT_URL + 1];
+    if (!client_copy_string(ca_buf, ca, 1)) {
+        return -C_INVALID;
+    }
+    int64_t has_proxy = owner.data[2];
+    if (has_proxy) {
+        if (!options.data || options.len < 7) {
+            return -C_INVALID;
+        }
+        int64_t proxy_len = options.data[6];
+        if (proxy_len < 0 || proxy_len > 107 || options.len < 7 + proxy_len) {
+            return -C_INVALID;
+        }
+        int64_t corr_len = options.len - (7 + proxy_len);
+        if (corr_len > 128) {
+            return -C_INVALID;
+        }
+        uint8_t proxy_buf[112];
+        for (int64_t i = 0; i < proxy_len; ++i) {
+            int64_t b = options.data[7 + i];
+            if (b < 0 || b > 255) {
+                return -C_INVALID;
+            }
+            proxy_buf[i] = (uint8_t)b;
+        }
+        int64_t base_opts[134];
+        for (int64_t i = 0; i < 6; ++i) {
+            base_opts[i] = options.data[i];
+        }
+        for (int64_t i = 0; i < corr_len; ++i) {
+            base_opts[6 + i] = options.data[7 + proxy_len + i];
+        }
+        client_ints opts_slice = { base_opts, 6 + corr_len };
+        client_bytes proxy_slice = { proxy_buf, proxy_len };
+        return client_request_tls(owner.data[0], owner.data[1], url, method, headers, body,
+            opts_slice, proxy_slice, t, ca_buf);
+    }
+    return client_request_tls(owner.data[0], owner.data[1], url, method, headers, body, options,
+        (client_bytes){ NULL, 0 }, t, ca_buf);
+}
+
+int64_t silly_client_upstream_tls_stats(int64_t epoch, client_ints fields) {
+    if (!fields.data || fields.len < 6) {
+        return -C_INVALID;
+    }
+    pthread_mutex_lock(&client_lock);
+    if (!epoch || epoch != client_pool.epoch) {
+        pthread_mutex_unlock(&client_lock);
+        return -C_STALE;
+    }
+    if (!client_pool.tls_cache) {
+        for (int i = 0; i < 6; ++i) {
+            fields.data[i] = 0;
+        }
+        pthread_mutex_unlock(&client_lock);
+        return 0;
+    }
+    struct client_tls_session_cache *cache = client_pool.tls_cache;
+    pthread_mutex_lock(&cache->lock);
+    fields.data[0] = cache->cache_lookups;
+    fields.data[1] = cache->cache_hits;
+    fields.data[2] = cache->cache_misses;
+    fields.data[3] = cache->cache_evictions;
+    fields.data[4] = cache->cache_expiries;
+    fields.data[5] = cache->entries_live;
+    pthread_mutex_unlock(&cache->lock);
+    pthread_mutex_unlock(&client_lock);
+    return 0;
 }
 
 int64_t silly_client_submit(int64_t epoch, client_bytes url) {
@@ -2794,6 +2987,8 @@ int64_t silly_client_finish(int64_t epoch) {
         backend_destroy(client_pool.direct_backends[i]);
     }
     free(client_pool.suffix_storage);
+    client_tls_cache_destroy(&client_pool.tls_cache);
+    client_tls_policy_destroy(&client_pool.tls_policies);
     close(client_pool.notification[0]);
     close(client_pool.notification[1]);
     memset(&client_pool, 0, sizeof client_pool);

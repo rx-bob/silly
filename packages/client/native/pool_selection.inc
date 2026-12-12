@@ -34,6 +34,7 @@ static void backend_plan(struct client_slot *slot) {
         ++i) {
         struct backend_ticket *ticket = &client_pool.tickets[i];
         if (ticket->pool != pool || ticket->member < 0 ||
+            ticket->tls_verify_id != slot->tls_verify_id ||
             (slot->direct_backend && ticket->member != 0)) {
             continue;
         }
