@@ -127,6 +127,13 @@ fn inherit_settings(parent: Settings&) -> Settings {
         forward_close_connection: parent.forward_close_connection,
         preserve_host: parent.preserve_host,
         proxy_protocol: parent.proxy_protocol,
+        upstream_tls_verify: parent.upstream_tls_verify,
+        upstream_tls_ca_index: parent.upstream_tls_ca_index,
+        upstream_tls_cache_mode: parent.upstream_tls_cache_mode,
+        upstream_tls_cache_capacity: parent.upstream_tls_cache_capacity,
+        upstream_tls_cache_lifetime: parent.upstream_tls_cache_lifetime,
+        upstream_tls_cache_scope: parent.upstream_tls_cache_scope,
+        upstream_tls_cache_scope_id: parent.upstream_tls_cache_scope_id,
     };
     settings.extensions.append(parent.extensions);
     return settings;

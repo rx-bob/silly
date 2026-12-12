@@ -5,11 +5,11 @@ import silly from "../..";
 
 import std;
 
-import.errors;
-import.native;
-import.pool_scheduler;
-import.transport;
-import.types;
+import .errors;
+import .native;
+import .pool_scheduler;
+import .transport;
+import .types;
 
 const PROXY_KEEPALIVE_DEFAULT_MS = 2000;
 const PROXY_KEEPALIVE_MAX_MS = 2147483647;
@@ -39,6 +39,8 @@ struct RequestOptions {
     capture_informational: bool = false,
     proxy_protocol: bool = false,
     proxy_header: u8[..112] = [],
+    tls: UpstreamTlsOptions = UpstreamTlsOptions {
+    },
 }
 
 struct NativeSubmitOptions {
@@ -97,7 +99,7 @@ fn request_headers(out: u8[>..]&, options: RequestOptions) -> ClientError {
         let available = 16384 - out.len;
         if available < 4 || header.name.len > available - 4
             || header.value.len > available - 4 - header.name.len {
-            return ClientError.Limit;
+                return ClientError.Limit;
         }
         out.append(header.name);
         out.append(": ");
@@ -108,70 +110,83 @@ fn request_headers(out: u8[>..]&, options: RequestOptions) -> ClientError {
 }
 
 fn submit_request(client: Client, url: u8[:], options: RequestOptions = RequestOptions {
-    }) -> ClientSubmitResult {
+}) -> ClientSubmitResult {
     return submit_request_hop(client, url, options, NativeSubmitOptions {
-            hops: 0,
-            capture_proxy_timing: false,
-            keepalive_timeout_ms: 0,
-            pool: 0
-        });
+        hops: 0,
+        capture_proxy_timing: false,
+        keepalive_timeout_ms: 0,
+        pool: 0
+    });
 }
 
 fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
     capture_proxy_timing: bool, keepalive_timeout_ms: i64 = PROXY_KEEPALIVE_DEFAULT_MS,
     pool: i64 = 0) -> ClientSubmitResult {
-    return submit_request_hop(client, url, options, NativeSubmitOptions {
+        return submit_request_hop(client, url, options, NativeSubmitOptions {
             hops: 0,
             capture_proxy_timing: capture_proxy_timing,
             keepalive_timeout_ms: keepalive_timeout_ms,
             pool: pool
         });
-}
+    }
 
 fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
     admission: NativeSubmitOptions) -> ClientSubmitResult {
-    let hops = admission.hops;
-    if options.method.len > 32 || !request_token(options.method) || options.body_length < - 1
-        || options.correlation.len > 128 {
-        outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
+        let hops = admission.hops;
+        if options.method.len > 32 || !request_token(options.method) || options.body_length < - 1
+            || options.correlation.len > 128 {
+                outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
+                    options.correlation
+                } else {
+                    ""
+                });
+                return ClientSubmitResult {
+                    ok: false,
+                    error: ClientError.Invalid,
+                    ..
+                };
+        }
+        let resolved_tls = resolve_override_tls_options(options.tls);
+        if !resolved_tls.ok {
+            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
                 options.correlation
             } else {
                 ""
             });
-        return ClientSubmitResult {
-            ok: false,
-            error: ClientError.Invalid,
-            ..
-        };
-    }
-    var headers: u8[>..] = [];
-    let error = request_headers(headers, options);
-    if error != ClientError.None {
-        outbound_failure(client, if error == ClientError.Limit {
+            return ClientSubmitResult {
+                ok: false,
+                error: resolved_tls.error,
+                ..
+            };
+        }
+        var headers: u8[>..] = [];
+        let error = request_headers(headers, options);
+        if error != ClientError.None {
+            outbound_failure(client, if error == ClientError.Limit {
                 10
             } else {
                 1
             }, hops, options.correlation);
-        return ClientSubmitResult {
-            ok: false,
-            error: error,
-            ..
-        };
+            return ClientSubmitResult {
+                ok: false,
+                error: error,
+                ..
+            };
+        }
+        return submit_native(client, url, options, headers, admission);
     }
-    return submit_native(client, url, options, headers, admission);
-}
 
 fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u8[:],
     admission: NativeSubmitOptions) -> ClientSubmitResult {
-    let hops = admission.hops;
-    let capture_proxy_timing = admission.capture_proxy_timing;
-    let pool = admission.pool;
-    let mode: i64 = match options.body_mode {
-        None => 0,
-        Buffered => 1,
-        Stream => 2,
-    };
-    var settings: i64[>..] = [mode, options.body_length, if options.decoding == ContentDecoding.Automatic {
+        let hops = admission.hops;
+        let capture_proxy_timing = admission.capture_proxy_timing;
+        let pool = admission.pool;
+        let mode: i64 = match options.body_mode {
+            None => 0,
+            Buffered => 1,
+            Stream => 2,
+        };
+        var settings: i64[>..] = [mode, options.body_length, if options.decoding == ContentDecoding.Automatic {
             1
         } else {
             0
@@ -184,39 +199,71 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
         } else {
             0
         }, admission.keepalive_timeout_ms];
-    if options.capture_informational {
-        settings[4] += 4;
-    }
-    if capture_proxy_timing {
-        settings[4] += 8;
-    }
-    let result = if options.proxy_protocol {
-        settings.push(options.proxy_header.len);
-        for byte in options.proxy_header {
-            settings.push(byte);
+        if options.capture_informational {
+            settings[4] += 4;
         }
-        for byte in options.correlation {
-            settings.push(byte);
+        if capture_proxy_timing {
+            settings[4] += 8;
         }
-        silly_client_request_with_proxy([client.epoch, pool], url, options.method, headers,
-            options.body, settings)
-    } else {
-        for byte in options.correlation {
-            settings.push(byte);
-        }
-        if pool != 0 {
-            silly_client_pool_request([client.epoch, pool], url, options.method, headers,
+        let has_tls_override = options.tls.verify_peer != UpstreamTlsVerify.Inherit
+            || options.tls.ca_file.len > 0
+            || options.tls.session_cache.mode != UpstreamTlsSessionCacheMode.Inherit;
+        let result = if has_tls_override {
+            submit_native_tls(client, url, options, headers, settings, pool)
+        } else if options.proxy_protocol {
+            settings.push(options.proxy_header.len);
+            for byte in options.proxy_header {
+                settings.push(byte);
+            }
+            for byte in options.correlation {
+                settings.push(byte);
+            }
+            silly_client_request_with_proxy([client.epoch, pool], url, options.method, headers,
                 options.body, settings)
         } else {
-            silly_client_request(client.epoch, url, options.method, headers, options.body,
-                settings)
+            for byte in options.correlation {
+                settings.push(byte);
+            }
+            if pool != 0 {
+                silly_client_pool_request([client.epoch, pool], url, options.method, headers,
+                    options.body, settings)
+            } else {
+                silly_client_request(client.epoch, url, options.method, headers, options.body,
+                    settings)
+            }
+        };
+        if result < 0 {
+            outbound_failure(client, -result, hops, options.correlation);
         }
-    };
-    if result < 0 {
-        outbound_failure(client, -result, hops, options.correlation);
+        return native_submission(client, result, hops, pool);
     }
-    return native_submission(client, result, hops, pool);
-}
+
+fn submit_native_tls(client: Client, url: u8[:], options: RequestOptions, headers: u8[:],
+    settings: i64[>..]&, pool: i64) -> i64 {
+        if options.proxy_protocol {
+            settings.push(options.proxy_header.len);
+            for byte in options.proxy_header {
+                settings.push(byte);
+            }
+        }
+        for byte in options.correlation {
+            settings.push(byte);
+        }
+        let resolved = resolve_override_tls_options(options.tls);
+        let tls_fields = pack_upstream_tls_fields(resolved.policy);
+        var texts: u8[>..] = [];
+        texts.append(url);
+        texts.append(options.method);
+        texts.append(headers);
+        texts.append(resolved.policy.ca_file);
+        let lengths: i64[4] = [url.len, options.method.len, headers.len, resolved.policy.ca_file.len];
+        let owner: i64[3] = [client.epoch, pool, if options.proxy_protocol {
+            1
+        } else {
+            0
+        }];
+        return silly_client_request_with_tls(owner, texts, lengths, options.body, settings, tls_fields);
+    }
 
 fn native_submission(client: Client, result: i64, hops: i64, pool: i64) -> ClientSubmitResult {
     var submitted = ClientSubmitResult {

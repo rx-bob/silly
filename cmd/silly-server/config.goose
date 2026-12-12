@@ -102,6 +102,9 @@ root struct Config {
     emit_via_header: bool = true,
     emit_x_forwarded_headers: bool = true,
     preserve_x_forwarded_proto: bool = false,
+    upstream_tls_ca_bytes: u8[>..] = [],
+    upstream_tls_ca_spans: TlsCaSpan[>..] = [],
+    next_tls_cache_scope_id: i64 = 1,
 }
 
 struct ConfigResult {

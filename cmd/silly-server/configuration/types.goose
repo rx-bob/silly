@@ -4,6 +4,7 @@ import client from "../../../packages/client";
 import silly from "../../..";
 
 import client.request;
+import client.types;
 
 const CONFIG_ACTIONS_MAX = 4096;
 const CONFIG_EXTENSIONS_MAX = 4096;
@@ -125,6 +126,11 @@ struct BackendPoolConfig {
     anonymous: bool = false,
 }
 
+struct TlsCaSpan {
+    start: i64 = 0,
+    len: i64 = 0,
+}
+
 struct ActionConfig {
     pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
@@ -133,6 +139,13 @@ struct ActionConfig {
     forward_close_connection: bool = false,
     preserve_host: bool = false,
     proxy_protocol: bool = false,
+    tls_verify: silly_client::UpstreamTlsVerify = silly_client::UpstreamTlsVerify.Verify,
+    tls_ca_index: i64 = -1,
+    tls_cache_mode: silly_client::UpstreamTlsSessionCacheMode = silly_client::UpstreamTlsSessionCacheMode.Enabled,
+    tls_cache_capacity: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_CAPACITY,
+    tls_cache_lifetime: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_LIFETIME_SECONDS,
+    tls_cache_scope: silly_client::UpstreamTlsSessionCacheScope = silly_client::UpstreamTlsSessionCacheScope.Client,
+    tls_cache_scope_id: i64 = 0,
     root_path: u8[..4096] = [],
     directory_policy: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     extension_start: i64 = 0,
@@ -146,5 +159,15 @@ struct Settings {
     forward_close_connection: bool = false,
     preserve_host: bool = false,
     proxy_protocol: bool = false,
+    upstream_tls_verify: silly_client::UpstreamTlsVerify = silly_client::UpstreamTlsVerify.Verify,
+    upstream_tls_ca_index: i64 = -1,
+    upstream_tls_cache_mode: silly_client::UpstreamTlsSessionCacheMode =
+        silly_client::UpstreamTlsSessionCacheMode.Enabled,
+    upstream_tls_cache_capacity: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_CAPACITY,
+    upstream_tls_cache_lifetime: i64 =
+        silly_client::DEFAULT_UPSTREAM_TLS_CACHE_LIFETIME_SECONDS,
+    upstream_tls_cache_scope: silly_client::UpstreamTlsSessionCacheScope =
+        silly_client::UpstreamTlsSessionCacheScope.Client,
+    upstream_tls_cache_scope_id: i64 = 0,
     extensions: silly::StaticExtension[>..] = [],
 }

@@ -78,15 +78,30 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
             }
         }
         for index in start..end {
-            let pool = config.actions[index].pool;
+            let act = config.actions[index];
+            let pool = act.pool;
+            let ca_span = if act.tls_ca_index >= 0 {
+                config.upstream_tls_ca_spans[act.tls_ca_index]
+            } else {
+                TlsCaSpan {
+                }
+            };
             prepared.site_actions.push(SiteAction {
                 mount: mount,
                 pool: pool,
                 proxy_fallback: index < last_proxy,
-                keepalive_timeout_ms: config.actions[index].keepalive_timeout_ms,
-                forward_close_connection: config.actions[index].forward_close_connection,
-                preserve_host: config.actions[index].preserve_host,
-                proxy_protocol: config.actions[index].proxy_protocol,
+                keepalive_timeout_ms: act.keepalive_timeout_ms,
+                forward_close_connection: act.forward_close_connection,
+                preserve_host: act.preserve_host,
+                proxy_protocol: act.proxy_protocol,
+                tls_verify: act.tls_verify,
+                tls_ca_start: ca_span.start,
+                tls_ca_len: ca_span.len,
+                tls_cache_mode: act.tls_cache_mode,
+                tls_cache_capacity: act.tls_cache_capacity,
+                tls_cache_lifetime: act.tls_cache_lifetime,
+                tls_cache_scope: act.tls_cache_scope,
+                tls_cache_scope_id: act.tls_cache_scope_id,
                 ..
             });
             spans.push(if pool >= 0 && cmd_count > 0 {
@@ -108,6 +123,8 @@ fn prepare_proxy_routes(prepared: PreparedSite&, config: Config&) {
     prepared.app.emit_via_header = config.emit_via_header;
     prepared.app.emit_x_forwarded_headers = config.emit_x_forwarded_headers;
     prepared.app.preserve_x_forwarded_proto = config.preserve_x_forwarded_proto;
+    prepared.app.upstream_tls_ca_bytes.clear();
+    prepared.app.upstream_tls_ca_bytes.append(config.upstream_tls_ca_bytes);
     var mount: i64 = 0;
     var spans: silly::HeaderRewriteSpan[>..] = [];
     if config.hosts.len > 0 {

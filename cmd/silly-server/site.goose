@@ -18,6 +18,14 @@ struct SiteAction {
     forward_close_connection: bool = false,
     preserve_host: bool = false,
     proxy_protocol: bool = false,
+    tls_verify: silly_client::UpstreamTlsVerify = silly_client::UpstreamTlsVerify.Verify,
+    tls_ca_start: i64 = 0,
+    tls_ca_len: i64 = 0,
+    tls_cache_mode: silly_client::UpstreamTlsSessionCacheMode = silly_client::UpstreamTlsSessionCacheMode.Enabled,
+    tls_cache_capacity: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_CAPACITY,
+    tls_cache_lifetime: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_LIFETIME_SECONDS,
+    tls_cache_scope: silly_client::UpstreamTlsSessionCacheScope = silly_client::UpstreamTlsSessionCacheScope.Client,
+    tls_cache_scope_id: i64 = 0,
     header_rules: silly::HeaderRewriteProgram = silly::HeaderRewriteProgram {
     },
 }
@@ -32,6 +40,7 @@ struct SiteApp {
     emit_via_header: bool = true,
     emit_x_forwarded_headers: bool = true,
     preserve_x_forwarded_proto: bool = false,
+    upstream_tls_ca_bytes: u8[..65536] = [],
     mounts: silly::FileMount[>..] = [],
 }
 

@@ -3,20 +3,30 @@ namespace silly_client;
 import quill from "../../vendors/quill";
 import silly from "../..";
 
-import.errors;
-import.native;
-import.pool_scheduler;
-import.request;
-import.types;
+import .errors;
+import .native;
+import .pool_scheduler;
+import .request;
+import .types;
 
 fn start_client(options: ClientOptions = ClientOptions {
-    }) -> ClientStartResult {
-    let fields: i64[12] = [options.concurrency_max, options.queue_max,
+}) -> ClientStartResult {
+    let resolved = resolve_client_tls_options(options);
+    if !resolved.ok {
+        return ClientStartResult {
+            ok: false,
+            error: resolved.error,
+            ..
+        };
+    }
+    let tls_fields = pack_upstream_tls_fields(resolved.policy);
+    let fields: i64[18] = [options.concurrency_max, options.queue_max,
         options.response_header_bytes_max, options.response_body_bytes_max,
         options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
         options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
-        options.request_header_bytes_max, options.request_body_bytes_max];
-    let result = silly_client_start(fields, options.ca_file);
+        options.request_header_bytes_max, options.request_body_bytes_max,
+        tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5]];
+    let result = silly_client_start(fields, resolved.policy.ca_file);
     var started = ClientStartResult {
         ok: result > 0,
         client: Client {
@@ -50,7 +60,7 @@ fn outbound_log(logger: const quill::Logger&, has_logger: bool, fields: i64[:], 
     }
     logger.debug("outbound attempt") {
         event =>
-        event.int("status", fields[0]);
+            event.int("status", fields[0]);
         event.int("error", fields[1]);
         event.int("phase", fields[2]);
         event.int("status_code", fields[3]);
@@ -72,18 +82,18 @@ fn outbound_failure(client: Client, error: i64, hops: i64, correlation: u8[:]) {
 fn claim_outbound(epoch: i64, token: i64, cancel: bool, logger: const quill::Logger&, has_logger: bool) -> bool {
     if !has_logger || !quill::enabled(logger, quill::DEBUG) {
         return silly_client_log_discard(epoch, token, if cancel {
-                1
-            } else {
-                0
-            }) > 0;
+            1
+        } else {
+            0
+        }) > 0;
     }
     var fields: i64[5] = [0; 5];
     var correlation: u8[128] = [0; 128];
     let claimed = silly_client_log_claim(epoch, token, if cancel {
-            1
-        } else {
-            0
-        }, fields, correlation);
+        1
+    } else {
+        0
+    }, fields, correlation);
     if claimed <= 0 {
         return false;
     }
@@ -290,4 +300,28 @@ fn abandon(request: ClientRequest&) -> ClientOperation {
         };
     }
     return result;
+}
+
+fn upstream_tls_stats(client: Client) -> UpstreamTlsStatsResult {
+    var fields: i64[6] = [0; 6];
+    let result = silly_client_upstream_tls_stats(client.epoch, fields);
+    if result < 0 {
+        return UpstreamTlsStatsResult {
+            ok: false,
+            error: client_error(-result),
+            ..
+        };
+    }
+    return UpstreamTlsStatsResult {
+        ok: true,
+        stats: UpstreamTlsStats {
+            cache_lookups: fields[0],
+            cache_hits: fields[1],
+            cache_misses: fields[2],
+            cache_evictions: fields[3],
+            cache_expiries: fields[4],
+            entries_live: fields[5],
+        },
+        error: ClientError.None,
+    };
 }

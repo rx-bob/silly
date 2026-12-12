@@ -38,6 +38,8 @@ struct ProxyOptions {
     },
     location_rewrite: LocationRewriteOptions = LocationRewriteOptions {
     },
+    tls: UpstreamTlsOptions = UpstreamTlsOptions {
+    },
 }
 struct ProxyFailure {
     error: ClientError,

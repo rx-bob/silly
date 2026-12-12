@@ -1,0 +1,134 @@
+# verify_opt: 0 Skip, 1 Verify, 2 Inherit
+# cache_opt: 0 Disabled, 1 Enabled, 2 Inherit
+def should_lookup(is_https: Bool, cache_enabled: Bool, keepalive_zero: Bool) : Bool
+  if is_https
+    if cache_enabled
+      keepalive_zero
+    else
+      false
+    end
+  else
+    false
+  end
+end
+
+def is_expired(is_https: Bool, cache_enabled: Bool, keepalive_zero: Bool, same_partition_populated: Bool, now_ms: Nat, entry_created_ms: Nat, lifetime_ms: Nat) : Bool
+  if same_partition_populated
+    if should_lookup(is_https, cache_enabled, keepalive_zero)
+      now_ms >= entry_created_ms + lifetime_ms
+    else
+      false
+    end
+  else
+    false
+  end
+end
+
+def is_resumed(is_https: Bool, cache_enabled: Bool, keepalive_zero: Bool, same_partition_populated: Bool, now_ms: Nat, entry_created_ms: Nat, lifetime_ms: Nat) : Bool
+  if same_partition_populated
+    if is_expired(is_https, cache_enabled, keepalive_zero, same_partition_populated, now_ms, entry_created_ms, lifetime_ms)
+      false
+    else
+      should_lookup(is_https, cache_enabled, keepalive_zero)
+    end
+  else
+    false
+  end
+end
+
+def will_evict(is_https: Bool, cache_enabled: Bool, keepalive_zero: Bool, same_partition_populated: Bool, at_capacity: Bool) : Bool
+  if should_lookup(is_https, cache_enabled, keepalive_zero)
+    if same_partition_populated
+      false
+    else
+      at_capacity
+    end
+  else
+    false
+  end
+end
+
+def will_grow(is_https: Bool, cache_enabled: Bool, keepalive_zero: Bool, same_partition_populated: Bool, at_capacity: Bool) : Bool
+  if should_lookup(is_https, cache_enabled, keepalive_zero)
+    if same_partition_populated
+      false
+    elsif at_capacity
+      false
+    else
+      true
+    end
+  else
+    false
+  end
+end
+
+machine UpstreamTls
+  field verify_peer: Nat
+  field ca_id: Nat
+  field cache_mode: Nat
+  field capacity: Nat
+  field lifetime_ms: Nat
+  field scope_id: Nat
+  field entries_live: Nat
+  field lookups: Nat
+  field hits: Nat
+  field misses: Nat
+  field evictions: Nat
+  field expiries: Nat
+  field last_resumed: Bool
+  field last_lookup_performed: Bool
+  field last_verify_enforced: Bool
+
+  init()
+  action configure_root(verify_opt: Nat, ca_id: Nat, cache_opt: Nat, capacity: Nat, lifetime_ms: Nat, scope_id: Nat)
+  action dispatch_request(is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool)
+
+  law :root_default_verify_enforced do |s: UpstreamTls, verify_opt: Nat, ca_id: Nat, cache_opt: Nat, capacity: Nat, lifetime_ms: Nat, scope_id: Nat|
+    case s.configure_root(verify_opt, ca_id, cache_opt, capacity, lifetime_ms, scope_id)
+    when StepResult.accepted(n) then (if verify_opt == 2 then n.verify_peer == 1 and n.last_verify_enforced else true end) and (if cache_opt == 2 then n.cache_mode == 1 else true end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :disabled_and_http_zero_lookup do |s: UpstreamTls, is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool|
+    case s.dispatch_request(is_https, verify_id, ca_id, cache_enabled, scope_id, origin_id, now_ms, keepalive_zero, same_partition_populated, entry_created_ms, at_capacity)
+    when StepResult.accepted(n) then if is_https then if cache_enabled then true else (not n.last_lookup_performed) and n.lookups == s.lookups and n.entries_live == s.entries_live end else (not n.last_lookup_performed) and n.lookups == s.lookups and n.entries_live == s.entries_live end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :trust_and_scope_isolation do |s: UpstreamTls, is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool|
+    case s.dispatch_request(is_https, verify_id, ca_id, cache_enabled, scope_id, origin_id, now_ms, keepalive_zero, same_partition_populated, entry_created_ms, at_capacity)
+    when StepResult.accepted(n) then if same_partition_populated then true elsif n.last_resumed then false else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :exclusive_ttl_expiry do |s: UpstreamTls, is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool|
+    case s.dispatch_request(is_https, verify_id, ca_id, cache_enabled, scope_id, origin_id, now_ms, keepalive_zero, same_partition_populated, entry_created_ms, at_capacity)
+    when StepResult.accepted(n) then if is_expired(is_https, cache_enabled, keepalive_zero, same_partition_populated, now_ms, entry_created_ms, s.lifetime_ms) then (not n.last_resumed) and n.expiries == s.expiries + 1 else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :capacity_bound_preserved do |s: UpstreamTls, is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool|
+    case s.dispatch_request(is_https, verify_id, ca_id, cache_enabled, scope_id, origin_id, now_ms, keepalive_zero, same_partition_populated, entry_created_ms, at_capacity)
+    when StepResult.accepted(n) then if will_grow(is_https, cache_enabled, keepalive_zero, same_partition_populated, at_capacity) then (if s.entries_live + 1 <= s.capacity then n.entries_live <= n.capacity else true end) elsif s.entries_live <= s.capacity then n.entries_live <= n.capacity else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :capacity_eviction_on_full do |s: UpstreamTls, is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool|
+    case s.dispatch_request(is_https, verify_id, ca_id, cache_enabled, scope_id, origin_id, now_ms, keepalive_zero, same_partition_populated, entry_created_ms, at_capacity)
+    when StepResult.accepted(n) then if will_evict(is_https, cache_enabled, keepalive_zero, same_partition_populated, at_capacity) then n.evictions == s.evictions + 1 else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :keepalive_zero_resumes_when_valid do |s: UpstreamTls, is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool|
+    case s.dispatch_request(is_https, verify_id, ca_id, cache_enabled, scope_id, origin_id, now_ms, keepalive_zero, same_partition_populated, entry_created_ms, at_capacity)
+    when StepResult.accepted(n) then if is_resumed(is_https, cache_enabled, keepalive_zero, same_partition_populated, now_ms, entry_created_ms, s.lifetime_ms) then n.last_resumed and n.hits == s.hits + 1 else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+end

@@ -782,6 +782,16 @@ interim response does not trigger it. HTTP/2 streams remain independent.
 client `Host` / authority to the upstream (`ProxyHost.Incoming`) instead of the
 backend URL's host.
 
+`proxy.ssl.verify-peer` accepts `ON` (default) or `OFF` in global, host, or path
+scope to require or skip upstream TLS certificate and hostname verification.
+`proxy.ssl.cafile` sets a custom PEM CA bundle path (verified readable by `-t`).
+`proxy.ssl.session-cache` accepts `ON` (default: `lifetime: 86400`,
+`capacity: 4096`), `OFF`, or a `{ lifetime, capacity }` mapping with both positive
+integers; defining `proxy.ssl.session-cache` in a scope establishes a distinct
+per-worker `(scope, scope_id)` cache partition, while child scopes that omit it
+inherit the parent policy. Like other proxy directives, `proxy.ssl.*` is
+rejected inside `file.custom-handler` `extension` blocks.
+
 Standalone `proxy.reverse.url` routes automatically rewrite matching final-response
 `Location` headers back to the client-facing scheme, public authority, and
 mounted path prefix (including `proxy.preserve-host: ON` behind TLS termination,

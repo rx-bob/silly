@@ -150,6 +150,10 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
         || options.keepalive_timeout_ms < 0 || options.keepalive_timeout_ms > PROXY_KEEPALIVE_MAX_MS {
             return silly::ResponseError.InvalidLimits;
     }
+    let resolved_tls = resolve_override_tls_options(options.tls);
+    if !resolved_tls.ok {
+        return silly::ResponseError.InvalidLimits;
+    }
     let sink = ctx.stream_start;
     guard sink else {
         return silly::ResponseError.InvalidState;
@@ -199,6 +203,7 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             capture_informational: meta.capture_informational,
             proxy_protocol: options.proxy_protocol,
             proxy_header: proxy_header,
+            tls: options.tls,
             ..
         };
         match request.body_state {
