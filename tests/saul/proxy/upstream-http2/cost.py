@@ -121,7 +121,12 @@ static uint8_t dispatch_fast(int is_https, int64_t ratio, int force, int64_t *ac
     if (ratio <= 0) {{
         return CLIENT_HTTP_VER_1_1;
     }}
-    uint8_t mode = client_h2_select_mode(is_https, ratio, force, acc);
+    struct client_h2_mode_req mode_req = {{
+        .is_https = is_https,
+        .force_cleartext = force,
+        .ratio = ratio,
+    }};
+    uint8_t mode = client_h2_select_mode(&mode_req, acc);
     if (mode != CLIENT_HTTP_VER_1_1 && !*table) {{
         (void)client_h2_table_ensure(table, CLIENT_H2_MAX_SESSIONS);
     }}

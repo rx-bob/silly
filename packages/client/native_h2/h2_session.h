@@ -83,4 +83,18 @@ struct client_h2_acquire_req {
     int64_t now_ms;
 };
 
+struct client_h2_mode_req {
+    int is_https;
+    int force_cleartext;
+    int64_t ratio;
+};
+
+struct client_h2_release_req {
+    int32_t id;
+    uint8_t actual_ver;
+    int ok;
+    int64_t keepalive_ms;
+    int64_t now_ms;
+};
+
 #endif

@@ -1,18 +1,17 @@
-static uint8_t client_h2_select_mode(
-    int is_https, int64_t ratio, int force_cleartext, int64_t *acc) {
-    if (ratio <= 0) {
+static uint8_t client_h2_select_mode(const struct client_h2_mode_req *req, int64_t *acc) {
+    if (!req || req->ratio <= 0) {
         return CLIENT_HTTP_VER_1_1;
     }
-    if (!is_https) {
-        if (ratio == 100 && force_cleartext) {
+    if (!req->is_https) {
+        if (req->ratio == 100 && req->force_cleartext) {
             return CLIENT_HTTP_VER_2_PRIOR_KNOWLEDGE;
         }
         return CLIENT_HTTP_VER_1_1;
     }
-    if (ratio >= 100) {
+    if (req->ratio >= 100) {
         return CLIENT_HTTP_VER_2TLS;
     }
-    *acc += ratio;
+    *acc += req->ratio;
     if (*acc >= 100) {
         *acc -= 100;
         return CLIENT_HTTP_VER_2TLS;
@@ -105,8 +104,11 @@ static struct client_h2_session_table *client_h2_table_ensure(
         free(table);
         return NULL;
     }
-    table->capacity =
-        (capacity > 0 && capacity <= CLIENT_H2_MAX_SESSIONS) ? capacity : CLIENT_H2_MAX_SESSIONS;
+    if (capacity > 0 && capacity <= CLIENT_H2_MAX_SESSIONS) {
+        table->capacity = capacity;
+    } else {
+        table->capacity = CLIENT_H2_MAX_SESSIONS;
+    }
     *slot = table;
     return table;
 }
@@ -136,75 +138,46 @@ static int client_h2_session_matches(
            strncmp(sess->origin, req->origin, CLIENT_H2_ORIGIN_MAX) == 0;
 }
 
-static int32_t client_h2_session_acquire(
-    struct client_h2_session_table *table, const struct client_h2_acquire_req *req) {
-    if (!table || !req || !req->origin || req->max_streams < 1) {
+static int client_h2_session_is_reclaimable(const struct client_h2_session *sess, int64_t now_ms) {
+    if (sess->active_streams > 0 || sess->refs > 0) {
         return 0;
     }
-    pthread_mutex_lock(&table->lock);
-    int saw_full = 0;
-    struct client_h2_session *free_slot = NULL;
-    struct client_h2_session *oldest_idle = NULL;
-    for (int32_t i = 0; i < table->capacity; ++i) {
-        struct client_h2_session *sess = &table->sessions[i];
-        if (!sess->in_use) {
-            if (!free_slot) {
-                free_slot = sess;
-            }
-            continue;
-        }
-        if (sess->active_streams == 0 && sess->refs == 0 &&
-            (sess->protocol == CLIENT_H2_PROTO_DEAD || sess->forbid_idle ||
-                (sess->idle_expires_ms >= 0 && req->now_ms >= sess->idle_expires_ms))) {
-            client_h2_retire_session(table, sess);
-            if (!free_slot) {
-                free_slot = sess;
-            }
-            continue;
-        }
-        if (sess->active_streams == 0 && sess->refs == 0 &&
-            (!oldest_idle || sess->idle_released_ms < oldest_idle->idle_released_ms)) {
-            oldest_idle = sess;
-        }
-        if (!client_h2_session_matches(sess, req)) {
-            continue;
-        }
-        int32_t cap = sess->max_streams;
-        if (req->max_streams < cap) {
-            cap = req->max_streams;
-        }
-        if (sess->protocol == CLIENT_H2_PROTO_H1_FALLBACK) {
-            cap = 1;
-        }
-        if (sess->active_streams >= cap) {
-            saw_full = 1;
-            continue;
-        }
-        if (sess->active_streams > 0) {
-            ++table->streams_multiplexed;
-        }
-        ++sess->active_streams;
-        ++sess->refs;
-        sess->idle_released_ms = -1;
-        sess->idle_expires_ms = -1;
-        if (req->forbid_idle) {
-            sess->forbid_idle = 1;
-        }
-        int32_t id = sess->id;
-        pthread_mutex_unlock(&table->lock);
-        return id;
+    if (sess->protocol == CLIENT_H2_PROTO_DEAD || sess->forbid_idle) {
+        return 1;
     }
-    if (!free_slot && oldest_idle) {
-        client_h2_retire_session(table, oldest_idle);
-        free_slot = oldest_idle;
+    return sess->idle_expires_ms >= 0 && now_ms >= sess->idle_expires_ms;
+}
+
+static int32_t client_h2_session_effective_cap(
+    const struct client_h2_session *sess, const struct client_h2_acquire_req *req) {
+    if (sess->protocol == CLIENT_H2_PROTO_H1_FALLBACK) {
+        return 1;
     }
-    if (!free_slot) {
-        pthread_mutex_unlock(&table->lock);
-        return 0;
+    if (req->max_streams < sess->max_streams) {
+        return req->max_streams;
     }
+    return sess->max_streams;
+}
+
+static int32_t client_h2_session_take_existing(struct client_h2_session_table *table,
+    struct client_h2_session *sess, const struct client_h2_acquire_req *req) {
+    if (sess->active_streams > 0) {
+        ++table->streams_multiplexed;
+    }
+    ++sess->active_streams;
+    ++sess->refs;
+    sess->idle_released_ms = -1;
+    sess->idle_expires_ms = -1;
+    if (req->forbid_idle) {
+        sess->forbid_idle = 1;
+    }
+    return sess->id;
+}
+
+static int32_t client_h2_session_open_slot(struct client_h2_session_table *table,
+    struct client_h2_session *free_slot, const struct client_h2_acquire_req *req, int saw_full) {
     memset(free_slot, 0, sizeof *free_slot);
     if (pthread_mutex_init(&free_slot->lock, NULL) != 0) {
-        pthread_mutex_unlock(&table->lock);
         return 0;
     }
     free_slot->lock_ready = 1;
@@ -212,7 +185,6 @@ static int32_t client_h2_session_acquire(
     if (!free_slot->share) {
         pthread_mutex_destroy(&free_slot->lock);
         free_slot->lock_ready = 0;
-        pthread_mutex_unlock(&table->lock);
         return 0;
     }
     int32_t idx = (int32_t)(free_slot - table->sessions);
@@ -224,7 +196,7 @@ static int32_t client_h2_session_acquire(
     free_slot->tls_verify_id = req->tls_verify_id;
     free_slot->force_cleartext = req->force_cleartext;
     free_slot->protocol = CLIENT_H2_PROTO_UNKNOWN;
-    free_slot->forbid_idle = req->forbid_idle ? 1 : 0;
+    free_slot->forbid_idle = req->forbid_idle != 0;
     free_slot->max_streams = req->max_streams;
     free_slot->active_streams = 1;
     free_slot->refs = 1;
@@ -235,7 +207,76 @@ static int32_t client_h2_session_acquire(
     if (saw_full) {
         ++table->session_overflows;
     }
-    int32_t id = free_slot->id;
+    return free_slot->id;
+}
+
+struct client_h2_scan_state {
+    struct client_h2_session *free_slot;
+    struct client_h2_session *oldest_idle;
+    int saw_full;
+};
+
+static void client_h2_session_track_idle(
+    struct client_h2_session *sess, struct client_h2_scan_state *scan) {
+    if (sess->active_streams != 0 || sess->refs != 0) {
+        return;
+    }
+    if (!scan->oldest_idle || sess->idle_released_ms < scan->oldest_idle->idle_released_ms) {
+        scan->oldest_idle = sess;
+    }
+}
+
+static struct client_h2_session *client_h2_session_scan_slot(struct client_h2_session_table *table,
+    struct client_h2_session *sess, const struct client_h2_acquire_req *req,
+    struct client_h2_scan_state *scan) {
+    if (!sess->in_use) {
+        if (!scan->free_slot) {
+            scan->free_slot = sess;
+        }
+        return NULL;
+    }
+    if (client_h2_session_is_reclaimable(sess, req->now_ms)) {
+        client_h2_retire_session(table, sess);
+        if (!scan->free_slot) {
+            scan->free_slot = sess;
+        }
+        return NULL;
+    }
+    client_h2_session_track_idle(sess, scan);
+    if (!client_h2_session_matches(sess, req)) {
+        return NULL;
+    }
+    if (sess->active_streams >= client_h2_session_effective_cap(sess, req)) {
+        scan->saw_full = 1;
+        return NULL;
+    }
+    return sess;
+}
+
+static int32_t client_h2_session_acquire(
+    struct client_h2_session_table *table, const struct client_h2_acquire_req *req) {
+    if (!table || !req || !req->origin || req->max_streams < 1) {
+        return 0;
+    }
+    pthread_mutex_lock(&table->lock);
+    struct client_h2_scan_state scan = { 0 };
+    for (int32_t i = 0; i < table->capacity; ++i) {
+        struct client_h2_session *match =
+            client_h2_session_scan_slot(table, &table->sessions[i], req, &scan);
+        if (match) {
+            int32_t id = client_h2_session_take_existing(table, match, req);
+            pthread_mutex_unlock(&table->lock);
+            return id;
+        }
+    }
+    if (!scan.free_slot && scan.oldest_idle) {
+        client_h2_retire_session(table, scan.oldest_idle);
+        scan.free_slot = scan.oldest_idle;
+    }
+    int32_t id = 0;
+    if (scan.free_slot) {
+        id = client_h2_session_open_slot(table, scan.free_slot, req, scan.saw_full);
+    }
     pthread_mutex_unlock(&table->lock);
     return id;
 }
@@ -246,30 +287,34 @@ static struct client_h2_session *client_h2_session_lookup(
         return NULL;
     }
     struct client_h2_session *sess = &table->sessions[id - 1];
-    return sess->in_use ? sess : NULL;
+    if (!sess->in_use) {
+        return NULL;
+    }
+    return sess;
 }
 
-static void client_h2_session_release(struct client_h2_session_table *table, int32_t id,
-    uint8_t actual_ver, int ok, int64_t keepalive_ms, int64_t now_ms) {
-    if (!table || id <= 0 || id > table->capacity) {
+static void client_h2_session_release(
+    struct client_h2_session_table *table, const struct client_h2_release_req *req) {
+    if (!table || !req || req->id <= 0 || req->id > table->capacity) {
         return;
     }
     pthread_mutex_lock(&table->lock);
-    struct client_h2_session *sess = &table->sessions[id - 1];
+    struct client_h2_session *sess = &table->sessions[req->id - 1];
     if (!sess->in_use) {
         pthread_mutex_unlock(&table->lock);
         return;
     }
-    if (actual_ver == CLIENT_ACTUAL_HTTP_2) {
+    if (req->actual_ver == CLIENT_ACTUAL_HTTP_2) {
         sess->protocol = CLIENT_H2_PROTO_H2;
         ++table->h2_requests;
-    } else if (actual_ver == CLIENT_ACTUAL_HTTP_1_1 || actual_ver == CLIENT_ACTUAL_HTTP_1_0) {
+    } else if (req->actual_ver == CLIENT_ACTUAL_HTTP_1_1 ||
+               req->actual_ver == CLIENT_ACTUAL_HTTP_1_0) {
         if (sess->protocol != CLIENT_H2_PROTO_H1_FALLBACK) {
             ++table->h1_fallbacks;
         }
         sess->protocol = CLIENT_H2_PROTO_H1_FALLBACK;
         sess->max_streams = 1;
-    } else if (!ok) {
+    } else if (!req->ok) {
         sess->protocol = CLIENT_H2_PROTO_DEAD;
     }
     if (sess->active_streams > 0) {
@@ -279,18 +324,17 @@ static void client_h2_session_release(struct client_h2_session_table *table, int
         --sess->refs;
     }
     if (sess->active_streams == 0) {
-        if (sess->forbid_idle || sess->protocol == CLIENT_H2_PROTO_DEAD || keepalive_ms <= 0) {
+        if (sess->forbid_idle || sess->protocol == CLIENT_H2_PROTO_DEAD || req->keepalive_ms <= 0) {
             client_h2_retire_session(table, sess);
         } else {
-            sess->idle_released_ms = now_ms;
-            sess->idle_expires_ms = now_ms + keepalive_ms;
+            sess->idle_released_ms = req->now_ms;
+            sess->idle_expires_ms = req->now_ms + req->keepalive_ms;
         }
     }
     pthread_mutex_unlock(&table->lock);
 }
 
-static void client_h2_session_expire_idle(
-    struct client_h2_session_table *table, int64_t now_ms) {
+static void client_h2_session_expire_idle(struct client_h2_session_table *table, int64_t now_ms) {
     if (!table) {
         return;
     }
@@ -300,8 +344,7 @@ static void client_h2_session_expire_idle(
         if (!sess->in_use || sess->active_streams > 0 || sess->refs > 0) {
             continue;
         }
-        if (sess->protocol == CLIENT_H2_PROTO_DEAD || sess->forbid_idle ||
-            (sess->idle_expires_ms >= 0 && now_ms >= sess->idle_expires_ms)) {
+        if (client_h2_session_is_reclaimable(sess, now_ms)) {
             client_h2_retire_session(table, sess);
         }
     }

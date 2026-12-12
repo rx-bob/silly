@@ -1106,18 +1106,28 @@ static CURLcode client_configure_connection_policy(struct client_slot *slot) {
 }
 
 static void client_h2_resolve_slot(struct client_slot *slot) {
-    int64_t ratio = (slot->h2_ratio_config >= 0) ? slot->h2_ratio_config : client_pool.root_h2_ratio;
-    int force = (slot->h2_force_cleartext >= 0) ? slot->h2_force_cleartext
-                                                : client_pool.root_h2_force_cleartext;
-    int32_t max_streams =
-        (slot->h2_max_streams > 0) ? slot->h2_max_streams : client_pool.root_h2_max_streams;
+    int64_t ratio = client_pool.root_h2_ratio;
+    if (slot->h2_ratio_config >= 0) {
+        ratio = slot->h2_ratio_config;
+    }
+    int force = client_pool.root_h2_force_cleartext > 0;
+    if (slot->h2_force_cleartext >= 0) {
+        force = slot->h2_force_cleartext > 0;
+    }
+    int32_t max_streams = client_pool.root_h2_max_streams;
+    if (slot->h2_max_streams > 0) {
+        max_streams = slot->h2_max_streams;
+    }
     if (max_streams < 1) {
         max_streams = CLIENT_H2_DEFAULT_MAX_STREAMS;
     }
     slot->h2_max_streams = max_streams;
-    int is_https = strncasecmp(slot->url, "https://", 8) == 0;
-    slot->http_version_mode =
-        client_h2_select_mode(is_https, ratio, force, &client_pool.h2_ratio_acc);
+    struct client_h2_mode_req mode_req = {
+        .is_https = strncasecmp(slot->url, "https://", 8) == 0,
+        .force_cleartext = force,
+        .ratio = ratio,
+    };
+    slot->http_version_mode = client_h2_select_mode(&mode_req, &client_pool.h2_ratio_acc);
 }
 
 static void client_h2_origin_key(const struct client_slot *slot, char *out, size_t cap) {
@@ -1158,10 +1168,16 @@ static void client_h2_record_version(struct client_slot *slot, int ok) {
             }
         }
     }
-    if (slot->h2_session_id > 0 && (slot->h2_flags & CLIENT_H2_FLAG_SESSION_HELD)) {
+    if (slot->h2_session_id > 0 && ((unsigned)slot->h2_flags & CLIENT_H2_FLAG_SESSION_HELD) != 0) {
         slot->h2_flags &= (uint8_t)~CLIENT_H2_FLAG_SESSION_HELD;
-        client_h2_session_release(client_pool.h2_sessions, slot->h2_session_id,
-            slot->actual_http_version, ok, slot->keepalive_timeout_ms, client_now());
+        struct client_h2_release_req rel_req = {
+            .id = slot->h2_session_id,
+            .actual_ver = slot->actual_http_version,
+            .ok = ok,
+            .keepalive_ms = slot->keepalive_timeout_ms,
+            .now_ms = client_now(),
+        };
+        client_h2_session_release(client_pool.h2_sessions, &rel_req);
     }
 }
 
