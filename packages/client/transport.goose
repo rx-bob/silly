@@ -11,6 +11,30 @@ import .pool_scheduler;
 import .request;
 import .types;
 
+fn start_client_native(options: ClientOptions, tls_fields: i64[:], h2_fields: i64[:],
+    resolved_expect: UpstreamExpect, ca_file: u8[:]) -> i64 {
+        if resolved_expect != UpstreamExpect.Off
+            || options.expect_timeout_ms != DEFAULT_EXPECT_TIMEOUT_MS {
+                let fields: i64[23] = [options.concurrency_max, options.queue_max,
+                    options.response_header_bytes_max, options.response_body_bytes_max,
+                    options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
+                    options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
+                    options.request_header_bytes_max, options.request_body_bytes_max,
+                    tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+                    h2_fields[0], h2_fields[1], h2_fields[2],
+                    pack_client_expect_code(resolved_expect), options.expect_timeout_ms];
+                return silly_client_start(fields, ca_file);
+        }
+        let fields: i64[21] = [options.concurrency_max, options.queue_max,
+            options.response_header_bytes_max, options.response_body_bytes_max,
+            options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
+            options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
+            options.request_header_bytes_max, options.request_body_bytes_max,
+            tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+            h2_fields[0], h2_fields[1], h2_fields[2]];
+        return silly_client_start(fields, ca_file);
+    }
+
 fn start_client(options: ClientOptions = ClientOptions {
 }) -> ClientStartResult {
     let resolved = resolve_client_tls_options(options);
@@ -39,27 +63,7 @@ fn start_client(options: ClientOptions = ClientOptions {
     let resolved_expect = resolve_client_expect(options.expect);
     let tls_fields = pack_upstream_tls_fields(resolved.policy);
     let h2_fields = pack_resolved_http2_fields(resolved_http2.policy);
-    let result = if resolved_expect != UpstreamExpect.Off
-        || options.expect_timeout_ms != DEFAULT_EXPECT_TIMEOUT_MS {
-            let fields: i64[23] = [options.concurrency_max, options.queue_max,
-                options.response_header_bytes_max, options.response_body_bytes_max,
-                options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
-                options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
-                options.request_header_bytes_max, options.request_body_bytes_max,
-                tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
-                h2_fields[0], h2_fields[1], h2_fields[2],
-                pack_client_expect_code(resolved_expect), options.expect_timeout_ms];
-            silly_client_start(fields, resolved.policy.ca_file)
-    } else {
-        let fields: i64[21] = [options.concurrency_max, options.queue_max,
-            options.response_header_bytes_max, options.response_body_bytes_max,
-            options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
-            options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
-            options.request_header_bytes_max, options.request_body_bytes_max,
-            tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
-            h2_fields[0], h2_fields[1], h2_fields[2]];
-        silly_client_start(fields, resolved.policy.ca_file)
-    };
+    let result = start_client_native(options, tls_fields, h2_fields, resolved_expect, resolved.policy.ca_file);
     var started = ClientStartResult {
         ok: result > 0,
         client: Client {
@@ -157,6 +161,25 @@ fn snapshot(request: ClientRequest, capture_timing: bool) -> ClientSnapshot {
     return snapshot_result(request, fields, result);
 }
 
+fn snapshot_proxy_timing(fields: i64[:]) -> silly::ProxyTimingFacts {
+    if fields.len < 15 {
+        return silly::ProxyTimingFacts {
+            start_ms: -1,
+            ready_ms: -1,
+            sent_ms: -1,
+            response_ms: -1,
+            complete_ms: -1,
+        };
+    }
+    return silly::ProxyTimingFacts {
+        start_ms: fields[10],
+        ready_ms: fields[11],
+        sent_ms: fields[12],
+        response_ms: fields[13],
+        complete_ms: fields[14],
+    };
+}
+
 fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> ClientSnapshot {
     if result < 0 {
         return ClientSnapshot {
@@ -202,33 +225,7 @@ fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> Clien
         } else {
             ExpectUploadState.None
         },
-        proxy_timing: silly::ProxyTimingFacts {
-            start_ms: if fields.len >= 15 {
-                fields[10]
-            } else {
-                -1
-            },
-            ready_ms: if fields.len >= 15 {
-                fields[11]
-            } else {
-                -1
-            },
-            sent_ms: if fields.len >= 15 {
-                fields[12]
-            } else {
-                -1
-            },
-            response_ms: if fields.len >= 15 {
-                fields[13]
-            } else {
-                -1
-            },
-            complete_ms: if fields.len >= 15 {
-                fields[14]
-            } else {
-                -1
-            },
-        },
+        proxy_timing: snapshot_proxy_timing(fields),
     };
 }
 

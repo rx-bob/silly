@@ -17,6 +17,33 @@ fn proxy_step(state: ProxyTransfer&, event: silly::StreamEvent, out: silly::Chun
     return proxy_step_with_policy(state, event, out, default_proxy_error, default_proxy_inspect);
 }
 
+fn proxy_expect_gate(state: ProxyTransfer&) -> bool {
+    if !state.awaiting_continue && state.head_ready && (!state.expect_active || state.upload_finished) {
+        return true;
+    }
+    let pre_status = snapshot(state.upstream, state.capture_timing);
+    proxy_update_timing(state, pre_status);
+    if !pre_status.ok || pre_status.status == ClientStatus.Failed {
+        state.failure.error = pre_status.error;
+        state.failure.phase = pre_status.phase;
+        return false;
+    }
+    if state.expect_active {
+        if pre_status.expect_state == ExpectUploadState.Continue
+            || pre_status.expect_state == ExpectUploadState.TimedOut {
+                state.awaiting_continue = false;
+        } else if pre_status.expect_state == ExpectUploadState.Rejected
+            || (pre_status.status_code >= 200 && state.awaiting_continue)
+            || (pre_status.status_code >= 400 && !state.upload_finished) {
+                state.awaiting_continue = false;
+                state.upload_finished = true;
+                state.input.clear();
+                state.input_sent = 0;
+        }
+    }
+    return true;
+}
+
 fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent,
     out: silly::ChunkWriter&) -> silly::StreamStep {
         if event == silly::StreamEvent.Cancelled {
@@ -36,27 +63,8 @@ fn proxy_step_with_policy<F, I>(state: ProxyTransfer&, event: silly::StreamEvent
         if state.failure.error != ClientError.None {
             return proxy_failure(state, out, F);
         }
-        if state.awaiting_continue || !state.head_ready || (state.expect_active && !state.upload_finished) {
-            let pre_status = snapshot(state.upstream, state.capture_timing);
-            proxy_update_timing(state, pre_status);
-            if !pre_status.ok || pre_status.status == ClientStatus.Failed {
-                state.failure.error = pre_status.error;
-                state.failure.phase = pre_status.phase;
-                return proxy_failure(state, out, F);
-            }
-            if state.expect_active {
-                if pre_status.expect_state == ExpectUploadState.Continue
-                    || pre_status.expect_state == ExpectUploadState.TimedOut {
-                        state.awaiting_continue = false;
-                } else if pre_status.expect_state == ExpectUploadState.Rejected
-                    || (pre_status.status_code >= 200 && state.awaiting_continue)
-                    || (pre_status.status_code >= 400 && !state.upload_finished) {
-                        state.awaiting_continue = false;
-                        state.upload_finished = true;
-                        state.input.clear();
-                        state.input_sent = 0;
-                }
-            }
+        if !proxy_expect_gate(state) {
+            return proxy_failure(state, out, F);
         }
         if !state.awaiting_continue {
             let upload = proxy_upload(state);

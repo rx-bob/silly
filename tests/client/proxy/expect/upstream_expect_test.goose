@@ -58,7 +58,7 @@ fn join_url(base: const u8[:], path: const u8[:]) -> u8[>..] {
     return out;
 }
 
-fn test_policy_unit() {
+fn test_policy_defaults() {
     let co = silly_client::ClientOptions {
     };
     assert(co.expect == silly_client::UpstreamExpect.Off);
@@ -82,6 +82,10 @@ fn test_policy_unit() {
         == silly_client::UpstreamExpect.Off);
     assert(silly_client::resolve_client_expect(silly_client::UpstreamExpect.On)
         == silly_client::UpstreamExpect.On);
+}
+
+fn test_policy_unit() {
+    test_policy_defaults();
 
     assert(!silly_client::expect_applicable(
         silly_client::UpstreamExpect.Off, "POST", silly_client::ClientBodyMode.Buffered, 5, -1));
@@ -117,7 +121,8 @@ fn test_policy_unit() {
             expect_timeout_ms: 0,
             ..
         });
-    assert(!bad_to.ok && bad_to.error == silly_client::ClientError.Invalid);
+    assert(!bad_to.ok);
+    assert(bad_to.error == silly_client::ClientError.Invalid);
 
     let bad_hdr = silly_client::submit_request(started.client, "http://127.0.0.1:1/x",
         silly_client::RequestOptions {
@@ -127,7 +132,8 @@ fn test_policy_unit() {
             }],
             ..
         });
-    assert(!bad_hdr.ok && bad_hdr.error == silly_client::ClientError.Invalid);
+    assert(!bad_hdr.ok);
+    assert(bad_hdr.error == silly_client::ClientError.Invalid);
     finish_client_sync(started.client);
 }
 
@@ -142,15 +148,8 @@ fn wait_for_expect_continue(req: silly_client::ClientRequest) -> silly_client::C
     return status;
 }
 
-fn test_live_h1(h1_base: const u8[:]) {
-    var started = silly_client::start_client(silly_client::ClientOptions {
-        expect: silly_client::UpstreamExpect.On,
-        expect_timeout_ms: 1000,
-        ..
-    });
-    assert(started.ok);
-
-    var r1 = silly_client::submit_request(started.client,
+fn test_live_h1_streaming(client: silly_client::Client, h1_base: const u8[:]) {
+    var r1 = silly_client::submit_request(client,
         join_url(h1_base, "/expect-continue-chunked"),
         silly_client::RequestOptions {
             method: "POST",
@@ -165,11 +164,12 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(silly_client::write_upload(r1.request, "world").ok);
     assert(silly_client::finish_upload(r1.request).ok);
     s1 = wait_until_done(r1.request);
-    assert(s1.status == silly_client::ClientStatus.Complete && s1.status_code == 200);
+    assert(s1.status == silly_client::ClientStatus.Complete);
+    assert(s1.status_code == 200);
     assert(read_all(r1.request) == "ok:hello world");
     assert(silly_client::release(r1.request).ok);
 
-    var r2 = silly_client::submit_request(started.client,
+    var r2 = silly_client::submit_request(client,
         join_url(h1_base, "/expect-continue-fixed"),
         silly_client::RequestOptions {
             method: "POST",
@@ -183,11 +183,14 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(silly_client::write_upload(r2.request, "fixed-12345").ok);
     assert(silly_client::finish_upload(r2.request).ok);
     s2 = wait_until_done(r2.request);
-    assert(s2.status == silly_client::ClientStatus.Complete && s2.status_code == 200);
+    assert(s2.status == silly_client::ClientStatus.Complete);
+    assert(s2.status_code == 200);
     assert(read_all(r2.request) == "ok:fixed-12345");
     assert(silly_client::release(r2.request).ok);
+}
 
-    var r3 = silly_client::submit_request(started.client,
+fn test_live_h1_rejections(client: silly_client::Client, h1_base: const u8[:]) {
+    var r3 = silly_client::submit_request(client,
         join_url(h1_base, "/expect-early-413"),
         silly_client::RequestOptions {
             method: "POST",
@@ -198,19 +201,22 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(r3.ok);
     var s3 = wait_until_done(r3.request);
     assert(s3.expect_state == silly_client::ExpectUploadState.Rejected);
-    assert(s3.status == silly_client::ClientStatus.Complete && s3.status_code == 413);
+    assert(s3.status == silly_client::ClientStatus.Complete);
+    assert(s3.status_code == 413);
     let rej_up = silly_client::write_upload(r3.request, "should-not-send");
-    assert(!rej_up.ok && rej_up.error == silly_client::ClientError.Invalid);
+    assert(!rej_up.ok);
+    assert(rej_up.error == silly_client::ClientError.Invalid);
     assert(read_all(r3.request) == "too-large");
     assert(silly_client::release(r3.request).ok);
 
-    var r3b = silly_client::submit_request(started.client, join_url(h1_base, "/health"));
+    var r3b = silly_client::submit_request(client, join_url(h1_base, "/health"));
     assert(r3b.ok);
     let s3b = wait_until_done(r3b.request);
-    assert(s3b.status == silly_client::ClientStatus.Complete && s3b.status_code == 200);
+    assert(s3b.status == silly_client::ClientStatus.Complete);
+    assert(s3b.status_code == 200);
     assert(silly_client::release(r3b.request).ok);
 
-    var r4 = silly_client::submit_request(started.client,
+    var r4 = silly_client::submit_request(client,
         join_url(h1_base, "/expect-early-401"),
         silly_client::RequestOptions {
             method: "POST",
@@ -221,10 +227,11 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(r4.ok);
     let s4 = wait_until_done(r4.request);
     assert(s4.expect_state == silly_client::ExpectUploadState.Rejected);
-    assert(s4.status == silly_client::ClientStatus.Complete && s4.status_code == 401);
+    assert(s4.status == silly_client::ClientStatus.Complete);
+    assert(s4.status_code == 401);
     assert(silly_client::release(r4.request).ok);
 
-    var r5 = silly_client::submit_request(started.client,
+    var r5 = silly_client::submit_request(client,
         join_url(h1_base, "/expect-mid-413"),
         silly_client::RequestOptions {
             method: "POST",
@@ -238,11 +245,14 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(silly_client::write_upload(r5.request, "first-chunk").ok);
     s5 = wait_until_done(r5.request);
     assert(s5.expect_state == silly_client::ExpectUploadState.Rejected);
-    assert(s5.status == silly_client::ClientStatus.Complete && s5.status_code == 413);
+    assert(s5.status == silly_client::ClientStatus.Complete);
+    assert(s5.status_code == 413);
     assert(silly_client::release(r5.request).ok);
+}
 
+fn test_live_h1_fallbacks(client: silly_client::Client, h1_base: const u8[:]) {
     for path in["/expect-103-100", "/expect-100-103"] {
-        var r6 = silly_client::submit_request(started.client, join_url(h1_base, path),
+        var r6 = silly_client::submit_request(client, join_url(h1_base, path),
             silly_client::RequestOptions {
                 method: "POST",
                 body_mode: silly_client::ClientBodyMode.Buffered,
@@ -252,13 +262,14 @@ fn test_live_h1(h1_base: const u8[:]) {
             });
         assert(r6.ok);
         let s6 = wait_until_done(r6.request);
-        assert(s6.status == silly_client::ClientStatus.Complete && s6.status_code == 200);
+        assert(s6.status == silly_client::ClientStatus.Complete);
+        assert(s6.status_code == 200);
         assert(s6.expect_state == silly_client::ExpectUploadState.Continue);
         assert(s6.informational_pending >= 1);
         assert(silly_client::release(r6.request).ok);
     }
 
-    var r7 = silly_client::submit_request(started.client,
+    var r7 = silly_client::submit_request(client,
         join_url(h1_base, "/expect-timeout"),
         silly_client::RequestOptions {
             method: "POST",
@@ -270,11 +281,12 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(r7.ok);
     let s7 = wait_until_done(r7.request);
     assert(s7.expect_state == silly_client::ExpectUploadState.TimedOut);
-    assert(s7.status == silly_client::ClientStatus.Complete && s7.status_code == 200);
+    assert(s7.status == silly_client::ClientStatus.Complete);
+    assert(s7.status_code == 200);
     assert(read_all(r7.request) == "ok:timeout-body");
     assert(silly_client::release(r7.request).ok);
 
-    var r8 = silly_client::submit_request(started.client,
+    var r8 = silly_client::submit_request(client,
         join_url(h1_base, "/no-expect"),
         silly_client::RequestOptions {
             method: "POST",
@@ -285,18 +297,31 @@ fn test_live_h1(h1_base: const u8[:]) {
         });
     assert(r8.ok);
     let s8 = wait_until_done(r8.request);
-    assert(s8.status == silly_client::ClientStatus.Complete && s8.status_code == 200);
+    assert(s8.status == silly_client::ClientStatus.Complete);
+    assert(s8.status_code == 200);
     assert(s8.expect_state == silly_client::ExpectUploadState.None);
     assert(silly_client::release(r8.request).ok);
 
-    var r9 = silly_client::submit_request(started.client,
+    var r9 = silly_client::submit_request(client,
         join_url(h1_base, "/no-expect-get"));
     assert(r9.ok);
     let s9 = wait_until_done(r9.request);
-    assert(s9.status == silly_client::ClientStatus.Complete && s9.status_code == 200);
+    assert(s9.status == silly_client::ClientStatus.Complete);
+    assert(s9.status_code == 200);
     assert(s9.expect_state == silly_client::ExpectUploadState.None);
     assert(silly_client::release(r9.request).ok);
+}
 
+fn test_live_h1(h1_base: const u8[:]) {
+    var started = silly_client::start_client(silly_client::ClientOptions {
+        expect: silly_client::UpstreamExpect.On,
+        expect_timeout_ms: 1000,
+        ..
+    });
+    assert(started.ok);
+    test_live_h1_streaming(started.client, h1_base);
+    test_live_h1_rejections(started.client, h1_base);
+    test_live_h1_fallbacks(started.client, h1_base);
     finish_client_sync(started.client);
 }
 
@@ -317,7 +342,8 @@ fn test_live_h2(ca_file: const u8[:], h2_url: const u8[:], h2c_url: const u8[:])
         var r_ok1 = silly_client::submit_request(started.client, join_url(base, "/ok"));
         assert(r_ok1.ok);
         let s_ok1 = wait_until_done(r_ok1.request);
-        assert(s_ok1.status == silly_client::ClientStatus.Complete && s_ok1.status_code == 200);
+        assert(s_ok1.status == silly_client::ClientStatus.Complete);
+        assert(s_ok1.status_code == 200);
         assert(s_ok1.http_version == silly_client::ClientHttpVersion.Http2);
         assert(silly_client::release(r_ok1.request).ok);
 
@@ -331,14 +357,16 @@ fn test_live_h2(ca_file: const u8[:], h2_url: const u8[:], h2c_url: const u8[:])
             });
         assert(r_rej.ok);
         let s_rej = wait_until_done(r_rej.request);
-        assert(s_rej.status == silly_client::ClientStatus.Complete && s_rej.status_code == 413);
+        assert(s_rej.status == silly_client::ClientStatus.Complete);
+        assert(s_rej.status_code == 413);
         assert(s_rej.expect_state == silly_client::ExpectUploadState.Rejected);
         assert(silly_client::release(r_rej.request).ok);
 
         var r_ok2 = silly_client::submit_request(started.client, join_url(base, "/ok"));
         assert(r_ok2.ok);
         let s_ok2 = wait_until_done(r_ok2.request);
-        assert(s_ok2.status == silly_client::ClientStatus.Complete && s_ok2.status_code == 200);
+        assert(s_ok2.status == silly_client::ClientStatus.Complete);
+        assert(s_ok2.status_code == 200);
         assert(s_ok2.http_version == silly_client::ClientHttpVersion.Http2);
         assert(silly_client::release(r_ok2.request).ok);
     }
@@ -371,7 +399,8 @@ fn test_live_pool(refused_url: const u8[:], h1_base: const u8[:]) {
         }, false, 2000, p1.pool.id);
     assert(r1.ok);
     let s1 = wait_until_done(r1.request);
-    assert(s1.status == silly_client::ClientStatus.Complete && s1.status_code == 200);
+    assert(s1.status == silly_client::ClientStatus.Complete);
+    assert(s1.status_code == 200);
     assert(silly_client::release(r1.request).ok);
 
     var p2 = silly_client::register_backend_pool(started.client, "no-retry-413",
@@ -392,7 +421,8 @@ fn test_live_pool(refused_url: const u8[:], h1_base: const u8[:]) {
         }, false, 2000, p2.pool.id);
     assert(r2.ok);
     let s2 = wait_until_done(r2.request);
-    assert(s2.status == silly_client::ClientStatus.Complete && s2.status_code == 413);
+    assert(s2.status == silly_client::ClientStatus.Complete);
+    assert(s2.status_code == 413);
     assert(silly_client::release(r2.request).ok);
 
     finish_client_sync(started.client);
