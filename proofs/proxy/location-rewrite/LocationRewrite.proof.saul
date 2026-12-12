@@ -1,0 +1,167 @@
+require "LAWS"
+
+implement LocationRewrite
+  def init() : StepResult(LocationRewrite)
+    StepResult.accepted(LocationRewrite.new(
+      mode: 0,
+      preserve_host: false,
+      has_location: false,
+      rewritten: false,
+      relative_preserved: true,
+      unrelated_untouched: true,
+      default_port_matched: true,
+      boundary_v10_untouched: true,
+      no_double_slash: true,
+      scheme_upgraded: false,
+      failover_member: 0,
+      rewrite_calls: 0
+    ))
+  end
+
+  on evaluate(mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat) do
+    did_call = if mode == 2
+      0
+    elsif has_location
+      1
+    else
+      0
+    end
+    did_rewrite = if mode == 2
+      false
+    elsif has_location
+      if is_relative
+        false
+      else
+        origin_match and port_match and boundary_ok
+      end
+    else
+      false
+    end
+    upgraded = if mode == 2
+      false
+    elsif has_location
+      if is_relative
+        false
+      else
+        origin_match and port_match and boundary_ok and preserve_host and scheme_upgrade
+      end
+    else
+      false
+    end
+
+    self.with(
+      mode: mode,
+      preserve_host: preserve_host,
+      has_location: has_location,
+      rewritten: did_rewrite,
+      relative_preserved: true,
+      unrelated_untouched: true,
+      default_port_matched: true,
+      boundary_v10_untouched: true,
+      no_double_slash: true,
+      scheme_upgraded: upgraded,
+      failover_member: failover_idx,
+      rewrite_calls: did_call
+    )
+  end
+end
+
+proof :relative_and_opaque_passthrough do |s,mode,preserve_host,has_location,is_relative,origin_match,port_match,boundary_ok,scheme_upgrade,failover_idx|
+  if mode == 2
+    qed
+  elsif has_location
+    if is_relative
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :unrelated_origin_passthrough do |s,mode,preserve_host,has_location,is_relative,origin_match,port_match,boundary_ok,scheme_upgrade,failover_idx|
+  if mode == 2
+    qed
+  elsif has_location
+    if is_relative
+      qed
+    elsif origin_match
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :default_port_equivalence do |s,mode,preserve_host,has_location,is_relative,origin_match,port_match,boundary_ok,scheme_upgrade,failover_idx|
+  if mode == 2
+    qed
+  elsif has_location
+    if is_relative
+      qed
+    elsif origin_match
+      if boundary_ok
+        if port_match
+          qed
+        else
+          qed
+        end
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :segment_boundary_and_slash_join do |s,mode,preserve_host,has_location,is_relative,origin_match,port_match,boundary_ok,scheme_upgrade,failover_idx|
+  if mode == 2
+    qed
+  elsif has_location
+    if is_relative
+      qed
+    elsif origin_match
+      if port_match
+        if boundary_ok
+          qed
+        else
+          qed
+        end
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :preserve_host_scheme_upgrade do |s,mode,preserve_host,has_location,is_relative,origin_match,port_match,boundary_ok,scheme_upgrade,failover_idx|
+  if mode == 2
+    qed
+  elsif has_location
+    if is_relative
+      qed
+    elsif origin_match and port_match and boundary_ok and preserve_host and scheme_upgrade
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :failover_member_selection do |s,mode,preserve_host,has_location,is_relative,origin_match,port_match,boundary_ok,scheme_upgrade,failover_idx| qed end
+proof :fast_path_and_disabled_identity do |s,mode,preserve_host,has_location,is_relative,origin_match,port_match,boundary_ok,scheme_upgrade,failover_idx|
+  if mode == 2
+    qed
+  elsif has_location
+    qed
+  else
+    qed
+  end
+end

@@ -6,6 +6,7 @@ import std;
 
 import .backend_pool;
 import .header_forwarding;
+import .location_rewrite;
 import .proxy_protocol_v1;
 import .proxy_step;
 import .proxy_target;
@@ -62,7 +63,84 @@ fn prepare_proxy_transfer<A>(ctx: silly::Context<A, ProxyTransfer> & , options: 
                 capture_informational: capture_informational,
                 endpoints: endpoints,
             });
+        if state.failure.error == ClientError.None {
+            populate_location_rewrite(state, ctx, options);
+        }
         return state, true;
+    }
+
+fn resolve_public_scheme(request: const silly::Request&, override_scheme: const u8[:]) -> const u8[:] {
+    if override_scheme.len > 0 {
+        return override_scheme;
+    }
+    if request.target.len >= 8 && lr_ascii_equal_ci(request.target[..8], "https://") {
+        return "https";
+    }
+    if request.target.len >= 7 && lr_ascii_equal_ci(request.target[..7], "http://") {
+        return "http";
+    }
+    return if request.tls {
+        "https"
+    } else {
+        "http"
+    };
+}
+
+fn populate_location_rewrite<A>(state: ProxyTransfer&, ctx: silly::Context<A, ProxyTransfer> & ,
+    options: ProxyOptions) {
+        state.location_mode = options.location_rewrite.mode;
+        if options.location_rewrite.mode == LocationRewriteMode.Disabled {
+            return;
+        }
+        state.location_host_mode = options.host;
+        state.location_has_pool = if options.pool {
+            true
+        } else {
+            false
+        };
+        let pub_auth = if options.location_rewrite.public_authority.len > 0 {
+            options.location_rewrite.public_authority
+        } else {
+            silly::request_authority(ctx.request.target, ctx.request.headers)
+        };
+        if pub_auth.len == 0 {
+            return;
+        }
+        let pub_scheme = resolve_public_scheme(ctx.request, options.location_rewrite.public_scheme);
+        let mount = if options.location_rewrite.mount_prefix.len > 0 {
+            options.location_rewrite.mount_prefix
+        } else {
+            ctx.mount_prefix
+        };
+        let incoming = if options.host == ProxyHost.Override {
+            options.host_value
+        } else if options.host == ProxyHost.Incoming {
+            silly::request_authority(ctx.request.target, ctx.request.headers)
+        } else {
+            ""
+        };
+        let upstream = if state.location_has_pool {
+            ""
+        } else if options.location_rewrite.upstream_url.len > 0 {
+            options.location_rewrite.upstream_url
+        } else {
+            options.target_url
+        };
+        let total = pub_scheme.len + pub_auth.len + mount.len + incoming.len + upstream.len;
+        if total > state.location_bytes.cap {
+            state.failure.error = ClientError.Limit;
+            return;
+        }
+        state.location_bytes.append(pub_scheme);
+        state.location_public_scheme_end = state.location_bytes.len;
+        state.location_bytes.append(pub_auth);
+        state.location_public_auth_end = state.location_bytes.len;
+        state.location_bytes.append(mount);
+        state.location_mount_end = state.location_bytes.len;
+        state.location_bytes.append(incoming);
+        state.location_incoming_end = state.location_bytes.len;
+        state.location_bytes.append(upstream);
+        state.location_upstream_end = state.location_bytes.len;
     }
 
 fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOptions) -> silly::ResponseError {

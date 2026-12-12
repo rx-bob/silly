@@ -38,6 +38,7 @@ def expected_directives():
         "proxy.header.unset",
         "proxy.header.unsetunless",
         "proxy.pools",
+        "proxy.preserve-host",
         "proxy.preserve-x-forwarded-proto",
         "proxy.proxy-protocol",
         "proxy.reverse.url",

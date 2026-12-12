@@ -96,3 +96,24 @@ fn retain_sources(doc: YamlDocument&, config: Config&) {
         config.sources.push(retained);
     }
 }
+
+fn read_on_off_flag(doc: YamlDocument&, id: i64, name: const u8[:], error_msg: const u8[:],
+    result: ConfigResult&, value_out: bool&) -> bool {
+        let node = member(doc, id, name);
+        if node < 0 {
+            return true;
+        }
+        if !is_scalar(doc, node) {
+            return compile_error(result, doc, node, error_msg);
+        }
+        let value = yaml_text(doc, node);
+        if silly::header_name_equal(value, "ON") {
+            value_out = true;
+            return true;
+        }
+        if silly::header_name_equal(value, "OFF") {
+            value_out = false;
+            return true;
+        }
+        return compile_error(result, doc, node, error_msg);
+    }

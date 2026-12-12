@@ -1,0 +1,67 @@
+# mode: 0 Auto, 1 Enabled, 2 Disabled
+machine LocationRewrite
+  field mode: Nat
+  field preserve_host: Bool
+  field has_location: Bool
+  field rewritten: Bool
+  field relative_preserved: Bool
+  field unrelated_untouched: Bool
+  field default_port_matched: Bool
+  field boundary_v10_untouched: Bool
+  field no_double_slash: Bool
+  field scheme_upgraded: Bool
+  field failover_member: Nat
+  field rewrite_calls: Nat
+
+  init()
+  action evaluate(mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat)
+
+  law :relative_and_opaque_passthrough do |s: LocationRewrite, mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat|
+    case s.evaluate(mode, preserve_host, has_location, is_relative, origin_match, port_match, boundary_ok, scheme_upgrade, failover_idx)
+    when StepResult.accepted(n) then if has_location then (if is_relative then (not n.rewritten and n.relative_preserved) else true end) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :unrelated_origin_passthrough do |s: LocationRewrite, mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat|
+    case s.evaluate(mode, preserve_host, has_location, is_relative, origin_match, port_match, boundary_ok, scheme_upgrade, failover_idx)
+    when StepResult.accepted(n) then if has_location then (if is_relative then true elsif origin_match then true else (not n.rewritten and n.unrelated_untouched) end) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :default_port_equivalence do |s: LocationRewrite, mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat|
+    case s.evaluate(mode, preserve_host, has_location, is_relative, origin_match, port_match, boundary_ok, scheme_upgrade, failover_idx)
+    when StepResult.accepted(n) then if mode == 2 then true elsif has_location then (if is_relative then true elsif origin_match then (if boundary_ok then (if port_match then (n.rewritten and n.default_port_matched) else not n.rewritten end) else true end) else true end) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :segment_boundary_and_slash_join do |s: LocationRewrite, mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat|
+    case s.evaluate(mode, preserve_host, has_location, is_relative, origin_match, port_match, boundary_ok, scheme_upgrade, failover_idx)
+    when StepResult.accepted(n) then if mode == 2 then true elsif has_location then (if is_relative then true elsif origin_match then (if port_match then (if boundary_ok then (n.rewritten and n.no_double_slash) else (not n.rewritten and n.boundary_v10_untouched) end) else true end) else true end) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :preserve_host_scheme_upgrade do |s: LocationRewrite, mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat|
+    case s.evaluate(mode, preserve_host, has_location, is_relative, origin_match, port_match, boundary_ok, scheme_upgrade, failover_idx)
+    when StepResult.accepted(n) then if mode == 2 then true elsif has_location then (if is_relative then true elsif (origin_match and port_match and boundary_ok and preserve_host and scheme_upgrade) then n.scheme_upgraded else true end) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :failover_member_selection do |s: LocationRewrite, mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat|
+    case s.evaluate(mode, preserve_host, has_location, is_relative, origin_match, port_match, boundary_ok, scheme_upgrade, failover_idx)
+    when StepResult.accepted(n) then if mode == 2 then true elsif has_location then (if is_relative then true elsif origin_match then (if port_match then (if boundary_ok then n.failover_member == failover_idx else true end) else true end) else true end) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :fast_path_and_disabled_identity do |s: LocationRewrite, mode: Nat, preserve_host: Bool, has_location: Bool, is_relative: Bool, origin_match: Bool, port_match: Bool, boundary_ok: Bool, scheme_upgrade: Bool, failover_idx: Nat|
+    case s.evaluate(mode, preserve_host, has_location, is_relative, origin_match, port_match, boundary_ok, scheme_upgrade, failover_idx)
+    when StepResult.accepted(n) then if mode == 2 then (not n.rewritten and n.rewrite_calls == 0) elsif has_location then true else (not n.rewritten and n.rewrite_calls == 0) end
+    when StepResult.rejected(_) then true
+    end
+  end
+end

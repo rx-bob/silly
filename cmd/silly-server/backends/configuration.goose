@@ -54,73 +54,73 @@ fn read_backend_member(doc: YamlDocument&, id: i64, config: Config&, result: Con
         return compile_error(result, doc, id, "backend member or byte limit exceeded");
     }
     config.backend_members.push(BackendMemberConfig {
-            start: config.backend_bytes.len,
-            length: bytes.len,
-            weight: weight
-        });
+        start: config.backend_bytes.len,
+        length: bytes.len,
+        weight: weight
+    });
     config.backend_bytes.append(bytes);
     return true;
 }
 
 fn read_backend_list(doc: YamlDocument&, id: i64, pool: BackendPoolConfig&, config: Config&,
     result: ConfigResult&) -> bool {
-    if !is_sequence(doc, id) {
-        if !is_string(doc, id) {
-            return compile_error(result, doc, id, "backends requires a URL or a nonempty sequence");
+        if !is_sequence(doc, id) {
+            if !is_string(doc, id) {
+                return compile_error(result, doc, id, "backends requires a URL or a nonempty sequence");
+            }
+            return read_backend_member(doc, id, config, result);
         }
-        return read_backend_member(doc, id, config, result);
-    }
-    var edge = doc.nodes[id].first;
-    if edge < 0 {
-        return compile_error(result, doc, id, "backend pool is empty");
-    }
-    while edge >= 0 {
-        let item = doc.edges[edge].value;
-        if config.backend_members.len - pool.first >= 64 {
-            return compile_error(result, doc, item, "backend pool exceeds 64 members");
+        var edge = doc.nodes[id].first;
+        if edge < 0 {
+            return compile_error(result, doc, id, "backend pool is empty");
         }
-        if !read_backend_member(doc, item, config, result) {
-            return false;
+        while edge >= 0 {
+            let item = doc.edges[edge].value;
+            if config.backend_members.len - pool.first >= 64 {
+                return compile_error(result, doc, item, "backend pool exceeds 64 members");
+            }
+            if !read_backend_member(doc, item, config, result) {
+                return false;
+            }
+            edge = doc.edges[edge].next;
         }
-        edge = doc.edges[edge].next;
+        return true;
     }
-    return true;
-}
 
 fn read_backend_pool(doc: YamlDocument&, id: i64, name: u8[:], anonymous: bool, config: Config&,
     result: ConfigResult&) -> bool {
-    if config.backend_pools.len >= 64 || name.len > 262144 - config.backend_name_bytes - config.backend_bytes.len {
-        return compile_error(result, doc, id, "backend pool or byte limit exceeded");
-    }
-    var pool = BackendPoolConfig {
-        first: config.backend_members.len,
-        anonymous: anonymous,
-        ..
-    };
-    pool.name.append(name);
-    config.backend_name_bytes += name.len;
-    var list = id;
-    if is_mapping(doc, id) {
-        list = member(doc, id, "backends");
-        if !allowed_members(doc, id, ["backends", "balancer"]) || list < 0 {
-            return compile_error(result, doc, id, "pool requires backends and optional balancer");
+        if config.backend_pools.len >= 64 || name.len > 262144 - config.backend_name_bytes - config.backend_bytes.len {
+            return compile_error(result, doc, id, "backend pool or byte limit exceeded");
         }
-        let algorithm = member(doc, id, "balancer");
-        if algorithm >= 0 {
-            let value = yaml_text(doc, algorithm);
-            if !is_string(doc, algorithm) || (value != "least-conn" && value != "round-robin") {
-                return compile_error(result, doc, algorithm, "balancer requires round-robin or least-conn");
+        var pool = BackendPoolConfig {
+            first: config.backend_members.len,
+            anonymous: anonymous,
+            ..
+        };
+        pool.name.append(name);
+        config.backend_name_bytes += name.len;
+        var list = id;
+        if is_mapping(doc, id) {
+            list = member(doc, id, "backends");
+            if !allowed_members(doc, id, ["backends", "balancer"]) || list < 0 {
+                return compile_error(result, doc, id, "pool requires backends and optional balancer");
             }
-            pool.least = value == "least-conn";
+            let algorithm = member(doc, id, "balancer");
+            if algorithm >= 0 {
+                let value = yaml_text(doc, algorithm);
+                if !is_string(doc, algorithm) || (value != "least-conn" && value != "round-robin") {
+                    return compile_error(result, doc, algorithm, "balancer requires round-robin or least-conn");
+                }
+                pool.least = value == "least-conn";
+            }
         }
+        if !read_backend_list(doc, list, pool, config, result) {
+            return false;
+        }
+        pool.count = config.backend_members.len - pool.first;
+        config.backend_pools.push(pool);
+        return true;
     }
-    if !read_backend_list(doc, list, pool, config, result) {
-        return false;
-    }
-    pool.count = config.backend_members.len - pool.first;
-    config.backend_pools.push(pool);
-    return true;
-}
 
 fn read_named_pools(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let id = member(doc, doc.root, "proxy.pools");
@@ -144,40 +144,64 @@ fn read_named_pools(doc: YamlDocument&, config: Config&, result: ConfigResult&) 
 
 fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
-    if member(doc, id, "file.dir") >= 0 || config.actions.len >= CONFIG_ACTIONS_MAX {
-        return compile_error(result, doc, id, "proxy requires one action within the action limit");
-    }
-    let ref = member(doc, proxy, "pool");
-    var index = config.backend_pools.len;
-    if ref >= 0 {
-        index = pool_index(config, yaml_text(doc, ref));
-        if !is_string(doc, ref) || !allowed_members(doc, proxy, ["pool"])
-            || index < 0 || config.backend_pools[index].anonymous {
-            return compile_error(result, doc, ref, "invalid named backend pool reference");
+        if member(doc, id, "file.dir") >= 0 || config.actions.len >= CONFIG_ACTIONS_MAX {
+            return compile_error(result, doc, id, "proxy requires one action within the action limit");
         }
-    } else {
-        var serial = index;
-        var name = str("inline-", serial);
-        while pool_index(config, name) >= 0 {
-            serial += 1;
-            name = str("inline-", serial);
+        let ref = member(doc, proxy, "pool");
+        var index = config.backend_pools.len;
+        if ref >= 0 {
+            index = pool_index(config, yaml_text(doc, ref));
+            if !is_string(doc, ref) || !allowed_members(doc, proxy, ["pool"])
+                || index < 0 || config.backend_pools[index].anonymous {
+                    return compile_error(result, doc, ref, "invalid named backend pool reference");
+            }
+        } else {
+            var serial = index;
+            var name = str("inline-", serial);
+            while pool_index(config, name) >= 0 {
+                serial += 1;
+                name = str("inline-", serial);
+            }
+            if !read_backend_pool(doc, proxy, name, true, config, result) {
+                return false;
+            }
         }
-        if !read_backend_pool(doc, proxy, name, true, config, result) {
-            return false;
+        if settings.proxy_protocol && settings.keepalive_timeout_ms != 0 {
+            return compile_error(result, doc, proxy,
+                "proxy.proxy-protocol requires proxy.timeout.keepalive to be 0");
         }
-    }
-    if settings.proxy_protocol && settings.keepalive_timeout_ms != 0 {
-        return compile_error(result, doc, proxy,
-            "proxy.proxy-protocol requires proxy.timeout.keepalive to be 0");
-    }
-    config.actions.push(ActionConfig {
+        config.actions.push(ActionConfig {
             pool: index,
             mark: config_mark(doc, proxy),
             keepalive_timeout_ms: settings.keepalive_timeout_ms,
             forward_close_connection: settings.forward_close_connection,
+            preserve_host: settings.preserve_host,
             proxy_protocol: settings.proxy_protocol,
             ..
         });
-    config.proxy_actions += 1;
-    return true;
+        config.proxy_actions += 1;
+        return true;
+    }
+
+fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: ConfigResult&) -> bool {
+    let keepalive = member(doc, id, "proxy.timeout.keepalive");
+    if keepalive >= 0 {
+        let value = read_bounded_decimal(doc, keepalive, silly_client::PROXY_KEEPALIVE_MAX_MS);
+        if value < 0 {
+            return compile_error(result, doc, keepalive,
+                "proxy.timeout.keepalive requires a decimal integer from 0 through 2147483647 milliseconds");
+        }
+        settings.keepalive_timeout_ms = value;
+    }
+    if !read_on_off_flag(doc, id, "proxy.forward.close-connection",
+        "proxy.forward.close-connection requires ON or OFF", result,
+        settings.forward_close_connection) {
+            return false;
+        }
+    if !read_on_off_flag(doc, id, "proxy.preserve-host",
+        "proxy.preserve-host requires ON or OFF", result, settings.preserve_host) {
+            return false;
+        }
+    return read_on_off_flag(doc, id, "proxy.proxy-protocol",
+        "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol);
 }

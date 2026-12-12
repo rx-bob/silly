@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[46] = [
+const DIRECTIVES: DirectiveEntry[47] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -203,6 +203,11 @@ const DIRECTIVES: DirectiveEntry[46] = [
         name: "proxy.pools",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "proxy.preserve-host",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "proxy.preserve-x-forwarded-proto",

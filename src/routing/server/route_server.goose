@@ -208,8 +208,13 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
             route_captures(plan, selected.route_id, ctx.request.target)
         },
         prefix_attempt: entry.is_prefix,
-        endpoint_cache: ctx.endpoint_cache,
         prefix_suffix_start: selected.raw_suffix_start,
+        mount_prefix: if entry.is_prefix {
+            route_path(plan, selected.route_id)
+        } else {
+            ""
+        },
+        endpoint_cache: ctx.endpoint_cache,
         upstream_headers: if plan.upstream_rewrite_selections.len > 0 {
             let leaf = if entry.is_prefix {
                 header_rewrite_leaf(plan, entry.scope, -1, "")

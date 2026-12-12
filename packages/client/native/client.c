@@ -134,6 +134,7 @@ struct client_slot {
     struct backend_pool *backend;
     char *suffix;
     SillyPoolLease lease;
+    int64_t selected_member;
     int selection_needed;
     int selection_ready;
     int reuse_only;
@@ -1346,6 +1347,7 @@ static void client_reset_slot(struct client_slot *slot) {
     client_receipt_free(slot->receipt);
     memset(slot, 0, sizeof *slot);
     slot->status = C_FREE;
+    slot->selected_member = -1;
 }
 
 static void client_complete(struct client_slot *slot, int error, CURLcode code) {
@@ -2079,6 +2081,7 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
     }
     memset(slot, 0, sizeof *slot);
     slot->suffix = suffix;
+    slot->selected_member = -1;
     if (pool_id) {
         slot->backend = client_pool.backends[pool_id - 1];
         silly_pool_lease_init(&slot->lease);
@@ -2473,6 +2476,29 @@ int64_t silly_client_redirect_url(int64_t epoch, int64_t token, client_bytes out
         return -error;
     }
     return length;
+}
+
+int64_t silly_client_upstream_base(int64_t epoch, int64_t token, client_bytes output) {
+    if (output.len < 0 || (!output.data && output.len)) {
+        return -C_INVALID;
+    }
+    pthread_mutex_lock(&client_lock);
+    struct client_slot *slot = client_find(epoch, token);
+    int64_t result = -C_INVALID;
+    if (!slot) {
+        result = -C_STALE;
+    } else if (slot->backend && !slot->direct_backend && slot->selected_member >= 0 &&
+               slot->selected_member < slot->backend->count) {
+        size_t len = slot->backend->lengths[slot->selected_member];
+        if ((size_t)output.len < len) {
+            result = -C_LIMIT;
+        } else {
+            memcpy(output.data, slot->backend->urls + slot->backend->offsets[slot->selected_member], len);
+            result = (int64_t)len;
+        }
+    }
+    pthread_mutex_unlock(&client_lock);
+    return result;
 }
 
 int64_t silly_client_poll(int64_t epoch, int64_t token, client_ints fields) {

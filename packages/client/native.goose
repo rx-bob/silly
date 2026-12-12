@@ -46,6 +46,8 @@ extern fn silly_client_response(epoch: i64, token: i64, fields: i64[:]) -> i64;
 
 extern fn silly_client_redirect_url(epoch: i64, token: i64, output: u8[:]) -> i64;
 
+extern fn silly_client_upstream_base(epoch: i64, token: i64, output: u8[:]) -> i64;
+
 extern fn silly_client_abandon(epoch: i64, token: i64) -> i64;
 
 extern fn silly_client_take_informational(epoch: i64, token: i64, output: u8[:]) -> i64;
