@@ -110,6 +110,9 @@ static curl_socket_t backend_open_socket(
 }
 
 static void backend_remember(struct client_slot *slot) {
+    if (slot->h2_session_id > 0) {
+        return;
+    }
     curl_socket_t socket = CURL_SOCKET_BAD;
     if (!slot->backend || slot->lease.member < 0 || !slot->lease.grants ||
         curl_easy_getinfo(slot->easy, CURLINFO_ACTIVESOCKET, &socket) != CURLE_OK ||
@@ -187,6 +190,7 @@ static int64_t backend_next_expiry(void) {
 }
 
 static void backend_expire_idle(int64_t now_ms) {
+    client_h2_session_expire_idle(client_pool.h2_sessions, now_ms);
     if (!client_pool.idle_count) {
         return;
     }
@@ -300,7 +304,7 @@ static int backend_unix_socket_matches(curl_socket_t socket, const char *expecte
 static CURLcode backend_configure_transport(struct client_slot *slot) {
     CURL *easy = slot->easy;
     CURLcode code;
-    if (slot->tls_share_mode != CLIENT_TLS_SHARE_SESSION) {
+    if (slot->h2_session_id <= 0 && slot->tls_share_mode != CLIENT_TLS_SHARE_SESSION) {
         code = curl_easy_setopt(easy, CURLOPT_SHARE, slot->proxy_protocol ? NULL : slot->share);
         if (code != CURLE_OK) {
             return code;
@@ -325,7 +329,7 @@ static CURLcode backend_configure_transport(struct client_slot *slot) {
         }
     }
     long fresh = 1L;
-    if (slot->reuse_only && !slot->proxy_protocol) {
+    if ((slot->reuse_only || slot->h2_session_id > 0) && !slot->proxy_protocol) {
         fresh = 0L;
     }
     code = curl_easy_setopt(easy, CURLOPT_FRESH_CONNECT, fresh);
@@ -374,7 +378,8 @@ static void backend_trim_idle(void) {
 }
 
 static int backend_share_prepare(struct client_slot *slot) {
-    if (slot->proxy_protocol || slot->keepalive_timeout_ms == 0 || slot->share) {
+    if (slot->proxy_protocol || slot->keepalive_timeout_ms == 0 || slot->share ||
+        slot->http_version_mode != CLIENT_HTTP_VER_1_1) {
         return 1;
     }
     if (!slot->reuse_only) {

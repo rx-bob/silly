@@ -194,7 +194,7 @@ fn parse_status_digits(line: const u8[:], offset: i64) -> i32 {
     }
     let code = (line[offset] - '0') as i32 * 100
         + (line[offset + 1] - '0') as i32 * 10
-        + (line[offset + 2] - '0') as i32;
+        + (line[offset + 2] - '0');
     if code < 100 || code > 599 {
         return -1;
     }
