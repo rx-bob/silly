@@ -6,6 +6,7 @@ import std;
 
 import .backend_pool;
 import .header_forwarding;
+import .http2_policy;
 import .location_rewrite;
 import .proxy_protocol_v1;
 import .proxy_step;
@@ -154,6 +155,10 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
     if !resolved_tls.ok {
         return silly::ResponseError.InvalidLimits;
     }
+    let resolved_http2 = resolve_override_http2_options(options.http2);
+    if !resolved_http2.ok {
+        return silly::ResponseError.InvalidLimits;
+    }
     let sink = ctx.stream_start;
     guard sink else {
         return silly::ResponseError.InvalidState;
@@ -204,6 +209,7 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             proxy_protocol: options.proxy_protocol,
             proxy_header: proxy_header,
             tls: options.tls,
+            http2: options.http2,
             ..
         };
         match request.body_state {

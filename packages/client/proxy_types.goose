@@ -4,6 +4,7 @@ import silly from "../..";
 
 import .backend_pool;
 import .header_forwarding;
+import .http2_policy;
 import .location_rewrite;
 import .request;
 import .response;
@@ -39,6 +40,8 @@ struct ProxyOptions {
     location_rewrite: LocationRewriteOptions = LocationRewriteOptions {
     },
     tls: UpstreamTlsOptions = UpstreamTlsOptions {
+    },
+    http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
 }
 struct ProxyFailure {

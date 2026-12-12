@@ -68,3 +68,10 @@ extern fn silly_client_request_with_tls(owner: const i64[:], texts: const u8[:],
     body: const u8[:], options: const i64[:], tls: const i64[:]) -> i64;
 
 extern fn silly_client_upstream_tls_stats(epoch: i64, fields: i64[:]) -> i64;
+
+extern fn silly_client_http2_supported() -> i64;
+
+extern fn silly_client_upstream_http2_stats(epoch: i64, fields: i64[:]) -> i64;
+
+extern fn silly_client_request_with_policy(owner: const i64[:], texts: const u8[:], lengths: const i64[:],
+    body: const u8[:], options: const i64[:], policy: const i64[:]) -> i64;

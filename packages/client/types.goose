@@ -3,24 +3,9 @@ namespace silly_client;
 import quill from "../../vendors/quill";
 import silly from "../..";
 
-enum ClientError {
-    None,
-    Invalid,
-    Capacity,
-    Unsupported,
-    Dns,
-    Connect,
-    Tls,
-    Timeout,
-    Cancelled,
-    Reset,
-    Limit,
-    Protocol,
-    Internal,
-    Stale,
-    Busy,
-    Decoding,
-}
+import .errors;
+import .http2_policy;
+
 enum ClientStatus {
     Queued,
     Active,
@@ -117,6 +102,8 @@ struct ClientOptions {
     request_body_bytes_max: i64 = 64 * 1024 * 1024,
     tls: UpstreamTlsOptions = UpstreamTlsOptions {
     },
+    http2: UpstreamHttp2Options = UpstreamHttp2Options {
+    },
 }
 struct Client {
     epoch: i64 = 0,
@@ -170,6 +157,7 @@ struct ClientSnapshot {
     new_connections: i64 = 0,
     pauses: i64 = 0,
     informational_pending: i64 = 0,
+    http_version: ClientHttpVersion = ClientHttpVersion.Unknown,
     proxy_timing: silly::ProxyTimingFacts = silly::ProxyTimingFacts {
     },
 }

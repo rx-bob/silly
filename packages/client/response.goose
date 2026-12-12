@@ -7,6 +7,7 @@ import std;
 import.decoding;
 import.errors;
 import.forward_tokens;
+import.http2_policy;
 import.native;
 import.request;
 import.transport;
@@ -161,19 +162,11 @@ fn append_response_field(head: ClientResponse&, line: u8[:], transfer_coded: boo
 }
 
 fn response_status_line(line: u8[:], status: i32) -> bool {
-    if line.len < 12 || (line[..9] != "HTTP/1.0 " && line[..9] != "HTTP/1.1 ") {
-        return false;
-    }
     if status < 100 || status > 599 {
         return false;
     }
-    for index in 3 {
-        if line[9 + index] < '0' || line[9 + index] > '9' {
-            return false;
-        }
-    }
-    let code = (line[9] - '0') as i32 * 100 + (line[10] - '0') as i32 * 10 + (line[11] - '0');
-    return code == status && (line.len == 12 || line[12] == ' ') && response_header_value(line);
+    let code = parse_status_line_code(line);
+    return code == status && response_header_value(line);
 }
 
 fn response_raw_facts(raw: u8[:]) -> ResponseRawFacts {
@@ -491,9 +484,13 @@ fn take_informational(request: ClientRequest) -> ClientResponse {
         return ClientResponse {
         };
     }
-    if copied < 12 {
+    let end = find(raw[..copied], "\r\n");
+    if end < 10 {
         return response_error(ClientError.Protocol);
     }
-    let status = (raw[9] - '0') as i32 * 100 + (raw[10] - '0') as i32 * 10 + (raw[11] - '0');
+    let status = parse_status_line_code(raw[..end]);
+    if status < 100 {
+        return response_error(ClientError.Protocol);
+    }
     return parse_client_response(raw[..copied], status, false, false, true);
 }
