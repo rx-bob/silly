@@ -1,0 +1,143 @@
+require "LAWS"
+
+implement UpstreamTls
+  def init() : StepResult(UpstreamTls)
+    StepResult.accepted(UpstreamTls.new(
+      verify_peer: 1,
+      ca_id: 0,
+      cache_mode: 1,
+      capacity: 4096,
+      lifetime_ms: 86400000,
+      scope_id: 0,
+      entries_live: 0,
+      lookups: 0,
+      hits: 0,
+      misses: 0,
+      evictions: 0,
+      expiries: 0,
+      last_resumed: false,
+      last_lookup_performed: false,
+      last_verify_enforced: true
+    ))
+  end
+
+  on configure_root(verify_opt: Nat, ca_id: Nat, cache_opt: Nat, capacity: Nat, lifetime_ms: Nat, scope_id: Nat) do
+    guard verify_opt <= 2, :invalid_verify_opt
+    guard cache_opt <= 2, :invalid_cache_opt
+    guard capacity >= 1, :invalid_capacity
+    guard lifetime_ms >= 1, :invalid_lifetime
+
+    eff_verify = if verify_opt == 2 then 1 else verify_opt end
+    eff_cache = if cache_opt == 2 then 1 else cache_opt end
+    eff_cap = if cache_opt == 2 then 4096 else capacity end
+    eff_life = if cache_opt == 2 then 86400000 else lifetime_ms end
+
+    self.with(
+      verify_peer: eff_verify,
+      ca_id: ca_id,
+      cache_mode: eff_cache,
+      capacity: eff_cap,
+      lifetime_ms: eff_life,
+      scope_id: scope_id,
+      entries_live: 0,
+      last_verify_enforced: eff_verify == 1
+    )
+  end
+
+  on dispatch_request(is_https: Bool, verify_id: Nat, ca_id: Nat, cache_enabled: Bool, scope_id: Nat, origin_id: Nat, now_ms: Nat, keepalive_zero: Bool, same_partition_populated: Bool, entry_created_ms: Nat, at_capacity: Bool) do
+    lookup = should_lookup(is_https, cache_enabled, keepalive_zero)
+    expired = is_expired(is_https, cache_enabled, keepalive_zero, same_partition_populated, now_ms, entry_created_ms, self.lifetime_ms)
+    resumed = is_resumed(is_https, cache_enabled, keepalive_zero, same_partition_populated, now_ms, entry_created_ms, self.lifetime_ms)
+    need_insert = if resumed
+      false
+    elsif expired
+      true
+    else
+      lookup
+    end
+    evicted = will_evict(is_https, cache_enabled, keepalive_zero, same_partition_populated, at_capacity)
+    next_live = if will_grow(is_https, cache_enabled, keepalive_zero, same_partition_populated, at_capacity)
+      self.entries_live + 1
+    else
+      self.entries_live
+    end
+
+    self.with(
+      entries_live: next_live,
+      lookups: if lookup then self.lookups + 1 else self.lookups end,
+      hits: if resumed then self.hits + 1 else self.hits end,
+      misses: if need_insert then self.misses + 1 else self.misses end,
+      evictions: if evicted then self.evictions + 1 else self.evictions end,
+      expiries: if expired then self.expiries + 1 else self.expiries end,
+      last_resumed: resumed,
+      last_lookup_performed: lookup,
+      last_verify_enforced: verify_id == 1
+    )
+  end
+end
+
+proof :root_default_verify_enforced do |s,verify_opt,ca_id,cache_opt,capacity,lifetime_ms,scope_id| qed end
+proof :disabled_and_http_zero_lookup do |s,is_https,verify_id,ca_id,cache_enabled,scope_id,origin_id,now_ms,keepalive_zero,same_partition_populated,entry_created_ms,at_capacity|
+  if is_https
+    if cache_enabled
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :trust_and_scope_isolation do |s,is_https,verify_id,ca_id,cache_enabled,scope_id,origin_id,now_ms,keepalive_zero,same_partition_populated,entry_created_ms,at_capacity|
+  if same_partition_populated
+    qed
+  else
+    qed
+  end
+end
+proof :exclusive_ttl_expiry do |s,is_https,verify_id,ca_id,cache_enabled,scope_id,origin_id,now_ms,keepalive_zero,same_partition_populated,entry_created_ms,at_capacity|
+  if same_partition_populated
+    if is_https
+      if cache_enabled
+        if keepalive_zero
+          if now_ms >= entry_created_ms + s.lifetime_ms
+            qed
+          else
+            qed
+          end
+        else
+          qed
+        end
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :capacity_bound_preserved do |s,is_https,verify_id,ca_id,cache_enabled,scope_id,origin_id,now_ms,keepalive_zero,same_partition_populated,entry_created_ms,at_capacity|
+  if is_https
+    if cache_enabled
+      if keepalive_zero
+        if same_partition_populated
+          qed
+        elsif at_capacity
+          qed
+        else
+          qed
+        end
+      else
+        qed
+      end
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+proof :capacity_eviction_on_full do |s,is_https,verify_id,ca_id,cache_enabled,scope_id,origin_id,now_ms,keepalive_zero,same_partition_populated,entry_created_ms,at_capacity| qed end
+proof :keepalive_zero_resumes_when_valid do |s,is_https,verify_id,ca_id,cache_enabled,scope_id,origin_id,now_ms,keepalive_zero,same_partition_populated,entry_created_ms,at_capacity| qed end
