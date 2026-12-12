@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[54] = [
+const DIRECTIVES: DirectiveEntry[56] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -260,7 +260,17 @@ const DIRECTIVES: DirectiveEntry[54] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "proxy.timeout.io",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "proxy.timeout.keepalive",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.tunnel",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
     },

@@ -7,6 +7,8 @@ import backends.transfer;
 import client.http2_policy;
 import client.proxy;
 import client.proxy_types;
+import client.tunnel.handshake;
+import client.tunnel.tunnel;
 import silly.src.http.core.http_headers;
 import site;
 
@@ -85,7 +87,14 @@ fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & 
 }
 
 fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , action: SiteAction) {
-    let result = silly_client::proxy_response(ctx, silly_client::ProxyOptions {
+    if ctx.request.method == "CONNECT" && !action.tunnel {
+        let err = silly::respond_text(ctx, 405, "");
+        if err != silly::ResponseError.None {
+            silly::fail_response(ctx.response, err);
+        }
+        return;
+    }
+    let options = silly_client::ProxyOptions {
         client: ctx.app.client,
         pool: ctx.app.pools[action.pool],
         host: if action.preserve_host {
@@ -133,8 +142,14 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
         } else {
             silly_client::UpstreamExpect.Off
         },
+        tunnel_io_timeout_ms: action.tunnel_io_timeout_ms,
         ..
-    });
+    };
+    let result = if action.tunnel && silly_client::is_tunnel_request(ctx.request) {
+        silly_client::proxy_tunnel(ctx, options)
+    } else {
+        silly_client::proxy_response(ctx, options)
+    };
     if result != silly::ResponseError.None {
         silly::fail_response(ctx.response, result);
     }

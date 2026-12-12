@@ -771,6 +771,30 @@ peer closure can retire it earlier; after expiry the worker closes it even
 when no later request arrives. This setting does not change the client's
 `idle_timeout_ms`, which limits progress while a transfer is active.
 
+`proxy.timeout.io` sets the I/O idle timeout in milliseconds for active tunnel
+and proxy transfers (`1` through `2,147,483,647`, default `30000`). It
+propagates into `ClientOptions.idle_timeout_ms` and route-level
+`ProxyOptions.tunnel_io_timeout_ms` across global, host, and path scopes
+(`Path > Host > Global` inheritance; rejected in `extension` blocks).
+
+`proxy.tunnel` accepts case-insensitive `ON` or `OFF` and defaults to `OFF`
+across global, host, and path scopes (`Path > Host > Global` inheritance;
+rejected in `extension` blocks). When `proxy.tunnel` is `OFF` on a route,
+`CONNECT` requests receive `405` and hop-by-hop `Upgrade` / `Connection`
+headers are stripped before forwarding. When at least one proxy route sets
+`proxy.tunnel: ON`, `silly-server` automatically enables
+`ServerOptions.tunnel` (`enabled: true`, bounded `max_tunnels` sized within
+connection and file-descriptor budgets) and
+`Http2Limits.enable_connect_protocol = true`, and routes HTTP/1.1 `CONNECT`,
+HTTP/1.1 `GET` with `Upgrade: websocket`, HTTP/2 `CONNECT`, and HTTP/2 Extended
+`CONNECT` (`:protocol: websocket`) through `silly_client::proxy_tunnel`. When
+all routes leave `proxy.tunnel: OFF`, both `ServerOptions.tunnel.enabled` and
+`Http2Limits.enable_connect_protocol` remain `false` with zero tunnel slot or
+descriptor overhead. Note the explicit upstream compatibility gap: downstream
+accepts both HTTP/1.1 and HTTP/2 `CONNECT` / Extended `CONNECT`, while upstream
+tunnel handshakes dial HTTP/1.1 (TCP or TLS) rather than opening an upstream
+HTTP/2 `CONNECT` stream.
+
 `proxy.forward.close-connection` accepts case-insensitive `ON` or `OFF` and
 defaults to `OFF`. When enabled, an explicit `Connection: close` token on the
 final upstream HTTP/1 response makes the server finish the downstream response

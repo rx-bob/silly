@@ -27,6 +27,8 @@ root struct PreparedSite {
     backend_members: BackendMemberConfig[>..] = [],
     backend_bytes: u8[>..] = [],
     proxy_actions: i64 = 0,
+    tunnel_enabled: bool = false,
+    tunnel_io_timeout_ms: i64 = 30000,
     proxy_header_commands: silly::HeaderRewriteCommand[>..] = [],
     proxy_header_bytes: u8[>..] = [],
     tickets: TicketSettings = TicketSettings {
@@ -168,20 +170,40 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
         accepts_per_turn: accepts_per_turn,
         ..
     };
-    configure_site_protocols(options, prepared.proxy_actions > 0, prepared.tls_context.handle != 0);
+    configure_site_protocols(options, prepared.proxy_actions > 0, prepared.tls_context.handle != 0,
+        prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
     return options;
 }
 
-fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure: bool) {
+fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure: bool,
+    tunnel_enabled: bool = false, tunnel_io_timeout_ms: i64 = 30000) {
     if proxy {
         options.tls_provider = 0;
+        var h2_limits = silly::Http2Limits {
+        };
+        if tunnel_enabled {
+            h2_limits.enable_connect_protocol = true;
+            var max_tunnels = options.connections_max;
+            let poll_room = silly_transport::POLL_MAX - options.connections_max - 5;
+            if poll_room < max_tunnels {
+                max_tunnels = poll_room;
+            }
+            if max_tunnels < 0 {
+                max_tunnels = 0;
+            }
+            options.tunnel = silly::TunnelOptions {
+                enabled: true,
+                max_tunnels: max_tunnels,
+                io_timeout_ms: tunnel_io_timeout_ms,
+            };
+        }
         options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
             tls_provider: if secure {
                 silly_tls::dispatch_http2()
             } else {
                 0
             },
-            ..
+            limits: h2_limits,
         };
     }
 }
@@ -202,7 +224,8 @@ fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::Serve
     if config.tls_enabled {
         options.tls_provider = silly_tls::dispatch();
         options.tls_context = 1;
-        configure_site_protocols(options, prepared.proxy_actions > 0, true);
+        configure_site_protocols(options, prepared.proxy_actions > 0, true,
+            prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
     }
     return options;
 }
@@ -227,10 +250,12 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
         let unix = config.listen_kind == ListenKind.Unix;
         let listeners = listener_budget(unix, config.has_address, config.address);
         let roots = config.actions.len - config.proxy_actions;
-        var budget = configured_descriptor_budget(static_site_options(prepared, config), roots,
+        let site_opts = static_site_options(prepared, config);
+        var budget = configured_descriptor_budget(site_opts, roots,
             listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
-            + backend_descriptor_count(config));
+            + backend_descriptor_count(config)
+            + (if site_opts.tunnel.enabled { site_opts.tunnel.max_tunnels } else { 0 }));
         if inherited > 0 {
             budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
                 prepared.ticket_inherited);
@@ -320,6 +345,22 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
 
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {
     prepared.proxy_actions = config.proxy_actions;
+    var tunnel_enabled = false;
+    var tunnel_io_timeout_ms: i64 = 0;
+    for action in config.actions {
+        if action.pool >= 0 && action.tunnel {
+            tunnel_enabled = true;
+            if action.tunnel_io_timeout_ms > tunnel_io_timeout_ms {
+                tunnel_io_timeout_ms = action.tunnel_io_timeout_ms;
+            }
+        }
+    }
+    prepared.tunnel_enabled = tunnel_enabled;
+    prepared.tunnel_io_timeout_ms = if tunnel_io_timeout_ms > 0 {
+        tunnel_io_timeout_ms
+    } else {
+        30000
+    };
     prepared.response_identity = prepared_response_identity(config);
     prepared.tickets = config.tickets;
     if config.tls_enabled && config.tickets.enabled && config.tickets.store_file {

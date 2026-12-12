@@ -175,6 +175,8 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             pool: index,
             mark: config_mark(doc, proxy),
             keepalive_timeout_ms: settings.keepalive_timeout_ms,
+            tunnel: settings.tunnel,
+            tunnel_io_timeout_ms: settings.tunnel_io_timeout_ms,
             expect: settings.expect,
             forward_close_connection: settings.forward_close_connection,
             preserve_host: settings.preserve_host,
@@ -205,6 +207,19 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
         }
         settings.keepalive_timeout_ms = value;
     }
+    let io_timeout = member(doc, id, "proxy.timeout.io");
+    if io_timeout >= 0 {
+        let value = read_bounded_decimal(doc, io_timeout, 2147483647);
+        if value < 1 {
+            return compile_error(result, doc, io_timeout,
+                "proxy.timeout.io requires a decimal integer from 1 through 2147483647 milliseconds");
+        }
+        settings.tunnel_io_timeout_ms = value;
+    }
+    if !read_on_off_flag(doc, id, "proxy.tunnel",
+        "proxy.tunnel requires ON or OFF", result, settings.tunnel) {
+            return false;
+        }
     if !read_on_off_flag(doc, id, "proxy.expect",
         "proxy.expect requires ON or OFF", result, settings.expect) {
             return false;
