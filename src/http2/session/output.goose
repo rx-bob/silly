@@ -3,6 +3,8 @@ namespace silly;
 import src.http2.session.streams;
 import src.http2.session.windows;
 import src.http2.wire.frames;
+import src.tunnel.tunnel_h2;
+import src.tunnel.tunnel_types;
 
 const H2_FRAME_PAYLOAD = 16384;
 
@@ -67,6 +69,45 @@ fn h2_offer_data(offer: H2WriteOffer&, connection: H2Window&, stream: H2StreamSl
     return true;
 }
 
+fn h2_offer_tunnel_data(offer: H2WriteOffer&, connection: H2Window&, stream: H2StreamSlot&,
+    ring: TunnelRing&, amount: i64, end_stream: bool) -> bool {
+    if stream.phase == H2StreamPhase.Free || stream.phase == H2StreamPhase.HalfClosedLocal
+        || !h2_offer_empty(offer) || amount < 0 || amount > H2_FRAME_PAYLOAD
+        || amount > tunnel_ring_len(ring) || !h2_reserve_data(connection, stream.window, amount) {
+        return false;
+    }
+    let flags: u8 = if end_stream {
+        1
+    } else {
+        0
+    };
+    let started = h2_offer_start(offer, 0, flags, stream.key.stream_id, "");
+    assert(started);
+    let encoded = http2_wire::encode_frame_header_bytes(offer.bytes[..9], http2_wire::FrameHeader {
+            payload_bytes: amount,
+            kind: 0,
+            flags: flags,
+            stream_id: stream.key.stream_id,
+        });
+    assert(encoded == http2_wire::FrameError.None);
+    let first = tunnel_ring_readable_first(ring);
+    let first_len = min(first.len, amount);
+    for index in first_len {
+        offer.bytes[9 + index] = first[index];
+    }
+    let second_len = amount - first_len;
+    if second_len > 0 {
+        let second = tunnel_ring_readable_second(ring);
+        for index in second_len {
+            offer.bytes[9 + first_len + index] = second[index];
+        }
+    }
+    offer.length = amount + 9;
+    offer.stream = stream.key;
+    tunnel_ring_consume(ring, amount);
+    return true;
+}
+
 fn h2_offer_progress(offer: H2WriteOffer&, count: i64) -> i64 {
     if count < 0 || count > offer.length - offer.sent {
         return -1;
@@ -89,6 +130,9 @@ fn h2_schedule_slot(owner: H2OwnerStorage&, session: H2ConnectionState&, index: 
     let head_end = request.header_block.len - request.terminal_bytes;
     if !request.header_started || request.header_sent < head_end {
         return h2_schedule_response_head(session, request, stream.key, head_end);
+    }
+    if stream.mode == H2StreamMode.Tunnel {
+        return h2_tunnel_schedule_slot(owner, session, stream);
     }
     if request.timing_pending && request.output_finished && request.response_sent == request.response_count {
         h2_freeze_timing(request, session.settings.max_header_list_size);

@@ -54,6 +54,7 @@ fn tunnel_allocate_slot(tunnels: TunnelStorage&, connection_index: i64, generati
             slot.us_eof = false;
             slot.ds_write_shutdown = false;
             slot.us_write_shutdown = false;
+            slot.us_read_armed = true;
             slot.last_progress_ms = now;
             slot.lease_id = 0;
             return index;
@@ -90,6 +91,7 @@ fn tunnel_release_slot(tunnels: TunnelStorage&, slot_index: i64) {
     slot.us_eof = false;
     slot.ds_write_shutdown = false;
     slot.us_write_shutdown = false;
+    slot.us_read_armed = true;
     slot.last_progress_ms = 0;
     slot.lease_id = 0;
 }

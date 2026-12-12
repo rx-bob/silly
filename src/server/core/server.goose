@@ -263,6 +263,7 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
         http2: copy(http2),
         ..
     };
+    storage.http2.tunnels .= storage.tunnels;
     return run_owner_loop(storage, options, listeners, wake, driver, O, Loop);
 }
 

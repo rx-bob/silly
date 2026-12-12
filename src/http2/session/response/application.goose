@@ -17,6 +17,9 @@ import src.response.response;
 import src.runtime.core.runtime_control;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
+import src.tunnel.tunnel;
+import src.tunnel.tunnel_h2;
+import src.tunnel.tunnel_types;
 
 struct H2ApplicationRequest {
     key: H2StreamKey,
@@ -108,7 +111,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     var queued_outcome = ExecutionOutcome.None;
     if request.admission.status == 0 && request.policy.error == ResponseError.None
         && !request.policy.method_not_allowed && request.policy.cors.early_status == 0
-        && request.admission.execution_lane >= 0 {
+        && request.admission.execution_lane >= 0 && parsed.method != "CONNECT" {
         queued_outcome = h2_queue_execution(driver, owner, session, key);
         request.completion.execution = queued_outcome;
         if queued_outcome == ExecutionOutcome.Queued {
@@ -158,32 +161,59 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         bytes: h2_informational_payload(owner, app.key.slot),
         rewrite_early: response_policy.rewrite_early,
     };
+    var tunnel_accept = TunnelAccept {
+    };
+    response.tunnel_accept .= tunnel_accept;
     let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
     if !allowed {
+        release_tunnel_accept(tunnel_accept);
         return false;
     }
     if park_h2_prefix_reply(driver, owner, app.key, turn) {
+        release_tunnel_accept(tunnel_accept);
         return true;
     }
     var failure = result;
     if failure.kind != ResponseFailureKind.None {
+        release_tunnel_accept(tunnel_accept);
         E(response, h2_application_reply_prepare_recovery(response, request, turn, failure));
     }
     let cap = turn.options.response_head_bytes_max;
     let deferred_identity = identity_deferred(driver, response);
     if response_failure(response, driver_streaming(driver)).error != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
     if !deferred_identity && apply_response_policy(response, response_policy) != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
     if !deferred_identity && apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
     if !deferred_identity
         && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
+    if tunnel_accept.selected && response.status < 300 && app.request.method == "CONNECT" {
+        if !h2_stage_buffered_response(owner, session, app.key, response, app.request.method, H2StageTiming {
+                cap: cap,
+                ..
+            }) {
+            release_tunnel_accept(tunnel_accept);
+            return h2_minimal_error(owner, session, app.key, turn.options, 500);
+        }
+        if !h2_tunnel_enter(owner, session, app.key, tunnel_accept, turn.now) {
+            release_tunnel_accept(tunnel_accept);
+            request.header_block.clear();
+            request.response_ready = false;
+            return h2_minimal_error(owner, session, app.key, turn.options, 503);
+        }
+        return true;
+    }
+    release_tunnel_accept(tunnel_accept);
     let staged = if response.mode == ResponseBodyMode.Stream {
         h2_stage_stream_response(driver, owner, session, response, H2StreamStage {
                 key: app.key,

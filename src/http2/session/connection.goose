@@ -15,6 +15,8 @@ import src.http2.session.streams;
 import src.http2.wire.frames;
 import src.http2.wire.settings;
 import src.server.proxy_protocol.types;
+import src.tunnel.tunnel_h2;
+import src.tunnel.tunnel_types;
 
 const H2_HEADER_BLOCK_MAX = 32768;
 const H2_CONTROL_CAP = 64;
@@ -199,6 +201,7 @@ fn reset_h2_request_slot(request: H2RequestSlot&) {
 let EMPTY_H2_CONNECTIONS: H2ConnectionState[0] = [];
 let EMPTY_H2_REQUESTS: H2RequestSlot[0] = [];
 let EMPTY_H2_BYTES: u8[0] = [];
+var EMPTY_H2_EVENTS: i32[0] = [];
 
 struct H2OwnerStorage {
     identity: ResponseIdentityOptions = ResponseIdentityOptions {
@@ -211,6 +214,7 @@ struct H2OwnerStorage {
     informational_payload: u8[:] = EMPTY_H2_BYTES,
     test_observations: i64 = 0,
     dispatches_left: i64 = -1,
+    tunnels: TunnelStorage? = null,
     streams: H2StreamOwner = H2StreamOwner {
     },
 }
@@ -223,6 +227,7 @@ struct H2Turn {
     now: i64 = 0,
     dispatched: i64 = 0,
     timing_stamp: i64 = -1,
+    tunnel_events: i32[:] = EMPTY_H2_EVENTS,
 }
 
 fn h2_request_payload(owner: H2OwnerStorage&, slot: i64) -> u8[:] {
@@ -338,8 +343,13 @@ fn h2_slot_ready(owner: H2OwnerStorage&, session: H2ConnectionState&, index: i64
         return false;
     }
     let head_end = request.header_block.len - request.terminal_bytes;
-    return request.header_sent < head_end || !request.header_started
-        || (request.timing_pending && request.output_finished && request.response_sent == request.response_count)
+    if request.header_sent < head_end || !request.header_started {
+        return true;
+    }
+    if stream.mode == H2StreamMode.Tunnel {
+        return h2_tunnel_slot_ready(owner, session, stream);
+    }
+    return (request.timing_pending && request.output_finished && request.response_sent == request.response_count)
         || (request.terminal_bytes > 0 && request.output_finished
         && request.response_sent == request.response_count && request.header_sent < request.header_block.len)
         || (request.stream_output && request.output_finished && request.response_sent == request.response_count)
@@ -419,6 +429,9 @@ fn h2_peer_waiting(owner: H2OwnerStorage&, session: H2ConnectionState&) -> bool 
         let stream .= owner.streams.slots[key.slot];
         if request.cancelled || request.completion.execution == ExecutionOutcome.Queued {
             continue;
+        }
+        if stream.mode == H2StreamMode.Tunnel {
+            return true;
         }
         if stream.phase == H2StreamPhase.HalfClosedLocal
             || (stream.phase == H2StreamPhase.Open && !request.pending

@@ -8,6 +8,7 @@ import src.http2.session.responses;
 import src.http2.wire.frames;
 import src.http2.wire.settings;
 import src.observability.status.counters;
+import src.tunnel.tunnel_h2;
 
 fn h2_reset_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, id: i64,
     error: i64, driver: D&, hooks: HookState&) {
@@ -40,6 +41,10 @@ fn h2_deliver_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionS
             },
             ..
         });
+    if stream.mode == H2StreamMode.Tunnel {
+        h2_tunnel_deliver_end(owner, session, key, turn, driver, O);
+        return;
+    }
     let head = h2_request_head(request.headers, session.limits.enable_connect_protocol);
     if head.has_length && head.parsed.content_length != request.request_received {
         h2_reset_request(owner, session, key.stream_id, 1, driver, turn.hooks, O);
@@ -160,8 +165,10 @@ fn h2_open_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
         h2_fail(session, 2);
         return;
     }
-    if (early || (request.admission.streamed && driver_streaming(driver)))
-        && !h2_dispatch_request(owner, session, key, turn, driver, !early, H, E, O) {
+    let head_meta = h2_request_head(request.headers, session.limits.enable_connect_protocol);
+    let is_connect = head_meta.parsed.method == "CONNECT";
+    if (early || (request.admission.streamed && driver_streaming(driver)) || (!ended && is_connect))
+        && !h2_dispatch_request(owner, session, key, turn, driver, !early && !is_connect, H, E, O) {
         h2_reset_request(owner, session, key.stream_id, 1, driver, turn.hooks, O);
         return;
     }
@@ -267,8 +274,9 @@ fn h2_handle_data<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState
     let key = h2_stream_find(owner.streams, session.streams.slot, session.generation, id);
     if key.slot < 0 || (owner.streams.slots[key.slot].phase != H2StreamPhase.Open
         && owner.streams.slots[key.slot].phase != H2StreamPhase.HalfClosedLocal)
-        || owner.requests[key.slot].cancelled {
-        h2_restore_connection_credit(session);
+        || owner.requests[key.slot].cancelled
+        || h2_tunnel_ds_eof(owner, owner.streams.slots[key.slot]) {
+        h2_tunnel_restore_connection_credit(owner, session);
         if !h2_control_code(session, 3, id, 5) {
             h2_fail(session, 2);
         }
@@ -276,7 +284,7 @@ fn h2_handle_data<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState
     }
     let stream .= owner.streams.slots[key.slot];
     if !h2_receive_stream_data(stream.window, frame.payload.len) {
-        h2_restore_connection_credit(session);
+        h2_tunnel_restore_connection_credit(owner, session);
         h2_reset_request(owner, session, id, 3, driver, turn.hooks, O);
         return;
     }
@@ -291,15 +299,26 @@ fn h2_handle_data<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState
         end -= frame.payload[0];
     }
     let request .= owner.requests[key.slot];
-    let body = h2_request_payload(owner, key.slot);
     let amount = end - start;
+    if stream.mode == H2StreamMode.Tunnel {
+        request.request_received += amount;
+        if !h2_tunnel_receive_data(owner, session, stream, frame.payload[start..end]) {
+            h2_fail(session, 3);
+            return;
+        }
+        if (frame.header.flags & 1) != 0 {
+            h2_deliver_request(owner, session, key, turn, driver, H, E, O);
+        }
+        return;
+    }
+    let body = h2_request_payload(owner, key.slot);
     if amount > request.admission.cap - request.request_received {
-        h2_restore_connection_credit(session);
+        h2_tunnel_restore_connection_credit(owner, session);
         h2_reset_request(owner, session, id, 11, driver, turn.hooks, O);
         return;
     }
     request.request_received += amount;
-    if !h2_stage_received_data(request, body, stream, session, frame.payload[start..end], frame.payload.len) {
+    if !h2_stage_received_data(owner, request, body, stream, session, frame.payload[start..end], frame.payload.len) {
         h2_fail(session, 2);
         return;
     }
@@ -308,8 +327,8 @@ fn h2_handle_data<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState
     }
 }
 
-fn h2_stage_received_data(request: H2RequestSlot&, body: u8[:], stream: H2StreamSlot&,
-    session: H2ConnectionState&, data: u8[:], payload_bytes: i64) -> bool {
+fn h2_stage_received_data(owner: H2OwnerStorage&, request: H2RequestSlot&, body: u8[:],
+    stream: H2StreamSlot&, session: H2ConnectionState&, data: u8[:], payload_bytes: i64) -> bool {
     let amount = data.len;
     if payload_bytes < amount {
         return false;
@@ -332,7 +351,7 @@ fn h2_stage_received_data(request: H2RequestSlot&, body: u8[:], stream: H2Stream
         copy_server_bytes(body[request.request_count..], data);
         request.request_count += amount;
         h2_update_stream_credit(session, stream, request);
-        h2_restore_connection_credit(session);
+        h2_tunnel_restore_connection_credit(owner, session);
         return true;
     }
     if !request.admission.streamed && !request.discard_body {
@@ -343,7 +362,7 @@ fn h2_stage_received_data(request: H2RequestSlot&, body: u8[:], stream: H2Stream
         request.request_count += amount;
     }
     h2_update_stream_credit(session, stream, request);
-    h2_restore_connection_credit(session);
+    h2_tunnel_restore_connection_credit(owner, session);
     return true;
 }
 
@@ -359,6 +378,7 @@ fn h2_handle_window<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, f
                     3
                 });
         } else {
+            h2_tunnel_sync_read_arm(owner, session);
             h2_refresh_connection(owner, session);
         }
         return;
@@ -375,6 +395,7 @@ fn h2_handle_window<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, f
                 3
             }, driver, hooks, O);
     } else if key.slot >= 0 {
+        h2_tunnel_sync_read_arm(owner, session);
         h2_mark_ready(owner, session, key);
     }
 }
@@ -394,6 +415,7 @@ fn h2_apply_window_settings(owner: H2OwnerStorage&, session: H2ConnectionState&,
         }
         session.streams.initial_send = next;
     }
+    h2_tunnel_sync_read_arm(owner, session);
     h2_refresh_connection(owner, session);
     return true;
 }
@@ -483,6 +505,13 @@ fn h2_handle_frame<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
         } else if control.goaway_received {
             session.streams.peer_goaway = true;
             session.peer_last_stream_id = min(session.peer_last_stream_id, control.goaway_last_stream_id);
+            let live = session.live_keys;
+            for key in live {
+                if key.stream_id > session.peer_last_stream_id && h2_stream_current(owner.streams, key)
+                    && owner.streams.slots[key.slot].mode == H2StreamMode.Tunnel {
+                    h2_complete_request(owner, session, key, driver, turn.hooks, TransferOutcome.Cancelled, O);
+                }
+            }
         }
     }
 }

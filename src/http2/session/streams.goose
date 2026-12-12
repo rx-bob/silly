@@ -11,6 +11,11 @@ enum H2StreamPhase {
     HalfClosedLocal,
 }
 
+enum H2StreamMode {
+    Normal,
+    Tunnel,
+}
+
 struct H2StreamKey {
     connection_slot: i64 = -1,
     connection_generation: u64 = 0,
@@ -24,6 +29,8 @@ struct H2StreamSlot {
     },
     active_index: i64 = -1,
     phase: H2StreamPhase = H2StreamPhase.Free,
+    mode: H2StreamMode = H2StreamMode.Normal,
+    tunnel_index: i64 = -1,
     window: H2Window = H2Window {
     },
 }
@@ -146,6 +153,8 @@ fn h2_stream_open(owner: H2StreamOwner&, connection: H2StreamConnection&,
         slot.key = key;
         slot.active_index = owner.active_slots.len;
         slot.phase = H2StreamPhase.Open;
+        slot.mode = H2StreamMode.Normal;
+        slot.tunnel_index = -1;
         slot.window = H2Window {
             send: connection.initial_send,
             ..
@@ -166,6 +175,8 @@ fn h2_stream_release(owner: H2StreamOwner&, connection: H2StreamConnection&, key
         return false;
     }
     owner.slots[key.slot].phase = H2StreamPhase.Free;
+    owner.slots[key.slot].mode = H2StreamMode.Normal;
+    owner.slots[key.slot].tunnel_index = -1;
     let active_index = owner.slots[key.slot].active_index;
     assert(active_index >= 0);
     assert(active_index < owner.active_slots.len);

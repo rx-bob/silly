@@ -45,7 +45,7 @@ fn tunnel_us_interest(slot: TunnelSlot&) -> i32 {
         };
     }
     var interest: i32 = 0;
-    let can_read = !slot.us_eof && tunnel_ring_free(slot.us_to_ds) > 0;
+    let can_read = slot.us_read_armed && !slot.us_eof && tunnel_ring_free(slot.us_to_ds) > 0;
     if can_read {
         interest |= silly_transport::READ;
     }
@@ -78,7 +78,8 @@ fn tunnel_input_pending(tunnels: TunnelStorage&, connection: Connection&) -> boo
         return true;
     }
     if slot.connect_phase == TunnelConnectPhase.Connected && slot.us_tls_session != 0
-        && slot.us_tls_want == 0 && !slot.us_eof && tunnel_ring_free(slot.us_to_ds) > 0
+        && slot.us_tls_want == 0 && slot.us_read_armed && !slot.us_eof
+        && tunnel_ring_free(slot.us_to_ds) > 0
         && silly_transport::silly_native_tls_pending(slot.us_tls_provider, slot.us_tls_session) > 0 {
         return true;
     }
@@ -310,7 +311,7 @@ fn tunnel_read_ds(connection: Connection&, slot: TunnelSlot&, budget: i64,
 }
 
 fn tunnel_read_us(slot: TunnelSlot&, budget: i64, progress: bool&) -> i64 {
-    if slot.connect_phase != TunnelConnectPhase.Connected {
+    if slot.connect_phase != TunnelConnectPhase.Connected || !slot.us_read_armed {
         return 0;
     }
     var read_bytes: i64 = 0;

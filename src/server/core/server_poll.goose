@@ -10,6 +10,7 @@ import src.server.connection.connection_deadlines;
 import src.server.core.server_loop;
 import src.server.core.server_options;
 import src.tunnel.tunnel_io;
+import src.tunnel.tunnel_types;
 
 fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, wake: silly_transport::Descriptor) {
     storage.fds[0] = listener.fd;
@@ -55,6 +56,20 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
             };
             if h2_output_ready(storage.http2, session) {
                 storage.interests[index + 2] |= silly_transport::WRITE;
+            }
+            for key in session.live_keys {
+                if !h2_stream_current(storage.http2.streams, key) {
+                    continue;
+                }
+                let stream .= storage.http2.streams.slots[key.slot];
+                if stream.mode == H2StreamMode.Tunnel && stream.tunnel_index >= 0
+                    && stream.tunnel_index < storage.tunnels.slots.len {
+                    let slot .= storage.tunnels.slots[stream.tunnel_index];
+                    if slot.active {
+                        storage.fds[tunnel_base + stream.tunnel_index] = slot.upstream.fd;
+                        storage.interests[tunnel_base + stream.tunnel_index] = tunnel_us_interest(slot);
+                    }
+                }
             }
         }
         if connection.tls_session != 0 && connection.tls_want != 0
@@ -266,6 +281,19 @@ fn server_connection_wait_ms_with_work(storage: ServerStorage&, options: ServerO
     if session.write_progress_ms >= 0 && h2_output_ready(storage.http2, session) {
         wait = min(wait, timeout_remaining(now, session.write_progress_ms, options.write_timeout_ms));
     }
+    for key in session.live_keys {
+        if !h2_stream_current(storage.http2.streams, key) {
+            continue;
+        }
+        let stream .= storage.http2.streams.slots[key.slot];
+        if stream.mode == H2StreamMode.Tunnel && stream.tunnel_index >= 0
+            && stream.tunnel_index < storage.tunnels.slots.len {
+            let slot .= storage.tunnels.slots[stream.tunnel_index];
+            if slot.active {
+                wait = min(wait, timeout_remaining(now, slot.last_progress_ms, options.tunnel.io_timeout_ms));
+            }
+        }
+    }
     return wait;
 }
 
@@ -276,6 +304,22 @@ fn owner_input_pending(storage: ServerStorage&, index: i64) -> bool {
     }
     if connection.h2_active {
         let session .= storage.http2.connections[index];
+        for key in session.live_keys {
+            if !h2_stream_current(storage.http2.streams, key) {
+                continue;
+            }
+            let stream .= storage.http2.streams.slots[key.slot];
+            if stream.mode == H2StreamMode.Tunnel && stream.tunnel_index >= 0
+                && stream.tunnel_index < storage.tunnels.slots.len {
+                let slot .= storage.tunnels.slots[stream.tunnel_index];
+                if slot.active && slot.connect_phase == TunnelConnectPhase.Connected
+                    && slot.us_tls_session != 0 && slot.us_tls_want == 0 && slot.us_read_armed
+                    && !slot.us_eof && tunnel_ring_free(slot.us_to_ds) > 0
+                    && silly_transport::silly_native_tls_pending(slot.us_tls_provider, slot.us_tls_session) > 0 {
+                    return true;
+                }
+            }
+        }
         if h2_pending_ready(storage.http2, session) {
             return true;
         }

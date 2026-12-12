@@ -308,6 +308,7 @@ fn service_protocol_connection<D, H, E, O>(storage: ServerStorage&, options: Ser
             staging: buffers.staging,
             events: events,
             now: now,
+            tunnel_events: storage.events[2 + storage.connections.len..],
         };
         service_h2_connection(storage.http2, connection, turn, driver, H, E, O);
         return true;
@@ -464,6 +465,22 @@ fn connection_expired(storage: ServerStorage&, options: ServerOptions, index: i6
 
 fn tunnel_ready_event(storage: ServerStorage&, index: i64) -> bool {
     let connection .= storage.connections[index];
+    if connection.h2_active {
+        let session .= storage.http2.connections[index];
+        for key in session.live_keys {
+            if !h2_stream_current(storage.http2.streams, key) {
+                continue;
+            }
+            let stream .= storage.http2.streams.slots[key.slot];
+            if stream.mode == H2StreamMode.Tunnel && stream.tunnel_index >= 0
+                && stream.tunnel_index < storage.tunnels.slots.len {
+                if storage.events[2 + storage.connections.len + stream.tunnel_index] != 0 {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
     if connection.phase != ConnectionPhase.Tunnel {
         return false;
     }

@@ -58,6 +58,7 @@ struct TunnelSlot {
     us_eof: bool = false,
     ds_write_shutdown: bool = false,
     us_write_shutdown: bool = false,
+    us_read_armed: bool = true,
     last_progress_ms: i64 = 0,
     lease_id: i64 = 0,
 }

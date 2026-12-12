@@ -192,6 +192,27 @@ fn match_connect_route<R>(plan: RoutePlan<R>, scope: i64, target: u8[:]) -> Rout
             scope: scope,
         };
     }
+    if target.len > 0 && target[0] == '/' {
+        let path = route_request_path(target);
+        let check = route_request_check(path, plan.limits);
+        if check != RouteMatchResult.Matched {
+            return RouteMatch {
+                result: check,
+                scope: scope,
+            };
+        }
+        if !plan.allow_connect {
+            return RouteMatch {
+                result: RouteMatchResult.MethodNotAllowed,
+                scope: scope,
+            };
+        }
+        var result = route_select(plan, scope, "CONNECT", path);
+        if result.route_id >= 0 && plan.entries[result.route_id].captures > plan.limits.captures_max {
+            result.result = RouteMatchResult.CaptureLimit;
+        }
+        return result;
+    }
     var parsed = ParsedHead {
         method: "CONNECT",
         target: target,
