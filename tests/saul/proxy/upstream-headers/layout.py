@@ -8,6 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
 BASE_COMMIT = "39686f3"
+CAND_COMMIT = "301c52c"
 
 PROBE = """import client from "./packages/client";
 import quill from "./vendors/quill";
@@ -111,20 +112,24 @@ def check_etiquette() -> None:
     print(f"etiquette checks passed ({len(TOUCHED_GOOSE)} files, {len(DIRS_CHECK)} dirs)")
 
 
+def checkout_tree(work: Path, name: str, commit: str) -> Path:
+    dest = work / name
+    dest.mkdir()
+    archive = work / f"{name}.tar"
+    with archive.open("wb") as stream:
+        subprocess.run(["git", "archive", commit], cwd=ROOT, stdout=stream, check=True)
+    subprocess.run(["tar", "-xf", str(archive), "-C", str(dest)], check=True)
+    shutil.copytree(ROOT / "vendors/quill", dest / "vendors/quill",
+                    dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
+    return dest
+
+
 def main() -> None:
     check_etiquette()
     with tempfile.TemporaryDirectory(prefix="silly-uh-layout-", dir=Path.home()) as d:
         work = Path(d)
-        base = work / "base"
-        base.mkdir()
-        archive = work / "base.tar"
-        with archive.open("wb") as stream:
-            subprocess.run(["git", "archive", BASE_COMMIT], cwd=ROOT, stdout=stream, check=True)
-        subprocess.run(["tar", "-xf", str(archive), "-C", str(base)], check=True)
-        shutil.copytree(ROOT / "vendors/quill", base / "vendors/quill",
-                        dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
-        cand = work / "cand"
-        shutil.copytree(ROOT, cand, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        base = checkout_tree(work, "base", BASE_COMMIT)
+        cand = checkout_tree(work, "cand", CAND_COMMIT)
         before = measure(base, work / "base.c")
         after = measure(cand, work / "cand.c")
         for _, label, max_delta in NAMES:

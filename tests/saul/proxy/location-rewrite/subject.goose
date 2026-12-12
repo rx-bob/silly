@@ -74,6 +74,40 @@ fn has_double_slash_path(url: u8[:]) -> bool {
     return find(url[start..], "//") >= 0;
 }
 
+fn update_projected_state(state: ProjectedState&, tc: TraceCase, out_loc: u8[:], rewritten: bool, calls: i64) {
+    state.mode = tc.mode;
+    state.preserve_host = tc.preserve_host;
+    state.has_location = tc.has_location;
+    state.rewritten = rewritten;
+    state.relative_preserved = if tc.has_location && tc.is_relative {
+        out_loc == tc.location_input
+    } else {
+        true
+    };
+    state.unrelated_untouched = if tc.has_location && !tc.is_relative && !tc.origin_match {
+        out_loc == tc.location_input
+    } else {
+        true
+    };
+    state.default_port_matched = if tc.mode != 2 && tc.has_location && !tc.is_relative
+        && tc.origin_match && tc.boundary_ok && tc.port_match {
+            rewritten
+    } else {
+        true
+    };
+    state.boundary_v10_untouched = if tc.mode != 2 && tc.has_location && !tc.is_relative
+        && tc.origin_match && tc.port_match && !tc.boundary_ok {
+            out_loc == tc.location_input
+    } else {
+        true
+    };
+    state.no_double_slash = !has_double_slash_path(out_loc);
+    state.scheme_upgraded = rewritten && tc.preserve_host && tc.scheme_upgrade
+        && starts_with(out_loc, "https://");
+    state.failover_member = tc.failover_idx;
+    state.rewrite_calls = calls;
+}
+
 fn trace_case(data: u8[>..]&, state: ProjectedState&, tc: TraceCase) {
     var fwd = silly_client::ForwardHeaders {
     };
@@ -117,37 +151,7 @@ fn trace_case(data: u8[>..]&, state: ProjectedState&, tc: TraceCase) {
         rewritten = out_loc != tc.location_input;
     }
 
-    state.mode = tc.mode;
-    state.preserve_host = tc.preserve_host;
-    state.has_location = tc.has_location;
-    state.rewritten = rewritten;
-    state.relative_preserved = if tc.has_location && tc.is_relative {
-        out_loc == tc.location_input
-    } else {
-        true
-    };
-    state.unrelated_untouched = if tc.has_location && !tc.is_relative && !tc.origin_match {
-        out_loc == tc.location_input
-    } else {
-        true
-    };
-    state.default_port_matched = if tc.mode != 2 && tc.has_location && !tc.is_relative
-        && tc.origin_match && tc.boundary_ok && tc.port_match {
-            rewritten
-    } else {
-        true
-    };
-    state.boundary_v10_untouched = if tc.mode != 2 && tc.has_location && !tc.is_relative
-        && tc.origin_match && tc.port_match && !tc.boundary_ok {
-            out_loc == tc.location_input
-    } else {
-        true
-    };
-    state.no_double_slash = !has_double_slash_path(out_loc);
-    state.scheme_upgraded = rewritten && tc.preserve_host && tc.scheme_upgrade
-        && starts_with(out_loc, "https://");
-    state.failover_member = tc.failover_idx;
-    state.rewrite_calls = calls;
+    update_projected_state(state, tc, out_loc, rewritten, calls);
 
     let act = str("{\"name\":\"evaluate\",\"args\":[", tc.mode, ",", json_bool(tc.preserve_host), ",",
         json_bool(tc.has_location), ",", json_bool(tc.is_relative), ",",

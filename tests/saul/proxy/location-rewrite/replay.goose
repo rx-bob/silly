@@ -29,11 +29,7 @@ fn check_negative_control(bundle: i64, data: u8[:], ctrl: NegativeControl) {
     assert(observations::replay_observations(bundle, spec, data, true) > 0);
 }
 
-fn build_cases(data: u8[>..]&) {
-    var state = location_rewrite_subject::ProjectedState {
-        ..
-    };
-    data.append(str("init\t[]\t", location_rewrite_subject::json_state(state), "\n"));
+fn append_matching_cases(data: u8[>..]&, state: location_rewrite_subject::ProjectedState&) {
     let cases = [
         location_rewrite_subject::TraceCase {
             label: "relative-location-passthrough",
@@ -95,6 +91,14 @@ fn build_cases(data: u8[>..]&) {
             upstream_url: "http://127.0.0.1:8080/v1",
             mount_prefix: "/app",
         },
+    ];
+    for tc in cases {
+        location_rewrite_subject::trace_case(data, state, tc);
+    }
+}
+
+fn append_mode_cases(data: u8[>..]&, state: location_rewrite_subject::ProjectedState&) {
+    let cases = [
         location_rewrite_subject::TraceCase {
             label: "unrelated-origin-untouched",
             mode: 0,
@@ -159,6 +163,15 @@ fn build_cases(data: u8[>..]&) {
     for tc in cases {
         location_rewrite_subject::trace_case(data, state, tc);
     }
+}
+
+fn build_cases(data: u8[>..]&) {
+    var state = location_rewrite_subject::ProjectedState {
+        ..
+    };
+    data.append(str("init\t[]\t", location_rewrite_subject::json_state(state), "\n"));
+    append_matching_cases(data, state);
+    append_mode_cases(data, state);
 }
 
 fn::main() {
