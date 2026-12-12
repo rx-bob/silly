@@ -214,6 +214,7 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     var action = ActionConfig {
         mark: config_mark(doc, member(doc, id, "file.dir")),
         keepalive_timeout_ms: settings.keepalive_timeout_ms,
+        expect: settings.expect,
         forward_close_connection: settings.forward_close_connection,
         directory_policy: settings.listing,
     };

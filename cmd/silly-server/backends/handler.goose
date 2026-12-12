@@ -128,6 +128,11 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
             },
             max_concurrent_streams: action.http2_max_concurrent_streams,
         },
+        expect: if action.expect {
+            silly_client::UpstreamExpect.On
+        } else {
+            silly_client::UpstreamExpect.Off
+        },
         ..
     });
     if result != silly::ResponseError.None {

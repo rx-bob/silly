@@ -696,6 +696,104 @@ def tls_worker(binary, site, path, port, good, credentials):
                        check=True, timeout=10)
 
 
+def upstream_expect_worker(binary):
+    records = []
+    stop_event = threading.Event()
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(16)
+    srv.settimeout(0.1)
+    backend_port = srv.getsockname()[1]
+
+    def handle(conn):
+        conn.settimeout(3.0)
+        try:
+            buf = bytearray()
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                buf.extend(chunk)
+            end = buf.find(b"\r\n\r\n") + 4
+            head, leftover = bytes(buf[:end]), bytes(buf[end:])
+            lines = head.decode("latin1").split("\r\n")
+            method, path = lines[0].split(" ")[:2]
+            hdrs = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    hdrs[k.strip().lower()] = v.strip()
+            if path == "/reject":
+                assert hdrs.get("expect", "").lower() == "100-continue", hdrs
+                conn.sendall(b"HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\nContent-Length: 3\r\n\r\nbig")
+                records.append((path, len(leftover), 413))
+            elif path == "/upload":
+                assert hdrs.get("expect", "").lower() == "100-continue", hdrs
+                pre = len(leftover)
+                conn.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+                body = bytearray(leftover)
+                while b"0\r\n\r\n" not in body:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                records.append((path, pre, 200))
+            elif path == "/get":
+                assert "expect" not in hdrs, hdrs
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                records.append((path, 0, 200))
+        finally:
+            conn.close()
+
+    def serve_loop():
+        while not stop_event.is_set():
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=handle, args=(conn,), daemon=True).start()
+
+    t = threading.Thread(target=serve_loop, daemon=True)
+    t.start()
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp)
+            port, path = setup(site)
+            path.write_text(
+                f"listen: {{host: 127.0.0.1, port: {port}}}\n"
+                f"hosts:\n"
+                f"  \"127.0.0.1:{port}\":\n"
+                f"    paths:\n"
+                f"      /:\n"
+                f"        proxy.expect: ON\n"
+                f"        proxy.reverse.url: http://127.0.0.1:{backend_port}\n"
+            )
+            with serve(binary, site, path) as process:
+                wait_until(lambda: request(port, "/get", raw=True) == (200, b"ok"), process)
+                conn1 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn1.request("POST", "/reject", body=b"should-not-arrive", headers={"Content-Length": "17"})
+                r1 = conn1.getresponse()
+                assert r1.status == 413 and r1.read() == b"big"
+                conn1.close()
+
+                conn2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn2.request("POST", "/upload", body=b"hello-expect", headers={"Content-Length": "12"})
+                r2 = conn2.getresponse()
+                assert r2.status == 200 and r2.read() == b"ok"
+                conn2.close()
+        assert ("/reject", 0, 413) in records, records
+        assert ("/upload", 0, 200) in records, records
+        assert ("/get", 0, 200) in records, records
+    finally:
+        stop_event.set()
+        srv.close()
+        t.join(timeout=2)
+
+
 def run(binary, credentials=None):
     staged_proxy(binary)
     with tempfile.TemporaryDirectory() as temp, origin("old") as first, origin("new") as second:
@@ -722,6 +820,7 @@ def run(binary, credentials=None):
         with serve(binary, site, path) as process:
             wait_until(lambda: request(port, "/hello", raw=True) == (200, b"file"), process)
             worker_routes(port, first, second)
+        upstream_expect_worker(binary)
         if credentials:
             tls_worker(binary, site, path, port, good, credentials)
             upstream_tls_worker(binary, credentials)

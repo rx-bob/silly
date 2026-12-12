@@ -175,6 +175,7 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             pool: index,
             mark: config_mark(doc, proxy),
             keepalive_timeout_ms: settings.keepalive_timeout_ms,
+            expect: settings.expect,
             forward_close_connection: settings.forward_close_connection,
             preserve_host: settings.preserve_host,
             proxy_protocol: settings.proxy_protocol,
@@ -204,6 +205,10 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
         }
         settings.keepalive_timeout_ms = value;
     }
+    if !read_on_off_flag(doc, id, "proxy.expect",
+        "proxy.expect requires ON or OFF", result, settings.expect) {
+            return false;
+        }
     if !read_on_off_flag(doc, id, "proxy.forward.close-connection",
         "proxy.forward.close-connection requires ON or OFF", result,
         settings.forward_close_connection) {
