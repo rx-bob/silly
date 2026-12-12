@@ -161,10 +161,13 @@ struct Settings {
     proxy_protocol: bool = false,
     upstream_tls_verify: silly_client::UpstreamTlsVerify = silly_client::UpstreamTlsVerify.Verify,
     upstream_tls_ca_index: i64 = -1,
-    upstream_tls_cache_mode: silly_client::UpstreamTlsSessionCacheMode = silly_client::UpstreamTlsSessionCacheMode.Enabled,
+    upstream_tls_cache_mode: silly_client::UpstreamTlsSessionCacheMode =
+        silly_client::UpstreamTlsSessionCacheMode.Enabled,
     upstream_tls_cache_capacity: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_CAPACITY,
-    upstream_tls_cache_lifetime: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_LIFETIME_SECONDS,
-    upstream_tls_cache_scope: silly_client::UpstreamTlsSessionCacheScope = silly_client::UpstreamTlsSessionCacheScope.Client,
+    upstream_tls_cache_lifetime: i64 =
+        silly_client::DEFAULT_UPSTREAM_TLS_CACHE_LIFETIME_SECONDS,
+    upstream_tls_cache_scope: silly_client::UpstreamTlsSessionCacheScope =
+        silly_client::UpstreamTlsSessionCacheScope.Client,
     upstream_tls_cache_scope_id: i64 = 0,
     extensions: silly::StaticExtension[>..] = [],
 }
