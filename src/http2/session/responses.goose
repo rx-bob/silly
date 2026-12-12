@@ -25,7 +25,7 @@ fn full_response_policy<R, A, S>(policy: FlatResponsePolicyState, driver: Stream
 }
 
 fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, options: ServerOptions, driver: D&) -> bool {
-    let head = h2_request_head(request.headers);
+    let head = h2_request_head(request.headers, connection.http2_limits.enable_connect_protocol);
     if head.parsed.result != HeadResult.Complete {
         return false;
     }
@@ -98,13 +98,6 @@ fn h2_admit_request<D>(request: H2RequestSlot&, connection: Connection&, options
     if auth_denied {
         admission = BodyAdmission {
             status: 421,
-            cap: options.body_limits.bytes_max,
-            host: admission.host,
-            ..
-        };
-    } else if head.unsupported {
-        admission = BodyAdmission {
-            status: 501,
             cap: options.body_limits.bytes_max,
             host: admission.host,
             ..

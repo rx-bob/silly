@@ -297,11 +297,14 @@ fn h2_fail(session: H2ConnectionState&, code: i64) {
 fn h2_queue_initial_settings(session: H2ConnectionState&) {
     let advertised = h2_u32(session.limits.max_streams);
     let initial_stream_window = h2_u32(min(H2_INITIAL_CREDIT, session.limits.input_window_bytes));
-    let payload: u8[18] = [
+    var payload: u8[..24] = [
         0, 3, advertised[0], advertised[1], advertised[2], advertised[3],
         0, 6, 0, 0, 64, 0,
         0, 4, initial_stream_window[0], initial_stream_window[1], initial_stream_window[2], initial_stream_window[3],
     ];
+    if session.limits.enable_connect_protocol {
+        payload.append([0, 8, 0, 0, 0, 1]);
+    }
     assert(h2_control(session, 4, 0, 0, payload));
     h2_receive_target(session.window, max(H2_INITIAL_CREDIT, session.limits.input_window_bytes), 0);
 }

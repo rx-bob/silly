@@ -237,6 +237,7 @@ struct Http2Limits {
     idle_timeout_ms: i64 = 10000,
     graceful_shutdown_timeout_ms: i64 = 0,
     dos_delay_ms: i64 = 100,
+    enable_connect_protocol: bool = false,
 }
 
 struct BufferSizeResult {

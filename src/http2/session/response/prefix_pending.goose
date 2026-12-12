@@ -59,7 +59,8 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
         slot.prefix_poll_at = now + 1;
         return;
     }
-    let head = h2_request_head(request.headers);
+    let head = h2_request_head(request.headers,
+        storage.http2.connections[key.connection_slot].limits.enable_connect_protocol);
     let parsed = head.parsed;
     var cookie: u8[>..] = [];
     var views: HeaderView[>..] = [];

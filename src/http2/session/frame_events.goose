@@ -40,7 +40,7 @@ fn h2_deliver_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionS
             },
             ..
         });
-    let head = h2_request_head(request.headers);
+    let head = h2_request_head(request.headers, session.limits.enable_connect_protocol);
     if head.has_length && head.parsed.content_length != request.request_received {
         h2_reset_request(owner, session, key.stream_id, 1, driver, turn.hooks, O);
         return;

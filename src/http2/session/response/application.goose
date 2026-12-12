@@ -81,7 +81,7 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     if !h2_reserve_dispatch(owner, session, key, turn, streaming_input) {
         return true;
     }
-    let head = h2_request_head(request.headers);
+    let head = h2_request_head(request.headers, session.limits.enable_connect_protocol);
     let parsed = head.parsed;
     if !streaming_input && !request.discard_body && head.has_length
         && parsed.content_length != request.request_received {
