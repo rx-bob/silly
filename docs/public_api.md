@@ -454,7 +454,13 @@ Verify, Skip}`, `ca_file`, and `UpstreamTlsSessionCache` with
 `UpstreamTlsSessionCacheMode.{Inherit, Enabled, Disabled}` and
 `UpstreamTlsSessionCacheScope.{Default, Client, Listener, Host, Path}`,
 defaulting to `Verify` and `Enabled(4096, 86400s)`), and `upstream_tls_stats`
-returns `UpstreamTlsStatsResult`. `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
+returns `UpstreamTlsStatsResult`. `ClientOptions.http2`, `RequestOptions.http2`,
+and `ProxyOptions.http2` accept `UpstreamHttp2Options` (`ratio`,
+`UpstreamHttp2Cleartext.{Inherit, Off, Force}`, `max_concurrent_streams`,
+defaulting to `0`, `Off`, `100`); `ClientSnapshot.http_version` reports
+`ClientHttpVersion.{Unknown, Http10, Http11, Http2}`,
+`upstream_http2_supported()` probes `CURL_VERSION_HTTP2`, and
+`upstream_http2_stats` returns `UpstreamHttp2StatsResult`. `ProxyFailure`/`ProxyErrorResponse` map precommit errors;
 `ProxyInspection` supports audit/status policy before response publication. Errors after the first wire write
 terminate the stream without replacing its response. `abandon` transfers live request
 cleanup to the native worker without requiring a later release callback.

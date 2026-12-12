@@ -6,6 +6,7 @@ import silly from "../../..";
 import os;
 
 import client.backend_pool;
+import client.http2_policy;
 import client.transport;
 import client.types;
 import config;
@@ -102,6 +103,9 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
                 tls_cache_lifetime: act.tls_cache_lifetime,
                 tls_cache_scope: act.tls_cache_scope,
                 tls_cache_scope_id: act.tls_cache_scope_id,
+                http2_ratio: act.http2_ratio,
+                http2_force_cleartext: act.http2_force_cleartext,
+                http2_max_concurrent_streams: act.http2_max_concurrent_streams,
                 ..
             });
             spans.push(if pool >= 0 && cmd_count > 0 {
@@ -176,6 +180,15 @@ fn finish_proxy_client(app: SiteApp&) -> bool {
 fn start_proxy_client(prepared: PreparedSite&) -> bool {
     if prepared.proxy_actions == 0 {
         return true;
+    }
+    var needs_http2 = false;
+    for action in prepared.site_actions {
+        if action.http2_ratio > 0 {
+            needs_http2 = true;
+        }
+    }
+    if needs_http2 && !silly_client::upstream_http2_supported() {
+        return false;
     }
     let started = silly_client::start_client();
     if !started.ok {

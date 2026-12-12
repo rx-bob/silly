@@ -1,0 +1,319 @@
+# ratio_opt: 0..100, 101 = Inherit (-1)
+# force_opt: 0 = Off, 1 = Force, 2 = Inherit
+# max_streams_opt: 0 = Inherit (100), >= 1 = explicit
+# mode: 0 = Http11, 1 = Http2Tls, 2 = Http2PriorKnowledge
+
+def selected_mode(is_https: Bool, eff_ratio: Nat, eff_force: Bool, ratio_acc: Nat) : Nat
+  if eff_ratio == 0
+    0
+  elsif is_https
+    if eff_ratio == 100
+      1
+    elsif ratio_acc + eff_ratio >= 100
+      1
+    else
+      0
+    end
+  elsif eff_ratio == 100
+    if eff_force
+      2
+    else
+      0
+    end
+  else
+    0
+  end
+end
+
+def h2_enabled(is_https: Bool, eff_ratio: Nat, eff_force: Bool, ratio_acc: Nat) : Bool
+  if eff_ratio == 0
+    false
+  elsif is_https
+    if eff_ratio == 100
+      true
+    else
+      ratio_acc + eff_ratio >= 100
+    end
+  elsif eff_ratio == 100
+    if eff_force
+      true
+    else
+      false
+    end
+  else
+    false
+  end
+end
+
+def next_acc(is_https: Bool, eff_ratio: Nat, ratio_acc: Nat) : Nat
+  if is_https
+    if eff_ratio == 0
+      ratio_acc
+    elsif eff_ratio == 100
+      ratio_acc
+    elsif ratio_acc + eff_ratio <= 99
+      ratio_acc + eff_ratio
+    else
+      ratio_acc + eff_ratio - 100
+    end
+  else
+    ratio_acc
+  end
+end
+
+def eff_cap(eff_max: Nat, sess_max: Nat) : Nat
+  if eff_max < sess_max
+    eff_max
+  else
+    sess_max
+  end
+end
+
+def next_new_session(enabled: Bool, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, cap: Nat, now_ms: Nat, idle_expires_ms: Nat, sess_h1_fallback: Bool) : Bool
+  if enabled
+    if proxy_protocol
+      false
+    elsif same_partition_open
+      if sess_active == 0
+        if now_ms >= idle_expires_ms
+          true
+        else
+          false
+        end
+      elsif sess_h1_fallback
+        true
+      elsif sess_active + 1 <= cap
+        false
+      else
+        true
+      end
+    else
+      true
+    end
+  else
+    false
+  end
+end
+
+def next_streams(h2_lookup: Bool, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool) : Nat
+  if h2_lookup
+    if same_partition_open
+      if sess_active == 0
+        1
+      elsif sess_h1_fallback
+        1
+      elsif sess_active + 1 <= cap
+        sess_active + 1
+      else
+        1
+      end
+    else
+      1
+    end
+  else
+    0
+  end
+end
+
+def next_smax(h2_lookup: Bool, same_partition_open: Bool, sess_active: Nat, eff_max: Nat, cap: Nat, now_ms: Nat, idle_expires_ms: Nat, sess_h1_fallback: Bool) : Nat
+  if h2_lookup
+    if same_partition_open
+      if sess_active == 0
+        if now_ms >= idle_expires_ms
+          eff_max
+        else
+          cap
+        end
+      elsif sess_h1_fallback
+        eff_max
+      elsif sess_active + 1 <= cap
+        cap
+      else
+        eff_max
+      end
+    else
+      eff_max
+    end
+  else
+    0
+  end
+end
+
+def can_reuse(lookup: Bool, same_partition_open: Bool, sess_active: Nat, cap: Nat, now_ms: Nat, idle_expires_ms: Nat, sess_h1_fallback: Bool) : Bool
+  if lookup
+    if same_partition_open
+      if sess_active == 0
+        if now_ms >= idle_expires_ms
+          false
+        else
+          true
+        end
+      elsif sess_h1_fallback
+        false
+      else
+        if sess_active + 1 <= cap
+          true
+        else
+          false
+        end
+      end
+    else
+      false
+    end
+  else
+    false
+  end
+end
+
+def is_overflow(lookup: Bool, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool) : Bool
+  if lookup
+    if same_partition_open
+      if sess_active == 0
+        false
+      elsif sess_h1_fallback
+        true
+      elsif sess_active + 1 <= cap
+        false
+      else
+        true
+      end
+    else
+      false
+    end
+  else
+    false
+  end
+end
+
+machine UpstreamHttp2
+  field ratio: Nat
+  field force_cleartext: Bool
+  field max_streams: Nat
+  field ratio_acc: Nat
+  field sessions_live: Nat
+  field sessions_created: Nat
+  field session_overflows: Nat
+  field last_mode: Nat
+  field last_h2_lookup: Bool
+  field last_session_reused: Bool
+  field last_session_streams: Nat
+  field last_session_max: Nat
+  field last_overflow: Bool
+
+  init()
+  action configure_root(ratio_opt: Nat, force_opt: Nat, max_streams_opt: Nat)
+  action dispatch_request(is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat)
+  action dispatch_session(h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat)
+
+  law :root_default_disabled do |s: UpstreamHttp2, ratio_opt: Nat, force_opt: Nat, max_streams_opt: Nat|
+    case s.configure_root(ratio_opt, force_opt, max_streams_opt)
+    when StepResult.accepted(n) then (if ratio_opt == 101 then n.ratio == 0 else true end) and (if force_opt == 2 then not n.force_cleartext else true end) and (if max_streams_opt == 0 then n.max_streams == 100 else true end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :disabled_zero_cost_fast_path do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if eff_ratio == 0 then n.last_mode == 0 and (not n.last_h2_lookup) and n.sessions_created == s.sessions_created and n.sessions_live == s.sessions_live else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :cleartext_requires_force_and_full_ratio do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if eff_ratio == 0 then n.last_mode == 0 and (not n.last_h2_lookup) elsif is_https then true elsif eff_ratio == 100 then if eff_force then n.last_mode == 2 else n.last_mode == 0 and (not n.last_h2_lookup) end else n.last_mode == 0 and (not n.last_h2_lookup) end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :https_ratio_sampling_bounded do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if s.ratio_acc <= 99 then if is_https then if eff_ratio == 0 then n.ratio_acc <= 99 elsif eff_ratio == 100 then n.ratio_acc <= 99 elsif s.ratio_acc + eff_ratio <= 99 then n.ratio_acc <= 99 else n.ratio_acc == s.ratio_acc + eff_ratio - 100 end else n.ratio_acc <= 99 end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :https_full_ratio_selects_h2 do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if is_https then if eff_ratio == 100 then n.last_mode == 1 else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_cap_preserved_and_overflow do |s: UpstreamHttp2, h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(h2_lookup, eff_max, same_partition_open, sess_active, cap, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if eff_max >= 1 then if cap >= 1 then if sess_active == 0 then n.last_session_streams <= n.last_session_max else true end else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_h1_fallback_cap_preserved do |s: UpstreamHttp2, h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(h2_lookup, eff_max, same_partition_open, sess_active, cap, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if eff_max >= 1 then if cap >= 1 then if sess_active == 0 then true elsif sess_h1_fallback then n.last_session_streams <= n.last_session_max else true end else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_active_cap_preserved do |s: UpstreamHttp2, h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(h2_lookup, eff_max, same_partition_open, sess_active, cap, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if eff_max >= 1 then if sess_active == 0 then true elsif sess_h1_fallback then true else n.last_session_streams <= n.last_session_max end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_overflow_creates_new_session do |s: UpstreamHttp2, h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(h2_lookup, eff_max, same_partition_open, sess_active, cap, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if h2_lookup then if same_partition_open then if sess_active == 0 then true elsif sess_h1_fallback then n.last_overflow and (not n.last_session_reused) and n.sessions_created == s.sessions_created + 1 else true end else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_cap_overflow_creates_new_session do |s: UpstreamHttp2, h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(h2_lookup, eff_max, same_partition_open, sess_active, cap, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if h2_lookup then if same_partition_open then if sess_active == 0 then true elsif sess_h1_fallback then true elsif sess_active + 1 <= cap then true else n.last_overflow end else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_cap_overflow_forbids_reuse do |s: UpstreamHttp2, h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(h2_lookup, eff_max, same_partition_open, sess_active, cap, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if h2_lookup then if same_partition_open then if sess_active == 0 then true elsif sess_h1_fallback then true elsif sess_active + 1 <= cap then true else n.last_session_reused == false end else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_cap_overflow_increments_created do |s: UpstreamHttp2, h2_lookup: Bool, eff_max: Nat, same_partition_open: Bool, sess_active: Nat, cap: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(h2_lookup, eff_max, same_partition_open, sess_active, cap, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if h2_lookup then if same_partition_open then if sess_active == 0 then true elsif sess_h1_fallback then true elsif sess_active + 1 <= cap then true else n.sessions_created == s.sessions_created + 1 end else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :session_partition_isolation do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if same_partition_open then true elsif n.last_session_reused then false else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :proxy_protocol_never_shares_session do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if proxy_protocol then (not n.last_h2_lookup) and (not n.last_session_reused) and n.sessions_created == s.sessions_created else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :h1_fallback_forbids_multiplexing do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if sess_h1_fallback then if sess_active == 0 then true elsif n.last_session_reused then false else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :idle_deadline_is_exclusive do |s: UpstreamHttp2, is_https: Bool, eff_ratio: Nat, eff_force: Bool, eff_max: Nat, proxy_protocol: Bool, same_partition_open: Bool, sess_active: Nat, sess_max: Nat, sess_h1_fallback: Bool, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_request(is_https, eff_ratio, eff_force, eff_max, proxy_protocol, same_partition_open, sess_active, sess_max, sess_h1_fallback, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if sess_active == 0 then if now_ms >= idle_expires_ms then if n.last_session_reused then false else true end else true end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+end

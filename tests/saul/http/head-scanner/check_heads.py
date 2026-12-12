@@ -1,5 +1,6 @@
 """Drive verified head models and compare their results with the compiled parser."""
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import string
 import subprocess
@@ -103,7 +104,8 @@ def check_pipeline(probe, scanner, framing, chunks):
 
 
 def main():
-    lib = ROOT.parent / "libsaul/zig-out/lib"
+    saul_dir = Path(os.environ.get("SAUL_DIR") or (ROOT.parent / "libsaul"))
+    lib = saul_dir / "zig-out/lib"
     native = Native(lib / ("libsaul.dylib" if sys.platform == "darwin" else "libsaul.so"))
     cl, te = "Content-Length", "Transfer-Encoding"
     cases = [[], [(cl, "7"), (te, "chunked")], [(te, "chunked"), (cl, "7")],

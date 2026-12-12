@@ -4,6 +4,7 @@ import quill from "../../vendors/quill";
 import silly from "../..";
 
 import .errors;
+import .http2_policy;
 import .native;
 import .pool_scheduler;
 import .request;
@@ -19,13 +20,23 @@ fn start_client(options: ClientOptions = ClientOptions {
             ..
         };
     }
+    let resolved_http2 = resolve_client_http2_options(options.http2);
+    if !resolved_http2.ok {
+        return ClientStartResult {
+            ok: false,
+            error: resolved_http2.error,
+            ..
+        };
+    }
     let tls_fields = pack_upstream_tls_fields(resolved.policy);
-    let fields: i64[18] = [options.concurrency_max, options.queue_max,
+    let h2_fields = pack_resolved_http2_fields(resolved_http2.policy);
+    let fields: i64[21] = [options.concurrency_max, options.queue_max,
         options.response_header_bytes_max, options.response_body_bytes_max,
         options.queue_timeout_ms, options.connect_timeout_ms, options.first_byte_timeout_ms,
         options.idle_timeout_ms, options.total_timeout_ms, options.poll_timeout_ms,
         options.request_header_bytes_max, options.request_body_bytes_max,
-        tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5]];
+        tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+        h2_fields[0], h2_fields[1], h2_fields[2]];
     let result = silly_client_start(fields, resolved.policy.ca_file);
     var started = ClientStartResult {
         ok: result > 0,
@@ -105,7 +116,7 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
     if request.pool_owned {
         service_pool_selection(request.epoch);
     }
-    var fields: i64[10] = [0; 10];
+    var fields: i64[16] = [0; 16];
     let result = silly_client_poll(request.epoch, request.token, fields);
     return snapshot_result(request, fields, result);
 }
@@ -117,7 +128,7 @@ fn snapshot(request: ClientRequest, capture_timing: bool) -> ClientSnapshot {
     if request.pool_owned {
         service_pool_selection(request.epoch);
     }
-    var fields: i64[15] = [0; 15];
+    var fields: i64[16] = [0; 16];
     let result = silly_client_poll(request.epoch, request.token, fields);
     return snapshot_result(request, fields, result);
 }
@@ -157,6 +168,11 @@ fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> Clien
         new_connections: fields[7],
         pauses: fields[8],
         informational_pending: fields[9],
+        http_version: if fields.len >= 16 {
+            client_http_version_from_code(fields[15])
+        } else {
+            ClientHttpVersion.Unknown
+        },
         proxy_timing: silly::ProxyTimingFacts {
             start_ms: if fields.len >= 15 {
                 fields[10]
@@ -321,6 +337,34 @@ fn upstream_tls_stats(client: Client) -> UpstreamTlsStatsResult {
             cache_evictions: fields[3],
             cache_expiries: fields[4],
             entries_live: fields[5],
+        },
+        error: ClientError.None,
+    };
+}
+
+fn upstream_http2_supported() -> bool {
+    return silly_client_http2_supported() > 0;
+}
+
+fn upstream_http2_stats(client: Client) -> UpstreamHttp2StatsResult {
+    var fields: i64[6] = [0; 6];
+    let result = silly_client_upstream_http2_stats(client.epoch, fields);
+    if result < 0 {
+        return UpstreamHttp2StatsResult {
+            ok: false,
+            error: client_error(-result),
+            ..
+        };
+    }
+    return UpstreamHttp2StatsResult {
+        ok: true,
+        stats: UpstreamHttp2Stats {
+            sessions_live: fields[0],
+            sessions_created: fields[1],
+            streams_multiplexed: fields[2],
+            h2_requests: fields[3],
+            h1_fallbacks: fields[4],
+            session_overflows: fields[5],
         },
         error: ClientError.None,
     };

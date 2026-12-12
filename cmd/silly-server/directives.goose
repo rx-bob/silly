@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[50] = [
+const DIRECTIVES: DirectiveEntry[53] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -200,6 +200,21 @@ const DIRECTIVES: DirectiveEntry[50] = [
         shapes: [YamlKind.Scalar, YamlKind.Sequence]
     },
     DirectiveEntry {
+        name: "proxy.http2.force-cleartext",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.http2.max-concurrent-streams",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.http2.ratio",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "proxy.pools",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Mapping]
@@ -277,8 +292,13 @@ const DIRECTIVES: DirectiveEntry[50] = [
 ];
 
 fn directive_allowed(name: const u8[:], scope: DirectiveScope, kind: YamlKind) -> bool {
+    let canonical = if name == "proxy.http2.max-concurrent_streams" {
+        "proxy.http2.max-concurrent-streams"
+    } else {
+        name
+    };
     for entry in DIRECTIVES {
-        if entry.name == name {
+        if entry.name == canonical {
             return entry.scopes.contains(scope) && entry.shapes.contains(kind);
         }
     }

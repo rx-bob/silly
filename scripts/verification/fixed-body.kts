@@ -9,7 +9,7 @@ fun run(command: List<String>, cwd: Path = root, env: Map<String, String> = empt
     if (status != 0) System.exit(status)
 }
 
-val libsaul = root.resolve("../libsaul").normalize()
+val libsaul = Path.of(System.getenv("SAUL_DIR") ?: "../libsaul").toAbsolutePath().normalize()
 run(listOf("zig", "build"), libsaul)
 val lib = libsaul.resolve("zig-out/lib").toRealPath().toString()
 val env = listOf("LIBRARY_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH").associateWith { key ->

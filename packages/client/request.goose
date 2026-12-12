@@ -6,6 +6,7 @@ import silly from "../..";
 import std;
 
 import .errors;
+import .http2_policy;
 import .native;
 import .pool_scheduler;
 import .transport;
@@ -40,6 +41,8 @@ struct RequestOptions {
     proxy_protocol: bool = false,
     proxy_header: u8[..112] = [],
     tls: UpstreamTlsOptions = UpstreamTlsOptions {
+    },
+    http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
 }
 
@@ -159,6 +162,19 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
                 ..
             };
         }
+        let resolved_http2 = resolve_override_http2_options(options.http2);
+        if !resolved_http2.ok {
+            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
+                options.correlation
+            } else {
+                ""
+            });
+            return ClientSubmitResult {
+                ok: false,
+                error: resolved_http2.error,
+                ..
+            };
+        }
         var headers: u8[>..] = [];
         let error = request_headers(headers, options);
         if error != ClientError.None {
@@ -208,8 +224,9 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
         let has_tls_override = options.tls.verify_peer != UpstreamTlsVerify.Inherit
             || options.tls.ca_file.len > 0
             || options.tls.session_cache.mode != UpstreamTlsSessionCacheMode.Inherit;
-        let result = if has_tls_override {
-            submit_native_tls(client, url, options, headers, settings, pool)
+        let has_h2_override = has_http2_override(options.http2);
+        let result = if has_tls_override || has_h2_override {
+            submit_native_policy(client, url, options, headers, settings, pool)
         } else if options.proxy_protocol {
             settings.push(options.proxy_header.len);
             for byte in options.proxy_header {
@@ -238,7 +255,7 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
         return native_submission(client, result, hops, pool);
     }
 
-fn submit_native_tls(client: Client, url: u8[:], options: RequestOptions, headers: u8[:],
+fn submit_native_policy(client: Client, url: u8[:], options: RequestOptions, headers: u8[:],
     settings: i64[>..]&, pool: i64) -> i64 {
         if options.proxy_protocol {
             settings.push(options.proxy_header.len);
@@ -251,6 +268,11 @@ fn submit_native_tls(client: Client, url: u8[:], options: RequestOptions, header
         }
         let resolved = resolve_override_tls_options(options.tls);
         let tls_fields = pack_upstream_tls_fields(resolved.policy);
+        let h2_fields = pack_override_http2_fields(options.http2);
+        let policy: i64[9] = [
+            tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+            h2_fields[0], h2_fields[1], h2_fields[2],
+        ];
         var texts: u8[>..] = [];
         texts.append(url);
         texts.append(options.method);
@@ -262,7 +284,7 @@ fn submit_native_tls(client: Client, url: u8[:], options: RequestOptions, header
         } else {
             0
         }];
-        return silly_client_request_with_tls(owner, texts, lengths, options.body, settings, tls_fields);
+        return silly_client_request_with_policy(owner, texts, lengths, options.body, settings, policy);
     }
 
 fn native_submission(client: Client, result: i64, hops: i64, pool: i64) -> ClientSubmitResult {

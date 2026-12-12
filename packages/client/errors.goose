@@ -1,6 +1,23 @@
 namespace silly_client;
 
-import.types;
+enum ClientError {
+    None,
+    Invalid,
+    Capacity,
+    Unsupported,
+    Dns,
+    Connect,
+    Tls,
+    Timeout,
+    Cancelled,
+    Reset,
+    Limit,
+    Protocol,
+    Internal,
+    Stale,
+    Busy,
+    Decoding,
+}
 
 fn client_error(code: i64) -> ClientError {
     return match code {

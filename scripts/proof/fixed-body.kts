@@ -9,9 +9,9 @@ fun run(command: List<String>, cwd: Path = root, env: Map<String, String> = empt
     if (status != 0) System.exit(status)
 }
 
-val libsaul = root.resolve("../libsaul").normalize()
+val libsaul = Path.of(System.getenv("SAUL_DIR") ?: "../libsaul").toAbsolutePath().normalize()
 run(listOf("zig", "build"), libsaul)
-run(listOf("../libsaul/zig-out/bin/saul", "check", "laws/http/fixed-body/FixedBody.laws.saul", "proofs/http/fixed-body/FixedBody.proof.saul"))
+run(listOf(libsaul.resolve("zig-out/bin/saul").toString(), "check", "laws/http/fixed-body/FixedBody.laws.saul", "proofs/http/fixed-body/FixedBody.proof.saul"))
 val cbmcEnv = System.getenv("CBMC") ?: "cbmc"
 val hasCbmc = System.getenv("PATH").orEmpty().split(java.io.File.pathSeparator)
     .map { Path.of(it).resolve(cbmcEnv) }

@@ -792,6 +792,16 @@ per-worker `(scope, scope_id)` cache partition, while child scopes that omit it
 inherit the parent policy. Like other proxy directives, `proxy.ssl.*` is
 rejected inside `file.custom-handler` `extension` blocks.
 
+`proxy.http2.ratio` (`0..100`, default `0`), `proxy.http2.force-cleartext`
+(`ON` or `OFF`, default `OFF`), and `proxy.http2.max-concurrent-streams`
+(`1..2147483647`, default `100`, plus compatibility alias
+`proxy.http2.max-concurrent_streams`) configure upstream HTTP/2 across global,
+host, and path scopes with standard child-scope inheritance. Because each
+`silly-server` worker runs its own `client_pool` process,
+`proxy.http2.max-concurrent-streams` bounds concurrent streams per upstream
+session per worker. Like other `proxy.*` directives, `proxy.http2.*` is
+rejected inside `file.custom-handler` `extension` blocks.
+
 Standalone `proxy.reverse.url` routes automatically rewrite matching final-response
 `Location` headers back to the client-facing scheme, public authority, and
 mounted path prefix (including `proxy.preserve-host: ON` behind TLS termination,

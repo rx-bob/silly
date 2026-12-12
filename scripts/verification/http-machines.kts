@@ -29,7 +29,7 @@ fun findExecutable(name: String): Path? {
     return null
 }
 
-val libsaul = root.resolve("../libsaul").normalize()
+val libsaul = Path.of(System.getenv("SAUL_DIR") ?: "../libsaul").toAbsolutePath().normalize()
 val zigStatus = run(listOf("zig", "build"), libsaul)
 if (zigStatus != 0) exitProcess(zigStatus)
 val lib = libsaul.resolve("zig-out/lib").toRealPath().toString()

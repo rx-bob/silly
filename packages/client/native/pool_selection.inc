@@ -24,13 +24,22 @@ static void backend_finish_slot(struct client_slot *slot, int error) {
     slot->suffix = NULL;
 }
 
+static int backend_may_use_h2(const struct client_slot *slot) {
+    int64_t ratio = client_pool.root_h2_ratio;
+    if (slot->h2_ratio_config >= 0) {
+        ratio = slot->h2_ratio_config;
+    }
+    return ratio > 0;
+}
+
 static void backend_plan(struct client_slot *slot) {
     struct backend_pool *pool = slot->backend;
     if (slot->direct_backend && slot->lease.terminal) {
         silly_pool_recycle(&slot->lease);
     }
-    for (int i = 0; !slot->proxy_protocol && slot->keepalive_timeout_ms > 0 && client_pool.idle_count &&
-        i < 3 * client_pool.options[0];
+    for (int i = 0;
+        !slot->proxy_protocol && !backend_may_use_h2(slot) && slot->keepalive_timeout_ms > 0 &&
+        client_pool.idle_count && i < 3 * client_pool.options[0];
         ++i) {
         struct backend_ticket *ticket = &client_pool.tickets[i];
         if (ticket->pool != pool || ticket->member < 0 ||

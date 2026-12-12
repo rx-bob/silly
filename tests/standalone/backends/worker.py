@@ -555,6 +555,131 @@ hosts:
             assert status_skip == 200, f"expected 200 on verify-peer OFF, got {status_skip}"
 
 
+def upstream_http2_worker(binary, credentials):
+    ca = credentials / "ca.pem"
+    server_cert = credentials / "server.pem"
+    server_key = credentials / "server.key"
+    h2_fixture = r"""
+const fs = require('fs');
+const http = require('http');
+const http2 = require('http2');
+const https = require('https');
+const [,, certPath, keyPath, statePath] = process.argv;
+const cert = fs.readFileSync(certPath);
+const key = fs.readFileSync(keyPath);
+const stats = { h2Max: 0, h2cReqs: 0, h2Reqs: 0 };
+const h2 = http2.createSecureServer({ key, cert });
+h2.on('session', (sess) => { sess._active = 0; });
+h2.on('stream', (stream, headers) => {
+  const path = headers[':path'] || '/';
+  stats.h2Reqs += 1;
+  if (path === '/slow') {
+    const sess = stream.session;
+    sess._active = (sess._active || 0) + 1;
+    if (sess._active > stats.h2Max) stats.h2Max = sess._active;
+    setTimeout(() => {
+      sess._active -= 1;
+      stream.respond({ ':status': 200, 'content-type': 'text/plain' });
+      stream.end('h2-slow');
+    }, 60);
+    return;
+  }
+  if (path === '/rich') {
+    stream.additionalHeaders({ ':status': 103, link: '</app.css>; rel=preload' });
+    stream.respond({ ':status': 200, 'content-type': 'text/plain', 'server-timing': 'up;dur=2' }, { waitForTrailers: true });
+    stream.once('wantTrailers', () => stream.sendTrailers({ 'x-up-trailer': 'ok' }));
+    stream.end('h2-rich');
+    return;
+  }
+  stream.respond({ ':status': 200, 'content-type': 'text/plain' });
+  stream.end('h2-ok');
+});
+const h1Tls = https.createServer({ key, cert, ALPNProtocols: ['http/1.1'] }, (req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('h1-tls');
+});
+const h2c = http2.createServer();
+h2c.on('stream', (stream) => {
+  stats.h2cReqs += 1;
+  stream.respond({ ':status': 200, 'content-type': 'text/plain' });
+  stream.end('h2c-ok');
+});
+const h1 = http.createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('h1-plain');
+});
+const ctrl = http.createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(stats));
+});
+Promise.all([
+  new Promise((r) => h2.listen(0, '127.0.0.1', r)),
+  new Promise((r) => h1Tls.listen(0, '127.0.0.1', r)),
+  new Promise((r) => h2c.listen(0, '127.0.0.1', r)),
+  new Promise((r) => h1.listen(0, '127.0.0.1', r)),
+  new Promise((r) => ctrl.listen(0, '127.0.0.1', r)),
+]).then(() => {
+  fs.writeFileSync(statePath, JSON.stringify({
+    h2: h2.address().port,
+    h1Tls: h1Tls.address().port,
+    h2c: h2c.address().port,
+    h1: h1.address().port,
+    ctrl: ctrl.address().port,
+  }));
+});
+"""
+    with tempfile.TemporaryDirectory() as temp:
+        site = Path(temp)
+        fixture_js = site / "h2_fixture.js"
+        state_path = site / "state.json"
+        fixture_js.write_text(h2_fixture)
+        proc = subprocess.Popen(["node", str(fixture_js), str(server_cert), str(server_key), str(state_path)])
+        try:
+            wait_until(lambda: state_path.exists(), proc)
+            ports = json.loads(state_path.read_text())
+            port, path = setup(site)
+            path.write_text(f"""listen:
+  host: 127.0.0.1
+  port: {port}
+proxy.ssl.cafile: {ca}
+proxy.http2.ratio: 100
+proxy.http2.max-concurrent-streams: 2
+hosts:
+  default:
+    paths:
+      /h2:
+        proxy.reverse.url: https://localhost:{ports['h2']}
+      /alpn:
+        proxy.reverse.url: https://localhost:{ports['h1Tls']}
+      /h2c:
+        proxy.reverse.url: http://127.0.0.1:{ports['h2c']}
+        proxy.http2.force-cleartext: ON
+      /bad-h2c:
+        proxy.reverse.url: http://127.0.0.1:{ports['h1']}
+        proxy.http2.force-cleartext: ON
+""")
+            with serve(binary, site, path) as process:
+                wait_until(lambda: request(port, "/h2", raw=True) == (200, b"h2-ok"), process)
+                assert request(port, "/alpn", raw=True) == (200, b"h1-tls")
+                assert request(port, "/h2c", raw=True) == (200, b"h2c-ok")
+                assert request(port, "/bad-h2c", raw=True)[0] == 502
+                assert request(port, "/h2/rich", raw=True) == (200, b"h2-rich")
+                results = []
+                threads = [threading.Thread(target=lambda: results.append(request(port, "/h2/slow", raw=True))) for _ in range(4)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=10)
+                assert results == [(200, b"h2-slow")] * 4, results
+                _, raw_stats = request(ports["ctrl"], "/", raw=True)
+                st = json.loads(raw_stats.decode())
+                assert st["h2Max"] <= 2, st
+                assert st["h2cReqs"] >= 1, st
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
 def tls_worker(binary, site, path, port, good, credentials):
     ca = credentials / "ca.pem"
     listen = f"port: {port}"
@@ -600,6 +725,7 @@ def run(binary, credentials=None):
         if credentials:
             tls_worker(binary, site, path, port, good, credentials)
             upstream_tls_worker(binary, credentials)
+            upstream_http2_worker(binary, credentials)
             path.write_text(good)
         with serve(binary, site, path, managed=True) as process:
             wait_until(lambda: request(port, "/hello", raw=True) == (200, b"file"), process)

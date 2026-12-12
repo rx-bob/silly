@@ -4,13 +4,14 @@ import silly from "../..";
 
 import std;
 
-import.decoding;
-import.errors;
-import.forward_tokens;
-import.native;
-import.request;
-import.transport;
-import.types;
+import .decoding;
+import .errors;
+import .forward_tokens;
+import .http2_policy;
+import .native;
+import .request;
+import .transport;
+import .types;
 
 enum ResponseKind {
     Final,
@@ -85,10 +86,10 @@ fn response(request: ClientRequest) -> ClientResponse {
         }
         if facts[0] == 0 {
             return response_error(if pending.error != ClientError.None {
-                    pending.error
-                } else {
-                    ClientError.Protocol
-                }, facts[4]);
+                pending.error
+            } else {
+                ClientError.Protocol
+            }, facts[4]);
         }
     }
     var raw: u8[16384] = [0; 16384];
@@ -126,54 +127,46 @@ fn response_header_value(value: u8[:]) -> bool {
 
 fn append_response_field(head: ClientResponse&, line: u8[:], transfer_coded: bool,
     informational: bool = false) -> ClientError {
-    let colon = find(line, ":");
-    if colon <= 0 || !request_token(line[..colon]) {
-        return ClientError.Protocol;
-    }
-    var start = colon + 1;
-    var end = line.len;
-    while start < end && (line[start] == ' ' || line[start] == '\t') {
-        start += 1;
-    }
-    while end > start && (line[end - 1] == ' ' || line[end - 1] == '\t') {
-        end -= 1;
-    }
-    let value = line[start..end];
-    if !response_header_value(value) {
-        return ClientError.Protocol;
-    }
-    if !informational && !decoded_response_field(line[..colon], head.decoded, head.bodyless, transfer_coded) {
-        return ClientError.None;
-    }
-    if head.fields.len >= head.fields.cap || colon > head.bytes.cap - head.bytes.len
-        || value.len > head.bytes.cap - head.bytes.len - colon {
-        return ClientError.Limit;
-    }
-    head.fields.push(ResponseHeaderField {
+        let colon = find(line, ":");
+        if colon <= 0 || !request_token(line[..colon]) {
+            return ClientError.Protocol;
+        }
+        var start = colon + 1;
+        var end = line.len;
+        while start < end && (line[start] == ' ' || line[start] == '\t') {
+            start += 1;
+        }
+        while end > start && (line[end - 1] == ' ' || line[end - 1] == '\t') {
+            end -= 1;
+        }
+        let value = line[start..end];
+        if !response_header_value(value) {
+            return ClientError.Protocol;
+        }
+        if !informational && !decoded_response_field(line[..colon], head.decoded, head.bodyless, transfer_coded) {
+            return ClientError.None;
+        }
+        if head.fields.len >= head.fields.cap || colon > head.bytes.cap - head.bytes.len
+            || value.len > head.bytes.cap - head.bytes.len - colon {
+                return ClientError.Limit;
+        }
+        head.fields.push(ResponseHeaderField {
             name_start: head.bytes.len,
             name_bytes: colon,
             value_start: head.bytes.len + colon,
             value_bytes: value.len,
         });
-    head.bytes.append(line[..colon]);
-    head.bytes.append(value);
-    return ClientError.None;
-}
+        head.bytes.append(line[..colon]);
+        head.bytes.append(value);
+        return ClientError.None;
+    }
 
 fn response_status_line(line: u8[:], status: i32) -> bool {
-    if line.len < 12 || (line[..9] != "HTTP/1.0 " && line[..9] != "HTTP/1.1 ") {
-        return false;
-    }
     if status < 100 || status > 599 {
         return false;
     }
-    for index in 3 {
-        if line[9 + index] < '0' || line[9 + index] > '9' {
-            return false;
-        }
-    }
-    let code = (line[9] - '0') as i32 * 100 + (line[10] - '0') as i32 * 10 + (line[11] - '0');
-    return code == status && (line.len == 12 || line[12] == ' ') && response_header_value(line);
+    let code = parse_status_line_code(line);
+    return code == status && response_header_value(line);
 }
 
 fn response_raw_facts(raw: u8[:]) -> ResponseRawFacts {
@@ -201,68 +194,68 @@ fn response_raw_facts(raw: u8[:]) -> ResponseRawFacts {
 
 fn parse_client_response(raw: u8[:], status: i32, decoded: bool = false,
     bodyless: bool = false, informational: bool = false) -> ClientResponse {
-    if informational {
-        if status < 100 || status == 101 || status >= 200 {
+        if informational {
+            if status < 100 || status == 101 || status >= 200 {
+                return response_error(ClientError.Protocol);
+            }
+        } else if status < 200 {
             return response_error(ClientError.Protocol);
         }
-    } else if status < 200 {
-        return response_error(ClientError.Protocol);
-    }
-    if raw.len > 16384 {
-        return response_error(ClientError.Limit);
-    }
-    let first = find(raw, "\r\n");
-    if first < 0 || !response_status_line(raw[..first], status) {
-        return response_error(ClientError.Protocol);
-    }
-    var head = ClientResponse {
-        ready: true,
-        status_code: status,
-        decoded: decoded,
-        bodyless: bodyless,
-        kind: if redirect_status(status) {
-            ResponseKind.Redirect
-        } else if bodyless {
-            ResponseKind.Bodyless
-        } else {
-            ResponseKind.Final
-        },
-        ..
-    };
-    let raw_facts = if informational {
-        ResponseRawFacts {
-        }
-    } else {
-        response_raw_facts(raw)
-    };
-    head.trailer_announced = raw_facts.trailer_announced;
-    var at = first + 2;
-    var count: i64 = 0;
-    while at < raw.len {
-        let relative = find(raw[at..], "\r\n");
-        if relative < 0 {
-            return response_error(ClientError.Protocol);
-        }
-        let end = at + relative;
-        if end == at {
-            return if end + 2 == raw.len {
-                head
-            } else {
-                response_error(ClientError.Protocol)
-            };
-        }
-        count += 1;
-        if count > 128 {
+        if raw.len > 16384 {
             return response_error(ClientError.Limit);
         }
-        let error = append_response_field(head, raw[at..end], raw_facts.transfer_coded, informational);
-        if error != ClientError.None {
-            return response_error(error);
+        let first = find(raw, "\r\n");
+        if first < 0 || !response_status_line(raw[..first], status) {
+            return response_error(ClientError.Protocol);
         }
-        at = end + 2;
+        var head = ClientResponse {
+            ready: true,
+            status_code: status,
+            decoded: decoded,
+            bodyless: bodyless,
+            kind: if redirect_status(status) {
+                ResponseKind.Redirect
+            } else if bodyless {
+                ResponseKind.Bodyless
+            } else {
+                ResponseKind.Final
+            },
+            ..
+        };
+        let raw_facts = if informational {
+            ResponseRawFacts {
+            }
+        } else {
+            response_raw_facts(raw)
+        };
+        head.trailer_announced = raw_facts.trailer_announced;
+        var at = first + 2;
+        var count: i64 = 0;
+        while at < raw.len {
+            let relative = find(raw[at..], "\r\n");
+            if relative < 0 {
+                return response_error(ClientError.Protocol);
+            }
+            let end = at + relative;
+            if end == at {
+                return if end + 2 == raw.len {
+                    head
+                } else {
+                    response_error(ClientError.Protocol)
+                };
+            }
+            count += 1;
+            if count > 128 {
+                return response_error(ClientError.Limit);
+            }
+            let error = append_response_field(head, raw[at..end], raw_facts.transfer_coded, informational);
+            if error != ClientError.None {
+                return response_error(error);
+            }
+            at = end + 2;
+        }
+        return response_error(ClientError.Protocol);
     }
-    return response_error(ClientError.Protocol);
-}
 
 fn response_header(head: ClientResponse&, index: i64) -> ResponseHeaderView {
     assert(index >= 0);
@@ -364,14 +357,14 @@ fn append_client_trailer_line(result: ClientTrailers&, line: u8[:], count: i64) 
     if silly::response_trailer_allowed(line[..colon]) {
         if count >= result.fields.cap || colon > result.bytes.cap - result.bytes.len
             || value.len > result.bytes.cap - result.bytes.len - colon {
-            return ClientError.Limit;
+                return ClientError.Limit;
         }
         result.fields.push(ResponseHeaderField {
-                name_start: result.bytes.len,
-                name_bytes: colon,
-                value_start: result.bytes.len + colon,
-                value_bytes: value.len,
-            });
+            name_start: result.bytes.len,
+            name_bytes: colon,
+            value_start: result.bytes.len + colon,
+            value_bytes: value.len,
+        });
         result.bytes.append(line[..colon]);
         result.bytes.append(value);
     }
@@ -394,9 +387,9 @@ fn filter_client_trailers(parsed: ClientTrailers, request: ClientRequest) -> Cli
     for index in head.fields.len {
         let field = response_header(head, index);
         fields.push(RequestHeader {
-                name: field.name,
-                value: field.value,
-            });
+            name: field.name,
+            value: field.value,
+        });
     }
     let nominated = connection_tokens(fields);
     if nominated.error != ClientError.None {
@@ -416,11 +409,11 @@ fn filter_client_trailers(parsed: ClientTrailers, request: ClientRequest) -> Cli
             continue;
         }
         filtered.fields.push(ResponseHeaderField {
-                name_start: filtered.bytes.len,
-                name_bytes: field.name.len,
-                value_start: filtered.bytes.len + field.name.len,
-                value_bytes: field.value.len,
-            });
+            name_start: filtered.bytes.len,
+            name_bytes: field.name.len,
+            value_start: filtered.bytes.len + field.name.len,
+            value_bytes: field.value.len,
+        });
         filtered.bytes.append(field.name);
         filtered.bytes.append(field.value);
     }
@@ -491,9 +484,13 @@ fn take_informational(request: ClientRequest) -> ClientResponse {
         return ClientResponse {
         };
     }
-    if copied < 12 {
+    let end = find(raw[..copied], "\r\n");
+    if end < 10 {
         return response_error(ClientError.Protocol);
     }
-    let status = (raw[9] - '0') as i32 * 100 + (raw[10] - '0') as i32 * 10 + (raw[11] - '0');
+    let status = parse_status_line_code(raw[..end]);
+    if status < 100 {
+        return response_error(ClientError.Protocol);
+    }
     return parse_client_response(raw[..copied], status, false, false, true);
 }
