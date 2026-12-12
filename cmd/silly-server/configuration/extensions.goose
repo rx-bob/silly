@@ -134,6 +134,9 @@ fn inherit_settings(parent: Settings&) -> Settings {
         upstream_tls_cache_lifetime: parent.upstream_tls_cache_lifetime,
         upstream_tls_cache_scope: parent.upstream_tls_cache_scope,
         upstream_tls_cache_scope_id: parent.upstream_tls_cache_scope_id,
+        http2_ratio: parent.http2_ratio,
+        http2_force_cleartext: parent.http2_force_cleartext,
+        http2_max_concurrent_streams: parent.http2_max_concurrent_streams,
     };
     settings.extensions.append(parent.extensions);
     return settings;

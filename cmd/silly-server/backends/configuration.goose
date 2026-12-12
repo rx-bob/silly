@@ -4,6 +4,7 @@ import client from "../../../packages/client";
 
 import std;
 
+import backends.http2_policy;
 import client.backend_pool;
 import config;
 import configuration.members;
@@ -184,6 +185,9 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             tls_cache_lifetime: settings.upstream_tls_cache_lifetime,
             tls_cache_scope: settings.upstream_tls_cache_scope,
             tls_cache_scope_id: settings.upstream_tls_cache_scope_id,
+            http2_ratio: settings.http2_ratio,
+            http2_force_cleartext: settings.http2_force_cleartext,
+            http2_max_concurrent_streams: settings.http2_max_concurrent_streams,
             ..
         });
         config.proxy_actions += 1;
@@ -209,6 +213,9 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
         "proxy.preserve-host requires ON or OFF", result, settings.preserve_host) {
             return false;
         }
-    return read_on_off_flag(doc, id, "proxy.proxy-protocol",
-        "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol);
+    if !read_on_off_flag(doc, id, "proxy.proxy-protocol",
+        "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol) {
+            return false;
+        }
+    return read_upstream_http2_policy(doc, id, settings, result);
 }

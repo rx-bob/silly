@@ -4,6 +4,7 @@ import client from "../../../packages/client";
 import silly from "../../..";
 
 import backends.transfer;
+import client.http2_policy;
 import client.proxy;
 import client.proxy_types;
 import silly.src.http.core.http_headers;
@@ -117,6 +118,15 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
                 scope: action.tls_cache_scope,
                 scope_id: action.tls_cache_scope_id,
             },
+        },
+        http2: silly_client::UpstreamHttp2Options {
+            ratio: action.http2_ratio,
+            force_cleartext: if action.http2_force_cleartext {
+                silly_client::UpstreamHttp2Cleartext.Force
+            } else {
+                silly_client::UpstreamHttp2Cleartext.Off
+            },
+            max_concurrent_streams: action.http2_max_concurrent_streams,
         },
         ..
     });

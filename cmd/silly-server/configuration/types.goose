@@ -146,6 +146,9 @@ struct ActionConfig {
     tls_cache_lifetime: i64 = silly_client::DEFAULT_UPSTREAM_TLS_CACHE_LIFETIME_SECONDS,
     tls_cache_scope: silly_client::UpstreamTlsSessionCacheScope = silly_client::UpstreamTlsSessionCacheScope.Client,
     tls_cache_scope_id: i64 = 0,
+    http2_ratio: i64 = 0,
+    http2_force_cleartext: bool = false,
+    http2_max_concurrent_streams: i64 = 100,
     root_path: u8[..4096] = [],
     directory_policy: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     extension_start: i64 = 0,
@@ -169,5 +172,8 @@ struct Settings {
     upstream_tls_cache_scope: silly_client::UpstreamTlsSessionCacheScope =
         silly_client::UpstreamTlsSessionCacheScope.Client,
     upstream_tls_cache_scope_id: i64 = 0,
+    http2_ratio: i64 = 0,
+    http2_force_cleartext: bool = false,
+    http2_max_concurrent_streams: i64 = 100,
     extensions: silly::StaticExtension[>..] = [],
 }
