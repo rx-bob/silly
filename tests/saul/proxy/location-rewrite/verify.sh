@@ -22,3 +22,5 @@ goose build tests/saul/proxy/location-rewrite/replay.goose --offline -o "$work/r
 goose build cmd/silly-server/main.goose --offline -o "$work/silly-server"
 py=${PYTHON_TLS13:-python3}
 "$py" tests/saul/proxy/location-rewrite/wire.py "$work/silly-server"
+"$py" tests/saul/proxy/location-rewrite/cost.py
+"$py" tests/saul/proxy/location-rewrite/layout.py
