@@ -103,6 +103,21 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
             mount_prefix: ctx.mount_prefix,
             ..
         },
+        tls: silly_client::UpstreamTlsOptions {
+            verify_peer: action.tls_verify,
+            ca_file: if action.tls_ca_len > 0 {
+                ctx.app.upstream_tls_ca_bytes[action.tls_ca_start..action.tls_ca_start + action.tls_ca_len]
+            } else {
+                ""
+            },
+            session_cache: silly_client::UpstreamTlsSessionCache {
+                mode: action.tls_cache_mode,
+                capacity: action.tls_cache_capacity,
+                lifetime_seconds: action.tls_cache_lifetime,
+                scope: action.tls_cache_scope,
+                scope_id: action.tls_cache_scope_id,
+            },
+        },
         ..
     });
     if result != silly::ResponseError.None {

@@ -6,6 +6,7 @@ import silly from "../../..";
 import std;
 
 import backends.configuration;
+import backends.tls_policy;
 import client.request;
 import config;
 import configuration.acme;
@@ -158,7 +159,7 @@ fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResu
 }
 
 fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: Settings&,
-    result: ConfigResult&) -> bool {
+    config: Config&, result: ConfigResult&) -> bool {
         if !is_mapping(doc, id) {
             return compile_error(result, doc, id, "scope must be a mapping");
         }
@@ -188,6 +189,9 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
         if !read_proxy_policy(doc, id, settings, result) {
             return false;
         }
+        if !read_upstream_tls_policy(doc, id, scope, settings, config, result) {
+            return false;
+        }
         let handler = member(doc, id, "file.custom-handler");
         if !read_extensions(doc, handler, settings) {
             return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
@@ -197,7 +201,7 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
 
 fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config&, result: ConfigResult&) -> bool {
     var settings = inherit_settings(parent);
-    if !read_settings(doc, id, DirectiveScope.Path, settings, result) {
+    if !read_settings(doc, id, DirectiveScope.Path, settings, config, result) {
         return false;
     }
     if !read_header_rules(doc, id, config, result) {
@@ -209,9 +213,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     }
     var action = ActionConfig {
         mark: config_mark(doc, member(doc, id, "file.dir")),
-        directory_policy: settings.listing,
         keepalive_timeout_ms: settings.keepalive_timeout_ms,
         forward_close_connection: settings.forward_close_connection,
+        directory_policy: settings.listing,
     };
     let root = member(doc, id, "file.dir");
     if !read_resource(doc, root, action.root_path) {
@@ -264,7 +268,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
 fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
         var settings = inherit_settings(global);
-        if !read_settings(doc, id, DirectiveScope.Host, settings, result) {
+        if !read_settings(doc, id, DirectiveScope.Host, settings, config, result) {
             return false;
         }
         var host = HostConfig {
@@ -405,7 +409,7 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     };
     var global = Settings {
     };
-    if !read_settings(doc, doc.root, DirectiveScope.Global, global, result) {
+    if !read_settings(doc, doc.root, DirectiveScope.Global, global, config, result) {
         return result;
     }
     if !read_header_rules(doc, doc.root, config, result) {

@@ -505,6 +505,56 @@ def managed_reload(port, site, path, process, good, first, second):
     assert request(port, "/api/generation")["path"] == "/new/generation"
 
 
+@contextlib.contextmanager
+def tls_origin(label, credentials):
+    with OriginServer(("127.0.0.1", 0), Origin) as server:
+        server.label = label
+        server.requests = []
+        server.close_events = []
+        server.upload_started = threading.Event()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=str(credentials / "server.pem"), keyfile=str(credentials / "server.key"))
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+
+
+def upstream_tls_worker(binary, credentials):
+    ca = credentials / "ca.pem"
+    with tempfile.TemporaryDirectory() as temp, tls_origin("tls-up", credentials) as up:
+        site = Path(temp)
+        port, path = setup(site)
+        path.write_text(f"""listen: {{host: 127.0.0.1, port: {port}}}
+hosts:
+  a.test:
+    paths:
+      /default:
+        proxy.reverse.url: https://localhost:{up.server_port}
+      /trusted:
+        proxy.reverse.url: https://localhost:{up.server_port}
+        proxy.ssl.cafile: {ca}
+        proxy.timeout.keepalive: 0
+        proxy.ssl.session-cache: ON
+      /skip:
+        proxy.reverse.url: https://localhost:{up.server_port}
+        proxy.ssl.verify-peer: OFF
+        proxy.ssl.session-cache: OFF
+""")
+        with serve(binary, site, path) as process:
+            wait_until(lambda: request(port, "/trusted", raw=True)[0] == 200, process)
+            status_def, _ = request(port, "/default", raw=True)
+            assert status_def == 502, f"expected 502 on untrusted upstream, got {status_def}"
+            for _ in range(3):
+                status_ok, _ = request(port, "/trusted", raw=True)
+                assert status_ok == 200, f"expected 200 on trusted cafile, got {status_ok}"
+            status_skip, _ = request(port, "/skip", raw=True)
+            assert status_skip == 200, f"expected 200 on verify-peer OFF, got {status_skip}"
+
+
 def tls_worker(binary, site, path, port, good, credentials):
     ca = credentials / "ca.pem"
     listen = f"port: {port}"
@@ -549,6 +599,7 @@ def run(binary, credentials=None):
             worker_routes(port, first, second)
         if credentials:
             tls_worker(binary, site, path, port, good, credentials)
+            upstream_tls_worker(binary, credentials)
             path.write_text(good)
         with serve(binary, site, path, managed=True) as process:
             wait_until(lambda: request(port, "/hello", raw=True) == (200, b"file"), process)

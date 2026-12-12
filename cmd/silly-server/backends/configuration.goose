@@ -177,6 +177,13 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             forward_close_connection: settings.forward_close_connection,
             preserve_host: settings.preserve_host,
             proxy_protocol: settings.proxy_protocol,
+            tls_verify: settings.upstream_tls_verify,
+            tls_ca_index: settings.upstream_tls_ca_index,
+            tls_cache_mode: settings.upstream_tls_cache_mode,
+            tls_cache_capacity: settings.upstream_tls_cache_capacity,
+            tls_cache_lifetime: settings.upstream_tls_cache_lifetime,
+            tls_cache_scope: settings.upstream_tls_cache_scope,
+            tls_cache_scope_id: settings.upstream_tls_cache_scope_id,
             ..
         });
         config.proxy_actions += 1;

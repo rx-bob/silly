@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[47] = [
+const DIRECTIVES: DirectiveEntry[50] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -223,6 +223,21 @@ const DIRECTIVES: DirectiveEntry[47] = [
         name: "proxy.reverse.url",
         scopes: [DirectiveScope.Path],
         shapes: [YamlKind.Scalar, YamlKind.Sequence, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "proxy.ssl.cafile",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.ssl.session-cache",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "proxy.ssl.verify-peer",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "proxy.timeout.keepalive",
