@@ -208,6 +208,11 @@ import src.transport.memory_transport;
 import src.transport.transfer_key;
 import src.transport.transport;
 import src.transport.unix_listener;
+import src.tunnel.tunnel;
+import src.tunnel.tunnel_handshake;
+import src.tunnel.tunnel_io;
+import src.tunnel.tunnel_slots;
+import src.tunnel.tunnel_types;
 import src.utf8;
 
 type Logger = quill::Logger;

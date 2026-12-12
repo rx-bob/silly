@@ -14,6 +14,7 @@ enum ConnectionPhase {
     Continue,
     Writing,
     Executing,
+    Tunnel,
 }
 
 struct Connection {
@@ -58,6 +59,7 @@ struct Connection {
     poll_generation: u64 = 0,
     request_generation: u64 = 1,
     slot: i64 = -1,
+    tunnel_slot: i64 = -1,
     execution_lane: i64 = -1,
     execution_deadline: i64 = -1,
     phase: ConnectionPhase = ConnectionPhase.Free,
@@ -126,6 +128,7 @@ fn release_connection(connection: Connection&) {
     connection.h2_allowed = false;
     connection.h2_upgrading = false;
     silly_transport::close(connection.socket);
+    connection.tunnel_slot = -1;
     connection.phase = ConnectionPhase.Free;
 }
 

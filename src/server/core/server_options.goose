@@ -9,6 +9,7 @@ import src.request.headers.headers;
 import src.server.connection.server_errors;
 import src.server.core.server_diagnostics;
 import src.server.core.server_http2_options;
+import src.tunnel.tunnel_types;
 
 const DEFAULT_SERVER_LOG = quill::Config {
     output: quill::Output.Stderr,
@@ -306,6 +307,8 @@ struct ServerOptions {
     body_read_bytes_max: i64 = 16384,
     route_limits: RouteLimits = RouteLimits {
     },
+    tunnel: TunnelOptions = TunnelOptions {
+    },
 }
 
 struct ListenerConfig {
@@ -401,6 +404,13 @@ fn valid_server_options(options: ServerOptions) -> bool {
         if h2_listener(protocols) && !valid_http2_limits(protocol_http2_limits(protocols)) {
             return false;
         }
+    }
+    if options.tunnel.max_tunnels < 0 || options.tunnel.io_timeout_ms <= 0 {
+        return false;
+    }
+    if options.tunnel.enabled && options.tunnel.max_tunnels > 0
+        && options.connections_max + options.tunnel.max_tunnels + 5 > silly_transport::POLL_MAX {
+        return false;
     }
     if options.connections_max <= 0 || options.connections_max > silly_transport::POLL_MAX - 2
         || options.response_head_bytes_max < 128 || options.buffer_bytes_max <= 0 {

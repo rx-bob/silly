@@ -18,6 +18,8 @@ import src.server.core.server_loop;
 import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_buffers;
+import src.tunnel.tunnel_slots;
+import src.tunnel.tunnel_types;
 
 fn run_server<H>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor) -> ServerResult {
@@ -220,7 +222,20 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
     let staging_count = connection_count * server_read_bytes(options);
     var staging: u8[..] = [..staging_count];
     staging.resize(staging_count, 0);
-    let poll_count = connection_count + listeners.len + 1;
+    let tunnel_slots_count = tunnel_poll_slots(options.tunnel);
+    var tunnel_slots: TunnelSlot[..] = [..tunnel_slots_count];
+    tunnel_slots.resize(tunnel_slots_count, TunnelSlot {
+        });
+    let tunnel_ring_count = tunnel_slots_count * 2 * TUNNEL_RING_CAP;
+    var tunnel_rings: u8[..] = [..tunnel_ring_count];
+    tunnel_rings.resize(tunnel_ring_count, 0);
+    tunnel_bind_storage(tunnel_slots, tunnel_rings);
+    var tunnels = TunnelStorage {
+        slots: tunnel_slots,
+        ring_bytes: tunnel_rings,
+        io_timeout_ms: options.tunnel.io_timeout_ms,
+    };
+    let poll_count = connection_count + listeners.len + 1 + tunnel_slots_count;
     var fds: i32[..] = [..poll_count];
     fds.resize(poll_count, -1);
     var interests: i32[..] = [..poll_count];
@@ -244,6 +259,7 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
         hooks: serving_hooks,
         access_headers: access_headers,
         access_header_slots: header_slots,
+        tunnels: tunnels,
         http2: copy(http2),
         ..
     };
@@ -342,7 +358,7 @@ fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
         h2_cancel_connection(storage.http2, index, driver, serving_hooks, O);
         let connection .= storage.connections[index];
         finish_transfer(connection, driver, serving_hooks, TransferOutcome.Cancelled, O);
-        release_connection(connection);
+        tunnel_close_connection(storage.tunnels, connection);
     }
     observe_server(driver, serving_hooks, ServerEvent.Stop, O);
     close_server_listener_set(owned_listeners);

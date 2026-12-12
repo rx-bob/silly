@@ -14,6 +14,8 @@ import src.server.io.server_body;
 import src.server.io.server_request;
 import src.server.policy.server_request_errors;
 import src.streaming.stream_flow.stream_stage;
+import src.tunnel.tunnel;
+import src.tunnel.tunnel_types;
 
 type BufferedContext = Context<NoState, NoStream>;
 
@@ -139,6 +141,9 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     };
     var app = NoState {
     };
+    var tunnel_accept = TunnelAccept {
+    };
+    response.tunnel_accept .= tunnel_accept;
     var ctx = BufferedContext {
         request: request,
         response: response,
@@ -156,16 +161,19 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     }
     H(driver, ctx);
     if park_prefix_reply(driver, connection, options) {
+        release_tunnel_accept(tunnel_accept);
         return ResponseFailure {
         };
     }
     observe_application_reply(connection, buffers.hooks, response, driver, O);
     if buffers.hooks.failure != HookResult.Ok {
+        release_tunnel_accept(tunnel_accept);
         return ResponseFailure {
         };
     }
     let failure = response_failure(response, driver_streaming(driver));
     if failure.error != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
         return failure;
     }
     var policy_error = ResponseError.None;
@@ -182,6 +190,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         }
     }
     if policy_error != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
         return ResponseFailure {
             kind: ResponseFailureKind.Serialization,
             error: policy_error,
@@ -193,6 +202,28 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         options.response_head_bytes_max);
     if error == ResponseError.None {
         application_reply_record_generated_status(connection, buffers, response);
+        if tunnel_accept.selected {
+            let tunnels = buffers.tunnels;
+            var head_101: u8[>..] = [];
+            let head_slice = if tunnel_accept.status == 101 {
+                tunnel_format_101_head(response, head_101);
+                head_101
+            } else {
+                buffers.head[..connection.head_bytes]
+            };
+            if !tunnels || !enter_tunnel_phase(tunnels, connection, tunnel_accept,
+                head_slice,
+                buffers.staging[connection.staged_read..connection.staged_bytes], connection.turn_ms) {
+                return ResponseFailure {
+                    kind: ResponseFailureKind.Admission,
+                    status: 503,
+                    error: ResponseError.InvalidState,
+                    ..
+                };
+            }
+        }
+    } else {
+        release_tunnel_accept(tunnel_accept);
     }
     return serialization_failure(error);
 }
@@ -420,6 +451,7 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
         informational: informational,
         access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
         rewrite_plan: rewrite_plan,
+        tunnels: storage.tunnels,
     };
 }
 

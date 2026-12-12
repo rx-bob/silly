@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.tunnel.tunnel_types;
+
 enum ResponsePhase {
     Empty,
     Preparing,
@@ -43,6 +45,7 @@ struct Response {
     sent_bytes: i64 = 0,
     mode: ResponseBodyMode = ResponseBodyMode.Buffered,
     trailer_count: i64 = 0,
+    tunnel_accept: TunnelAccept? = null,
 }
 
 fn begin_response(response: Response&, status: i32) -> ResponseError {

@@ -4,6 +4,7 @@ import quill from "../../../vendors/quill";
 
 import src.http.response.response_identity_options;
 import src.runtime.execution.executor_types;
+import src.tunnel.tunnel_types;
 
 let IO_WORKERS_MAX = 4;
 
@@ -45,6 +46,8 @@ struct WorkerOptions {
     },
     body_read_bytes_max: i64 = 16384,
     route_limits: RouteLimits = RouteLimits {
+    },
+    tunnel: TunnelOptions = TunnelOptions {
     },
 }
 
@@ -101,6 +104,7 @@ fn worker_server_options(options: WorkerOptions) -> ServerOptions {
         body_limits: options.body_limits,
         body_read_bytes_max: options.body_read_bytes_max,
         route_limits: options.route_limits,
+        tunnel: options.tunnel,
         ..
     };
     for index in 4 {
@@ -149,6 +153,7 @@ fn worker_options(options: ServerOptions) -> WorkerOptions {
         body_limits: options.body_limits,
         body_read_bytes_max: options.body_read_bytes_max,
         route_limits: options.route_limits,
+        tunnel: options.tunnel,
     };
 }
 
