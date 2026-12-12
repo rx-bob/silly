@@ -110,7 +110,7 @@ static curl_socket_t backend_open_socket(
 }
 
 static void backend_remember(struct client_slot *slot) {
-    if (slot->h2_session_id > 0) {
+    if (slot->h2_session_id > 0 || (slot->body_mode && !slot->upload_done)) {
         return;
     }
     curl_socket_t socket = CURL_SOCKET_BAD;

@@ -92,6 +92,7 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
                 pool: pool,
                 proxy_fallback: index < last_proxy,
                 keepalive_timeout_ms: act.keepalive_timeout_ms,
+                expect: act.expect,
                 forward_close_connection: act.forward_close_connection,
                 preserve_host: act.preserve_host,
                 proxy_protocol: act.proxy_protocol,

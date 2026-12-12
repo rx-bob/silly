@@ -4,6 +4,7 @@ import quill from "../../vendors/quill";
 import silly from "../..";
 
 import .errors;
+import .expect_policy;
 import .http2_policy;
 
 enum ClientStatus {
@@ -104,12 +105,15 @@ struct ClientOptions {
     },
     http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
+    expect: UpstreamExpect = UpstreamExpect.Off,
+    expect_timeout_ms: i64 = DEFAULT_EXPECT_TIMEOUT_MS,
 }
 struct Client {
     epoch: i64 = 0,
     logger: quill::Logger = default<quill::Logger>(),
     has_logger: bool = false,
     proxy_owned: bool = false,
+    expect_default: UpstreamExpect = UpstreamExpect.Off,
 }
 struct ClientRequest {
     pool_owned: bool = false,
@@ -158,6 +162,7 @@ struct ClientSnapshot {
     pauses: i64 = 0,
     informational_pending: i64 = 0,
     http_version: ClientHttpVersion = ClientHttpVersion.Unknown,
+    expect_state: ExpectUploadState = ExpectUploadState.None,
     proxy_timing: silly::ProxyTimingFacts = silly::ProxyTimingFacts {
     },
 }

@@ -27,6 +27,7 @@ def expected_directives():
         "proxy.emit-missing-date-header",
         "proxy.emit-via-header",
         "proxy.emit-x-forwarded-headers",
+        "proxy.expect",
         "proxy.forward.close-connection",
         "proxy.header.add",
         "proxy.header.append",

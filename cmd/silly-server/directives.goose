@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[53] = [
+const DIRECTIVES: DirectiveEntry[54] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -147,6 +147,11 @@ const DIRECTIVES: DirectiveEntry[53] = [
     DirectiveEntry {
         name: "proxy.emit-x-forwarded-headers",
         scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.expect",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {

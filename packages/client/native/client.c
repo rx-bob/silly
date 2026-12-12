@@ -133,6 +133,17 @@ struct backend_socket {
     SillyIdleRecord lifetime;
 };
 
+enum client_expect_state {
+    CLIENT_EXPECT_NONE = 0,
+    CLIENT_EXPECT_WAITING = 1,
+    CLIENT_EXPECT_CONTINUE = 2,
+    CLIENT_EXPECT_TIMED_OUT = 3,
+    CLIENT_EXPECT_REJECTED = 4,
+};
+
+#define CLIENT_EXPECT_DEFAULT_TIMEOUT_MS 1000
+#define CLIENT_EXPECT_MAX_TIMEOUT_MS 300000
+
 struct client_slot {
     struct backend_pool *backend;
     char *suffix;
@@ -180,8 +191,11 @@ struct client_slot {
     int upload_done;
     int final_ready;
     int interim_count;
-    int capture_informational;
-    int capture_timing;
+    uint8_t capture_informational;
+    uint8_t capture_timing;
+    uint8_t expect_active;
+    uint8_t expect_state;
+    int32_t expect_timeout_ms;
     int informational_pending;
     int32_t h2_session_id;
     struct client_informational *informational_first;
@@ -255,6 +269,8 @@ struct client_pool {
     int32_t root_h2_max_streams;
     int32_t multi_h2_max_streams;
     int64_t h2_ratio_acc;
+    int expect_default;
+    int32_t expect_timeout_ms;
     struct client_h2_session_table *h2_sessions;
     CURLM *multi;
     struct backend_pool *backends[64];
@@ -693,6 +709,14 @@ static void client_header_status(struct client_slot *slot, const char *bytes, si
         if (slot->http_status == 101) {
             slot->error = C_PROTOCOL;
         }
+        if (slot->expect_active) {
+            if (slot->http_status == 100 && slot->expect_state == CLIENT_EXPECT_WAITING) {
+                slot->expect_state = CLIENT_EXPECT_CONTINUE;
+            } else if ((slot->http_status >= 200 && slot->expect_state == CLIENT_EXPECT_WAITING) ||
+                       (slot->http_status >= 400 && !slot->upload_done)) {
+                slot->expect_state = CLIENT_EXPECT_REJECTED;
+            }
+        }
     }
 }
 
@@ -850,10 +874,23 @@ static size_t client_header(char *bytes, size_t size, size_t count, void *opaque
     }
     slot->activity_ms = client_now();
     int error = slot->error;
-    if (slot->http_status >= 200 || error || (slot->capture_informational && !slot->head_open)) {
+    int expect_notify = slot->expect_active &&
+                        (slot->http_status == 100 || slot->expect_state == CLIENT_EXPECT_REJECTED);
+    int unpause_rejected =
+        (slot->expect_active && slot->expect_state == CLIENT_EXPECT_REJECTED &&
+         slot->send_paused && slot->easy != NULL);
+    if (unpause_rejected) {
+        slot->send_paused = 0;
+    }
+    CURL *easy_handle = slot->easy;
+    if (slot->http_status >= 200 || error || (slot->capture_informational && !slot->head_open) ||
+        expect_notify) {
         client_notify();
     }
     pthread_mutex_unlock(&client_lock);
+    if (unpause_rejected && !error) {
+        curl_easy_pause(easy_handle, CURLPAUSE_CONT);
+    }
     if (error) {
         return 0;
     }
@@ -867,9 +904,14 @@ static size_t client_upload_read(char *out, size_t size, size_t count, void *opa
     }
     size_t capacity = size * count;
     pthread_mutex_lock(&client_lock);
-    if (slot->cancelled || slot->error || (slot->backend && !slot->lease.grants)) {
+    if (slot->cancelled || slot->error || (slot->backend && !slot->lease.grants) ||
+        (slot->expect_active && slot->expect_state == CLIENT_EXPECT_REJECTED)) {
         pthread_mutex_unlock(&client_lock);
         return CURL_READFUNC_ABORT;
+    }
+    if (slot->expect_active && slot->expect_state == CLIENT_EXPECT_WAITING) {
+        slot->expect_state = CLIENT_EXPECT_TIMED_OUT;
+        client_notify();
     }
     size_t available = slot->upload_count - slot->upload_taken;
     if (!available && !slot->upload_eof) {
@@ -1446,9 +1488,21 @@ static CURLcode client_configure_upload(struct client_slot *slot) {
         if (code != CURLE_OK) {
             return code;
         }
-        slot->custom_headers = curl_slist_append(NULL, "Expect:");
-        if (!slot->custom_headers) {
-            return CURLE_OUT_OF_MEMORY;
+        if (!slot->expect_active) {
+            slot->custom_headers = curl_slist_append(NULL, "Expect:");
+            if (!slot->custom_headers) {
+                return CURLE_OUT_OF_MEMORY;
+            }
+        } else {
+            slot->custom_headers = curl_slist_append(NULL, "Expect: 100-continue");
+            if (!slot->custom_headers) {
+                return CURLE_OUT_OF_MEMORY;
+            }
+            code = curl_easy_setopt(
+                easy, CURLOPT_EXPECT_100_TIMEOUT_MS, (long)slot->expect_timeout_ms);
+            if (code != CURLE_OK) {
+                return code;
+            }
         }
     }
     return CURLE_OK;
@@ -1896,6 +1950,11 @@ static void backend_network_complete(struct client_slot *slot) {
 }
 
 static void client_finish_message(struct client_slot *slot, CURLcode result) {
+    if (result == CURLE_ABORTED_BY_CALLBACK && slot->expect_active &&
+        slot->expect_state == CLIENT_EXPECT_REJECTED && slot->final_ready && !slot->cancelled &&
+        !slot->error) {
+        result = CURLE_OK;
+    }
     if (backend_retry(slot, result)) {
         return;
     }
@@ -2055,7 +2114,8 @@ static int client_copy_string(char *target, client_bytes value, int empty) {
 
 static int client_valid_options(client_ints options) {
     if (!options.data ||
-        (options.len != 10 && options.len != 12 && options.len != 18 && options.len != 21)) {
+        (options.len != 10 && options.len != 12 && options.len != 18 && options.len != 21 &&
+         options.len != 23)) {
         return 0;
     }
     const int64_t *o = options.data;
@@ -2077,9 +2137,14 @@ static int client_valid_options(client_ints options) {
             return 0;
         }
     }
-    if (options.len == 21) {
+    if (options.len >= 21) {
         if (o[18] < 0 || o[18] > 100 || (o[19] != 0 && o[19] != 1) ||
             o[20] < 1 || o[20] > CLIENT_H2_MAX_STREAMS) {
+            return 0;
+        }
+    }
+    if (options.len == 23) {
+        if ((o[21] != 0 && o[21] != 1) || o[22] < 1 || o[22] > CLIENT_EXPECT_MAX_TIMEOUT_MS) {
             return 0;
         }
     }
@@ -2140,10 +2205,10 @@ int64_t silly_client_start(client_ints options, client_bytes ca) {
     }
     int http2_ok = ((version->features & CURL_VERSION_HTTP2) != 0 && version->nghttp2_version &&
                        version->nghttp2_version[0]) ? 1 : 0;
-    int64_t root_h2_ratio = (options.len == 21) ? options.data[18] : CLIENT_H2_DEFAULT_RATIO;
-    int root_h2_force = (options.len == 21) ? (int)options.data[19] : 0;
+    int64_t root_h2_ratio = (options.len >= 21) ? options.data[18] : CLIENT_H2_DEFAULT_RATIO;
+    int root_h2_force = (options.len >= 21) ? (int)options.data[19] : 0;
     int32_t root_h2_max =
-        (options.len == 21) ? (int32_t)options.data[20] : CLIENT_H2_DEFAULT_MAX_STREAMS;
+        (options.len >= 21) ? (int32_t)options.data[20] : CLIENT_H2_DEFAULT_MAX_STREAMS;
     if (root_h2_ratio > 0 && !http2_ok) {
         return -C_UNSUPPORTED;
     }
@@ -2180,6 +2245,9 @@ int64_t silly_client_start(client_ints options, client_bytes ca) {
     client_pool.root_h2_force_cleartext = root_h2_force;
     client_pool.root_h2_max_streams = root_h2_max;
     client_pool.multi_h2_max_streams = root_h2_max;
+    client_pool.expect_default = (options.len == 23) ? (int)options.data[21] : 0;
+    client_pool.expect_timeout_ms =
+        (options.len == 23) ? (int32_t)options.data[22] : CLIENT_EXPECT_DEFAULT_TIMEOUT_MS;
     if (!client_tls_policy_init(&client_pool.tls_policies, root_verify, ca_file, root_cache,
             root_cap, root_life, root_scope, root_scope_id)) {
         memset(&client_pool, 0, sizeof client_pool);
@@ -2438,7 +2506,13 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
 static int64_t client_request_policy(int64_t epoch, int64_t pool_id, client_bytes url,
     client_bytes method, client_bytes headers, client_bytes body, client_ints options,
     client_bytes proxy_header, const int64_t *tls_fields, const char *tls_ca,
-    const int64_t *http2_fields) {
+    const int64_t *http2_fields, const int64_t *expect_fields) {
+    if (expect_fields &&
+        (expect_fields[0] < -1 || expect_fields[0] > 1 ||
+         (expect_fields[1] != -1 &&
+          (expect_fields[1] < 1 || expect_fields[1] > CLIENT_EXPECT_MAX_TIMEOUT_MS)))) {
+        return -C_INVALID;
+    }
     if (proxy_header.len < 0 || proxy_header.len > 107 ||
         (proxy_header.len > 0 && !proxy_header.data)) {
         return -C_INVALID;
@@ -2535,6 +2609,16 @@ static int64_t client_request_policy(int64_t epoch, int64_t pool_id, client_byte
         slot->h2_force_cleartext = -1;
         slot->h2_max_streams = 0;
     }
+    int eff_expect =
+        (expect_fields && expect_fields[0] >= 0) ? (int)expect_fields[0] : client_pool.expect_default;
+    int32_t eff_timeout = (expect_fields && expect_fields[1] >= 0) ? (int32_t)expect_fields[1]
+                                                                   : client_pool.expect_timeout_ms;
+    slot->expect_active = (eff_expect == 1 && slot->body_mode != 0 &&
+                           strcmp(slot->method, "HEAD") != 0 && !slot->upload_done)
+        ? 1
+        : 0;
+    slot->expect_state = slot->expect_active ? CLIENT_EXPECT_WAITING : CLIENT_EXPECT_NONE;
+    slot->expect_timeout_ms = slot->expect_active ? eff_timeout : 0;
     int64_t token = slot->token;
     client_wakeup();
     client_notify();
@@ -2544,8 +2628,8 @@ static int64_t client_request_policy(int64_t epoch, int64_t pool_id, client_byte
 
 static int64_t client_request(int64_t epoch, int64_t pool_id, client_bytes url, client_bytes method,
     client_bytes headers, client_bytes body, client_ints options, client_bytes proxy_header) {
-    return client_request_policy(
-        epoch, pool_id, url, method, headers, body, options, proxy_header, NULL, NULL, NULL);
+    return client_request_policy(epoch, pool_id, url, method, headers, body, options, proxy_header,
+        NULL, NULL, NULL, NULL);
 }
 
 int64_t silly_client_request(int64_t epoch, client_bytes url, client_bytes method,
@@ -2598,7 +2682,8 @@ int64_t silly_client_pool_request(client_ints owner, client_bytes suffix, client
 }
 
 static int64_t client_dispatch_policy(client_ints owner, client_bytes texts, client_ints lengths,
-    client_bytes body, client_ints options, const int64_t *tls, const int64_t *h2) {
+    client_bytes body, client_ints options, const int64_t *tls, const int64_t *h2,
+    const int64_t *expect) {
     int64_t url_len = lengths.data[0];
     int64_t method_len = lengths.data[1];
     int64_t headers_len = lengths.data[2];
@@ -2658,10 +2743,10 @@ static int64_t client_dispatch_policy(client_ints owner, client_bytes texts, cli
         client_ints opts_slice = { base_opts, 6 + corr_len };
         client_bytes proxy_slice = { proxy_buf, proxy_len };
         return client_request_policy(owner.data[0], owner.data[1], url, method, headers, body,
-            opts_slice, proxy_slice, tls, ca_buf, h2);
+            opts_slice, proxy_slice, tls, ca_buf, h2, expect);
     }
     return client_request_policy(owner.data[0], owner.data[1], url, method, headers, body, options,
-        (client_bytes){ NULL, 0 }, tls, ca_buf, h2);
+        (client_bytes){ NULL, 0 }, tls, ca_buf, h2, expect);
 }
 
 int64_t silly_client_request_with_tls(client_ints owner, client_bytes texts, client_ints lengths,
@@ -2670,17 +2755,18 @@ int64_t silly_client_request_with_tls(client_ints owner, client_bytes texts, cli
         !tls.data || tls.len != 6 || texts.len < 0 || (!texts.data && texts.len > 0)) {
         return -C_INVALID;
     }
-    return client_dispatch_policy(owner, texts, lengths, body, options, tls.data, NULL);
+    return client_dispatch_policy(owner, texts, lengths, body, options, tls.data, NULL, NULL);
 }
 
 int64_t silly_client_request_with_policy(client_ints owner, client_bytes texts, client_ints lengths,
     client_bytes body, client_ints options, client_ints policy) {
     if (!owner.data || owner.len != 3 || owner.data[1] < 0 || !lengths.data || lengths.len != 4 ||
-        !policy.data || policy.len != 9 || texts.len < 0 || (!texts.data && texts.len > 0)) {
+        !policy.data || (policy.len != 9 && policy.len != 11) || texts.len < 0 ||
+        (!texts.data && texts.len > 0)) {
         return -C_INVALID;
     }
-    return client_dispatch_policy(
-        owner, texts, lengths, body, options, policy.data, policy.data + 6);
+    return client_dispatch_policy(owner, texts, lengths, body, options, policy.data, policy.data + 6,
+        (policy.len == 11) ? (policy.data + 9) : NULL);
 }
 
 int64_t silly_client_upstream_http2_stats(int64_t epoch, client_ints fields) {
@@ -2758,7 +2844,8 @@ int64_t silly_client_upload(int64_t epoch, int64_t token, client_bytes bytes) {
         error = C_STALE;
     } else if (slot->status == C_FAILED) {
         error = slot->error;
-    } else if (slot->body_mode != 2 || slot->upload_eof || slot->status == C_COMPLETED) {
+    } else if (slot->body_mode != 2 || slot->upload_eof || slot->status == C_COMPLETED ||
+               slot->expect_state == CLIENT_EXPECT_REJECTED) {
         error = C_INVALID;
     }
     if (!error && bytes.len > client_pool.options[11] - slot->upload_total) {
@@ -2803,7 +2890,7 @@ int64_t silly_client_upload_end(int64_t epoch, int64_t token) {
         error = C_STALE;
     } else if (slot->status == C_FAILED) {
         error = slot->error;
-    } else if (slot->body_mode != 2) {
+    } else if (slot->body_mode != 2 || slot->expect_state == CLIENT_EXPECT_REJECTED) {
         error = C_INVALID;
     }
     if (!error && slot->upload_length >= 0 && slot->upload_total != slot->upload_length) {
@@ -2996,6 +3083,9 @@ int64_t silly_client_poll(int64_t epoch, int64_t token, client_ints fields) {
     }
     if (fields.len >= 16) {
         fields.data[15] = slot->actual_http_version;
+    }
+    if (fields.len >= 17) {
+        fields.data[16] = slot->expect_state;
     }
     pthread_mutex_unlock(&client_lock);
     return 0;

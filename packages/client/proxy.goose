@@ -5,6 +5,7 @@ import silly from "../..";
 import std;
 
 import .backend_pool;
+import .expect_policy;
 import .header_forwarding;
 import .http2_policy;
 import .location_rewrite;
@@ -159,6 +160,9 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
     if !resolved_http2.ok {
         return silly::ResponseError.InvalidLimits;
     }
+    if !valid_expect_timeout(options.expect_timeout_ms, true) {
+        return silly::ResponseError.InvalidLimits;
+    }
     let sink = ctx.stream_start;
     guard sink else {
         return silly::ResponseError.InvalidState;
@@ -210,6 +214,8 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             proxy_header: proxy_header,
             tls: options.tls,
             http2: options.http2,
+            expect: options.expect,
+            expect_timeout_ms: options.expect_timeout_ms,
             ..
         };
         match request.body_state {
@@ -233,6 +239,15 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
                 return ClientError.Invalid;
             },
         }
+        let eff_expect = if options.expect == UpstreamExpect.Inherit {
+            client.expect_default
+        } else {
+            options.expect
+        };
+        let expect_on = expect_applicable(eff_expect, request.method, outgoing.body_mode,
+            outgoing.body.len, outgoing.body_length);
+        state.expect_active = expect_on;
+        state.awaiting_continue = expect_on;
         let admitted = proxy_destination(client, request, options, outgoing, state.capture_timing);
         if admitted.ok {
             state.upstream = admitted.request;

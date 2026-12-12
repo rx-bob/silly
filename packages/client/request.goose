@@ -6,6 +6,7 @@ import silly from "../..";
 import std;
 
 import .errors;
+import .expect_policy;
 import .http2_policy;
 import .native;
 import .pool_scheduler;
@@ -15,11 +16,6 @@ import .types;
 const PROXY_KEEPALIVE_DEFAULT_MS = 2000;
 const PROXY_KEEPALIVE_MAX_MS = 2147483647;
 
-enum ClientBodyMode {
-    None,
-    Buffered,
-    Stream
-}
 enum ContentDecoding {
     Raw,
     Automatic
@@ -44,6 +40,8 @@ struct RequestOptions {
     },
     http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
+    expect: UpstreamExpect = UpstreamExpect.Inherit,
+    expect_timeout_ms: i64 = -1,
 }
 
 struct NativeSubmitOptions {
@@ -175,6 +173,18 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
                 ..
             };
         }
+        if !valid_expect_timeout(options.expect_timeout_ms, true) {
+            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
+                options.correlation
+            } else {
+                ""
+            });
+            return ClientSubmitResult {
+                ok: false,
+                error: ClientError.Invalid,
+                ..
+            };
+        }
         var headers: u8[>..] = [];
         let error = request_headers(headers, options);
         if error != ClientError.None {
@@ -225,7 +235,8 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
             || options.tls.ca_file.len > 0
             || options.tls.session_cache.mode != UpstreamTlsSessionCacheMode.Inherit;
         let has_h2_override = has_http2_override(options.http2);
-        let result = if has_tls_override || has_h2_override {
+        let has_expect = has_expect_override(options.expect, options.expect_timeout_ms);
+        let result = if has_tls_override || has_h2_override || has_expect {
             submit_native_policy(client, url, options, headers, settings, pool)
         } else if options.proxy_protocol {
             settings.push(options.proxy_header.len);
@@ -269,10 +280,6 @@ fn submit_native_policy(client: Client, url: u8[:], options: RequestOptions, hea
         let resolved = resolve_override_tls_options(options.tls);
         let tls_fields = pack_upstream_tls_fields(resolved.policy);
         let h2_fields = pack_override_http2_fields(options.http2);
-        let policy: i64[9] = [
-            tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
-            h2_fields[0], h2_fields[1], h2_fields[2],
-        ];
         var texts: u8[>..] = [];
         texts.append(url);
         texts.append(options.method);
@@ -284,6 +291,19 @@ fn submit_native_policy(client: Client, url: u8[:], options: RequestOptions, hea
         } else {
             0
         }];
+        if has_expect_override(options.expect, options.expect_timeout_ms) {
+            let policy: i64[11] = [
+                tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+                h2_fields[0], h2_fields[1], h2_fields[2],
+                pack_client_expect_code(resolve_override_expect(options.expect)),
+                options.expect_timeout_ms,
+            ];
+            return silly_client_request_with_policy(owner, texts, lengths, options.body, settings, policy);
+        }
+        let policy: i64[9] = [
+            tls_fields[0], tls_fields[1], tls_fields[2], tls_fields[3], tls_fields[4], tls_fields[5],
+            h2_fields[0], h2_fields[1], h2_fields[2],
+        ];
         return silly_client_request_with_policy(owner, texts, lengths, options.body, settings, policy);
     }
 

@@ -1,0 +1,107 @@
+def is_expect_active(expect_on: Bool, is_head: Bool, has_body: Bool) : Bool
+  if expect_on
+    if is_head
+      false
+    else
+      has_body
+    end
+  else
+    false
+  end
+end
+
+def next_admit_phase(expect_on: Bool, is_head: Bool, has_body: Bool) : Nat
+  if expect_on
+    if is_head
+      0
+    elsif has_body
+      1
+    else
+      0
+    end
+  else
+    0
+  end
+end
+
+machine UpstreamExpect
+  field phase: Nat
+  field expect_active: Bool
+  field expect_header_sent: Bool
+  field awaiting_continue: Bool
+  field wake_input_after: Bool
+  field body_pulled_before_gate: Nat
+  field upstream_bytes_sent: Nat
+  field duplicate_100_forwarded: Bool
+  field hint_103_relayed: Bool
+  field upload_finished: Bool
+  field upload_calls_rejected: Bool
+  field h1_socket_pooled: Bool
+  field expect_header_reserved: Bool
+
+  init()
+  action admit(expect_on: Bool, is_head: Bool, has_body: Bool)
+  action reserve_expect(external_expect_header: Bool)
+  action on_103()
+  action on_100()
+  action on_timeout()
+  action send_body(bytes: Nat)
+  action on_reject(is_h1: Bool)
+  action finish_upload(is_h1: Bool)
+
+  law :default_disabled_fast_path do |s: UpstreamExpect, is_head: Bool, has_body: Bool|
+    case s.admit(false, is_head, has_body)
+    when StepResult.accepted(n) then n.phase == 0 and (not n.expect_header_sent) and (not n.awaiting_continue)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :bodyless_never_sends_expect do |s: UpstreamExpect, expect_on: Bool, is_head: Bool, has_body: Bool|
+    case s.admit(expect_on, is_head, has_body)
+    when StepResult.accepted(n) then if expect_on then if is_head then n.phase == 0 elsif has_body then true else n.phase == 0 end else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :reserved_expect_header do |s: UpstreamExpect|
+    case s.reserve_expect(true)
+    when StepResult.accepted(_) then false
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :zero_upload_while_waiting do |s: UpstreamExpect, bytes: Nat|
+    case s.send_body(bytes)
+    when StepResult.accepted(n) then s.phase != 1 and n.phase != 1
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :informational_103_preserves_waiting do |s: UpstreamExpect|
+    case s.on_103()
+    when StepResult.accepted(n) then if s.phase == 1 and s.awaiting_continue and (not s.wake_input_after) then n.phase == 1 and n.awaiting_continue and (not n.wake_input_after) and n.hint_103_relayed else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :continue_or_timeout_releases_producer do |s: UpstreamExpect|
+    case s.on_100()
+    when StepResult.accepted(n) then (not n.awaiting_continue) and n.wake_input_after and (not n.duplicate_100_forwarded)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :early_or_mid_rejection_stops_upload do |s: UpstreamExpect, is_h1: Bool|
+    case s.on_reject(is_h1)
+    when StepResult.accepted(n) then n.phase == 4 and (not n.awaiting_continue) and n.upload_finished and n.upload_calls_rejected
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :aborted_h1_connection_never_pooled do |s: UpstreamExpect|
+    case s.on_reject(true)
+    when StepResult.accepted(n) then not n.h1_socket_pooled
+    when StepResult.rejected(_) then true
+    end
+  end
+end

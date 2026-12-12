@@ -1,0 +1,161 @@
+require "LAWS"
+
+implement UpstreamExpect
+  def init() : StepResult(UpstreamExpect)
+    StepResult.accepted(UpstreamExpect.new(
+      phase: 0,
+      expect_active: false,
+      expect_header_sent: false,
+      awaiting_continue: false,
+      wake_input_after: false,
+      body_pulled_before_gate: 0,
+      upstream_bytes_sent: 0,
+      duplicate_100_forwarded: false,
+      hint_103_relayed: false,
+      upload_finished: true,
+      upload_calls_rejected: false,
+      h1_socket_pooled: false,
+      expect_header_reserved: true
+    ))
+  end
+
+  on admit(expect_on: Bool, is_head: Bool, has_body: Bool) do
+    active = is_expect_active(expect_on, is_head, has_body)
+    next_phase = next_admit_phase(expect_on, is_head, has_body)
+
+    self.with(
+      phase: next_phase,
+      expect_active: active,
+      expect_header_sent: active,
+      awaiting_continue: active,
+      wake_input_after: (not active) and has_body,
+      body_pulled_before_gate: 0,
+      upstream_bytes_sent: 0,
+      duplicate_100_forwarded: false,
+      hint_103_relayed: false,
+      upload_finished: not has_body,
+      upload_calls_rejected: false,
+      h1_socket_pooled: false,
+      expect_header_reserved: true
+    )
+  end
+
+  on reserve_expect(external_expect_header: Bool) do
+    guard not external_expect_header, :reserved_expect_header
+
+    self.with(
+      expect_header_reserved: true
+    )
+  end
+
+  on on_103() do
+    guard self.phase == 1 or self.phase == 2, :not_active_for_103
+
+    self.with(
+      hint_103_relayed: true
+    )
+  end
+
+  on on_100() do
+    guard self.phase == 1, :not_waiting_for_100
+
+    self.with(
+      phase: 2,
+      awaiting_continue: false,
+      wake_input_after: true,
+      duplicate_100_forwarded: false
+    )
+  end
+
+  on on_timeout() do
+    guard self.phase == 1, :not_waiting_for_timeout
+
+    self.with(
+      phase: 3,
+      awaiting_continue: false,
+      wake_input_after: true
+    )
+  end
+
+  on send_body(bytes: Nat) do
+    guard self.phase != 1, :upload_not_allowed
+    guard not self.upload_finished, :upload_not_allowed
+
+    self.with(
+      upstream_bytes_sent: self.upstream_bytes_sent + bytes
+    )
+  end
+
+  on on_reject(is_h1: Bool) do
+    guard self.expect_active and (self.phase == 1 or (self.phase >= 2 and not self.upload_finished)), :not_rejectable
+
+    self.with(
+      phase: 4,
+      awaiting_continue: false,
+      wake_input_after: false,
+      upload_finished: true,
+      upload_calls_rejected: true,
+      h1_socket_pooled: false
+    )
+  end
+
+  on finish_upload(is_h1: Bool) do
+    guard self.phase != 4, :already_rejected
+
+    self.with(
+      upload_finished: true,
+      wake_input_after: false,
+      h1_socket_pooled: is_h1
+    )
+  end
+end
+
+proof :default_disabled_fast_path do |s,is_head,has_body|
+  qed
+end
+
+proof :bodyless_never_sends_expect do |s,expect_on,is_head,has_body|
+  if expect_on
+    if is_head
+      qed
+    elsif has_body
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :reserved_expect_header do |s|
+  qed
+end
+
+proof :zero_upload_while_waiting do |s,bytes|
+  if s.phase != 1
+    if s.upload_finished
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :informational_103_preserves_waiting do |s|
+  qed
+end
+
+proof :continue_or_timeout_releases_producer do |s|
+  qed
+end
+
+proof :early_or_mid_rejection_stops_upload do |s,is_h1|
+  qed
+end
+
+proof :aborted_h1_connection_never_pooled do |s|
+  qed
+end
