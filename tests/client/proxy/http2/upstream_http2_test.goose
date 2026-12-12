@@ -402,7 +402,12 @@ fn test_ratio50(ca_file: const u8[:], h2_url: const u8[:], h1_url: const u8[:]) 
 }
 
 fn::main() {
+    upstream_http2_test::test_pure_goose_policy_and_parsing();
     let argv = args();
+    if argv.len < 2 {
+        print("upstream_http2_test unit passed");
+        return;
+    }
     assert(argv.len >= 12);
     let ca_file = argv[1];
     let h2_url = argv[2];
@@ -415,7 +420,6 @@ fn::main() {
     let h2_slow_url = argv[9];
     let h2_rich_url = argv[10];
     let h2_ratio_url = argv[11];
-    upstream_http2_test::test_pure_goose_policy_and_parsing();
     upstream_http2_test::test_tls_multiplexing(ca_file, h2_slow_url);
     upstream_http2_test::test_alpn_fallback_and_cleartext(
         ca_file, h1_tls_url, h2c_url, unix_h2c_url, h1_url);
