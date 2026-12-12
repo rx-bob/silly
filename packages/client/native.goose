@@ -75,3 +75,17 @@ extern fn silly_client_upstream_http2_stats(epoch: i64, fields: i64[:]) -> i64;
 
 extern fn silly_client_request_with_policy(owner: const i64[:], texts: const u8[:], lengths: const i64[:],
     body: const u8[:], options: const i64[:], policy: const i64[:]) -> i64;
+
+extern fn silly_client_tunnel_pool_info(epoch: i64, pool_id: i64, fields: i64[:], weights: i64[:],
+    leases: i64[:]) -> i64;
+
+extern fn silly_client_tunnel_pool_reserve(epoch: i64, pool_id: i64, lease_fields: i64[:],
+    cursor_fields: i64[:], url_out: u8[:], unix_out: u8[:]) -> i64;
+
+extern fn silly_client_tunnel_pool_grant(epoch: i64, pool_id: i64, lease_fields: i64[:]) -> i64;
+
+extern fn silly_client_tunnel_pool_finish(epoch: i64, pool_id: i64, lease_fields: i64[:],
+    event: i64) -> i64;
+
+extern fn silly_client_tunnel_tls_dispatch(sni_host: const u8[:], ca_file: const u8[:],
+    verify: i64, out: i64[:]) -> i64;

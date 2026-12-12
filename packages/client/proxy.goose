@@ -15,6 +15,8 @@ import .proxy_target;
 import .proxy_types;
 import .request;
 import .transport;
+import .tunnel.handshake;
+import .tunnel.tunnel;
 import .types;
 import silly;
 
@@ -146,6 +148,9 @@ fn populate_location_rewrite<A>(state: ProxyTransfer&, ctx: silly::Context<A, Pr
     }
 
 fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOptions) -> silly::ResponseError {
+    if options.tunnel == TunnelPolicy.On && is_tunnel_request(ctx.request) {
+        return proxy_tunnel(ctx, options);
+    }
     if options.inspection_bytes_max < 0 || options.inspection_bytes_max > 32768
         || options.poll_interval_ms < 1 || options.poll_interval_ms > 1000
         || options.pending_bytes_max < 1 || options.pending_bytes_max > 4096

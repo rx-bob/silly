@@ -963,6 +963,7 @@ static CURLSH *backend_take_idle(
     struct client_slot *slot, struct backend_ticket *ticket, int64_t now_ms);
 
 #include "pool_selection.inc"
+#include "../native_tunnel/pool_tunnel.inc"
 static int client_wait_writable(curl_socket_t fd, int64_t deadline_ms) {
     int64_t remaining = deadline_ms - client_now();
     if (remaining <= 0) {
