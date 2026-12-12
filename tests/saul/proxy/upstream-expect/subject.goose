@@ -95,7 +95,6 @@ fn trace() -> u8[>..] {
     });
     assert(started.ok);
 
-    // 1. Default Off fast path
     let r_off = silly_client::submit_request(started.client, str(base, "/off"),
         silly_client::RequestOptions {
             method: "POST",
@@ -125,7 +124,6 @@ fn trace() -> u8[>..] {
     v.h1_socket_pooled = true;
     append_row(out, "off-finish", "{\"name\":\"finish_upload\",\"args\":[true]}", v);
 
-    // 2. Bodyless GET under On
     let r_get = silly_client::submit_request(started.client, str(base, "/get"),
         silly_client::RequestOptions {
             expect: silly_client::UpstreamExpect.On,
@@ -147,7 +145,6 @@ fn trace() -> u8[>..] {
     append_row(out, "on-get-bypass",
         "{\"name\":\"admit\",\"args\":[true,false,false]}", v);
 
-    // 3. Reserved Expect header rejected
     let r_hdr = silly_client::submit_request(started.client, str(base, "/get"),
         silly_client::RequestOptions {
             headers: [silly_client::RequestHeader {
@@ -160,7 +157,6 @@ fn trace() -> u8[>..] {
     append_row(out, "reserved-expect",
         "{\"name\":\"reserve_expect\",\"args\":[false]}", v);
 
-    // 4. Streaming POST under On -> 103 -> 100 -> 200
     var xfer = silly_client::ProxyTransfer {
         input_enabled: true,
         input_ended: false,
@@ -226,7 +222,6 @@ fn trace() -> u8[>..] {
     v.h1_socket_pooled = true;
     append_row(out, "on-finish", "{\"name\":\"finish_upload\",\"args\":[true]}", v);
 
-    // 5. Early 413 rejection -> zero body bytes + no H1 pool reuse
     let r_413 = silly_client::submit_request(started.client, str(base, "/early413"),
         silly_client::RequestOptions {
             method: "POST",
@@ -260,7 +255,6 @@ fn trace() -> u8[>..] {
     v.h1_socket_pooled = fault == 6;
     append_row(out, "early-413-reject", "{\"name\":\"on_reject\",\"args\":[true]}", v);
 
-    // 6. Timeout fallback
     let r_to = silly_client::submit_request(started.client, str(base, "/timeout"),
         silly_client::RequestOptions {
             method: "POST",

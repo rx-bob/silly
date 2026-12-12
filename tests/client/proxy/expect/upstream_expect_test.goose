@@ -131,6 +131,17 @@ fn test_policy_unit() {
     finish_client_sync(started.client);
 }
 
+fn wait_for_expect_continue(req: silly_client::ClientRequest) -> silly_client::ClientSnapshot {
+    var status = silly_client::snapshot(req);
+    while status.ok && status.expect_state == silly_client::ExpectUploadState.Waiting
+        && (status.status == silly_client::ClientStatus.Queued
+        || status.status == silly_client::ClientStatus.Active) {
+            sleep_ms(2);
+            status = silly_client::snapshot(req);
+    }
+    return status;
+}
+
 fn test_live_h1(h1_base: const u8[:]) {
     var started = silly_client::start_client(silly_client::ClientOptions {
         expect: silly_client::UpstreamExpect.On,
@@ -139,7 +150,6 @@ fn test_live_h1(h1_base: const u8[:]) {
     });
     assert(started.ok);
 
-    // 1. Chunked streaming upload with 100 Continue
     var r1 = silly_client::submit_request(started.client,
         join_url(h1_base, "/expect-continue-chunked"),
         silly_client::RequestOptions {
@@ -149,13 +159,7 @@ fn test_live_h1(h1_base: const u8[:]) {
             ..
         });
     assert(r1.ok);
-    var s1 = silly_client::snapshot(r1.request);
-    while s1.ok && s1.expect_state == silly_client::ExpectUploadState.Waiting
-        && (s1.status == silly_client::ClientStatus.Queued
-        || s1.status == silly_client::ClientStatus.Active) {
-            sleep_ms(2);
-            s1 = silly_client::snapshot(r1.request);
-    }
+    var s1 = wait_for_expect_continue(r1.request);
     assert(s1.expect_state == silly_client::ExpectUploadState.Continue);
     assert(silly_client::write_upload(r1.request, "hello ").ok);
     assert(silly_client::write_upload(r1.request, "world").ok);
@@ -165,7 +169,6 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(read_all(r1.request) == "ok:hello world");
     assert(silly_client::release(r1.request).ok);
 
-    // 2. Fixed-length streaming upload with 100 Continue
     var r2 = silly_client::submit_request(started.client,
         join_url(h1_base, "/expect-continue-fixed"),
         silly_client::RequestOptions {
@@ -175,13 +178,7 @@ fn test_live_h1(h1_base: const u8[:]) {
             ..
         });
     assert(r2.ok);
-    var s2 = silly_client::snapshot(r2.request);
-    while s2.ok && s2.expect_state == silly_client::ExpectUploadState.Waiting
-        && (s2.status == silly_client::ClientStatus.Queued
-        || s2.status == silly_client::ClientStatus.Active) {
-            sleep_ms(2);
-            s2 = silly_client::snapshot(r2.request);
-    }
+    var s2 = wait_for_expect_continue(r2.request);
     assert(s2.expect_state == silly_client::ExpectUploadState.Continue);
     assert(silly_client::write_upload(r2.request, "fixed-12345").ok);
     assert(silly_client::finish_upload(r2.request).ok);
@@ -190,7 +187,6 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(read_all(r2.request) == "ok:fixed-12345");
     assert(silly_client::release(r2.request).ok);
 
-    // 3. Early 413 rejection -> zero body uploaded -> subsequent GET /health succeeds
     var r3 = silly_client::submit_request(started.client,
         join_url(h1_base, "/expect-early-413"),
         silly_client::RequestOptions {
@@ -214,7 +210,6 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(s3b.status == silly_client::ClientStatus.Complete && s3b.status_code == 200);
     assert(silly_client::release(r3b.request).ok);
 
-    // 4. Early 401 on Buffered upload
     var r4 = silly_client::submit_request(started.client,
         join_url(h1_base, "/expect-early-401"),
         silly_client::RequestOptions {
@@ -229,7 +224,6 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(s4.status == silly_client::ClientStatus.Complete && s4.status_code == 401);
     assert(silly_client::release(r4.request).ok);
 
-    // 5. Mid-upload 413 after 100 Continue
     var r5 = silly_client::submit_request(started.client,
         join_url(h1_base, "/expect-mid-413"),
         silly_client::RequestOptions {
@@ -239,13 +233,7 @@ fn test_live_h1(h1_base: const u8[:]) {
             ..
         });
     assert(r5.ok);
-    var s5 = silly_client::snapshot(r5.request);
-    while s5.ok && s5.expect_state == silly_client::ExpectUploadState.Waiting
-        && (s5.status == silly_client::ClientStatus.Queued
-        || s5.status == silly_client::ClientStatus.Active) {
-            sleep_ms(2);
-            s5 = silly_client::snapshot(r5.request);
-    }
+    var s5 = wait_for_expect_continue(r5.request);
     assert(s5.expect_state == silly_client::ExpectUploadState.Continue);
     assert(silly_client::write_upload(r5.request, "first-chunk").ok);
     s5 = wait_until_done(r5.request);
@@ -253,7 +241,6 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(s5.status == silly_client::ClientStatus.Complete && s5.status_code == 413);
     assert(silly_client::release(r5.request).ok);
 
-    // 6. 103 before 100 and 100 before 103
     for path in["/expect-103-100", "/expect-100-103"] {
         var r6 = silly_client::submit_request(started.client, join_url(h1_base, path),
             silly_client::RequestOptions {
@@ -271,7 +258,6 @@ fn test_live_h1(h1_base: const u8[:]) {
         assert(silly_client::release(r6.request).ok);
     }
 
-    // 7. Expect timeout fallback (50ms)
     var r7 = silly_client::submit_request(started.client,
         join_url(h1_base, "/expect-timeout"),
         silly_client::RequestOptions {
@@ -288,7 +274,6 @@ fn test_live_h1(h1_base: const u8[:]) {
     assert(read_all(r7.request) == "ok:timeout-body");
     assert(silly_client::release(r7.request).ok);
 
-    // 8. Override Off and bodyless GET never send Expect
     var r8 = silly_client::submit_request(started.client,
         join_url(h1_base, "/no-expect"),
         silly_client::RequestOptions {

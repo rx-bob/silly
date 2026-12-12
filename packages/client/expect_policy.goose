@@ -1,7 +1,5 @@
 namespace silly_client;
 
-import .errors;
-
 enum ClientBodyMode {
     None,
     Buffered,

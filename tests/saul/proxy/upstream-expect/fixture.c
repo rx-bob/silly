@@ -9,14 +9,77 @@
 #include <unistd.h>
 
 static int g_listen_fd = -1;
-static int g_port = 0;
 static volatile int g_stop = 0;
 static pthread_t g_thread;
 static int g_saw_expect_off = 0;
 static int g_saw_expect_get = 0;
 static int g_saw_pre_100_bytes = 0;
 static int g_saw_early_413_bytes = 0;
-static int g_conn_count = 0;
+
+static const char *const RESP_200_OK =
+    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
+static const char *const RESP_413_BIG =
+    "HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\nContent-Length: 3\r\n\r\nbig";
+static const char *const RESP_100_CONTINUE = "HTTP/1.1 100 Continue\r\n\r\n";
+
+static void send_str(int fd, const char *s) {
+    (void)send(fd, s, strlen(s), 0);
+}
+
+static void expect_fixture_handle_conn(int fd) {
+    char buf[4096];
+    ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
+    if (n <= 0) {
+        close(fd);
+        return;
+    }
+    buf[n] = 0;
+    const char *hdr_end = strstr(buf, "\r\n\r\n");
+    size_t leftover = hdr_end ? (size_t)(buf + n - (hdr_end + 4)) : 0;
+    int has_expect =
+        strstr(buf, "Expect: 100-continue") != NULL || strstr(buf, "expect: 100-continue") != NULL;
+    if (strncmp(buf, "GET ", 4) == 0) {
+        if (has_expect) {
+            g_saw_expect_get = 1;
+        }
+        send_str(fd, RESP_200_OK);
+    } else if (strstr(buf, " /off ") != NULL) {
+        if (has_expect) {
+            g_saw_expect_off = 1;
+        }
+        send_str(fd, RESP_200_OK);
+    } else if (strstr(buf, " /early413 ") != NULL) {
+        if (leftover > 0) {
+            g_saw_early_413_bytes += (int)leftover;
+        }
+        send_str(fd, RESP_413_BIG);
+    } else if (strstr(buf, " /mid413 ") != NULL) {
+        send_str(fd, RESP_100_CONTINUE);
+        char chunk[1024];
+        (void)recv(fd, chunk, sizeof(chunk), 0);
+        send_str(fd, RESP_413_BIG);
+    } else if (strstr(buf, " /hint103 ") != NULL) {
+        send_str(fd, "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n");
+        usleep(10000);
+        send_str(fd, RESP_100_CONTINUE);
+        char body[1024];
+        (void)recv(fd, body, sizeof(body), 0);
+        send_str(fd, RESP_200_OK);
+    } else if (strstr(buf, " /timeout ") != NULL) {
+        char body[1024];
+        (void)recv(fd, body, sizeof(body), 0);
+        send_str(fd, RESP_200_OK);
+    } else {
+        if (leftover > 0) {
+            g_saw_pre_100_bytes += (int)leftover;
+        }
+        send_str(fd, RESP_100_CONTINUE);
+        char body[1024];
+        (void)recv(fd, body, sizeof(body), 0);
+        send_str(fd, RESP_200_OK);
+    }
+    close(fd);
+}
 
 static void *expect_fixture_serve(void *arg) {
     (void)arg;
@@ -30,72 +93,7 @@ static void *expect_fixture_serve(void *arg) {
             }
             continue;
         }
-        ++g_conn_count;
-        char buf[4096];
-        ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
-        if (n <= 0) {
-            close(fd);
-            continue;
-        }
-        buf[n] = 0;
-        const char *hdr_end = strstr(buf, "\r\n\r\n");
-        size_t leftover = hdr_end ? (size_t)(buf + n - (hdr_end + 4)) : 0;
-        int has_expect = strstr(buf, "Expect: 100-continue") != NULL ||
-                         strstr(buf, "expect: 100-continue") != NULL;
-        if (strncmp(buf, "GET ", 4) == 0) {
-            if (has_expect) {
-                g_saw_expect_get = 1;
-            }
-            const char *resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
-            send(fd, resp, strlen(resp), 0);
-        } else if (strstr(buf, " /off ") != NULL) {
-            if (has_expect) {
-                g_saw_expect_off = 1;
-            }
-            const char *resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
-            send(fd, resp, strlen(resp), 0);
-        } else if (strstr(buf, " /early413 ") != NULL) {
-            if (leftover > 0) {
-                g_saw_early_413_bytes += (int)leftover;
-            }
-            const char *resp =
-                "HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\nContent-Length: 3\r\n\r\nbig";
-            send(fd, resp, strlen(resp), 0);
-        } else if (strstr(buf, " /mid413 ") != NULL) {
-            const char *c = "HTTP/1.1 100 Continue\r\n\r\n";
-            send(fd, c, strlen(c), 0);
-            char chunk[1024];
-            (void)recv(fd, chunk, sizeof(chunk), 0);
-            const char *resp =
-                "HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\nContent-Length: 3\r\n\r\nbig";
-            send(fd, resp, strlen(resp), 0);
-        } else if (strstr(buf, " /hint103 ") != NULL) {
-            const char *h = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n";
-            send(fd, h, strlen(h), 0);
-            usleep(10000);
-            const char *c = "HTTP/1.1 100 Continue\r\n\r\n";
-            send(fd, c, strlen(c), 0);
-            char body[1024];
-            (void)recv(fd, body, sizeof(body), 0);
-            const char *resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
-            send(fd, resp, strlen(resp), 0);
-        } else if (strstr(buf, " /timeout ") != NULL) {
-            char body[1024];
-            (void)recv(fd, body, sizeof(body), 0);
-            const char *resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
-            send(fd, resp, strlen(resp), 0);
-        } else {
-            if (leftover > 0) {
-                g_saw_pre_100_bytes += (int)leftover;
-            }
-            const char *c = "HTTP/1.1 100 Continue\r\n\r\n";
-            send(fd, c, strlen(c), 0);
-            char body[1024];
-            (void)recv(fd, body, sizeof(body), 0);
-            const char *resp = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
-            send(fd, resp, strlen(resp), 0);
-        }
-        close(fd);
+        expect_fixture_handle_conn(fd);
     }
     return NULL;
 }
@@ -106,7 +104,6 @@ int64_t expect_fixture_start(void) {
     g_saw_expect_get = 0;
     g_saw_pre_100_bytes = 0;
     g_saw_early_413_bytes = 0;
-    g_conn_count = 0;
     g_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (g_listen_fd < 0) {
         return -1;
@@ -125,10 +122,18 @@ int64_t expect_fixture_start(void) {
         return -1;
     }
     socklen_t alen = sizeof(addr);
-    getsockname(g_listen_fd, (struct sockaddr *)&addr, &alen);
-    g_port = ntohs(addr.sin_port);
-    pthread_create(&g_thread, NULL, expect_fixture_serve, NULL);
-    return (int64_t)g_port;
+    if (getsockname(g_listen_fd, (struct sockaddr *)&addr, &alen) < 0) {
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+    int port = ntohs(addr.sin_port);
+    if (pthread_create(&g_thread, NULL, expect_fixture_serve, NULL) != 0) {
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+    return (int64_t)port;
 }
 
 int64_t expect_fixture_stop(void) {
