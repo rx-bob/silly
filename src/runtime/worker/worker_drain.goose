@@ -2,6 +2,7 @@ namespace silly;
 
 import src.http2.session.drain.lifecycle;
 import src.runtime.core.runtime_control;
+import src.tunnel.tunnel_slots;
 
 fn worker_control_stage<D, O>(storage: ServerStorage&, driver: D&, now: i64) -> i32 {
     let stage = runtime_control_stage(driver_control_epoch(driver));
@@ -22,6 +23,11 @@ fn drain_worker_connections<D, O>(storage: ServerStorage&, driver: D&, now: i64)
         }
         if connection.h2_upgrading {
             h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+            continue;
+        }
+        if connection.phase == ConnectionPhase.Tunnel {
+            tunnel_close_connection(storage.tunnels, connection);
+            finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
             continue;
         }
         if connection.phase == ConnectionPhase.Free || connection.phase == ConnectionPhase.Executing

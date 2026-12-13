@@ -26,7 +26,7 @@ fn timeout_elapsed(now: i64, started: i64, budget: i64) -> bool {
 }
 
 fn connection_timeout(connection: Connection&, options: ServerOptions, now: i64) -> TimeoutKind {
-    if connection.phase == ConnectionPhase.Free {
+    if connection.phase == ConnectionPhase.Free || connection.phase == ConnectionPhase.Tunnel {
         return TimeoutKind.None;
     }
     if connection.phase == ConnectionPhase.Handshake || connection.phase == ConnectionPhase.ProxyHeader {

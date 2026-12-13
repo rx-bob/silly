@@ -136,6 +136,8 @@ struct ActionConfig {
     mark: ConfigMark = ConfigMark {
     },
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
+    tunnel: bool = false,
+    tunnel_io_timeout_ms: i64 = 30000,
     expect: bool = false,
     forward_close_connection: bool = false,
     preserve_host: bool = false,
@@ -160,6 +162,8 @@ struct Settings {
     has_listener: bool = false,
     listing: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
+    tunnel: bool = false,
+    tunnel_io_timeout_ms: i64 = 30000,
     expect: bool = false,
     forward_close_connection: bool = false,
     preserve_host: bool = false,

@@ -12,7 +12,7 @@ struct H2RequestHead {
     parsed: ParsedHead = ParsedHead {
     },
     has_length: bool = false,
-    unsupported: bool = false,
+    protocol: const u8[:] = "",
 }
 
 fn h2_forbidden_field(name: u8[:]) -> bool {
@@ -50,9 +50,11 @@ struct H2PseudoFields {
     path: bool = false,
     scheme: bool = false,
     authority: bool = false,
+    protocol: bool = false,
+    protocol_value: const u8[:] = "",
 }
 
-fn h2_add_pseudo(pseudo: H2PseudoFields&, view: HeaderView) -> bool {
+fn h2_add_pseudo(pseudo: H2PseudoFields&, view: HeaderView, enable_connect_protocol: bool = false) -> bool {
     if !valid_header_value(view.value) {
         return false;
     }
@@ -74,13 +76,17 @@ fn h2_add_pseudo(pseudo: H2PseudoFields&, view: HeaderView) -> bool {
     } else if view.name == ":authority" && !pseudo.authority && valid_host(view.value) {
         pseudo.authority = true;
         pseudo.parsed.authority = view.value;
+    } else if view.name == ":protocol" && !pseudo.protocol && enable_connect_protocol
+        && valid_header_name(view.value) {
+        pseudo.protocol = true;
+        pseudo.protocol_value = view.value;
     } else {
         return false;
     }
     return true;
 }
 
-fn h2_request_head(decoded: const hpack::HpackFields&) -> H2RequestHead {
+fn h2_request_head(decoded: const hpack::HpackFields&, enable_connect_protocol: bool = false) -> H2RequestHead {
     var pseudo = H2PseudoFields {
     };
     var regular = false;
@@ -89,7 +95,7 @@ fn h2_request_head(decoded: const hpack::HpackFields&) -> H2RequestHead {
     for &field in decoded.fields {
         let view = h2_field_view(decoded, field);
         if view.name.len > 0 && view.name[0] == ':' {
-            if regular || !h2_add_pseudo(pseudo, view) {
+            if regular || !h2_add_pseudo(pseudo, view, enable_connect_protocol) {
                 return H2RequestHead {
                 };
             }
@@ -102,10 +108,11 @@ fn h2_request_head(decoded: const hpack::HpackFields&) -> H2RequestHead {
             }
         }
     }
-    return h2_finish_pseudo(pseudo, framing, decoded.bytes.len);
+    return h2_finish_pseudo(pseudo, framing, decoded.bytes.len, enable_connect_protocol);
 }
 
-fn h2_finish_pseudo(pseudo: H2PseudoFields, framing: FramingFields, head_bytes: i64) -> H2RequestHead {
+fn h2_finish_pseudo(pseudo: H2PseudoFields, framing: FramingFields, head_bytes: i64,
+    enable_connect_protocol: bool = false) -> H2RequestHead {
     var parsed = pseudo.parsed;
     if !pseudo.method || !valid_header_name(parsed.method) {
         return H2RequestHead {
@@ -125,18 +132,31 @@ fn h2_finish_pseudo(pseudo: H2PseudoFields, framing: FramingFields, head_bytes: 
         };
     }
     if parsed.method == "CONNECT" {
-        if !pseudo.authority || pseudo.scheme || pseudo.path || !target_has_port(parsed.authority) {
-            return H2RequestHead {
-            };
+        if pseudo.protocol {
+            if !enable_connect_protocol || !pseudo.scheme || !pseudo.authority || !pseudo.path
+                || parsed.target.len == 0 || (parsed.target[0] != '/' && parsed.target != "*")
+                || !valid_target_bytes(parsed.target) {
+                return H2RequestHead {
+                };
+            }
+            parsed.target_form = TargetForm.Origin;
+            parsed.result = validate_target_path(parsed.target);
+        } else {
+            if !pseudo.authority || pseudo.scheme || pseudo.path || !target_has_port(parsed.authority) {
+                return H2RequestHead {
+                };
+            }
+            parsed.target = parsed.authority;
+            parsed.target_form = TargetForm.Authority;
+            parsed.result = validate_target(parsed);
         }
-        parsed.target = parsed.authority;
-        parsed.target_form = TargetForm.Authority;
-    } else if !pseudo.scheme || !pseudo.path || parsed.target.len == 0
+    } else if pseudo.protocol || !pseudo.scheme || !pseudo.path || parsed.target.len == 0
         || (parsed.target[0] != '/' && parsed.target != "*") {
         return H2RequestHead {
         };
+    } else {
+        parsed.result = validate_target(parsed);
     }
-    parsed.result = validate_target(parsed);
     parsed.http_minor = 2;
     parsed.content_length = framing.length;
     parsed.framing = if framing.length_seen {
@@ -148,7 +168,7 @@ fn h2_finish_pseudo(pseudo: H2PseudoFields, framing: FramingFields, head_bytes: 
     return H2RequestHead {
         parsed: parsed,
         has_length: framing.length_seen,
-        unsupported: parsed.method == "CONNECT",
+        protocol: pseudo.protocol_value,
     };
 }
 

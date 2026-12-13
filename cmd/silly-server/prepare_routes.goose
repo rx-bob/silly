@@ -41,6 +41,12 @@ fn apply_header_rewrites(router: silly::Router<Route>&, config: Config&, start: 
 fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
     var failing = ConfigMark {
     };
+    for action in config.actions {
+        if action.pool >= 0 && action.tunnel {
+            silly::allow_connect(router, true);
+            break;
+        }
+    }
     failing = apply_header_rewrites(router, config, config.global_header_start, config.global_header_count);
     if router.issue.error != silly::RouteError.None {
         return failing;

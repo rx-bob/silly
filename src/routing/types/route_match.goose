@@ -185,6 +185,73 @@ fn match_host_route<R>(plan: RoutePlan<R>, host: HostContext, method: u8[:], tar
     return match_scoped_route(plan, host_scope(plan, host), method, target);
 }
 
+fn match_connect_route<R>(plan: RoutePlan<R>, scope: i64, target: u8[:]) -> RouteMatch {
+    if target.len > plan.limits.path_bytes_max {
+        return RouteMatch {
+            result: RouteMatchResult.PathLimit,
+            scope: scope,
+        };
+    }
+    if target.len > 0 && target[0] == '/' {
+        let path = route_request_path(target);
+        let check = route_request_check(path, plan.limits);
+        if check != RouteMatchResult.Matched {
+            return RouteMatch {
+                result: check,
+                scope: scope,
+            };
+        }
+        if (plan.status_modules & ROUTE_ALLOW_CONNECT_BIT) == 0 {
+            return RouteMatch {
+                result: RouteMatchResult.MethodNotAllowed,
+                scope: scope,
+            };
+        }
+        var result = route_select(plan, scope, "CONNECT", path);
+        if result.route_id >= 0 && plan.entries[result.route_id].captures > plan.limits.captures_max {
+            result.result = RouteMatchResult.CaptureLimit;
+        }
+        return result;
+    }
+    var parsed = ParsedHead {
+        method: "CONNECT",
+        target: target,
+        ..
+    };
+    if validate_target(parsed) != HeadResult.Complete {
+        return RouteMatch {
+            result: RouteMatchResult.InvalidPath,
+            scope: scope,
+        };
+    }
+    if (plan.status_modules & ROUTE_ALLOW_CONNECT_BIT) == 0 {
+        return RouteMatch {
+            result: RouteMatchResult.MethodNotAllowed,
+            scope: scope,
+        };
+    }
+    let explicit = route_find(plan, scope, "/", "CONNECT", false);
+    if explicit >= 0 {
+        return RouteMatch {
+            result: if plan.entries[explicit].captures > plan.limits.captures_max {
+                RouteMatchResult.CaptureLimit
+            } else {
+                RouteMatchResult.Matched
+            },
+            route_id: explicit,
+            scope: scope,
+        };
+    }
+    let prefixed = prefix_select(plan, scope, "/");
+    if prefixed.result == RouteMatchResult.Matched {
+        return prefixed;
+    }
+    return RouteMatch {
+        result: RouteMatchResult.MethodNotAllowed,
+        scope: scope,
+    };
+}
+
 fn match_scoped_route<R>(plan: RoutePlan<R>, scope: i64, method: u8[:], target: u8[:]) -> RouteMatch {
     if plan.issue.error != RouteError.None {
         return RouteMatch {
@@ -192,11 +259,17 @@ fn match_scoped_route<R>(plan: RoutePlan<R>, scope: i64, method: u8[:], target: 
             ..
         };
     }
-    let path = route_request_path(target);
-    var check = route_request_check(path, plan.limits);
     if method.len > plan.limits.method_bytes_max || !valid_header_name(method) {
-        check = RouteMatchResult.InvalidMethod;
+        return RouteMatch {
+            result: RouteMatchResult.InvalidMethod,
+            scope: scope,
+        };
     }
+    if method == "CONNECT" {
+        return match_connect_route(plan, scope, target);
+    }
+    let path = route_request_path(target);
+    let check = route_request_check(path, plan.limits);
     if check != RouteMatchResult.Matched {
         return RouteMatch {
             result: check,
@@ -260,9 +333,9 @@ fn route_find<R>(plan: RoutePlan<R>, scope: i64, path: u8[:], method: u8[:], acc
         if !plan.entries[index].is_prefix
             && (method.len == 0 || registered == method || (accept_any && registered.len == 0))
             && route_entry_matches(plan, plan.entries[index], path) {
-            if selected < 0 || route_precedes(plan, index, selected) {
-                selected = index;
-            }
+                if selected < 0 || route_precedes(plan, index, selected) {
+                    selected = index;
+                }
         }
         index = plan.entries[index].scope_next;
     }
@@ -352,8 +425,8 @@ fn route_capture<R>(plan: RoutePlan<R>, route_id: i64, target: u8[:], name: u8[:
     if route_request_check(path, plan.limits) != RouteMatchResult.Matched
         || entry.captures > plan.limits.captures_max
         || !route_entry_matches(plan, entry, path) {
-        return FieldValue {
-        };
+            return FieldValue {
+            };
     }
     var cursor: i64 = 1;
     var value = FieldValue {
@@ -372,10 +445,10 @@ fn route_capture<R>(plan: RoutePlan<R>, route_id: i64, target: u8[:], name: u8[:
         };
         if segment.kind != RouteSegmentKind.Literal
             && plan.bytes[segment.start..segment.start + segment.bytes] == name {
-            value = FieldValue {
-                present: true,
-                value: path[start..end]
-            };
+                value = FieldValue {
+                    present: true,
+                    value: path[start..end]
+                };
         }
         cursor = end + 1;
     }

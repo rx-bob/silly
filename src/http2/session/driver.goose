@@ -11,6 +11,7 @@ import src.observability.status.counters;
 import src.server.connection.connection;
 import src.server.core.server_options;
 import src.server.io.server_io;
+import src.tunnel.tunnel_h2;
 
 fn h2_cancel_connection<D, O>(owner: H2OwnerStorage&, index: i64, driver: D&, hooks: HookState&) {
     if index < 0 || index >= owner.connections.len {
@@ -175,7 +176,24 @@ fn h2_finish_offer<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&,
                     ..
                 });
             let stream .= owner.streams.slots[offer.stream.slot];
-            if stream.phase == H2StreamPhase.HalfClosedRemote {
+            if stream.mode == H2StreamMode.Tunnel {
+                if stream.phase == H2StreamPhase.HalfClosedRemote {
+                    if h2_tunnel_ds_eof(owner, stream) {
+                        let tunnels = owner.tunnels;
+                        let drained = !tunnels || stream.tunnel_index < 0
+                            || stream.tunnel_index >= tunnels.slots.len
+                            || (tunnel_ring_empty(tunnels.slots[stream.tunnel_index].ds_to_us)
+                            && tunnels.slots[stream.tunnel_index].us_write_shutdown);
+                        if drained {
+                            h2_complete_request(owner, session, offer.stream, driver, turn.hooks,
+                                TransferOutcome.Delivered, O);
+                        }
+                    }
+                } else {
+                    h2_stream_end(owner.streams, session.streams, offer.stream, false);
+                    h2_release_permits(session, request);
+                }
+            } else if stream.phase == H2StreamPhase.HalfClosedRemote {
                 h2_complete_request(owner, session, offer.stream, driver, turn.hooks, TransferOutcome.Delivered, O);
             } else {
                 h2_stream_end(owner.streams, session.streams, offer.stream, false);
@@ -299,6 +317,7 @@ fn service_h2_connection<D, H, E, O>(owner: H2OwnerStorage&, connection: Connect
         return;
     }
     h2_dispatch_pending(owner, session, turn, driver, H, E, O);
+    h2_tunnel_pump(owner, session, connection, turn, driver, O);
     if connection.tls_operation == 1 && connection.tls_want == silly_transport::WRITE {
         h2_update_server_work_wait(owner, session, connection, turn.now);
         return;

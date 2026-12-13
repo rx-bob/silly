@@ -15,6 +15,7 @@ import descriptor_budget;
 import managed.supervisor;
 import ocsp.prepare;
 import prepare_routes;
+import prepare_settings;
 import response_identity;
 import site;
 import ticket_file;
@@ -27,6 +28,8 @@ root struct PreparedSite {
     backend_members: BackendMemberConfig[>..] = [],
     backend_bytes: u8[>..] = [],
     proxy_actions: i64 = 0,
+    tunnel_enabled: bool = false,
+    tunnel_io_timeout_ms: i64 = 30000,
     proxy_header_commands: silly::HeaderRewriteCommand[>..] = [],
     proxy_header_bytes: u8[>..] = [],
     tickets: TicketSettings = TicketSettings {
@@ -168,33 +171,13 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
         accepts_per_turn: accepts_per_turn,
         ..
     };
-    configure_site_protocols(options, prepared.proxy_actions > 0, prepared.tls_context.handle != 0);
+    configure_site_protocols(options, prepared.proxy_actions > 0, prepared.tls_context.handle != 0,
+        prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
     return options;
-}
-
-fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure: bool) {
-    if proxy {
-        options.tls_provider = 0;
-        options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
-            tls_provider: if secure {
-                silly_tls::dispatch_http2()
-            } else {
-                0
-            },
-            ..
-        };
-    }
 }
 
 fn site_options_valid_for_listeners(prepared: PreparedSite&, listener_count: i64) -> bool {
     return server_options_valid_for_listeners(site_options(prepared), listener_count);
-}
-
-fn server_options_valid_for_listeners(options: silly::ServerOptions, listener_count: i64) -> bool {
-    let provider = silly::server_tls_provider(options);
-    return silly::stream_poll_capacity_valid(options.connections_max, listener_count)
-        && silly::valid_server_options(options)
-        && silly_transport::silly_native_tls_inventory_fits(provider, options.connections_max) != 0;
 }
 
 fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::ServerOptions {
@@ -202,7 +185,8 @@ fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::Serve
     if config.tls_enabled {
         options.tls_provider = silly_tls::dispatch();
         options.tls_context = 1;
-        configure_site_protocols(options, prepared.proxy_actions > 0, true);
+        configure_site_protocols(options, prepared.proxy_actions > 0, true,
+            prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
     }
     return options;
 }
@@ -227,10 +211,12 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
         let unix = config.listen_kind == ListenKind.Unix;
         let listeners = listener_budget(unix, config.has_address, config.address);
         let roots = config.actions.len - config.proxy_actions;
-        var budget = configured_descriptor_budget(static_site_options(prepared, config), roots,
+        let site_opts = static_site_options(prepared, config);
+        var budget = configured_descriptor_budget(site_opts, roots,
             listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
-            + backend_descriptor_count(config));
+            + backend_descriptor_count(config)
+            + (if site_opts.tunnel.enabled { site_opts.tunnel.max_tunnels } else { 0 }));
         if inherited > 0 {
             budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
                 prepared.ticket_inherited);
@@ -318,33 +304,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
     };
 }
 
-fn prepare_settings(prepared: PreparedSite&, config: Config&) {
-    prepared.proxy_actions = config.proxy_actions;
-    prepared.response_identity = prepared_response_identity(config);
-    prepared.tickets = config.tickets;
-    if config.tls_enabled && config.tickets.enabled && config.tickets.store_file {
-        prepared.tickets.service_uid = ticket_file_service_uid(config.user_name);
-    }
-    prepared.ocsp_updaters = config.ocsp_updaters;
-    prepared.ocsp = config.ocsp;
-    if config.tls_enabled {
-        if config.acme.enabled {
-            for host in config.hosts {
-                prepared.ocsp_policies.push(host.ocsp);
-            }
-        } else {
-            prepared.ocsp_policies.push(config.ocsp);
-        }
-    }
-    prepared.ocsp_origin = prepare_failure_at(config, config.ocsp.mark, "");
-    prepared.max_tickets = config.max_tickets;
-    prepared.ticket_enabled = config.tls_enabled && config.tickets.enabled;
-    prepared.acme = config.acme;
-    for host in config.hosts {
-        if host.acme_name.len > 0 {
-            prepared.acme_names.append(str(host.acme_name.len, ":", host.acme_name));
-        }
-    }
+fn prepare_runtime_settings(prepared: PreparedSite&, config: Config&) {
     prepared.listen_kind = config.listen_kind;
     prepared.proxy_protocol = config.proxy_protocol;
     prepared.unix_path = config.unix_path;
@@ -377,6 +337,52 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
     prepared.tls_key_path = config.tls_key_path;
     prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
     prepared.port = config.port;
+}
+
+fn prepare_settings(prepared: PreparedSite&, config: Config&) {
+    prepared.proxy_actions = config.proxy_actions;
+    var tunnel_enabled = false;
+    var tunnel_io_timeout_ms: i64 = 0;
+    for action in config.actions {
+        if action.pool >= 0 && action.tunnel {
+            tunnel_enabled = true;
+            if action.tunnel_io_timeout_ms > tunnel_io_timeout_ms {
+                tunnel_io_timeout_ms = action.tunnel_io_timeout_ms;
+            }
+        }
+    }
+    prepared.tunnel_enabled = tunnel_enabled;
+    prepared.tunnel_io_timeout_ms = if tunnel_io_timeout_ms > 0 {
+        tunnel_io_timeout_ms
+    } else {
+        30000
+    };
+    prepared.response_identity = prepared_response_identity(config);
+    prepared.tickets = config.tickets;
+    if config.tls_enabled && config.tickets.enabled && config.tickets.store_file {
+        prepared.tickets.service_uid = ticket_file_service_uid(config.user_name);
+    }
+    prepared.ocsp_updaters = config.ocsp_updaters;
+    prepared.ocsp = config.ocsp;
+    if config.tls_enabled {
+        if config.acme.enabled {
+            for host in config.hosts {
+                prepared.ocsp_policies.push(host.ocsp);
+            }
+        } else {
+            prepared.ocsp_policies.push(config.ocsp);
+        }
+    }
+    prepared.ocsp_origin = prepare_failure_at(config, config.ocsp.mark, "");
+    prepared.max_tickets = config.max_tickets;
+    prepared.ticket_enabled = config.tls_enabled && config.tickets.enabled;
+    prepared.acme = config.acme;
+    for host in config.hosts {
+        if host.acme_name.len > 0 {
+            prepared.acme_names.append(str(host.acme_name.len, ":", host.acme_name));
+        }
+    }
+    prepare_runtime_settings(prepared, config);
 }
 
 fn prepare_site(path: const u8[:], prepared: PreparedSite&,
@@ -453,21 +459,6 @@ fn close_prepared_site(site: PreparedSite&) -> bool {
     }
     site.owns_roots = false;
     return success;
-}
-
-fn standalone_ticket_policy(config: Config&) -> silly_tls::Policy {
-    if !config.tickets.enabled {
-        return silly_tls::Policy {
-            tickets: silly_tls::Tickets.Off,
-            max_tickets: config.max_tickets
-        };
-    }
-    return silly_tls::Policy {
-        tickets: silly_tls::Tickets.Internal {
-            lifetime_seconds: config.tickets.lifetime_seconds
-        },
-        max_tickets: config.max_tickets
-    };
 }
 
 fn prepare_ticket_file(prepared: PreparedSite&, config: Config&) -> PrepareResult {

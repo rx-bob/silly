@@ -9,6 +9,7 @@ import src.request.headers.headers;
 import src.server.connection.server_errors;
 import src.server.core.server_diagnostics;
 import src.server.core.server_http2_options;
+import src.tunnel.tunnel_types;
 
 const DEFAULT_SERVER_LOG = quill::Config {
     output: quill::Output.Stderr,
@@ -236,6 +237,7 @@ struct Http2Limits {
     idle_timeout_ms: i64 = 10000,
     graceful_shutdown_timeout_ms: i64 = 0,
     dos_delay_ms: i64 = 100,
+    enable_connect_protocol: bool = false,
 }
 
 struct BufferSizeResult {
@@ -305,6 +307,8 @@ struct ServerOptions {
     },
     body_read_bytes_max: i64 = 16384,
     route_limits: RouteLimits = RouteLimits {
+    },
+    tunnel: TunnelOptions = TunnelOptions {
     },
 }
 
@@ -376,44 +380,7 @@ struct ServerResult {
     unrecovered_owners: u8 = 0,
 }
 
-fn valid_server_options(options: ServerOptions) -> bool {
-    if !valid_header_value(options.response_identity.name) {
-        return false;
-    }
-    if options.status_modules < 0 || (options.status_modules & STATUS_ALL) != options.status_modules
-        || options.status_expected < 1 || options.status_expected > 4
-        || options.status_owner < 0 || options.status_owner >= options.status_expected
-        || options.status_listener_count < 1 || options.status_listener_count > 4 {
-        return false;
-    }
-    if (h2_listener(options.protocols) && options.tls_provider != 0)
-        || (server_tls_provider(options) == 0) != (options.tls_context == 0) {
-        return false;
-    }
-    if !valid(options.limits) || !valid_body_limits(options.body_limits)
-        || options.body_read_bytes_max <= 0 || options.port < 0 || options.port > 65535 {
-        return false;
-    }
-    if h2_listener(options.protocols) && !valid_http2_limits(protocol_http2_limits(options.protocols)) {
-        return false;
-    }
-    for protocols in options.listener_protocols {
-        if h2_listener(protocols) && !valid_http2_limits(protocol_http2_limits(protocols)) {
-            return false;
-        }
-    }
-    if options.connections_max <= 0 || options.connections_max > silly_transport::POLL_MAX - 2
-        || options.response_head_bytes_max < 128 || options.buffer_bytes_max <= 0 {
-        return false;
-    }
-    if options.work_bytes_per_turn <= 0 || options.accepts_per_turn <= 0 || options.dispatches_per_turn <= 0
-        || options.accepts_per_turn > options.connections_max || options.idle_timeout_ms <= 0
-        || options.handshake_timeout_ms <= 0 || options.handshakes_max <= 0
-        || options.handshakes_max > options.connections_max || options.head_timeout_ms <= 0
-        || options.body_timeout_ms <= 0 || options.write_timeout_ms <= 0
-        || options.poll_timeout_ms <= 0 || options.poll_timeout_ms > options.idle_timeout_ms {
-        return false;
-    }
+fn valid_server_buffer_budget(options: ServerOptions) -> bool {
     let per_slot = options.buffer_bytes_max / options.connections_max;
     if options.limits.head_bytes_max > per_slot {
         return false;
@@ -441,10 +408,55 @@ fn valid_server_options(options: ServerOptions) -> bool {
         return false;
     }
     let required = server_required_buffer_bytes(options);
-    if !required.ok || required.bytes > options.buffer_bytes_max {
+    return required.ok && required.bytes <= options.buffer_bytes_max;
+}
+
+fn valid_server_options(options: ServerOptions) -> bool {
+    if !valid_header_value(options.response_identity.name) {
         return false;
     }
-    return true;
+    if options.status_modules < 0 || (options.status_modules & STATUS_ALL) != options.status_modules
+        || options.status_expected < 1 || options.status_expected > 4
+        || options.status_owner < 0 || options.status_owner >= options.status_expected
+        || options.status_listener_count < 1 || options.status_listener_count > 4 {
+        return false;
+    }
+    if (h2_listener(options.protocols) && options.tls_provider != 0)
+        || (server_tls_provider(options) == 0) != (options.tls_context == 0) {
+        return false;
+    }
+    if !valid(options.limits) || !valid_body_limits(options.body_limits)
+        || options.body_read_bytes_max <= 0 || options.port < 0 || options.port > 65535 {
+        return false;
+    }
+    if h2_listener(options.protocols) && !valid_http2_limits(protocol_http2_limits(options.protocols)) {
+        return false;
+    }
+    for protocols in options.listener_protocols {
+        if h2_listener(protocols) && !valid_http2_limits(protocol_http2_limits(protocols)) {
+            return false;
+        }
+    }
+    if options.tunnel.max_tunnels < 0 || options.tunnel.io_timeout_ms <= 0 {
+        return false;
+    }
+    if options.tunnel.enabled && options.tunnel.max_tunnels > 0
+        && options.connections_max + options.tunnel.max_tunnels + 5 > silly_transport::POLL_MAX {
+        return false;
+    }
+    if options.connections_max <= 0 || options.connections_max > silly_transport::POLL_MAX - 2
+        || options.response_head_bytes_max < 128 || options.buffer_bytes_max <= 0 {
+        return false;
+    }
+    if options.work_bytes_per_turn <= 0 || options.accepts_per_turn <= 0 || options.dispatches_per_turn <= 0
+        || options.accepts_per_turn > options.connections_max || options.idle_timeout_ms <= 0
+        || options.handshake_timeout_ms <= 0 || options.handshakes_max <= 0
+        || options.handshakes_max > options.connections_max || options.head_timeout_ms <= 0
+        || options.body_timeout_ms <= 0 || options.write_timeout_ms <= 0
+        || options.poll_timeout_ms <= 0 || options.poll_timeout_ms > options.idle_timeout_ms {
+        return false;
+    }
+    return valid_server_buffer_budget(options);
 }
 
 fn server_read_bytes(options: ServerOptions) -> i64 {

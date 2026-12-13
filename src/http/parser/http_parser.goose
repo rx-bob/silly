@@ -126,6 +126,15 @@ fn parse_head(input: u8[:], fields: HeaderView[>..]&, index: HeaderIndexEntry[>.
             ..
         };
     }
+    if parsed.result == HeadResult.Complete && parsed.method == "CONNECT"
+        && framing.kind != BodyFraming.None {
+        fields.clear();
+        index.clear();
+        return ParsedHead {
+            result: HeadResult.BadRequest,
+            ..
+        };
+    }
     parsed.head_bytes = scan.head_bytes;
     parsed.framing = framing.kind;
     parsed.content_length = framing.content_length;

@@ -20,6 +20,10 @@ import src.server.io.server_buffers;
 import src.server.io.server_io;
 import src.server.policy.server_request_errors;
 import src.server.proxy_protocol.handshake;
+import src.tunnel.tunnel;
+import src.tunnel.tunnel_io;
+import src.tunnel.tunnel_slots;
+import src.tunnel.tunnel_types;
 
 struct ServerStorage {
     connections: Connection[:],
@@ -38,6 +42,8 @@ struct ServerStorage {
     service_cursor: i64 = 0,
     listener_cursor: i64 = 0,
     service_pending: bool = false,
+    tunnels: TunnelStorage = TunnelStorage {
+    },
     http2: H2OwnerStorage = H2OwnerStorage {
     },
 }
@@ -133,6 +139,9 @@ fn begin_direct_drain<D, O>(storage: ServerStorage&, driver: D&, now: i64) {
             h2_begin_drain(storage.http2, storage.http2.connections[index], now);
         } else if connection.h2_upgrading {
             h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+        } else if connection.phase == ConnectionPhase.Tunnel {
+            finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+            tunnel_close_connection(storage.tunnels, connection);
         } else {
             finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
             release_connection(connection);
@@ -168,7 +177,8 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
         } else {
             silly_transport::READ | silly_transport::WRITE | silly_transport::ERROR | silly_transport::CLOSED
         };
-        if !expired && (storage.events[index + 2] & event_mask) == 0 && !owner_input_pending(storage, index) {
+        if !expired && (storage.events[index + 2] & event_mask) == 0 && !tunnel_ready_event(storage, index)
+            && !owner_input_pending(storage, index) {
             continue;
         }
         if serviced >= options.dispatches_per_turn {
@@ -237,6 +247,10 @@ fn service_connection<D, H, E, O>(storage: ServerStorage&, options: ServerOption
         status_tls(storage.hooks, connection);
         return;
     }
+    if connection.phase == ConnectionPhase.Tunnel {
+        service_tunnel_connection(storage, options, now, driver, index, O);
+        return;
+    }
     if service_protocol_connection(storage, options, now, driver, index, buffers, H, E, O) {
         return;
     }
@@ -294,6 +308,7 @@ fn service_protocol_connection<D, H, E, O>(storage: ServerStorage&, options: Ser
             staging: buffers.staging,
             events: events,
             now: now,
+            tunnel_events: storage.events[2 + storage.connections.len..],
         };
         service_h2_connection(storage.http2, connection, turn, driver, H, E, O);
         return true;
@@ -311,6 +326,11 @@ fn service_connection_timeout<D, E, O>(storage: ServerStorage&, options: ServerO
     }
     if connection.phase == ConnectionPhase.Closing {
         release_connection(connection);
+        return;
+    }
+    if connection.phase == ConnectionPhase.Tunnel {
+        tunnel_close_connection(storage.tunnels, connection);
+        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
         return;
     }
     if connection.phase == ConnectionPhase.Handshake || connection.phase == ConnectionPhase.ProxyHeader {
@@ -441,4 +461,32 @@ fn handshake_failure(destination: DiagnosticDestination, cause: const u8[:], cod
 
 fn connection_expired(storage: ServerStorage&, options: ServerOptions, index: i64, now: i64) -> bool {
     return server_connection_timeout(storage, options, index, now) != TimeoutKind.None;
+}
+
+fn tunnel_ready_event(storage: ServerStorage&, index: i64) -> bool {
+    let connection .= storage.connections[index];
+    if connection.h2_active {
+        let session .= storage.http2.connections[index];
+        for key in session.live_keys {
+            if !h2_stream_current(storage.http2.streams, key) {
+                continue;
+            }
+            let stream .= storage.http2.streams.slots[key.slot];
+            if stream.mode == H2StreamMode.Tunnel && stream.tunnel_index >= 0
+                && stream.tunnel_index < storage.tunnels.slots.len {
+                if storage.events[2 + storage.connections.len + stream.tunnel_index] != 0 {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if connection.phase != ConnectionPhase.Tunnel {
+        return false;
+    }
+    let slot = connection.tunnel_slot;
+    if slot < 0 || slot >= storage.tunnels.slots.len {
+        return false;
+    }
+    return storage.events[2 + storage.connections.len + slot] != 0;
 }

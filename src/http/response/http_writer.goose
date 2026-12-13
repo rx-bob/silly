@@ -241,6 +241,9 @@ fn response_extra_reason(status: i32) -> const u8[:] {
     if status == 100 {
         return "Continue";
     }
+    if status == 101 {
+        return "Switching Protocols";
+    }
     if status == 102 {
         return "Processing";
     }

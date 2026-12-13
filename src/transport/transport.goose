@@ -49,6 +49,10 @@ extern fn silly_native_valid_numeric_address(address: const u8[:]) -> i64;
 
 extern fn silly_native_connect(address: const u8[:], port: i32) -> i64;
 
+extern fn silly_native_connect_unix(path: const u8[:]) -> i64;
+
+extern fn silly_native_shutdown_write(fd: i32) -> i64;
+
 extern fn silly_native_finish_connect(fd: i32) -> i64;
 
 extern fn silly_native_receive_buffer(fd: i32, bytes: i32) -> i64;
@@ -99,6 +103,24 @@ fn connect(address: u8[:], port: i32) -> OpenResult {
         };
     }
     return opened(raw);
+}
+
+fn connect_unix(path: const u8[:]) -> OpenResult {
+    let raw = silly_native_connect_unix(path);
+    if raw >= 4294967296 {
+        return OpenResult {
+            status: IoStatus.WouldBlock,
+            descriptor: Descriptor {
+                fd: (raw - 4294967296) as i32,
+            },
+            ..
+        };
+    }
+    return opened(raw);
+}
+
+fn shutdown_write(descriptor: Descriptor) -> IoResult {
+    return decoded(silly_native_shutdown_write(descriptor.fd));
 }
 
 fn finish_connect(descriptor: Descriptor) -> IoResult {

@@ -124,6 +124,8 @@ fn inherit_settings(parent: Settings&) -> Settings {
         has_listener: parent.has_listener,
         listing: parent.listing,
         keepalive_timeout_ms: parent.keepalive_timeout_ms,
+        tunnel: parent.tunnel,
+        tunnel_io_timeout_ms: parent.tunnel_io_timeout_ms,
         expect: parent.expect,
         forward_close_connection: parent.forward_close_connection,
         preserve_host: parent.preserve_host,

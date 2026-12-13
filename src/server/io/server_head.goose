@@ -26,6 +26,14 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
     let index = head.index;
     let host = effective_host_context(parsed, connection.listener_id, connection.tls_provider != 0);
     var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
+    if parsed.method == "CONNECT" && !options.tunnel.enabled && admission.status == 0 {
+        admission.complete_response = true;
+        admission.streamed = false;
+        admission.execution_lane = -1;
+        admission.route_id = -1;
+        admission.route_result = RouteMatchResult.MethodNotAllowed;
+        admission.selection = CompletionSelection.Generated;
+    }
     let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
     if auth_denied {
         connection.rewrite_failed = false;

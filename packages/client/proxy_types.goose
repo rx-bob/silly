@@ -14,6 +14,11 @@ import silly;
 
 const EMPTY_PROXY_HEADERS: RequestHeader[0] = [];
 
+enum TunnelPolicy {
+    Off,
+    On,
+}
+
 struct ProxyOptions {
     client: Client,
     target_url: const u8[:] = "",
@@ -46,6 +51,8 @@ struct ProxyOptions {
     },
     expect: UpstreamExpect = UpstreamExpect.Inherit,
     expect_timeout_ms: i64 = -1,
+    tunnel: TunnelPolicy = TunnelPolicy.Off,
+    tunnel_io_timeout_ms: i64 = 30000,
 }
 struct ProxyFailure {
     error: ClientError,

@@ -7,6 +7,7 @@ import src.http.response.response_identity_options;
 import src.policy.header_rewrite.header_rewrite_types;
 import src.server.connection.connection;
 import src.server.core.server_options;
+import src.tunnel.tunnel_types;
 
 let EMPTY_ACCESS_HEADER_STORAGE: HeaderField[0] = [];
 
@@ -24,6 +25,7 @@ struct ConnectionBuffers {
     access_headers: HeaderField[:] = EMPTY_ACCESS_HEADER_STORAGE,
     rewrite_plan: HeaderRewritePlanView = HeaderRewritePlanView {
     },
+    tunnels: TunnelStorage? = null,
 }
 struct BodyAdmission {
     streamed: bool = false,

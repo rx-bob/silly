@@ -1,5 +1,6 @@
 namespace silly_tls;
 
+import client_dispatch;
 import ticket_rotation;
 
 extern fn silly_tls_context_create(chain: const u8[:], key: const u8[:]) -> i64;

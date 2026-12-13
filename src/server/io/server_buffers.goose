@@ -14,6 +14,8 @@ import src.server.io.server_body;
 import src.server.io.server_request;
 import src.server.policy.server_request_errors;
 import src.streaming.stream_flow.stream_stage;
+import src.tunnel.tunnel;
+import src.tunnel.tunnel_types;
 
 type BufferedContext = Context<NoState, NoStream>;
 
@@ -125,6 +127,22 @@ fn application_reply_record_generated_status(connection: Connection&, buffers: C
     }
 }
 
+fn finish_application_tunnel(connection: Connection&, buffers: ConnectionBuffers,
+    tunnel_accept: TunnelAccept&) -> ResponseFailure {
+    let tunnels = buffers.tunnels;
+    if !tunnels || !enter_tunnel_phase(tunnels, connection, tunnel_accept,
+        buffers.head[..connection.head_bytes],
+        buffers.staging[connection.staged_read..connection.staged_bytes], connection.turn_ms) {
+        return ResponseFailure {
+            kind: ResponseFailureKind.Admission,
+            status: 503,
+            error: ResponseError.InvalidState,
+            ..
+        };
+    }
+    return ResponseFailure { .. };
+}
+
 fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
     options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
     var fields: HeaderField[>..] = [];
@@ -137,40 +155,35 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         bytes: buffers.informational,
         rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
     };
-    var app = NoState {
-    };
+    var app = NoState { .. };
+    var tunnel_accept = TunnelAccept { .. };
+    response.tunnel_accept .= tunnel_accept;
     var ctx = BufferedContext {
-        request: request,
-        response: response,
-        app: app,
-        informational_output: interim,
-        audit: connection.completion,
-        logger: options.resolved_logger,
-        status_source: buffers.hooks.status_source,
-        endpoint_cache: connection.endpoint_cache,
+        request: request, response: response, app: app, informational_output: interim,
+        audit: connection.completion, logger: options.resolved_logger,
+        status_source: buffers.hooks.status_source, endpoint_cache: connection.endpoint_cache,
     };
     if !permit_inline(driver) {
         release_connection(connection);
-        return ResponseFailure {
-        };
+        return ResponseFailure { .. };
     }
     H(driver, ctx);
     if park_prefix_reply(driver, connection, options) {
-        return ResponseFailure {
-        };
+        release_tunnel_accept(tunnel_accept);
+        return ResponseFailure { .. };
     }
     observe_application_reply(connection, buffers.hooks, response, driver, O);
     if buffers.hooks.failure != HookResult.Ok {
-        return ResponseFailure {
-        };
+        release_tunnel_accept(tunnel_accept);
+        return ResponseFailure { .. };
     }
     let failure = response_failure(response, driver_streaming(driver));
     if failure.error != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
         return failure;
     }
     var policy_error = ResponseError.None;
-    let deferred_identity = identity_deferred(driver, response);
-    if !deferred_identity {
+    if !identity_deferred(driver, response) {
         policy_error = apply_response_policy(response, connection.response_policy);
         if policy_error == ResponseError.None {
             policy_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
@@ -182,17 +195,22 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         }
     }
     if policy_error != ResponseError.None {
-        return ResponseFailure {
-            kind: ResponseFailureKind.Serialization,
-            error: policy_error,
-            rewrite_failed: connection.rewrite_failed,
-            ..
-        };
+        release_tunnel_accept(tunnel_accept);
+        return ResponseFailure { kind: ResponseFailureKind.Serialization, error: policy_error,
+            rewrite_failed: connection.rewrite_failed, .. };
+    }
+    if tunnel_accept.selected && tunnel_accept.status == 101 {
+        response.status = 101;
     }
     let error = stage_application_reply(driver, connection, buffers, response, wire_options,
         options.response_head_bytes_max);
-    if error == ResponseError.None {
-        application_reply_record_generated_status(connection, buffers, response);
+    if error != ResponseError.None {
+        release_tunnel_accept(tunnel_accept);
+        return serialization_failure(error);
+    }
+    application_reply_record_generated_status(connection, buffers, response);
+    if tunnel_accept.selected {
+        return finish_application_tunnel(connection, buffers, tunnel_accept);
     }
     return serialization_failure(error);
 }
@@ -420,6 +438,7 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
         informational: informational,
         access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
         rewrite_plan: rewrite_plan,
+        tunnels: storage.tunnels,
     };
 }
 

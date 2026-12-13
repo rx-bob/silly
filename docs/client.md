@@ -443,6 +443,25 @@ return silly_client::proxy_response(ctx, silly_client::ProxyOptions {
 The optional client package owns its native source and `curl`/`z` linkage in
 [its manifest](../packages/client/client.build). Programs importing both core and the
 client do not repeat those entries; core-only consumers remain free of those dependencies.
+
+### Reverse Tunnelling and WebSocket Upgrades (`proxy_tunnel`)
+
+For `CONNECT` and `Upgrade: websocket` requests, `silly_client::proxy_tunnel(ctx, ProxyOptions)`
+dials an upstream backend via the pool lease bridge, performs the upstream HTTP/1.1
+`CONNECT` or `Upgrade: websocket` handshake, and hands the connected upstream
+descriptor to `silly::accept_tunnel`.
+
+- `ProxyOptions.tunnel` (`TunnelPolicy.Off` default, or `TunnelPolicy.On`) records
+  the route's tunnel policy, and `ProxyOptions.tunnel_io_timeout_ms` (`1` through
+  `2,147,483,647`, default `30000`) bounds both the upstream tunnel handshake and
+  downstream/upstream duplex relay I/O.
+- `is_tunnel_request(ctx.request)` matches HTTP/1.1 `CONNECT`, HTTP/1.1 `GET` with
+  `Connection: Upgrade` / `Upgrade: websocket`, HTTP/2 `CONNECT`, and HTTP/2 Extended
+  `CONNECT` (`:protocol: websocket`).
+- **Upstream HTTP/2 CONNECT compatibility gap**: while downstream accepts HTTP/1.1
+  and HTTP/2 `CONNECT` / Extended `CONNECT` (`:protocol: websocket`), `proxy_tunnel`
+  currently dials upstream backends over HTTP/1.1 (plain TCP or TLS) and does not
+  open upstream HTTP/2 `CONNECT` streams.
 Buffered routes retain their existing body limit; proxying does not silently collect
 streamed uploads. See [the Portal listener](../examples/reference/files_and_portal.goose) for
 composition with static files, explicit client startup, and shutdown.

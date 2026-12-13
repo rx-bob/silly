@@ -18,6 +18,7 @@ import src.response.response;
 import src.runtime.core.runtime_control;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
+import src.tunnel.tunnel_h2;
 
 fn full_response_policy<R, A, S>(policy: FlatResponsePolicyState, driver: StreamDriver<R, A, S> & ,
     leaf: i64) -> ResponsePolicyState {
@@ -25,7 +26,7 @@ fn full_response_policy<R, A, S>(policy: FlatResponsePolicyState, driver: Stream
 }
 
 fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, options: ServerOptions, driver: D&) -> bool {
-    let head = h2_request_head(request.headers);
+    let head = h2_request_head(request.headers, connection.http2_limits.enable_connect_protocol);
     if head.parsed.result != HeadResult.Complete {
         return false;
     }
@@ -102,13 +103,6 @@ fn h2_admit_request<D>(request: H2RequestSlot&, connection: Connection&, options
             host: admission.host,
             ..
         };
-    } else if head.unsupported {
-        admission = BodyAdmission {
-            status: 501,
-            cap: options.body_limits.bytes_max,
-            host: admission.host,
-            ..
-        };
     } else if limit_status != 0 {
         admission.status = limit_status;
         admission.streamed = false;
@@ -179,6 +173,7 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
     }
     h2_release_permits(session, request);
     h2_untrack(session, key);
+    h2_tunnel_release(owner, session, owner.streams.slots[key.slot]);
     h2_stream_release(owner.streams, session.streams, key);
     request.response_ready = false;
     if request.terminal_bytes > 0 {

@@ -92,6 +92,8 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
                 pool: pool,
                 proxy_fallback: index < last_proxy,
                 keepalive_timeout_ms: act.keepalive_timeout_ms,
+                tunnel: act.tunnel,
+                tunnel_io_timeout_ms: act.tunnel_io_timeout_ms,
                 expect: act.expect,
                 forward_close_connection: act.forward_close_connection,
                 preserve_host: act.preserve_host,
@@ -191,7 +193,18 @@ fn start_proxy_client(prepared: PreparedSite&) -> bool {
     if needs_http2 && !silly_client::upstream_http2_supported() {
         return false;
     }
-    let started = silly_client::start_client();
+    var client_idle_timeout_ms: i64 = 0;
+    for action in prepared.site_actions {
+        if action.pool >= 0 && action.tunnel_io_timeout_ms > client_idle_timeout_ms {
+            client_idle_timeout_ms = action.tunnel_io_timeout_ms;
+        }
+    }
+    var client_options = silly_client::ClientOptions {
+    };
+    if client_idle_timeout_ms > 0 {
+        client_options.idle_timeout_ms = client_idle_timeout_ms;
+    }
+    let started = silly_client::start_client(client_options);
     if !started.ok {
         return false;
     }

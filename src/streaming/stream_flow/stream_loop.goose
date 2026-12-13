@@ -296,7 +296,8 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
             && connection_timeout(connection, options, now) == TimeoutKind.None {
             continue;
         }
-        if !slot.active && !slot.start.prefix_pending && events == 0 && !owner_input_pending(storage, index)
+        if !slot.active && !slot.start.prefix_pending && events == 0 && !tunnel_ready_event(storage, index)
+            && !owner_input_pending(storage, index)
             && server_connection_timeout_with_work(storage, options, index, now, server_timer)
             == TimeoutKind.None {
             continue;

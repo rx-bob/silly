@@ -478,6 +478,27 @@ callback contract. Deferred `StreamMetadata` owns bounded generic header fields/
 `ChunkWriter.failure` borrows an owned `StreamFailureResponse` only before wire commitment,
 including zero-output duplex callbacks. Set `selected`, `status`, `content_type` and
 `body`, then return `Failed` to request a mapped response through the shared writer.
+
+### Reverse Tunnelling & WebSocket Upgrade APIs
+
+- `ServerOptions.tunnel: TunnelOptions` (`enabled: false`, `max_tunnels: 0`,
+  `io_timeout_ms: 30000` by default) and `Http2Limits.enable_connect_protocol`
+  (`false` by default) opt a server into duplex tunnel slots and RFC 8441
+  HTTP/2 Extended `CONNECT` (`:protocol: websocket`) support. When `enabled` is
+  `false`, zero tunnel slots are allocated.
+- `silly::accept_tunnel<A, S>(ctx, upstream, status = 101) -> ResponseError` and
+  `silly::accept_tunnel_with<A, S>(ctx, upstream, options = TunnelAcceptOptions { .. }) -> ResponseError`
+  (`status`, `connect_pending`, `tls_provider`, `tls_context`, `tls_session`,
+  `lease_id`) bind an upstream descriptor (and optional non-blocking connect / TLS
+  session state) to the current response so the server transitions the connection
+  or HTTP/2 stream into a bounded-ring duplex tunnel.
+- `ProxyOptions.tunnel` (`TunnelPolicy.{Off, On}`, default `Off`),
+  `ProxyOptions.tunnel_io_timeout_ms` (`1..2147483647`, default `30000`), and
+  `silly_client::proxy_tunnel(ctx, ProxyOptions)` implement downstream-to-upstream
+  tunnelling for HTTP/1.1 `CONNECT`, HTTP/1.1 `Upgrade: websocket`, HTTP/2 `CONNECT`,
+  and HTTP/2 Extended `CONNECT`. **Explicit upstream compatibility gap**: upstream
+  tunnel handshakes dial HTTP/1.1 (TCP or TLS) and do not open upstream HTTP/2
+  `CONNECT` streams.
 The pointer is null after commitment and during cancellation. Limits and response
 policy still apply; invalid or oversized mapped responses fall back to the standard 500.
 See [client composition](client.md#proxy-composition) and the executable

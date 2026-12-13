@@ -190,6 +190,7 @@ root struct Router<R> {
     status_modules: i64 = 0,
     status_duration_stats: bool = false,
     prepared: bool = false,
+    allow_connect: bool = false,
     policy: RoutePolicy = RoutePolicy {
     },
     current_response_policy: i64 = -1,
@@ -217,6 +218,9 @@ root struct Router<R> {
     upstream_rewrite_commands: HeaderRewriteCommand[>..] = [],
     upstream_rewrite_selections: HeaderRewriteSelection[>..] = [],
 }
+const ROUTE_ALLOW_CONNECT_BIT: i64 = 4611686018427387904;
+const ROUTE_STATUS_MODULES_MASK: i64 = 63;
+
 struct RoutePlan<R> {
     server_timing_enabled: bool = false,
     status_modules: i64 = 0,

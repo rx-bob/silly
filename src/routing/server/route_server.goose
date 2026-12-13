@@ -42,7 +42,10 @@ fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResul
         ..
     };
     D(router);
-    let plan = prepare(router);
+    var plan = prepare(router);
+    if options.tunnel.enabled {
+        plan.status_modules |= ROUTE_ALLOW_CONNECT_BIT;
+    }
     if plan.issue.error != RouteError.None {
         return route_failure(plan.issue);
     }
@@ -245,7 +248,12 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
 
 fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , selected: RouteMatch) {
     var allow: u8[>..] = [];
-    let error = route_allow_scoped(allow, plan, selected.scope, ctx.request.target,
+    let allow_target = if ctx.request.method == "CONNECT" {
+        "/"
+    } else {
+        ctx.request.target
+    };
+    let error = route_allow_scoped(allow, plan, selected.scope, allow_target,
         ctx.response.limits.header_bytes_max);
     if error != ResponseError.None {
         fail_response(ctx.response, error);

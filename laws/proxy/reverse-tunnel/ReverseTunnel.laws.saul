@@ -1,0 +1,147 @@
+def ws_switches(status: Nat) : Bool
+  status == 101
+end
+
+def connect_switches(status: Nat) : Bool
+  status >= 200 and status < 300
+end
+
+def will_tunnel_switch(is_ws: Bool, is_connect: Bool, status: Nat) : Bool
+  if is_ws
+    ws_switches(status)
+  elsif is_connect
+    connect_switches(status)
+  else
+    false
+  end
+end
+
+machine ReverseTunnel
+  field tunnel_enabled: Bool
+  field h2_enable_connect_protocol: Bool
+  field is_connect: Bool
+  field is_ws: Bool
+  field is_h2: Bool
+  field phase: Nat
+  field switched: Bool
+  field socket_pooled: Bool
+  field upgrade_headers_stripped: Bool
+  field framing_retained: Bool
+  field last_status: Nat
+  field ring_cap: Nat
+  field ds_buffered: Nat
+  field us_buffered: Nat
+  field ds_pollin_armed: Bool
+  field ds_eof: Bool
+  field us_eof: Bool
+  field us_shut_wr_sent: Bool
+  field ds_shut_wr_sent: Bool
+  field ds_open: Bool
+  field us_open: Bool
+  field lease_active: Bool
+  field fd_open: Bool
+
+  init()
+  action configure(enabled: Bool, h2_connect_proto: Bool, cap: Nat)
+  action admit_request(is_connect: Bool, is_ws: Bool, is_h2: Bool)
+  action complete_handshake(upstream_status: Nat)
+  action read_ds(bytes: Nat)
+  action drain_to_us(bytes: Nat)
+  action read_us(bytes: Nat)
+  action drain_to_ds(bytes: Nat)
+  action on_ds_eof()
+  action on_us_eof()
+  action close_clean()
+  action cancel_or_timeout(status: Nat)
+
+  law :disabled_connect_returns_405 do |s: ReverseTunnel, is_h2: Bool|
+    case s.admit_request(true, false, is_h2)
+    when StepResult.accepted(n) then
+      if not s.tunnel_enabled
+        n.last_status == 405 and (not n.switched) and (not n.lease_active) and (not n.fd_open) and (not n.socket_pooled)
+      else
+        true
+      end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :disabled_ws_retains_framing_and_strips_upgrade do |s: ReverseTunnel|
+    case s.admit_request(false, true, false)
+    when StepResult.accepted(n) then
+      if not s.tunnel_enabled
+        (not n.switched) and n.upgrade_headers_stripped and n.framing_retained and (not n.lease_active)
+      else
+        true
+      end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :h2_ext_connect_requires_settings_enable do |s: ReverseTunnel, is_ws: Bool|
+    case s.admit_request(true, is_ws, true)
+    when StepResult.accepted(n) then
+      if s.tunnel_enabled and (not s.h2_enable_connect_protocol)
+        (not n.switched) and n.last_status == 405 and (not n.lease_active) and (not n.fd_open)
+      else
+        true
+      end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :exclusive_switch_ws_only_101 do |s: ReverseTunnel, status: Nat|
+    case s.complete_handshake(status)
+    when StepResult.accepted(n) then
+      if s.is_ws
+        (n.switched == (status == 101)) and (if n.switched then (not n.socket_pooled) and n.ds_open and n.us_open else (not n.lease_active) and (not n.fd_open) end)
+      else
+        true
+      end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :exclusive_switch_connect_only_2xx do |s: ReverseTunnel, status: Nat|
+    case s.complete_handshake(status)
+    when StepResult.accepted(n) then
+      if (not s.is_ws) and s.is_connect
+        (n.switched == (status >= 200 and status < 300)) and (if n.switched then (not n.socket_pooled) and n.ds_open and n.us_open else (not n.lease_active) and (not n.fd_open) end)
+      else
+        true
+      end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :bounded_backpressure_and_pollin_disarmed do |s: ReverseTunnel, bytes: Nat|
+    case s.read_ds(bytes)
+    when StepResult.accepted(n) then
+      n.ds_buffered <= n.ring_cap and ((n.ds_buffered < n.ring_cap) == n.ds_pollin_armed)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :asymmetric_half_close_defers_shut_wr do |s: ReverseTunnel|
+    case s.on_ds_eof()
+    when StepResult.accepted(n) then
+      (not n.ds_pollin_armed) and n.us_open and (if s.ds_buffered == 0 then n.us_shut_wr_sent else not n.us_shut_wr_sent end)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :consumed_socket_never_pooled do |s: ReverseTunnel, status: Nat|
+    case s.complete_handshake(status)
+    when StepResult.accepted(n) then not n.socket_pooled
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :cancel_or_timeout_releases_lease_and_fd do |s: ReverseTunnel, status: Nat|
+    case s.cancel_or_timeout(status)
+    when StepResult.accepted(n) then
+      (not n.switched) and (not n.lease_active) and (not n.fd_open) and (not n.ds_open) and (not n.us_open) and (not n.socket_pooled)
+    when StepResult.rejected(_) then true
+    end
+  end
+end

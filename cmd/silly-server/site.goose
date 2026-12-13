@@ -16,6 +16,8 @@ struct SiteAction {
     pool: i64 = -1,
     proxy_fallback: bool = false,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
+    tunnel: bool = false,
+    tunnel_io_timeout_ms: i64 = 30000,
     expect: bool = false,
     forward_close_connection: bool = false,
     preserve_host: bool = false,

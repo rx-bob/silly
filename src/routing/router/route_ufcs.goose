@@ -46,6 +46,16 @@ fn options<R>(router: silly::Router<R>&, path: u8[:], action: R,
     silly::options(router, path, action, options);
 }
 
+fn connect<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::RouteOptions = silly::RouteOptions {
+    }) {
+    silly::connect(router, path, action, options);
+}
+
+fn allow_connect<R>(router: silly::Router<R>&, enabled: bool = true) {
+    silly::allow_connect(router, enabled);
+}
+
 fn any<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
