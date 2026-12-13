@@ -108,9 +108,12 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
             enabled = true;
         }
     }
+    var plan_status_modules = router.status_modules;
+    if router.allow_connect {
+        plan_status_modules |= ROUTE_ALLOW_CONNECT_BIT;
+    }
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
-        allow_connect: router.allow_connect,
         entries: router.entries,
         segments: router.segments,
         bytes: router.bytes,
@@ -127,7 +130,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         prefix_actions: router.prefix_actions,
         prefix_index: router.prefix_index,
         access_log: access,
-        status_modules: router.status_modules,
+        status_modules: plan_status_modules,
         status_duration_stats: router.status_duration_stats,
         host_scopes: router.host_scopes[..router.host_scopes.len],
         host_bindings: router.host_bindings[..router.host_bindings.len],

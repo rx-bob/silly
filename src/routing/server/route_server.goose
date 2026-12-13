@@ -43,7 +43,9 @@ fn serve_resolved_with_errors<R, D, H, E>(options: ServerOptions) -> ServerResul
     };
     D(router);
     var plan = prepare(router);
-    plan.allow_connect = options.tunnel.enabled;
+    if options.tunnel.enabled {
+        plan.status_modules |= ROUTE_ALLOW_CONNECT_BIT;
+    }
     if plan.issue.error != RouteError.None {
         return route_failure(plan.issue);
     }

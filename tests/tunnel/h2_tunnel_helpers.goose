@@ -271,7 +271,7 @@ thread_fn run_h2_server(listener_fd: i32, wake_fd: i32, max_streams: i64, input_
     silly::get(router, "/over-cap", 8);
     silly::get(router, "/after-rst", 9);
     var plan = silly::prepare(router);
-    plan.allow_connect = true;
+    plan.status_modules |= silly::ROUTE_ALLOW_CONNECT_BIT;
     let result = silly::run_prepared_server(options, silly_transport::Descriptor {
         fd: listener_fd,
     }, silly_transport::Descriptor {

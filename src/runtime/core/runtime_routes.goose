@@ -22,8 +22,8 @@ fn run_runtime_worker<R, C, I, D, H, L>(start: WorkerStart, seed: C) {
 fn run_runtime_worker_with_errors<R, C, I, D, H, L, E>(start: WorkerStart, seed: C) {
     let owner = start.owner;
     var app = I(seed, Owner {
-            id: start.owner
-        });
+        id: start.owner
+    });
     let options = worker_server_options(start.options);
     let result = if owner == 0 {
         runtime_local_routes<IoOwner0, R>(options, start, app, D, H, L, E)
@@ -40,61 +40,61 @@ fn run_runtime_worker_with_errors<R, C, I, D, H, L, E>(start: WorkerStart, seed:
 
 fn runtime_local_routes<Tag, R, A, D, H, L, E>(options: ServerOptions,
     start: WorkerStart, app: A&) -> ServerResult {
-    var entries: RouteEntry<R>[>..] = [];
-    var segments: RouteSegment[>..] = [];
-    var bytes: u8[>..] = [];
-    var router = Router<R> {
-        entries: entries,
-        segments: segments,
-        bytes: bytes,
-        limits: options.route_limits,
-        ..
-    };
-    D(router, app);
-    var plan = prepare(router);
-    var settings = options;
-    var prepared = validate_runtime_plan(plan, settings, start);
-    if prepared.ok {
-        prepared = prepare_runtime_status<Tag>(settings, plan, start);
-    }
-    if !prepared.ok {
-        return runtime_plan_stop<R>(start, app, prepared, L);
-    }
-    var driver = LifecycleDriver<R, A> {
-        plan: plan,
-        app: app,
-        control_epoch: start.control_epoch,
-        executor: ExecutorOwner {
-            control_epoch: start.control_epoch,
-            options: start.executor,
-            owner: start.owner,
-            lane_writers: start.lane_writers,
+        var entries: RouteEntry<R>[>..] = [];
+        var segments: RouteSegment[>..] = [];
+        var bytes: u8[>..] = [];
+        var router = Router<R> {
+            entries: entries,
+            segments: segments,
+            bytes: bytes,
+            limits: options.route_limits,
             ..
-        },
-        owner: Owner {
-            id: start.owner
-        },
-    };
-    fn dispatch(routes: LifecycleDriver<R, A> & , ctx: BufferedContext&) {
-        dispatch_lifecycle_route(routes, ctx, H);
-    }
+        };
+        D(router, app);
+        var plan = prepare(router);
+        var settings = options;
+        var prepared = validate_runtime_plan(plan, settings, start);
+        if prepared.ok {
+            prepared = prepare_runtime_status<Tag>(settings, plan, start);
+        }
+        if !prepared.ok {
+            return runtime_plan_stop<R>(start, app, prepared, L);
+        }
+        var driver = LifecycleDriver<R, A> {
+            plan: plan,
+            app: app,
+            control_epoch: start.control_epoch,
+            executor: ExecutorOwner {
+                control_epoch: start.control_epoch,
+                options: start.executor,
+                owner: start.owner,
+                lane_writers: start.lane_writers,
+                ..
+            },
+            owner: Owner {
+                id: start.owner
+            },
+        };
+        fn dispatch(routes: LifecycleDriver<R, A> & , ctx: BufferedContext&) {
+            dispatch_lifecycle_route(routes, ctx, H);
+        }
 
-    fn observe(routes: LifecycleDriver<R, A> & , event: ServerEvent) -> HookResult {
-        let result = observe_lifecycle(routes, event, L);
-        if event == ServerEvent.Start && result == HookResult.Ok {
-            publish_worker_report(start.report_wake, WorkerReport {
+        fn observe(routes: LifecycleDriver<R, A> & , event: ServerEvent) -> HookResult {
+            let result = observe_lifecycle(routes, event, L);
+            if event == ServerEvent.Start && result == HookResult.Ok {
+                publish_worker_report(start.report_wake, WorkerReport {
                     owner: routes.owner.id,
                     ready: true,
                     ok: true,
                     ..
                 });
+            }
+            return result;
         }
-        return result;
-    }
-    return run_worker_state<Tag>(settings, silly_transport::Descriptor {
+        return run_worker_state<Tag>(settings, silly_transport::Descriptor {
             fd: start.wake
         }, driver, E, dispatch, observe);
-}
+    }
 
 fn runtime_plan_stop<R, A, L>(start: WorkerStart, app: A&, prepared: ServerResult) -> ServerResult {
     var control = silly_transport::Descriptor {
@@ -102,10 +102,10 @@ fn runtime_plan_stop<R, A, L>(start: WorkerStart, app: A&, prepared: ServerResul
     };
     var result = prepared;
     result.hook_failure = L(app, Lifecycle<R>.Stop {
-            owner: Owner {
-                id: start.owner
-            }
-        });
+        owner: Owner {
+            id: start.owner
+        }
+    });
     silly_transport::close(control);
     return result;
 }
@@ -117,14 +117,14 @@ fn prepare_runtime_status<Tag, R>(settings: ServerOptions&, plan: RoutePlan<R>&,
     settings.status_listener_count = start.listener_count;
     settings.status_epoch = start.control_epoch;
     publish_worker_report(start.report_wake, WorkerReport {
-            owner: start.owner,
-            status_prepared: true,
-            ok: true,
-            status_modules: plan.status_modules,
-            status_duration_stats: plan.status_duration_stats,
-            server_timing_enabled: plan.server_timing_enabled,
-            ..
-        });
+        owner: start.owner,
+        status_prepared: true,
+        ok: true,
+        status_modules: plan.status_modules& ROUTE_STATUS_MODULES_MASK,
+        status_duration_stats: plan.status_duration_stats,
+        server_timing_enabled: plan.server_timing_enabled,
+        ..
+    });
     if !status_policy_wait<Tag>(settings, start.control_epoch) {
         settings.status_modules = 0;
         settings.status_duration_stats = false;
@@ -236,9 +236,9 @@ fn runtime_execution_issue<R>(plan: RoutePlan<R>, options: ExecutorOptions) -> R
 
 fn runtime_execution_issue<R>(plan: RoutePlan<R>, lanes: i64) -> RouteIssue {
     return runtime_execution_issue(plan, ExecutorOptions {
-            lanes: lanes,
-            ..
-        });
+        lanes: lanes,
+        ..
+    });
 }
 
 fn runtime_host_issue<R>(plan: RoutePlan<R>, listener_count: i64) -> RouteIssue {

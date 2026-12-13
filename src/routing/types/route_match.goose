@@ -201,7 +201,7 @@ fn match_connect_route<R>(plan: RoutePlan<R>, scope: i64, target: u8[:]) -> Rout
                 scope: scope,
             };
         }
-        if !plan.allow_connect {
+        if (plan.status_modules & ROUTE_ALLOW_CONNECT_BIT) == 0 {
             return RouteMatch {
                 result: RouteMatchResult.MethodNotAllowed,
                 scope: scope,
@@ -224,7 +224,7 @@ fn match_connect_route<R>(plan: RoutePlan<R>, scope: i64, target: u8[:]) -> Rout
             scope: scope,
         };
     }
-    if !plan.allow_connect {
+    if (plan.status_modules & ROUTE_ALLOW_CONNECT_BIT) == 0 {
         return RouteMatch {
             result: RouteMatchResult.MethodNotAllowed,
             scope: scope,
@@ -333,9 +333,9 @@ fn route_find<R>(plan: RoutePlan<R>, scope: i64, path: u8[:], method: u8[:], acc
         if !plan.entries[index].is_prefix
             && (method.len == 0 || registered == method || (accept_any && registered.len == 0))
             && route_entry_matches(plan, plan.entries[index], path) {
-            if selected < 0 || route_precedes(plan, index, selected) {
-                selected = index;
-            }
+                if selected < 0 || route_precedes(plan, index, selected) {
+                    selected = index;
+                }
         }
         index = plan.entries[index].scope_next;
     }
@@ -425,8 +425,8 @@ fn route_capture<R>(plan: RoutePlan<R>, route_id: i64, target: u8[:], name: u8[:
     if route_request_check(path, plan.limits) != RouteMatchResult.Matched
         || entry.captures > plan.limits.captures_max
         || !route_entry_matches(plan, entry, path) {
-        return FieldValue {
-        };
+            return FieldValue {
+            };
     }
     var cursor: i64 = 1;
     var value = FieldValue {
@@ -445,10 +445,10 @@ fn route_capture<R>(plan: RoutePlan<R>, route_id: i64, target: u8[:], name: u8[:
         };
         if segment.kind != RouteSegmentKind.Literal
             && plan.bytes[segment.start..segment.start + segment.bytes] == name {
-            value = FieldValue {
-                present: true,
-                value: path[start..end]
-            };
+                value = FieldValue {
+                    present: true,
+                    value: path[start..end]
+                };
         }
         cursor = end + 1;
     }
