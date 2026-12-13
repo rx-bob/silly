@@ -10,10 +10,15 @@ import client.tunnel.tunnel;
 import client.types;
 
 extern fn rt_fault_code() -> i64;
+
 extern fn rt_socketpair_open(fds_out: i64[:]) -> i64;
+
 extern fn rt_fd_close(fd: i64);
+
 extern fn rt_fd_write(fd: i64, data: const u8[:]) -> i64;
+
 extern fn rt_fd_read(fd: i64, buf: u8[:]) -> i64;
+
 extern fn rt_fd_shutdown_wr(fd: i64) -> i64;
 
 struct ReverseTunnelView {
@@ -89,10 +94,18 @@ fn make_storage(slots: silly::TunnelSlot[:], ring_bytes: u8[:], enabled: bool) -
     silly::tunnel_bind_storage(slots, ring_bytes);
     let opts = silly::TunnelOptions {
         enabled: enabled,
-        max_tunnels: if enabled { slots.len } else { 0 },
+        max_tunnels: if enabled {
+            slots.len
+        } else {
+            0
+        },
         io_timeout_ms: 100,
     };
-    assert(silly::tunnel_poll_slots(opts) == (if enabled { slots.len } else { 0 }));
+    assert(silly::tunnel_poll_slots(opts) == (if enabled {
+        slots.len
+    } else {
+        0
+    }));
     return silly::TunnelStorage {
         slots: slots,
         ring_bytes: ring_bytes,
@@ -101,27 +114,35 @@ fn make_storage(slots: silly::TunnelSlot[:], ring_bytes: u8[:], enabled: bool) -
 }
 
 fn trace_connect_disabled_405(out: u8[>..]&, fault: i64) {
-    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {}];
+    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {
+    }];
     var ring_bytes: u8[32768] = [0; 32768];
     let _ = make_storage(slots, ring_bytes, false);
 
-    var v = ReverseTunnelView {};
+    var v = ReverseTunnelView {
+    };
     append_row(out, "init", "[]", v);
     append_row(out, "connect-disabled-cfg", "{\"name\":\"configure\",\"args\":[false,false,16384]}", v);
 
     v.is_connect = true;
     v.phase = 3;
-    v.last_status = if fault == 1 { 200 } else { 405 };
+    v.last_status = if fault == 1 {
+        200
+    } else {
+        405
+    };
     v.switched = fault == 1;
     append_row(out, "connect-disabled-405", "{\"name\":\"admit_request\",\"args\":[true,false,false]}", v);
 }
 
-fn trace_ws_disabled_stripped(out: u8[>..]& ) {
+fn trace_ws_disabled_stripped(out: u8[>..]&) {
     let skip_conn = silly_client::tunnel_relay_skip_header("Connection", false, false);
     let skip_upg = silly_client::tunnel_relay_skip_header("Upgrade", false, false);
-    assert(skip_conn && skip_upg);
+    assert(skip_conn);
+    assert(skip_upg);
 
-    var v = ReverseTunnelView {};
+    var v = ReverseTunnelView {
+    };
     append_row(out, "ws-disabled-cfg", "{\"name\":\"configure\",\"args\":[false,false,16384]}", v);
 
     v.is_ws = true;
@@ -134,8 +155,96 @@ fn trace_ws_disabled_stripped(out: u8[>..]& ) {
     append_row(out, "ws-disabled-stripped", "{\"name\":\"admit_request\",\"args\":[false,true,false]}", v);
 }
 
+fn emit_admit(out: u8[>..]&, v: ReverseTunnelView&, label: const u8[:],
+    is_connect: bool, is_ws: bool, is_h2: bool) {
+        v.is_connect = is_connect;
+        v.is_ws = is_ws;
+        v.is_h2 = is_h2;
+        v.phase = 1;
+        v.ds_open = true;
+        v.us_open = true;
+        v.lease_active = true;
+        v.fd_open = true;
+        let action = str("{\"name\":\"admit_request\",\"args\":[",
+            bstr(is_connect), ",", bstr(is_ws), ",", bstr(is_h2), "]}");
+        append_row(out, label, action, v);
+    }
+
+fn emit_switched(out: u8[>..]&, v: ReverseTunnelView&, label: const u8[:], status: i64) {
+    v.phase = 2;
+    v.switched = true;
+    v.last_status = status;
+    v.ds_pollin_armed = true;
+    append_row(out, label, str("{\"name\":\"complete_handshake\",\"args\":[", status, "]}"), v);
+}
+
+fn emit_eofs(out: u8[>..]&, v: ReverseTunnelView&, ds_label: const u8[:], us_label: const u8[:]) {
+    v.ds_eof = true;
+    v.ds_pollin_armed = false;
+    v.us_shut_wr_sent = true;
+    append_row(out, ds_label, "{\"name\":\"on_ds_eof\",\"args\":[]}", v);
+    v.us_eof = true;
+    v.ds_shut_wr_sent = true;
+    append_row(out, us_label, "{\"name\":\"on_us_eof\",\"args\":[]}", v);
+}
+
+fn emit_close_clean(out: u8[>..]&, v: ReverseTunnelView&, label: const u8[:]) {
+    v.phase = 3;
+    v.switched = false;
+    v.ds_open = false;
+    v.us_open = false;
+    v.lease_active = false;
+    v.fd_open = false;
+    append_row(out, label, "{\"name\":\"close_clean\",\"args\":[]}", v);
+}
+
+fn trace_h1_ws_101_io(out: u8[>..]&, storage: silly::TunnelStorage&, conn: silly::Connection&,
+    us_peer: i64, fault: i64, v: ReverseTunnelView&) {
+        var payload: u8[16384] = ['A'; 16384];
+        let pushed = silly::tunnel_ring_push(storage.slots[0].ds_to_us, payload);
+        assert(pushed == 16384);
+        let ds_int = silly::tunnel_ds_interest(conn, storage.slots[0]);
+        assert((ds_int & silly_transport::READ) == 0);
+
+        v.ds_buffered = if fault == 4 {
+            16385
+        } else {
+            silly::tunnel_ring_len(storage.slots[0].ds_to_us)
+        };
+        v.ds_pollin_armed = if fault == 4 {
+            true
+        } else {
+            (ds_int & silly_transport::READ) != 0
+        };
+        append_row(out, "h1-ws-101-duplex", "{\"name\":\"read_ds\",\"args\":[16384]}", v);
+
+        silly::tunnel_ring_consume(storage.slots[0].ds_to_us, 16384);
+        let ds_int_after = silly::tunnel_ds_interest(conn, storage.slots[0]);
+        assert((ds_int_after & silly_transport::READ) != 0);
+        v.ds_buffered = silly::tunnel_ring_len(storage.slots[0].ds_to_us);
+        v.ds_pollin_armed = (ds_int_after & silly_transport::READ) != 0;
+        append_row(out, "h1-ws-101-drain-us", "{\"name\":\"drain_to_us\",\"args\":[16384]}", v);
+
+        var pong: u8[4] = ['P', 'O', 'N', 'G'];
+        assert(rt_fd_write(us_peer, pong) == 4);
+        var us_progress = false;
+        let us_read = silly::tunnel_read_us(storage.slots[0], 64, us_progress);
+        assert(us_read == 4);
+        v.us_buffered = silly::tunnel_ring_len(storage.slots[0].us_to_ds);
+        append_row(out, "h1-ws-101-read-us", "{\"name\":\"read_us\",\"args\":[4]}", v);
+
+        silly::tunnel_ring_consume(storage.slots[0].us_to_ds, 4);
+        v.us_buffered = 0;
+        append_row(out, "h1-ws-101-drain-ds", "{\"name\":\"drain_to_ds\",\"args\":[4]}", v);
+
+        storage.slots[0].ds_eof = true;
+        storage.slots[0].us_eof = true;
+        emit_eofs(out, v, "h1-ws-101-ds-eof", "h1-ws-101-us-eof");
+    }
+
 fn trace_h1_ws_101_duplex(out: u8[>..]&, fault: i64) {
-    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {}];
+    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {
+    }];
     var ring_bytes: u8[32768] = [0; 32768];
     var storage = make_storage(slots, ring_bytes, true);
 
@@ -149,12 +258,16 @@ fn trace_h1_ws_101_duplex(out: u8[>..]&, fault: i64) {
     defer rt_fd_close(us_pair[1]);
 
     var conn = silly::Connection {
-        socket: silly_transport::Descriptor { fd: ds_pair[0] as i32 },
+        socket: silly_transport::Descriptor {
+            fd: ds_pair[0] as i32
+        },
         ..
     };
     let slot_idx = silly::tunnel_allocate_slot(storage, 0, 1, 1000);
     assert(slot_idx == 0);
-    storage.slots[0].upstream = silly_transport::Descriptor { fd: us_pair[0] as i32 };
+    storage.slots[0].upstream = silly_transport::Descriptor {
+        fd: us_pair[0] as i32
+    };
     storage.slots[0].lease_id = 11;
 
     var v = ReverseTunnelView {
@@ -162,75 +275,72 @@ fn trace_h1_ws_101_duplex(out: u8[>..]&, fault: i64) {
         ..
     };
     append_row(out, "h1-ws-101-cfg", "{\"name\":\"configure\",\"args\":[true,false,16384]}", v);
-
-    v.is_ws = true;
-    v.phase = 1;
-    v.ds_open = true;
-    v.us_open = true;
-    v.lease_active = true;
-    v.fd_open = true;
-    append_row(out, "h1-ws-101-admit", "{\"name\":\"admit_request\",\"args\":[false,true,false]}", v);
-
-    v.phase = 2;
-    v.switched = true;
+    emit_admit(out, v, "h1-ws-101-admit", false, true, false);
     v.socket_pooled = false;
-    v.last_status = 101;
-    v.ds_pollin_armed = true;
-    append_row(out, "h1-ws-101-switched", "{\"name\":\"complete_handshake\",\"args\":[101]}", v);
-
-    var payload: u8[16384] = ['A'; 16384];
-    let pushed = silly::tunnel_ring_push(storage.slots[0].ds_to_us, payload);
-    assert(pushed == 16384);
-    let ds_int = silly::tunnel_ds_interest(conn, storage.slots[0]);
-    assert((ds_int & silly_transport::READ) == 0);
-
-    v.ds_buffered = if fault == 4 { 16385 } else { silly::tunnel_ring_len(storage.slots[0].ds_to_us) };
-    v.ds_pollin_armed = if fault == 4 { true } else { (ds_int & silly_transport::READ) != 0 };
-    append_row(out, "h1-ws-101-duplex", "{\"name\":\"read_ds\",\"args\":[16384]}", v);
-
-    silly::tunnel_ring_consume(storage.slots[0].ds_to_us, 16384);
-    let ds_int_after = silly::tunnel_ds_interest(conn, storage.slots[0]);
-    assert((ds_int_after & silly_transport::READ) != 0);
-    v.ds_buffered = silly::tunnel_ring_len(storage.slots[0].ds_to_us);
-    v.ds_pollin_armed = (ds_int_after & silly_transport::READ) != 0;
-    append_row(out, "h1-ws-101-drain-us", "{\"name\":\"drain_to_us\",\"args\":[16384]}", v);
-
-    var pong: u8[4] = ['P', 'O', 'N', 'G'];
-    assert(rt_fd_write(us_pair[1], pong) == 4);
-    var us_progress = false;
-    let us_read = silly::tunnel_read_us(storage.slots[0], 64, us_progress);
-    assert(us_read == 4);
-    v.us_buffered = silly::tunnel_ring_len(storage.slots[0].us_to_ds);
-    append_row(out, "h1-ws-101-read-us", "{\"name\":\"read_us\",\"args\":[4]}", v);
-
-    silly::tunnel_ring_consume(storage.slots[0].us_to_ds, 4);
-    v.us_buffered = 0;
-    append_row(out, "h1-ws-101-drain-ds", "{\"name\":\"drain_to_ds\",\"args\":[4]}", v);
-
-    storage.slots[0].ds_eof = true;
-    v.ds_eof = true;
-    v.ds_pollin_armed = false;
-    v.us_shut_wr_sent = true;
-    append_row(out, "h1-ws-101-ds-eof", "{\"name\":\"on_ds_eof\",\"args\":[]}", v);
-
-    storage.slots[0].us_eof = true;
-    v.us_eof = true;
-    v.ds_shut_wr_sent = true;
-    append_row(out, "h1-ws-101-us-eof", "{\"name\":\"on_us_eof\",\"args\":[]}", v);
+    emit_switched(out, v, "h1-ws-101-switched", 101);
+    trace_h1_ws_101_io(out, storage, conn, us_pair[1], fault, v);
 
     storage.slots[0].upstream.fd = -1;
     silly::tunnel_release_slot(storage, slot_idx);
-    v.phase = 3;
-    v.switched = false;
-    v.ds_open = false;
-    v.us_open = false;
-    v.lease_active = false;
-    v.fd_open = false;
-    append_row(out, "h1-ws-101-close", "{\"name\":\"close_clean\",\"args\":[]}", v);
+    emit_close_clean(out, v, "h1-ws-101-close");
 }
 
+fn trace_h1_connect_200_io(out: u8[>..]&, storage: silly::TunnelStorage&, us_peer: i64,
+    fault: i64, v: ReverseTunnelView&) {
+        var tail: u8[128] = ['T'; 128];
+        assert(silly::tunnel_ring_push(storage.slots[0].ds_to_us, tail) == 128);
+        v.ds_buffered = 128;
+        append_row(out, "h1-connect-read-tail", "{\"name\":\"read_ds\",\"args\":[128]}", v);
+
+        storage.slots[0].ds_eof = true;
+        assert(!storage.slots[0].us_write_shutdown);
+        v.ds_eof = true;
+        v.ds_pollin_armed = false;
+        if fault == 3 {
+            v.ds_buffered = 0;
+            v.us_shut_wr_sent = true;
+            v.us_open = false;
+        } else {
+            v.us_shut_wr_sent = false;
+            v.us_open = true;
+        }
+        append_row(out, "h1-connect-200-half-close", "{\"name\":\"on_ds_eof\",\"args\":[]}", v);
+
+        var drain_progress = false;
+        assert(silly::tunnel_drain_to_us(storage.slots[0], 128, drain_progress));
+        assert(silly::tunnel_ring_empty(storage.slots[0].ds_to_us));
+        assert(silly::tunnel_us_shutdown_write(storage.slots[0]));
+        storage.slots[0].us_write_shutdown = true;
+
+        var peer_buf: u8[256] = [0; 256];
+        assert(rt_fd_read(us_peer, peer_buf) == 128);
+        assert(rt_fd_read(us_peer, peer_buf) == 0);
+
+        v.ds_buffered = 0;
+        v.us_shut_wr_sent = true;
+        append_row(out, "h1-connect-drain-tail", "{\"name\":\"drain_to_us\",\"args\":[128]}", v);
+
+        var rev: u8[4] = ['O', 'K', '!', '!'];
+        assert(rt_fd_write(us_peer, rev) == 4);
+        var rev_progress = false;
+        assert(silly::tunnel_read_us(storage.slots[0], 64, rev_progress) == 4);
+        v.us_buffered = 4;
+        append_row(out, "h1-connect-rev-read", "{\"name\":\"read_us\",\"args\":[4]}", v);
+
+        silly::tunnel_ring_consume(storage.slots[0].us_to_ds, 4);
+        v.us_buffered = 0;
+        append_row(out, "h1-connect-rev-drain", "{\"name\":\"drain_to_ds\",\"args\":[4]}", v);
+
+        assert(rt_fd_shutdown_wr(us_peer) == 0);
+        storage.slots[0].us_eof = true;
+        v.us_eof = true;
+        v.ds_shut_wr_sent = true;
+        append_row(out, "h1-connect-us-eof", "{\"name\":\"on_us_eof\",\"args\":[]}", v);
+    }
+
 fn trace_h1_connect_200_half_close(out: u8[>..]&, fault: i64) {
-    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {}];
+    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {
+    }];
     var ring_bytes: u8[32768] = [0; 32768];
     var storage = make_storage(slots, ring_bytes, true);
 
@@ -245,87 +355,22 @@ fn trace_h1_connect_200_half_close(out: u8[>..]&, fault: i64) {
 
     let slot_idx = silly::tunnel_allocate_slot(storage, 0, 1, 2000);
     assert(slot_idx == 0);
-    storage.slots[0].upstream = silly_transport::Descriptor { fd: us_pair[0] as i32 };
+    storage.slots[0].upstream = silly_transport::Descriptor {
+        fd: us_pair[0] as i32
+    };
 
     var v = ReverseTunnelView {
         tunnel_enabled: true,
         ..
     };
     append_row(out, "h1-connect-cfg", "{\"name\":\"configure\",\"args\":[true,false,16384]}", v);
-
-    v.is_connect = true;
-    v.phase = 1;
-    v.ds_open = true;
-    v.us_open = true;
-    v.lease_active = true;
-    v.fd_open = true;
-    append_row(out, "h1-connect-admit", "{\"name\":\"admit_request\",\"args\":[true,false,false]}", v);
-
-    v.phase = 2;
-    v.switched = true;
-    v.last_status = 200;
-    v.ds_pollin_armed = true;
-    append_row(out, "h1-connect-200", "{\"name\":\"complete_handshake\",\"args\":[200]}", v);
-
-    var tail: u8[128] = ['T'; 128];
-    assert(silly::tunnel_ring_push(storage.slots[0].ds_to_us, tail) == 128);
-    v.ds_buffered = 128;
-    append_row(out, "h1-connect-read-tail", "{\"name\":\"read_ds\",\"args\":[128]}", v);
-
-    storage.slots[0].ds_eof = true;
-    assert(!storage.slots[0].us_write_shutdown);
-    v.ds_eof = true;
-    v.ds_pollin_armed = false;
-    if fault == 3 {
-        v.ds_buffered = 0;
-        v.us_shut_wr_sent = true;
-        v.us_open = false;
-    } else {
-        v.us_shut_wr_sent = false;
-        v.us_open = true;
-    }
-    append_row(out, "h1-connect-200-half-close", "{\"name\":\"on_ds_eof\",\"args\":[]}", v);
-
-    var drain_progress = false;
-    assert(silly::tunnel_drain_to_us(storage.slots[0], 128, drain_progress));
-    assert(silly::tunnel_ring_empty(storage.slots[0].ds_to_us));
-    assert(silly::tunnel_us_shutdown_write(storage.slots[0]));
-    storage.slots[0].us_write_shutdown = true;
-
-    var peer_buf: u8[256] = [0; 256];
-    assert(rt_fd_read(us_pair[1], peer_buf) == 128);
-    assert(rt_fd_read(us_pair[1], peer_buf) == 0);
-
-    v.ds_buffered = 0;
-    v.us_shut_wr_sent = true;
-    append_row(out, "h1-connect-drain-tail", "{\"name\":\"drain_to_us\",\"args\":[128]}", v);
-
-    var rev: u8[4] = ['O', 'K', '!', '!'];
-    assert(rt_fd_write(us_pair[1], rev) == 4);
-    var rev_progress = false;
-    assert(silly::tunnel_read_us(storage.slots[0], 64, rev_progress) == 4);
-    v.us_buffered = 4;
-    append_row(out, "h1-connect-rev-read", "{\"name\":\"read_us\",\"args\":[4]}", v);
-
-    silly::tunnel_ring_consume(storage.slots[0].us_to_ds, 4);
-    v.us_buffered = 0;
-    append_row(out, "h1-connect-rev-drain", "{\"name\":\"drain_to_ds\",\"args\":[4]}", v);
-
-    assert(rt_fd_shutdown_wr(us_pair[1]) == 0);
-    storage.slots[0].us_eof = true;
-    v.us_eof = true;
-    v.ds_shut_wr_sent = true;
-    append_row(out, "h1-connect-us-eof", "{\"name\":\"on_us_eof\",\"args\":[]}", v);
+    emit_admit(out, v, "h1-connect-admit", true, false, false);
+    emit_switched(out, v, "h1-connect-200", 200);
+    trace_h1_connect_200_io(out, storage, us_pair[1], fault, v);
 
     storage.slots[0].upstream.fd = -1;
     silly::tunnel_release_slot(storage, slot_idx);
-    v.phase = 3;
-    v.switched = false;
-    v.ds_open = false;
-    v.us_open = false;
-    v.lease_active = false;
-    v.fd_open = false;
-    append_row(out, "h1-connect-close", "{\"name\":\"close_clean\",\"args\":[]}", v);
+    emit_close_clean(out, v, "h1-connect-close");
 }
 
 fn trace_h1_ws_403_no_tunnel(out: u8[>..]&, fault: i64) {
@@ -334,14 +379,7 @@ fn trace_h1_ws_403_no_tunnel(out: u8[>..]&, fault: i64) {
         ..
     };
     append_row(out, "h1-ws-403-cfg", "{\"name\":\"configure\",\"args\":[true,false,16384]}", v);
-
-    v.is_ws = true;
-    v.phase = 1;
-    v.ds_open = true;
-    v.us_open = true;
-    v.lease_active = true;
-    v.fd_open = true;
-    append_row(out, "h1-ws-403-admit", "{\"name\":\"admit_request\",\"args\":[false,true,false]}", v);
+    emit_admit(out, v, "h1-ws-403-admit", false, true, false);
 
     v.phase = 3;
     v.switched = fault == 2;
@@ -353,28 +391,15 @@ fn trace_h1_ws_403_no_tunnel(out: u8[>..]&, fault: i64) {
     append_row(out, "h1-ws-403-no-tunnel", "{\"name\":\"complete_handshake\",\"args\":[403]}", v);
 }
 
-fn trace_h2_connect_200(out: u8[>..]& ) {
+fn trace_h2_connect_200(out: u8[>..]&) {
     var v = ReverseTunnelView {
         tunnel_enabled: true,
         h2_enable_connect_protocol: true,
         ..
     };
     append_row(out, "h2-connect-cfg", "{\"name\":\"configure\",\"args\":[true,true,16384]}", v);
-
-    v.is_connect = true;
-    v.is_h2 = true;
-    v.phase = 1;
-    v.ds_open = true;
-    v.us_open = true;
-    v.lease_active = true;
-    v.fd_open = true;
-    append_row(out, "h2-connect-admit", "{\"name\":\"admit_request\",\"args\":[true,false,true]}", v);
-
-    v.phase = 2;
-    v.switched = true;
-    v.last_status = 200;
-    v.ds_pollin_armed = true;
-    append_row(out, "h2-connect-200", "{\"name\":\"complete_handshake\",\"args\":[200]}", v);
+    emit_admit(out, v, "h2-connect-admit", true, false, true);
+    emit_switched(out, v, "h2-connect-200", 200);
 
     v.ds_buffered = 64;
     append_row(out, "h2-connect-read", "{\"name\":\"read_ds\",\"args\":[64]}", v);
@@ -382,25 +407,11 @@ fn trace_h2_connect_200(out: u8[>..]& ) {
     v.ds_buffered = 0;
     append_row(out, "h2-connect-drain", "{\"name\":\"drain_to_us\",\"args\":[64]}", v);
 
-    v.ds_eof = true;
-    v.ds_pollin_armed = false;
-    v.us_shut_wr_sent = true;
-    append_row(out, "h2-connect-ds-eof", "{\"name\":\"on_ds_eof\",\"args\":[]}", v);
-
-    v.us_eof = true;
-    v.ds_shut_wr_sent = true;
-    append_row(out, "h2-connect-us-eof", "{\"name\":\"on_us_eof\",\"args\":[]}", v);
-
-    v.phase = 3;
-    v.switched = false;
-    v.ds_open = false;
-    v.us_open = false;
-    v.lease_active = false;
-    v.fd_open = false;
-    append_row(out, "h2-connect-close", "{\"name\":\"close_clean\",\"args\":[]}", v);
+    emit_eofs(out, v, "h2-connect-ds-eof", "h2-connect-us-eof");
+    emit_close_clean(out, v, "h2-connect-close");
 }
 
-fn trace_h2_ext_connect_ws(out: u8[>..]& ) {
+fn trace_h2_ext_connect_ws(out: u8[>..]&) {
     var v = ReverseTunnelView {
         tunnel_enabled: true,
         h2_enable_connect_protocol: false,
@@ -421,43 +432,15 @@ fn trace_h2_ext_connect_ws(out: u8[>..]& ) {
         ..
     };
     append_row(out, "h2-ext-cfg", "{\"name\":\"configure\",\"args\":[true,true,16384]}", v);
-
-    v.is_connect = true;
-    v.is_ws = true;
-    v.is_h2 = true;
-    v.phase = 1;
-    v.ds_open = true;
-    v.us_open = true;
-    v.lease_active = true;
-    v.fd_open = true;
-    append_row(out, "h2-ext-admit", "{\"name\":\"admit_request\",\"args\":[true,true,true]}", v);
-
-    v.phase = 2;
-    v.switched = true;
-    v.last_status = 101;
-    v.ds_pollin_armed = true;
-    append_row(out, "h2-ext-connect-ws", "{\"name\":\"complete_handshake\",\"args\":[101]}", v);
-
-    v.ds_eof = true;
-    v.ds_pollin_armed = false;
-    v.us_shut_wr_sent = true;
-    append_row(out, "h2-ext-ds-eof", "{\"name\":\"on_ds_eof\",\"args\":[]}", v);
-
-    v.us_eof = true;
-    v.ds_shut_wr_sent = true;
-    append_row(out, "h2-ext-us-eof", "{\"name\":\"on_us_eof\",\"args\":[]}", v);
-
-    v.phase = 3;
-    v.switched = false;
-    v.ds_open = false;
-    v.us_open = false;
-    v.lease_active = false;
-    v.fd_open = false;
-    append_row(out, "h2-ext-close", "{\"name\":\"close_clean\",\"args\":[]}", v);
+    emit_admit(out, v, "h2-ext-admit", true, true, true);
+    emit_switched(out, v, "h2-ext-connect-ws", 101);
+    emit_eofs(out, v, "h2-ext-ds-eof", "h2-ext-us-eof");
+    emit_close_clean(out, v, "h2-ext-close");
 }
 
-fn trace_tunnel_timeout_and_cancel(out: u8[>..]& ) {
-    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {}];
+fn trace_tunnel_timeout_and_cancel(out: u8[>..]&) {
+    var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {
+    }];
     var ring_bytes: u8[32768] = [0; 32768];
     var storage = make_storage(slots, ring_bytes, true);
 
@@ -471,7 +454,9 @@ fn trace_tunnel_timeout_and_cancel(out: u8[>..]& ) {
     };
     let slot_idx = silly::tunnel_allocate_slot(storage, 0, 1, 5000);
     assert(slot_idx == 0);
-    storage.slots[0].upstream = silly_transport::Descriptor { fd: us_pair[0] as i32 };
+    storage.slots[0].upstream = silly_transport::Descriptor {
+        fd: us_pair[0] as i32
+    };
     storage.slots[0].lease_id = 42;
     assert(silly::tunnel_expired(storage, conn, 100, 5200));
     silly::tunnel_release_slot(storage, slot_idx);
@@ -484,20 +469,8 @@ fn trace_tunnel_timeout_and_cancel(out: u8[>..]& ) {
         ..
     };
     append_row(out, "timeout-cfg", "{\"name\":\"configure\",\"args\":[true,false,16384]}", v);
-
-    v.is_ws = true;
-    v.phase = 1;
-    v.ds_open = true;
-    v.us_open = true;
-    v.lease_active = true;
-    v.fd_open = true;
-    append_row(out, "timeout-admit", "{\"name\":\"admit_request\",\"args\":[false,true,false]}", v);
-
-    v.phase = 2;
-    v.switched = true;
-    v.last_status = 101;
-    v.ds_pollin_armed = true;
-    append_row(out, "timeout-switched", "{\"name\":\"complete_handshake\",\"args\":[101]}", v);
+    emit_admit(out, v, "timeout-admit", false, true, false);
+    emit_switched(out, v, "timeout-switched", 101);
 
     v.phase = 3;
     v.switched = false;

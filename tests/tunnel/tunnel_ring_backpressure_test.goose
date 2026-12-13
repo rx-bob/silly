@@ -100,7 +100,7 @@ fn test_tunnel_disabled_zero_alloc() {
 
 fn test_ring_capacity_wrap_and_pollin_disarm() {
     var slots: silly::TunnelSlot[1] = [silly::TunnelSlot {
-        }];
+    }];
     var ring_bytes: u8[32768] = [0; 32768];
     silly::tunnel_bind_storage(slots, ring_bytes);
     var tunnels = silly::TunnelStorage {
@@ -133,7 +133,6 @@ fn test_ring_capacity_wrap_and_pollin_disarm() {
     let full_interest = silly::tunnel_ds_interest(conn, slot);
     assert((full_interest & silly_transport::READ) == 0);
 
-    // Verify pump does not read from downstream while ds_to_us is full
     var us_pair = silly_transport::wake_pair();
     assert(us_pair.status == silly_transport::IoStatus.Ready);
     var ds_pair = silly_transport::wake_pair();
@@ -197,9 +196,9 @@ thread_fn slow_upstream_server(listener_fd: i32, total_expected: i64) {
     let _ = silly_transport::close(peer);
     let _ = silly_transport::close(listener);
     assert(qput(UpstreamDone {
-            total: total,
-            ok: ok && total == total_expected,
-        }));
+        total: total,
+        ok: ok && total == total_expected,
+    }));
 }
 
 fn tunnel_handler(ctx: Context&) {
@@ -236,8 +235,8 @@ thread_fn run_tunnel_server(listener_fd: i32, wake_fd: i32) {
         ..
     };
     let result = silly::run_server(options, silly_transport::Descriptor {
-            fd: listener_fd,
-        },
+        fd: listener_fd,
+    },
         silly_transport::Descriptor {
             fd: wake_fd,
         }, tunnel_handler);
@@ -245,8 +244,53 @@ thread_fn run_tunnel_server(listener_fd: i32, wake_fd: i32) {
         print("server failed: ", result.message);
     }
     assert(qput(ServerStopped {
-            ok: result.ok,
-        }));
+        ok: result.ok,
+    }));
+}
+
+fn read_101_head(client: silly_transport::Descriptor, wake_writer: silly_transport::Descriptor,
+    srv_thread: i64) {
+        var head_buf: u8[512] = [0; 512];
+        var head_read: i64 = 0;
+        while true {
+            let res = silly_transport::read(client, head_buf[head_read..]);
+            if res.status == silly_transport::IoStatus.Ready {
+                head_read += res.count;
+                if head_read >= 12 {
+                    break;
+                }
+                continue;
+            }
+            if res.status != silly_transport::IoStatus.WouldBlock
+                && res.status != silly_transport::IoStatus.Interrupted {
+                    print("client read err=", res.error, " head_read=", head_read);
+                    let _ = silly_transport::close(wake_writer);
+                    let _ = thread_wait(srv_thread);
+            }
+            assert(res.status == silly_transport::IoStatus.WouldBlock
+                || res.status == silly_transport::IoStatus.Interrupted);
+            var fds: i32[1] = [client.fd];
+            const interests: i32[1] = [silly_transport::READ];
+            var events: i32[1] = [0];
+            assert(silly_transport::poll(fds, interests, events, 5000).status == silly_transport::IoStatus.Ready);
+        }
+        assert(head_buf[9] == '1');
+        assert(head_buf[10] == '0');
+        assert(head_buf[11] == '1');
+    }
+
+fn stream_4mib_pattern(client: silly_transport::Descriptor, transfer_bytes: i64) {
+    var chunk: u8[32768] = [0; 32768];
+    var sent: i64 = 0;
+    while sent < transfer_bytes {
+        let n = min(chunk.len, transfer_bytes - sent);
+        for i in n {
+            chunk[i] = ((sent + i) % 251) as u8;
+        }
+        write_all(client, chunk[..n]);
+        sent += n;
+    }
+    assert(silly_transport::shutdown_write(client).status == silly_transport::IoStatus.Ready);
 }
 
 fn test_live_4mib_slow_upstream_backpressure() {
@@ -257,8 +301,8 @@ fn test_live_4mib_slow_upstream_backpressure() {
     assert(us_port_res.status == silly_transport::IoStatus.Ready);
     let us_port = us_port_res.count as i32;
     assert(qput(UpstreamPort {
-            port: us_port,
-        }));
+        port: us_port,
+    }));
 
     let srv_listener = silly_transport::listen("127.0.0.1", 0, 16);
     assert(srv_listener.status == silly_transport::IoStatus.Ready);
@@ -279,47 +323,9 @@ fn test_live_4mib_slow_upstream_backpressure() {
     }
     write_all(client, req_buf);
 
-    // Read 101 Switching Protocols head
-    var head_buf: u8[512] = [0; 512];
-    var head_read: i64 = 0;
-    while true {
-        let res = silly_transport::read(client, head_buf[head_read..]);
-        if res.status == silly_transport::IoStatus.Ready {
-            head_read += res.count;
-            if head_read >= 12 {
-                break;
-            }
-            continue;
-        }
-        if res.status != silly_transport::IoStatus.WouldBlock
-            && res.status != silly_transport::IoStatus.Interrupted {
-            print("client read err=", res.error, " head_read=", head_read);
-            let _ = silly_transport::close(wake.writer);
-            let _ = thread_wait(srv_thread);
-        }
-        assert(res.status == silly_transport::IoStatus.WouldBlock
-            || res.status == silly_transport::IoStatus.Interrupted);
-        var fds: i32[1] = [client.fd];
-        const interests: i32[1] = [silly_transport::READ];
-        var events: i32[1] = [0];
-        assert(silly_transport::poll(fds, interests, events, 5000).status == silly_transport::IoStatus.Ready);
-    }
-    assert(head_buf[9] == '1' && head_buf[10] == '0' && head_buf[11] == '1');
+    read_101_head(client, wake.writer, srv_thread);
+    stream_4mib_pattern(client, transfer_bytes);
 
-    // Stream 4 MiB of patterned bytes through the 16 KiB ring
-    var chunk: u8[32768] = [0; 32768];
-    var sent: i64 = 0;
-    while sent < transfer_bytes {
-        let n = min(chunk.len, transfer_bytes - sent);
-        for i in n {
-            chunk[i] = ((sent + i) % 251) as u8;
-        }
-        write_all(client, chunk[..n]);
-        sent += n;
-    }
-    assert(silly_transport::shutdown_write(client).status == silly_transport::IoStatus.Ready);
-
-    // Wait for upstream EOF
     var eof_buf: u8[64] = [0; 64];
     let tail = read_until_eof_or_count(client, eof_buf, 1);
     assert(tail == 0);
@@ -327,14 +333,17 @@ fn test_live_4mib_slow_upstream_backpressure() {
 
     assert(thread_wait(us_thread));
     let done, has_done = qpoll<UpstreamDone>();
-    assert(has_done && done.ok && done.total == transfer_bytes);
+    assert(has_done);
+    assert(done.ok);
+    assert(done.total == transfer_bytes);
 
     var wake_byte: u8[1] = [1];
     write_all(wake.writer, wake_byte);
     let _ = silly_transport::close(wake.writer);
     assert(thread_wait(srv_thread));
     let stopped, has_stopped = qpoll<ServerStopped>();
-    assert(has_stopped && stopped.ok);
+    assert(has_stopped);
+    assert(stopped.ok);
     let _ = qpoll<UpstreamPort>();
 }
 

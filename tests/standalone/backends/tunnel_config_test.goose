@@ -110,25 +110,21 @@ fn assert_rejected(yaml: const u8[:]) {
     assert(!parsed.ok);
 }
 
+fn assert_rejected_path_directive(directive_line: const u8[:]) {
+    assert_rejected(str(
+        "listen: {host: 127.0.0.1, port: 8080}\n",
+        "hosts:\n",
+        "  a.example.test:\n",
+        "    paths:\n",
+        "      /bad:\n",
+        "        proxy.reverse.url: http://127.0.0.1:9001\n",
+        "        ", directive_line, "\n"
+        ));
+}
+
 fn test_rejections() {
-    assert_rejected(str(
-        "listen: {host: 127.0.0.1, port: 8080}\n",
-        "hosts:\n",
-        "  a.example.test:\n",
-        "    paths:\n",
-        "      /bad:\n",
-        "        proxy.reverse.url: http://127.0.0.1:9001\n",
-        "        proxy.tunnel: MAYBE\n"
-        ));
-    assert_rejected(str(
-        "listen: {host: 127.0.0.1, port: 8080}\n",
-        "hosts:\n",
-        "  a.example.test:\n",
-        "    paths:\n",
-        "      /bad:\n",
-        "        proxy.reverse.url: http://127.0.0.1:9001\n",
-        "        proxy.tunnel: [ON]\n"
-        ));
+    assert_rejected_path_directive("proxy.tunnel: MAYBE");
+    assert_rejected_path_directive("proxy.tunnel: [ON]");
     assert_rejected(str(
         "listen: {host: 127.0.0.1, port: 8080}\n",
         "file.custom-handler:\n",
@@ -141,51 +137,11 @@ fn test_rejections() {
         "      /:\n",
         "        file.dir: .\n"
         ));
-    assert_rejected(str(
-        "listen: {host: 127.0.0.1, port: 8080}\n",
-        "hosts:\n",
-        "  a.example.test:\n",
-        "    paths:\n",
-        "      /bad:\n",
-        "        proxy.reverse.url: http://127.0.0.1:9001\n",
-        "        proxy.timeout.io: 0\n"
-        ));
-    assert_rejected(str(
-        "listen: {host: 127.0.0.1, port: 8080}\n",
-        "hosts:\n",
-        "  a.example.test:\n",
-        "    paths:\n",
-        "      /bad:\n",
-        "        proxy.reverse.url: http://127.0.0.1:9001\n",
-        "        proxy.timeout.io: -1\n"
-        ));
-    assert_rejected(str(
-        "listen: {host: 127.0.0.1, port: 8080}\n",
-        "hosts:\n",
-        "  a.example.test:\n",
-        "    paths:\n",
-        "      /bad:\n",
-        "        proxy.reverse.url: http://127.0.0.1:9001\n",
-        "        proxy.timeout.io: 2147483648\n"
-        ));
-    assert_rejected(str(
-        "listen: {host: 127.0.0.1, port: 8080}\n",
-        "hosts:\n",
-        "  a.example.test:\n",
-        "    paths:\n",
-        "      /bad:\n",
-        "        proxy.reverse.url: http://127.0.0.1:9001\n",
-        "        proxy.timeout.io: 1.5\n"
-        ));
-    assert_rejected(str(
-        "listen: {host: 127.0.0.1, port: 8080}\n",
-        "hosts:\n",
-        "  a.example.test:\n",
-        "    paths:\n",
-        "      /bad:\n",
-        "        proxy.reverse.url: http://127.0.0.1:9001\n",
-        "        proxy.timeout.io: [30000]\n"
-        ));
+    assert_rejected_path_directive("proxy.timeout.io: 0");
+    assert_rejected_path_directive("proxy.timeout.io: -1");
+    assert_rejected_path_directive("proxy.timeout.io: 2147483648");
+    assert_rejected_path_directive("proxy.timeout.io: 1.5");
+    assert_rejected_path_directive("proxy.timeout.io: [30000]");
     assert_rejected(str(
         "listen: {host: 127.0.0.1, port: 8080}\n",
         "file.custom-handler:\n",

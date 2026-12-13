@@ -486,11 +486,12 @@ including zero-output duplex callbacks. Set `selected`, `status`, `content_type`
   (`false` by default) opt a server into duplex tunnel slots and RFC 8441
   HTTP/2 Extended `CONNECT` (`:protocol: websocket`) support. When `enabled` is
   `false`, zero tunnel slots are allocated.
-- `silly::accept_tunnel<A, S>(ctx, upstream, status = 101, connect_pending = false,
-  tls_provider = 0, tls_context = 0, tls_session = 0, lease_id = 0) -> ResponseError`
-  binds an upstream descriptor (and optional non-blocking connect / TLS session
-  state) to the current response so the server transitions the connection or
-  HTTP/2 stream into a bounded-ring duplex tunnel.
+- `silly::accept_tunnel<A, S>(ctx, upstream, status = 101) -> ResponseError` and
+  `silly::accept_tunnel_with<A, S>(ctx, upstream, options = TunnelAcceptOptions { .. }) -> ResponseError`
+  (`status`, `connect_pending`, `tls_provider`, `tls_context`, `tls_session`,
+  `lease_id`) bind an upstream descriptor (and optional non-blocking connect / TLS
+  session state) to the current response so the server transitions the connection
+  or HTTP/2 stream into a bounded-ring duplex tunnel.
 - `ProxyOptions.tunnel` (`TunnelPolicy.{Off, On}`, default `Off`),
   `ProxyOptions.tunnel_io_timeout_ms` (`1..2147483647`, default `30000`), and
   `silly_client::proxy_tunnel(ctx, ProxyOptions)` implement downstream-to-upstream

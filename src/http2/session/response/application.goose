@@ -136,6 +136,37 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
     return applied;
 }
 
+fn h2_application_init_informational(request: H2RequestSlot&, session: H2ConnectionState&,
+    turn: H2Turn&) {
+    request.informational.policy = turn.options.send_informational;
+    request.informational.http2 = true;
+    request.informational.cap = turn.options.response_head_bytes_max;
+    request.informational.count_max = turn.options.limits.header_count_max;
+    request.informational.bytes_max = turn.options.limits.header_bytes_max;
+    request.informational.line_max = turn.options.limits.header_line_bytes_max;
+    request.informational.peer_limit = session.settings.max_header_list_size;
+}
+
+fn h2_application_tunnel_reply(owner: H2OwnerStorage&, session: H2ConnectionState&,
+    app: H2ApplicationRequest, response: Response&, tunnel_accept: TunnelAccept&,
+    turn: H2Turn&) -> bool {
+    let request .= owner.requests[app.key.slot];
+    if !h2_stage_buffered_response(owner, session, app.key, response, app.request.method, H2StageTiming {
+            cap: turn.options.response_head_bytes_max,
+            ..
+        }) {
+        release_tunnel_accept(tunnel_accept);
+        return h2_minimal_error(owner, session, app.key, turn.options, 500);
+    }
+    if !h2_tunnel_enter(owner, session, app.key, tunnel_accept, turn.now) {
+        release_tunnel_accept(tunnel_accept);
+        request.header_block.clear();
+        request.response_ready = false;
+        return h2_minimal_error(owner, session, app.key, turn.options, 503);
+    }
+    return true;
+}
+
 fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,
     driver: D&, app: H2ApplicationRequest) -> bool {
     let request .= owner.requests[app.key.slot];
@@ -148,21 +179,14 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         header_bytes: headers,
         output: output,
     };
-    request.informational.policy = turn.options.send_informational;
-    request.informational.http2 = true;
-    request.informational.cap = turn.options.response_head_bytes_max;
-    request.informational.count_max = turn.options.limits.header_count_max;
-    request.informational.bytes_max = turn.options.limits.header_bytes_max;
-    request.informational.line_max = turn.options.limits.header_line_bytes_max;
-    request.informational.peer_limit = session.settings.max_header_list_size;
+    h2_application_init_informational(request, session, turn);
     let response_policy = full_response_policy(request.policy, driver, request.rewrite_leaf);
     var interim = InformationalOffer {
         state: request.informational,
         bytes: h2_informational_payload(owner, app.key.slot),
         rewrite_early: response_policy.rewrite_early,
     };
-    var tunnel_accept = TunnelAccept {
-    };
+    var tunnel_accept = TunnelAccept { .. };
     response.tunnel_accept .= tunnel_accept;
     let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
     if !allowed {
@@ -180,39 +204,18 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
     }
     let cap = turn.options.response_head_bytes_max;
     let deferred_identity = identity_deferred(driver, response);
-    if response_failure(response, driver_streaming(driver)).error != ResponseError.None {
-        release_tunnel_accept(tunnel_accept);
-        return h2_minimal_error(owner, session, app.key, turn.options, 500);
-    }
-    if !deferred_identity && apply_response_policy(response, response_policy) != ResponseError.None {
-        release_tunnel_accept(tunnel_accept);
-        return h2_minimal_error(owner, session, app.key, turn.options, 500);
-    }
-    if !deferred_identity && apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None {
-        release_tunnel_accept(tunnel_accept);
-        return h2_minimal_error(owner, session, app.key, turn.options, 500);
-    }
-    if !deferred_identity
-        && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None {
+    if response_failure(response, driver_streaming(driver)).error != ResponseError.None
+        || (!deferred_identity && apply_response_policy(response, response_policy) != ResponseError.None)
+        || (!deferred_identity && apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None)
+        || (!deferred_identity
+            && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None) {
         release_tunnel_accept(tunnel_accept);
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
     if tunnel_accept.selected && response.status < 300 && app.request.method == "CONNECT" {
-        if !h2_stage_buffered_response(owner, session, app.key, response, app.request.method, H2StageTiming {
-                cap: cap,
-                ..
-            }) {
-            release_tunnel_accept(tunnel_accept);
-            return h2_minimal_error(owner, session, app.key, turn.options, 500);
-        }
-        if !h2_tunnel_enter(owner, session, app.key, tunnel_accept, turn.now) {
-            release_tunnel_accept(tunnel_accept);
-            request.header_block.clear();
-            request.response_ready = false;
-            return h2_minimal_error(owner, session, app.key, turn.options, 503);
-        }
-        return true;
+        return h2_application_tunnel_reply(owner, session, app, response, tunnel_accept, turn);
     }
+
     release_tunnel_accept(tunnel_accept);
     let staged = if response.mode == ResponseBodyMode.Stream {
         h2_stage_stream_response(driver, owner, session, response, H2StreamStage {

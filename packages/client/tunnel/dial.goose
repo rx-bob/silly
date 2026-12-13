@@ -38,7 +38,7 @@ fn parse_tunnel_port(text: const u8[:]) -> i32, bool {
         if ch < '0' || ch > '9' {
             return 0, false;
         }
-        val = val * 10 + (ch - '0') as i64;
+        val = val * 10 + (ch - '0');
     }
     if val < 1 || val > 65535 {
         return 0, false;
@@ -237,70 +237,70 @@ fn tunnel_wait_fd(fd: i32, interest: i64, deadline_ms: i64) -> silly_transport::
 
 fn tunnel_finish_async_connect(opened: silly_transport::OpenResult,
     deadline_ms: i64) -> silly_transport::Descriptor, ClientError {
-    var desc = opened.descriptor;
-    if opened.status == silly_transport::IoStatus.Ready {
-        return desc, ClientError.None;
-    }
-    if opened.status != silly_transport::IoStatus.WouldBlock {
+        var desc = opened.descriptor;
+        if opened.status == silly_transport::IoStatus.Ready {
+            return desc, ClientError.None;
+        }
+        if opened.status != silly_transport::IoStatus.WouldBlock {
+            return silly_transport::Descriptor {
+            }, ClientError.Connect;
+        }
+        while true {
+            let waited = tunnel_wait_fd(desc.fd, silly_transport::WRITE, deadline_ms);
+            if waited == silly_transport::IoStatus.WouldBlock {
+                let _ = silly_transport::close(desc);
+                return silly_transport::Descriptor {
+                }, ClientError.Timeout;
+            }
+            if waited != silly_transport::IoStatus.Ready {
+                let _ = silly_transport::close(desc);
+                return silly_transport::Descriptor {
+                }, ClientError.Connect;
+            }
+            let fin = silly_transport::finish_connect(desc);
+            if fin.status == silly_transport::IoStatus.Ready {
+                return desc, ClientError.None;
+            }
+            if fin.status != silly_transport::IoStatus.WouldBlock
+                && fin.status != silly_transport::IoStatus.Interrupted {
+                    let _ = silly_transport::close(desc);
+                    return silly_transport::Descriptor {
+                    }, ClientError.Connect;
+            }
+        }
         return silly_transport::Descriptor {
         }, ClientError.Connect;
     }
-    while true {
-        let waited = tunnel_wait_fd(desc.fd, silly_transport::WRITE, deadline_ms);
-        if waited == silly_transport::IoStatus.WouldBlock {
-            let _ = silly_transport::close(desc);
-            return silly_transport::Descriptor {
-            }, ClientError.Timeout;
-        }
-        if waited != silly_transport::IoStatus.Ready {
-            let _ = silly_transport::close(desc);
-            return silly_transport::Descriptor {
-            }, ClientError.Connect;
-        }
-        let fin = silly_transport::finish_connect(desc);
-        if fin.status == silly_transport::IoStatus.Ready {
-            return desc, ClientError.None;
-        }
-        if fin.status != silly_transport::IoStatus.WouldBlock
-            && fin.status != silly_transport::IoStatus.Interrupted {
-            let _ = silly_transport::close(desc);
-            return silly_transport::Descriptor {
-            }, ClientError.Connect;
-        }
-    }
-    return silly_transport::Descriptor {
-    }, ClientError.Connect;
-}
 
 fn tunnel_write_raw_all(desc: silly_transport::Descriptor, data: const u8[:],
     deadline_ms: i64) -> ClientError {
-    var sent: i64 = 0;
-    while sent < data.len {
-        let wrote = silly_transport::write_parts(desc, data[sent..], "");
-        if wrote.status == silly_transport::IoStatus.Ready {
-            sent += wrote.count;
-            continue;
-        }
-        if wrote.status == silly_transport::IoStatus.Interrupted {
-            continue;
-        }
-        if wrote.status == silly_transport::IoStatus.WouldBlock {
-            let waited = tunnel_wait_fd(desc.fd, silly_transport::WRITE, deadline_ms);
-            if waited == silly_transport::IoStatus.WouldBlock {
-                return ClientError.Timeout;
+        var sent: i64 = 0;
+        while sent < data.len {
+            let wrote = silly_transport::write_parts(desc, data[sent..], "");
+            if wrote.status == silly_transport::IoStatus.Ready {
+                sent += wrote.count;
+                continue;
             }
-            if waited != silly_transport::IoStatus.Ready {
-                return ClientError.Connect;
+            if wrote.status == silly_transport::IoStatus.Interrupted {
+                continue;
             }
-            continue;
+            if wrote.status == silly_transport::IoStatus.WouldBlock {
+                let waited = tunnel_wait_fd(desc.fd, silly_transport::WRITE, deadline_ms);
+                if waited == silly_transport::IoStatus.WouldBlock {
+                    return ClientError.Timeout;
+                }
+                if waited != silly_transport::IoStatus.Ready {
+                    return ClientError.Connect;
+                }
+                continue;
+            }
+            return ClientError.Connect;
         }
-        return ClientError.Connect;
+        return ClientError.None;
     }
-    return ClientError.None;
-}
 
 fn tunnel_connect_socket(target: TunnelTarget, deadline_ms: i64) -> silly_transport::Descriptor,
-    ClientError {
+ClientError {
     if target.is_unix {
         let opened = silly_transport::connect_unix(target.unix_path);
         return tunnel_finish_async_connect(opened, deadline_ms);
@@ -357,10 +357,10 @@ fn dial_tunnel_tls(result: TunnelDialResult&, options: ProxyOptions, deadline_ms
     var dispatch_out: i64[2] = [0, 0];
     if silly_client_tunnel_tls_dispatch(result.target.host, resolved_tls.policy.ca_file, verify_flag,
         dispatch_out) <= 0 || dispatch_out[0] == 0 || dispatch_out[1] == 0 {
-        tunnel_release_dial(result);
-        result.error = ClientError.Tls;
-        return false;
-    }
+            tunnel_release_dial(result);
+            result.error = ClientError.Tls;
+            return false;
+        }
     result.tls_provider = dispatch_out[0];
     result.tls_context = dispatch_out[1];
     result.tls_session = silly_transport::create_tls_session(result.tls_provider, result.tls_context,
@@ -403,84 +403,84 @@ fn dial_tunnel_tls(result: TunnelDialResult&, options: ProxyOptions, deadline_ms
 
 fn dial_tunnel_target(target: TunnelTarget, options: ProxyOptions,
     endpoints: silly::ForwardingEndpoints, timeout_ms: i64) -> TunnelDialResult {
-    let deadline_ms = silly_transport::monotonic_ms().count + timeout_ms;
-    var desc, err = tunnel_connect_socket(target, deadline_ms);
-    if err != ClientError.None {
-        return TunnelDialResult {
-            error: err,
-            target: target,
-            ..
-        };
-    }
-    if options.proxy_protocol {
-        let pp = format_proxy_v1_header(endpoints.client_addr, endpoints.dst_addr);
-        let werr = tunnel_write_raw_all(desc, pp, deadline_ms);
-        if werr != ClientError.None {
-            let _ = silly_transport::close(desc);
+        let deadline_ms = silly_transport::monotonic_ms().count + timeout_ms;
+        var desc, err = tunnel_connect_socket(target, deadline_ms);
+        if err != ClientError.None {
             return TunnelDialResult {
-                error: werr,
+                error: err,
                 target: target,
                 ..
             };
         }
+        if options.proxy_protocol {
+            let pp = format_proxy_v1_header(endpoints.client_addr, endpoints.dst_addr);
+            let werr = tunnel_write_raw_all(desc, pp, deadline_ms);
+            if werr != ClientError.None {
+                let _ = silly_transport::close(desc);
+                return TunnelDialResult {
+                    error: werr,
+                    target: target,
+                    ..
+                };
+            }
+        }
+        var result = TunnelDialResult {
+            ok: true,
+            descriptor: desc,
+            target: target,
+            ..
+        };
+        if target.is_tls {
+            let _ = dial_tunnel_tls(result, options, deadline_ms);
+        }
+        return result;
     }
-    var result = TunnelDialResult {
-        ok: true,
-        descriptor: desc,
-        target: target,
-        ..
-    };
-    if target.is_tls {
-        let _ = dial_tunnel_tls(result, options, deadline_ms);
-    }
-    return result;
-}
 
 fn dial_tunnel_with_pool(options: ProxyOptions, endpoints: silly::ForwardingEndpoints,
     lease: TunnelLeaseState&) -> TunnelDialResult {
-    let timeout_ms = if options.tunnel_io_timeout_ms > 0 {
-        options.tunnel_io_timeout_ms
-    } else {
-        30000
-    };
-    let pool = options.pool;
-    if pool {
-        if options.target_url.len > 0 || pool.epoch != options.client.epoch || pool.id <= 0 {
+        let timeout_ms = if options.tunnel_io_timeout_ms > 0 {
+            options.tunnel_io_timeout_ms
+        } else {
+            30000
+        };
+        let pool = options.pool;
+        if pool {
+            if options.target_url.len > 0 || pool.epoch != options.client.epoch || pool.id <= 0 {
+                return TunnelDialResult {
+                    error: ClientError.Invalid,
+                    ..
+                };
+            }
+            lease.epoch = pool.epoch;
+            lease.pool_id = pool.id;
+            var url_buf: u8[..2048] = [];
+            var unix_buf: u8[..256] = [];
+            var last_err = ClientError.Connect;
+            while tunnel_pool_reserve(lease, url_buf, unix_buf) {
+                let target, ok = parse_tunnel_target(url_buf, unix_buf);
+                if !ok {
+                    tunnel_pool_retry_release(lease);
+                    last_err = ClientError.Invalid;
+                    continue;
+                }
+                let dial = dial_tunnel_target(target, options, endpoints, timeout_ms);
+                if dial.ok {
+                    return dial;
+                }
+                last_err = dial.error;
+                tunnel_pool_retry_release(lease);
+            }
+            return TunnelDialResult {
+                error: last_err,
+                ..
+            };
+        }
+        let target, ok = parse_tunnel_target(options.target_url, "");
+        if !ok {
             return TunnelDialResult {
                 error: ClientError.Invalid,
                 ..
             };
         }
-        lease.epoch = pool.epoch;
-        lease.pool_id = pool.id;
-        var url_buf: u8[..2048] = [];
-        var unix_buf: u8[..256] = [];
-        var last_err = ClientError.Connect;
-        while tunnel_pool_reserve(lease, url_buf, unix_buf) {
-            let target, ok = parse_tunnel_target(url_buf, unix_buf);
-            if !ok {
-                tunnel_pool_retry_release(lease);
-                last_err = ClientError.Invalid;
-                continue;
-            }
-            let dial = dial_tunnel_target(target, options, endpoints, timeout_ms);
-            if dial.ok {
-                return dial;
-            }
-            last_err = dial.error;
-            tunnel_pool_retry_release(lease);
-        }
-        return TunnelDialResult {
-            error: last_err,
-            ..
-        };
+        return dial_tunnel_target(target, options, endpoints, timeout_ms);
     }
-    let target, ok = parse_tunnel_target(options.target_url, "");
-    if !ok {
-        return TunnelDialResult {
-            error: ClientError.Invalid,
-            ..
-        };
-    }
-    return dial_tunnel_target(target, options, endpoints, timeout_ms);
-}

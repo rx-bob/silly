@@ -146,8 +146,12 @@ fn pending_trace() -> u8[>..] {
     assert(!silly::h2_acquire_permits(session, owner.requests[waiting.slot], true));
     silly::h2_enqueue_pending(session, owner.requests[waiting.slot], waiting, true);
     let body = silly::h2_request_payload(owner, waiting.slot);
-    assert(silly::h2_stage_received_data(owner, owner.requests[waiting.slot], body, owner.streams.slots[waiting.slot],
-        session, "ab", 2));
+    assert(silly::h2_stage_received_data(owner, owner.requests[waiting.slot],
+        owner.streams.slots[waiting.slot], session, silly::H2StageDataChunk {
+        body: body,
+        data: "ab",
+        payload_bytes: 2,
+    }));
     format(output, "queue-stream\t{\"name\":\"queue_stream\",\"args\":[]}\t",
         pending_snapshot(owner, session, waiting, regular), "\n");
     silly::h2_enqueue_pending(session, owner.requests[regular.slot], regular, false);
@@ -367,8 +371,12 @@ fn production_trace_run(state: AdmissionTrace&, hooks: silly::HookState&) -> u8[
         }, false), "\n");
 
     let pending_body = silly::h2_request_payload(owner, first_pending.slot);
-    assert(silly::h2_stage_received_data(owner, owner.requests[first_pending.slot], pending_body,
-        owner.streams.slots[first_pending.slot], first, "ab", 2));
+    assert(silly::h2_stage_received_data(owner, owner.requests[first_pending.slot],
+        owner.streams.slots[first_pending.slot], first, silly::H2StageDataChunk {
+        body: pending_body,
+        data: "ab",
+        payload_bytes: 2,
+    }));
     assert(pending_body[..2] == "ab");
     assert(silly::h2_dispatch_request(owner, first, first_pending, first_turn, driver, false,
         fixture_handler, silly::default_response_error, silly::no_server_observer));

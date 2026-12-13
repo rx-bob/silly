@@ -127,6 +127,22 @@ fn application_reply_record_generated_status(connection: Connection&, buffers: C
     }
 }
 
+fn finish_application_tunnel(connection: Connection&, buffers: ConnectionBuffers,
+    tunnel_accept: TunnelAccept&) -> ResponseFailure {
+    let tunnels = buffers.tunnels;
+    if !tunnels || !enter_tunnel_phase(tunnels, connection, tunnel_accept,
+        buffers.head[..connection.head_bytes],
+        buffers.staging[connection.staged_read..connection.staged_bytes], connection.turn_ms) {
+        return ResponseFailure {
+            kind: ResponseFailureKind.Admission,
+            status: 503,
+            error: ResponseError.InvalidState,
+            ..
+        };
+    }
+    return ResponseFailure { .. };
+}
+
 fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
     options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
     var fields: HeaderField[>..] = [];
@@ -139,37 +155,27 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         bytes: buffers.informational,
         rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
     };
-    var app = NoState {
-    };
-    var tunnel_accept = TunnelAccept {
-    };
+    var app = NoState { .. };
+    var tunnel_accept = TunnelAccept { .. };
     response.tunnel_accept .= tunnel_accept;
     var ctx = BufferedContext {
-        request: request,
-        response: response,
-        app: app,
-        informational_output: interim,
-        audit: connection.completion,
-        logger: options.resolved_logger,
-        status_source: buffers.hooks.status_source,
-        endpoint_cache: connection.endpoint_cache,
+        request: request, response: response, app: app, informational_output: interim,
+        audit: connection.completion, logger: options.resolved_logger,
+        status_source: buffers.hooks.status_source, endpoint_cache: connection.endpoint_cache,
     };
     if !permit_inline(driver) {
         release_connection(connection);
-        return ResponseFailure {
-        };
+        return ResponseFailure { .. };
     }
     H(driver, ctx);
     if park_prefix_reply(driver, connection, options) {
         release_tunnel_accept(tunnel_accept);
-        return ResponseFailure {
-        };
+        return ResponseFailure { .. };
     }
     observe_application_reply(connection, buffers.hooks, response, driver, O);
     if buffers.hooks.failure != HookResult.Ok {
         release_tunnel_accept(tunnel_accept);
-        return ResponseFailure {
-        };
+        return ResponseFailure { .. };
     }
     let failure = response_failure(response, driver_streaming(driver));
     if failure.error != ResponseError.None {
@@ -177,8 +183,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         return failure;
     }
     var policy_error = ResponseError.None;
-    let deferred_identity = identity_deferred(driver, response);
-    if !deferred_identity {
+    if !identity_deferred(driver, response) {
         policy_error = apply_response_policy(response, connection.response_policy);
         if policy_error == ResponseError.None {
             policy_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
@@ -191,35 +196,21 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     }
     if policy_error != ResponseError.None {
         release_tunnel_accept(tunnel_accept);
-        return ResponseFailure {
-            kind: ResponseFailureKind.Serialization,
-            error: policy_error,
-            rewrite_failed: connection.rewrite_failed,
-            ..
-        };
+        return ResponseFailure { kind: ResponseFailureKind.Serialization, error: policy_error,
+            rewrite_failed: connection.rewrite_failed, .. };
     }
     if tunnel_accept.selected && tunnel_accept.status == 101 {
         response.status = 101;
     }
     let error = stage_application_reply(driver, connection, buffers, response, wire_options,
         options.response_head_bytes_max);
-    if error == ResponseError.None {
-        application_reply_record_generated_status(connection, buffers, response);
-        if tunnel_accept.selected {
-            let tunnels = buffers.tunnels;
-            if !tunnels || !enter_tunnel_phase(tunnels, connection, tunnel_accept,
-                buffers.head[..connection.head_bytes],
-                buffers.staging[connection.staged_read..connection.staged_bytes], connection.turn_ms) {
-                return ResponseFailure {
-                    kind: ResponseFailureKind.Admission,
-                    status: 503,
-                    error: ResponseError.InvalidState,
-                    ..
-                };
-            }
-        }
-    } else {
+    if error != ResponseError.None {
         release_tunnel_accept(tunnel_accept);
+        return serialization_failure(error);
+    }
+    application_reply_record_generated_status(connection, buffers, response);
+    if tunnel_accept.selected {
+        return finish_application_tunnel(connection, buffers, tunnel_accept);
     }
     return serialization_failure(error);
 }

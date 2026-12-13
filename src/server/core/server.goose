@@ -180,6 +180,16 @@ fn run_owned_server_storage_set_loop<D, O, Loop>(options: ServerOptions, listene
     return run_owner_status_storage(options, listeners, wake, driver, hooks, http2, O, Loop);
 }
 
+fn init_owned_tunnels(tunnels: TunnelStorage&, tunnel_slots: TunnelSlot[:], tunnel_rings: u8[:],
+    io_timeout_ms: i64) {
+    tunnel_bind_storage(tunnel_slots, tunnel_rings);
+    tunnels = TunnelStorage {
+        slots: tunnel_slots,
+        ring_bytes: tunnel_rings,
+        io_timeout_ms: io_timeout_ms,
+    };
+}
+
 fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage) -> ServerResult {
     let access = driver_access_plan(driver);
@@ -189,20 +199,13 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
     let header_slots = access_header_slots(options, access.fields);
     let header_count = options.connections_max * header_slots;
     var access_headers: HeaderField[..] = [..header_count];
-    access_headers.resize(header_count, HeaderField {
-            name_start: 0,
-            name_bytes: 0,
-            value_start: 0,
-            value_bytes: 0,
-        });
+    access_headers.resize(header_count, HeaderField { .. });
     let connection_count = options.connections_max;
     var connections: Connection[..] = [..connection_count];
-    connections.resize(connection_count, Connection {
-        });
+    connections.resize(connection_count, Connection { .. });
     let timing_count = owner_timing_count(options);
     var timing: TimingFacts[..] = [..timing_count];
-    timing.resize(timing_count, TimingFacts {
-        });
+    timing.resize(timing_count, TimingFacts { .. });
     bind_owner_timing(connections, timing, options);
     let input_count = connection_count * options.limits.head_bytes_max;
     var input: u8[..] = [..input_count];
@@ -224,17 +227,12 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
     staging.resize(staging_count, 0);
     let tunnel_slots_count = tunnel_poll_slots(options.tunnel);
     var tunnel_slots: TunnelSlot[..] = [..tunnel_slots_count];
-    tunnel_slots.resize(tunnel_slots_count, TunnelSlot {
-        });
+    tunnel_slots.resize(tunnel_slots_count, TunnelSlot { .. });
     let tunnel_ring_count = tunnel_slots_count * 2 * TUNNEL_RING_CAP;
     var tunnel_rings: u8[..] = [..tunnel_ring_count];
     tunnel_rings.resize(tunnel_ring_count, 0);
-    tunnel_bind_storage(tunnel_slots, tunnel_rings);
-    var tunnels = TunnelStorage {
-        slots: tunnel_slots,
-        ring_bytes: tunnel_rings,
-        io_timeout_ms: options.tunnel.io_timeout_ms,
-    };
+    var tunnels = TunnelStorage { .. };
+    init_owned_tunnels(tunnels, tunnel_slots, tunnel_rings, options.tunnel.io_timeout_ms);
     let poll_count = connection_count + listeners.len + 1 + tunnel_slots_count;
     var fds: i32[..] = [..poll_count];
     fds.resize(poll_count, -1);
@@ -246,22 +244,11 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
     bind_access_storage(serving_hooks, input, access_headers, access_render_bytes, options.limits.head_bytes_max,
         header_slots);
     var storage = ServerStorage {
-        connections: connections,
-        informational: informational,
-        input: input,
-        head: head,
-        body: body,
-        request: request,
-        staging: staging,
-        fds: fds,
-        interests: interests,
-        events: events,
-        hooks: serving_hooks,
-        access_headers: access_headers,
-        access_header_slots: header_slots,
-        tunnels: tunnels,
-        http2: copy(http2),
-        ..
+        connections: connections, informational: informational, input: input, head: head,
+        body: body, request: request, staging: staging, fds: fds,
+        interests: interests, events: events, hooks: serving_hooks,
+        access_headers: access_headers, access_header_slots: header_slots,
+        tunnels: tunnels, http2: copy(http2), ..
     };
     storage.http2.tunnels .= storage.tunnels;
     return run_owner_loop(storage, options, listeners, wake, driver, O, Loop);

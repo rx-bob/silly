@@ -128,7 +128,6 @@ thread_fn run_upstream_thread(listener_fd: i32) {
     }
     assert(accepted.status == silly_transport::IoStatus.Ready);
 
-    // Expect exact masked WebSocket ping frame: FIN+Ping(0x89), MASK+len4(0x84), key(12,34,56,78), masked "ping"
     const expected_ping: u8[10] = [0x89, 0x84, 0x12, 0x34, 0x56, 0x78, 0x62, 0x5d, 0x38, 0x1f];
     var got: u8[10] = [0; 10];
     read_exact(accepted.descriptor, got);
@@ -136,13 +135,12 @@ thread_fn run_upstream_thread(listener_fd: i32) {
         assert(got[i] == expected_ping[i]);
     }
 
-    // Reply with unmasked WebSocket pong frame: FIN+Pong(0x8a), len4(0x04), "pong"
     const pong: u8[6] = [0x8a, 0x04, 'p', 'o', 'n', 'g'];
     write_all(accepted.descriptor, pong);
     silly_transport::close(accepted.descriptor);
     assert(qput(UpstreamDone {
-            ok: true,
-        }));
+        ok: true,
+    }));
 }
 
 thread_fn run_server_thread(listener_fd: i32, wake_fd: i32) {
@@ -191,8 +189,8 @@ thread_fn run_server_thread(listener_fd: i32, wake_fd: i32) {
     };
     let res = silly::run_prepared_server(options, listener, wake, plan, handle_ws);
     assert(qput(ServerStopped {
-            ok: res.ok,
-        }));
+        ok: res.ok,
+    }));
 }
 
 fn test_wire_plan_101_and_connect() {
@@ -216,31 +214,29 @@ fn test_wire_plan_101_and_connect() {
         ..
     };
     let p101 = silly::plan_response_wire(resp, silly::ResponseWireOptions {
-            request_method: "GET",
-            ..
-        });
+        request_method: "GET",
+        ..
+    });
     assert(p101.error == silly::ResponseError.None);
     assert(p101.framing == silly::ResponseFraming.None);
     assert(p101.content_length == -1);
     assert(!p101.trailers);
     assert(!p101.close);
 
-    // Without tunnel_accept.selected, 101 must be rejected
     accept.selected = false;
     let p101_bad = silly::plan_response_wire(resp, silly::ResponseWireOptions {
-            request_method: "GET",
-            ..
-        });
+        request_method: "GET",
+        ..
+    });
     assert(p101_bad.error == silly::ResponseError.InvalidStatus);
 
-    // CONNECT 200 with tunnel_accept.selected = true
     resp.status = 200;
     accept.status = 200;
     accept.selected = true;
     let pconn = silly::plan_response_wire(resp, silly::ResponseWireOptions {
-            request_method: "CONNECT",
-            ..
-        });
+        request_method: "CONNECT",
+        ..
+    });
     assert(pconn.error == silly::ResponseError.None);
     assert(pconn.framing == silly::ResponseFraming.None);
     assert(pconn.content_length == -1);
@@ -253,8 +249,8 @@ fn test_pipelined_ws_upgrade() {
     assert(up_listener.status == silly_transport::IoStatus.Ready);
     let up_port = silly_transport::local_port(up_listener.descriptor).count as i32;
     assert(qput(UpstreamPort {
-            port: up_port,
-        }));
+        port: up_port,
+    }));
     let up_thread = thread_spawn(run_upstream_thread, up_listener.descriptor.fd);
 
     let listener = silly_transport::listen("127.0.0.1", 0, 16);
@@ -265,7 +261,6 @@ fn test_pipelined_ws_upgrade() {
     let srv_thread = thread_spawn(run_server_thread, listener.descriptor.fd, wake.reader.fd);
 
     let client = connect_ready(port);
-    // Send HTTP/1 Upgrade + masked WebSocket ping frame in one write
     var packet: u8[>..] = [];
     packet.append("GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
     const ping: u8[10] = [0x89, 0x84, 0x12, 0x34, 0x56, 0x78, 0x62, 0x5d, 0x38, 0x1f];
@@ -304,14 +299,16 @@ fn test_pipelined_ws_upgrade() {
 
     assert(thread_wait(up_thread));
     let up_done, up_ok = qpoll<UpstreamDone>();
-    assert(up_ok && up_done.ok);
+    assert(up_ok);
+    assert(up_done.ok);
 
     const wake_byte: u8[1] = [1];
     write_all(wake.writer, wake_byte);
     let _ = silly_transport::close(wake.writer);
     assert(thread_wait(srv_thread));
     let srv_done, srv_ok = qpoll<ServerStopped>();
-    assert(srv_ok && srv_done.ok);
+    assert(srv_ok);
+    assert(srv_done.ok);
     let _, _ = qpoll<UpstreamPort>();
     let _ = silly_transport::close(up_listener.descriptor);
 }

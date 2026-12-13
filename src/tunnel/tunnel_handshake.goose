@@ -3,7 +3,7 @@ namespace silly;
 import src.tunnel.tunnel_types;
 
 fn tunnel_us_tls_result(slot: TunnelSlot&, raw: i64) -> silly_transport::IoResult {
-    slot.us_tls_failure_code = if raw < -3 {
+    slot.us_tls_failure_code = if raw < - 3 {
         raw
     } else {
         0
@@ -49,7 +49,7 @@ fn tunnel_handshake_step(slot: TunnelSlot&, us_events: i32) -> bool {
         let finished = silly_transport::finish_connect(slot.upstream);
         if finished.status == silly_transport::IoStatus.WouldBlock
             || finished.status == silly_transport::IoStatus.Interrupted {
-            return true;
+                return true;
         }
         if finished.status != silly_transport::IoStatus.Ready {
             return false;

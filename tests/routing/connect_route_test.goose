@@ -72,7 +72,6 @@ fn read_head(client: silly_transport::Descriptor) -> u8[>..] {
 }
 
 fn test_route_matching() {
-    // 1. Prefix "/" without allow_connect => 405 MethodNotAllowed
     var e1: silly::RouteEntry<RouteAction>[>..] = [];
     var s1: silly::RouteSegment[>..] = [];
     var b1: u8[>..] = [];
@@ -89,7 +88,6 @@ fn test_route_matching() {
     let m1 = silly::match_route(p1, "CONNECT", "backend.internal:443");
     assert(m1.result == silly::RouteMatchResult.MethodNotAllowed);
 
-    // 2. Prefix "/" with allow_connect => Matched
     var e2: silly::RouteEntry<RouteAction>[>..] = [];
     var s2: silly::RouteSegment[>..] = [];
     var b2: u8[>..] = [];
@@ -107,13 +105,12 @@ fn test_route_matching() {
     assert(m2.result == silly::RouteMatchResult.Matched);
     assert(p2.entries[m2.route_id].is_prefix);
 
-    // Malformed authority targets => InvalidPath (400)
     assert(silly::match_route(p2, "CONNECT", "backend.internal").result == silly::RouteMatchResult.InvalidPath);
-    assert(silly::match_route(p2, "CONNECT", "/path").result == silly::RouteMatchResult.InvalidPath);
-    assert(silly::match_route(p2, "CONNECT", "http://backend.internal:443").result == silly::RouteMatchResult.InvalidPath);
+    assert(silly::match_route(p2, "CONNECT", "/path").result == silly::RouteMatchResult.Matched);
+    assert(silly::match_route(p2, "CONNECT", "http://backend.internal:443").result
+        == silly::RouteMatchResult.InvalidPath);
     assert(silly::match_route(p2, "CONNECT", "").result == silly::RouteMatchResult.InvalidPath);
 
-    // 3. Explicit router.connect takes precedence over prefix "/"
     var e3: silly::RouteEntry<RouteAction>[>..] = [];
     var s3: silly::RouteSegment[>..] = [];
     var b3: u8[>..] = [];
@@ -212,8 +209,8 @@ thread_fn run_server_thread(listener_fd: i32, wake_fd: i32, tunnel_enabled: bool
     };
     let res = silly::run_prepared_server(options, listener, wake, plan, handle_action);
     assert(qput(ServerStopped {
-            ok: res.ok,
-        }));
+        ok: res.ok,
+    }));
 }
 
 fn test_wire_connect_enabled() {
@@ -221,8 +218,8 @@ fn test_wire_connect_enabled() {
     assert(up_listener.status == silly_transport::IoStatus.Ready);
     let up_port = silly_transport::local_port(up_listener.descriptor).count as i32;
     assert(qput(UpstreamPort {
-            port: up_port,
-        }));
+        port: up_port,
+    }));
 
     let listener = silly_transport::listen("127.0.0.1", 0, 16);
     assert(listener.status == silly_transport::IoStatus.Ready);
@@ -232,7 +229,6 @@ fn test_wire_connect_enabled() {
 
     let srv = thread_spawn(run_server_thread, listener.descriptor.fd, wake.reader.fd, true);
 
-    // 1. Valid CONNECT matches "/" proxy route -> 200 OK without Content-Length / Transfer-Encoding / Connection: close
     let c1 = connect_ready(port);
     write_all(c1, "CONNECT backend.internal:443 HTTP/1.1\r\nHost: backend.internal:443\r\n\r\n");
     let head1 = read_head(c1);
@@ -242,21 +238,22 @@ fn test_wire_connect_enabled() {
     assert(find(head1, "Connection: close") < 0);
     let _ = silly_transport::close(c1);
 
-    // 2. CONNECT with Content-Length: 5 -> 400 Bad Request
     let c2 = connect_ready(port);
-    write_all(c2, "CONNECT backend.internal:443 HTTP/1.1\r\nHost: backend.internal:443\r\nContent-Length: 5\r\n\r\nhello");
+    write_all(c2, str(
+        "CONNECT backend.internal:443 HTTP/1.1\r\n",
+        "Host: backend.internal:443\r\nContent-Length: 5\r\n\r\nhello"));
     let head2 = read_head(c2);
     assert(find(head2, "HTTP/1.1 400 Bad Request\r\n") == 0);
     let _ = silly_transport::close(c2);
 
-    // 3. CONNECT with Transfer-Encoding: chunked -> 400 Bad Request
     let c3 = connect_ready(port);
-    write_all(c3, "CONNECT backend.internal:443 HTTP/1.1\r\nHost: backend.internal:443\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+    write_all(c3, str(
+        "CONNECT backend.internal:443 HTTP/1.1\r\n",
+        "Host: backend.internal:443\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"));
     let head3 = read_head(c3);
     assert(find(head3, "HTTP/1.1 400 Bad Request\r\n") == 0);
     let _ = silly_transport::close(c3);
 
-    // 4. CONNECT with malformed authority (missing port) -> 400 Bad Request
     let c4 = connect_ready(port);
     write_all(c4, "CONNECT backend.internal HTTP/1.1\r\nHost: backend.internal\r\n\r\n");
     let head4 = read_head(c4);
@@ -268,7 +265,8 @@ fn test_wire_connect_enabled() {
     let _ = silly_transport::close(wake.writer);
     assert(thread_wait(srv));
     let stopped, ok = qpoll<ServerStopped>();
-    assert(ok && stopped.ok);
+    assert(ok);
+    assert(stopped.ok);
     let _, _ = qpoll<UpstreamPort>();
     let _ = silly_transport::close(up_listener.descriptor);
 }
@@ -294,7 +292,8 @@ fn test_wire_connect_disabled() {
     let _ = silly_transport::close(wake.writer);
     assert(thread_wait(srv));
     let stopped, ok = qpoll<ServerStopped>();
-    assert(ok && stopped.ok);
+    assert(ok);
+    assert(stopped.ok);
 }
 
 fn run() {

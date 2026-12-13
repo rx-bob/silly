@@ -340,7 +340,6 @@ class AuditBackend:
                     self.total_requests += 1
                     self.seen_headers.append(headers)
 
-                # WebSocket upgrade handler
                 if headers.get("upgrade", "").lower() == "websocket":
                     key = headers.get("sec-websocket-key", "")
                     accept = base64.b64encode(
@@ -373,7 +372,6 @@ class AuditBackend:
                             self.tunnel_errors.append(str(exc))
                         return
 
-                # Non-replayable POST upload abort mid-transfer
                 if method == "POST" and target.endswith("/upload"):
                     chunk_data = self._read_chunked_partial(conn, buf)
                     with self._lock:
@@ -387,7 +385,6 @@ class AuditBackend:
                     conn.close()
                     return
 
-                # Consume fixed Content-Length if any
                 cl = int(headers.get("content-length", "0"))
                 while len(buf) < cl:
                     more = conn.recv(4096)
@@ -562,7 +559,6 @@ hosts:
                 conns_b_before = backend_b.total_connections
                 assert conns_b_before <= 12, f"unexpected B connections: {conns_b_before}"
 
-                # Stop backend A before subsequent requests connect
                 backend_a.stop()
                 time.sleep(0.05)
 
@@ -584,10 +580,6 @@ hosts:
                 # ---------------------------------------------------------
                 # Check 2: Non-replayable upload (strictly 1 delivery)
                 # ---------------------------------------------------------
-                # Re-open a fresh backend C? Wait: B is up and handles /upload,
-                # and even if A were up or another backend were in a pool,
-                # B aborts mid-transfer after receiving bytes. Let's verify
-                # total POST attempts across A and B is strictly 1.
                 with socket.create_connection(("127.0.0.1", h1_port), timeout=5) as s:
                     s.sendall(
                         b"POST /upload HTTP/1.1\r\n"
@@ -596,7 +588,6 @@ hosts:
                         b"\r\n"
                         b"10\r\n0123456789abcdef\r\n"
                     )
-                    # Wait for response (should be error/EOF, never 200)
                     raw = b""
                     try:
                         while True:
@@ -707,7 +698,6 @@ hosts:
                     time.sleep(0.05)
                 assert h2_ready.exists(), "H2 Extended CONNECT tunnel did not become ready"
 
-                # Send SIGTERM to both silly-server instances while both tunnels are active
                 silly_h1.terminate()
                 silly_h2.terminate()
                 rc_h1 = silly_h1.wait(timeout=5)
@@ -715,19 +705,16 @@ hosts:
                 assert rc_h1 == 0, f"silly_h1 exited with {rc_h1}, expected 0: {silly_h1.stderr.read()}"
                 assert rc_h2 == 0, f"silly_h2 exited with {rc_h2}, expected 0: {silly_h2.stderr.read()}"
 
-                # Verify H1 WS client observes clean EOF
                 ws_sock.settimeout(5.0)
                 eof_data = ws_sock.recv(1024)
                 assert eof_data == b"", f"expected clean EOF on H1 WS client, got {eof_data!r}"
                 ws_sock.close()
 
-                # Verify H2 Extended CONNECT client observes clean close
                 h2_rc = h2_tunnel_proc.wait(timeout=5)
                 assert h2_rc == 0, f"h2-tunnel-hold failed ({h2_rc}): {h2_tunnel_proc.stderr.read()}"
                 h2_res = json.loads(h2_result.read_text())
                 assert h2_res.get("cleanClose"), f"H2 tunnel did not close cleanly: {h2_res}"
 
-                # Verify backend observed clean EOF on both tunnels
                 assert backend_b.tunnel_clean_eofs >= 2, (
                     f"expected >=2 clean backend EOFs, got {backend_b.tunnel_clean_eofs}, "
                     f"errors={backend_b.tunnel_errors}"

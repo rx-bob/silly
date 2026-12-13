@@ -9,11 +9,11 @@ fn sha1_rol(x: u32, n: u32) -> u32 {
 }
 
 fn sha1_add2(a: u32, b: u32) -> u32 {
-    return (((a as u64) + (b as u64)) & 0xffffffff) as u32;
+    return (((a as u64) + b) & 0xffffffff) as u32;
 }
 
 fn sha1_add5(a: u32, b: u32, c: u32, d: u32, e: u32) -> u32 {
-    let sum = (a as u64) + (b as u64) + (c as u64) + (d as u64) + (e as u64);
+    let sum = (a as u64) + b + c + d + e;
     return (sum & 0xffffffff) as u32;
 }
 
@@ -22,7 +22,7 @@ fn sha1_block(state: u32[5]&, blk: const u8[:]) {
     for i in 16 {
         let base = i * 4;
         w[i] = ((blk[base] as u32) << 24) | ((blk[base + 1] as u32) << 16)
-            | ((blk[base + 2] as u32) << 8) | (blk[base + 3] as u32);
+            | ((blk[base + 2] as u32) << 8) | blk[base + 3];
     }
     var i: i64 = 16;
     while i < 80 {
@@ -117,12 +117,12 @@ fn ws_base64_encode(input: const u8[:]) -> u8[..64] {
         let has1 = i + 1 < input.len;
         let has2 = i + 2 < input.len;
         let b1: u32 = if has1 {
-            input[i + 1] as u32
+            input[i + 1]
         } else {
             0
         };
         let b2: u32 = if has2 {
-            input[i + 2] as u32
+            input[i + 2]
         } else {
             0
         };

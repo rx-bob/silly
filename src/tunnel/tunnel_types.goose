@@ -1,8 +1,8 @@
 namespace silly;
 
 let TUNNEL_RING_CAP = 16384;
-var EMPTY_TUNNEL_RING: u8[0] = [];
-var EMPTY_TUNNEL_SLOTS: TunnelSlot[0] = [];
+let EMPTY_TUNNEL_RING: u8[0] = [];
+let EMPTY_TUNNEL_SLOTS: TunnelSlot[0] = [];
 
 struct TunnelOptions {
     enabled: bool = false,
@@ -20,6 +20,23 @@ enum TunnelConnectPhase {
     Connected,
     Connecting,
     TlsHandshake,
+}
+
+struct TunnelAcceptOptions {
+    status: i32 = 101,
+    connect_pending: bool = false,
+    tls_provider: i64 = 0,
+    tls_context: i64 = 0,
+    tls_session: i64 = 0,
+    lease_id: i64 = 0,
+}
+
+struct TunnelPumpParams {
+    ds_events: i32 = 0,
+    us_events: i32 = 0,
+    budget: i64 = 0,
+    io_timeout_ms: i64 = 0,
+    now: i64 = 0,
 }
 
 struct TunnelAccept {

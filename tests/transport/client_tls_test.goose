@@ -37,98 +37,98 @@ fn accept_tcp(listener: silly_transport::Descriptor) -> silly_transport::Descrip
 
 fn pump_handshake(c_prov: i64, c_sess: i64, c_fd: i32, s_prov: i64, s_sess: i64, s_fd: i32)
     -> bool {
-    var c_done = false;
-    var s_done = false;
-    var fds: i32[2] = [c_fd, s_fd];
-    var interests: i32[2] = [silly_transport::READ, silly_transport::READ];
-    var events: i32[2] = [0, 0];
-    for turn in 128 {
-        if !c_done {
-            let r = silly_transport::silly_native_tls_handshake(c_prov, c_sess);
-            if r > 0 {
-                c_done = true;
-            } else if r == -1 {
-                interests[0] = silly_transport::READ;
-            } else if r == -2 {
-                interests[0] = silly_transport::WRITE;
-            } else {
-                return false;
+        var c_done = false;
+        var s_done = false;
+        var fds: i32[2] = [c_fd, s_fd];
+        var interests: i32[2] = [silly_transport::READ, silly_transport::READ];
+        var events: i32[2] = [0, 0];
+        for turn in 128 {
+            if !c_done {
+                let r = silly_transport::silly_native_tls_handshake(c_prov, c_sess);
+                if r > 0 {
+                    c_done = true;
+                } else if r == -1 {
+                    interests[0] = silly_transport::READ;
+                } else if r == -2 {
+                    interests[0] = silly_transport::WRITE;
+                } else {
+                    return false;
+                }
             }
-        }
-        if !s_done {
-            let r = silly_transport::silly_native_tls_handshake(s_prov, s_sess);
-            if r > 0 {
-                s_done = true;
-            } else if r == -1 {
-                interests[1] = silly_transport::READ;
-            } else if r == -2 {
-                interests[1] = silly_transport::WRITE;
-            } else {
-                return false;
+            if !s_done {
+                let r = silly_transport::silly_native_tls_handshake(s_prov, s_sess);
+                if r > 0 {
+                    s_done = true;
+                } else if r == -1 {
+                    interests[1] = silly_transport::READ;
+                } else if r == -2 {
+                    interests[1] = silly_transport::WRITE;
+                } else {
+                    return false;
+                }
             }
+            if c_done && s_done {
+                return true;
+            }
+            let _ = silly_transport::poll(fds, interests, events, 50);
         }
-        if c_done && s_done {
-            return true;
-        }
-        let _ = silly_transport::poll(fds, interests, events, 50);
-    }
-    return false;
+        return false;
 }
 
 fn verify_roundtrip(listener: silly_transport::Descriptor, port: i32, server_ctx: i64,
     server_prov: i64, client: silly_tls::ClientDispatch) {
-    var c_fd = connect_tcp(port);
-    var s_fd = accept_tcp(listener);
-    let c_sess = silly_transport::create_tls_session(client.provider, client.context, c_fd.fd);
-    let s_sess = silly_transport::create_tls_session(server_prov, server_ctx, s_fd.fd);
-    assert(c_sess != 0);
-    assert(s_sess != 0);
+        var c_fd = connect_tcp(port);
+        var s_fd = accept_tcp(listener);
+        let c_sess = silly_transport::create_tls_session(client.provider, client.context, c_fd.fd);
+        let s_sess = silly_transport::create_tls_session(server_prov, server_ctx, s_fd.fd);
+        assert(c_sess != 0);
+        assert(s_sess != 0);
 
-    assert(pump_handshake(client.provider, c_sess, c_fd.fd, server_prov, s_sess, s_fd.fd));
-    assert((silly_transport::silly_native_tls_protocol(client.provider, c_sess) & 3) == 2);
+        assert(pump_handshake(client.provider, c_sess, c_fd.fd, server_prov, s_sess, s_fd.fd));
+        assert((silly_transport::silly_native_tls_protocol(client.provider, c_sess) & 3) == 2);
 
-    let msg = "GET / HTTP/1.1\r\nHost: good.example.com\r\n\r\n";
-    var written = 0;
-    for turn in 32 {
-        let w = silly_transport::silly_native_tls_write(client.provider, c_sess, msg[written..]);
-        if w > 0 {
-            written += w;
-            if written == msg.len {
-                break;
+        let msg = "GET / HTTP/1.1\r\nHost: good.example.com\r\n\r\n";
+        var written = 0;
+        for turn in 32 {
+            let w = silly_transport::silly_native_tls_write(client.provider, c_sess, msg[written..]);
+            if w > 0 {
+                written += w;
+                if written == msg.len {
+                    break;
+                }
+            } else {
+                assert(w == -1 || w == -2);
             }
-        } else {
-            assert(w == -1 || w == -2);
         }
-    }
-    assert(written == msg.len);
+        assert(written == msg.len);
 
-    var buf: u8[128] = [0; 128];
-    var got: u8[>..] = [];
-    var fds: i32[1] = [s_fd.fd];
-    const interests: i32[1] = [silly_transport::READ];
-    var events: i32[1] = [0];
-    for turn in 32 {
-        let r = silly_transport::silly_native_tls_read(server_prov, s_sess, buf);
-        if r > 0 {
-            got.append(buf[..r]);
-            if got.len == msg.len {
-                break;
+        var buf: u8[128] = [0; 128];
+        var got: u8[>..] = [];
+        var fds: i32[1] = [s_fd.fd];
+        const interests: i32[1] = [silly_transport::READ];
+        var events: i32[1] = [0];
+        for turn in 32 {
+            let r = silly_transport::silly_native_tls_read(server_prov, s_sess, buf);
+            if r > 0 {
+                got.append(buf[..r]);
+                if got.len == msg.len {
+                    break;
+                }
+            } else {
+                assert(r == -1 || r == -2);
+                let _ = silly_transport::poll(fds, interests, events, 50);
             }
-        } else {
-            assert(r == -1 || r == -2);
-            let _ = silly_transport::poll(fds, interests, events, 50);
         }
+        assert(got == msg);
+
+        let shut = silly_transport::silly_native_tls_close(client.provider, c_sess);
+        assert(shut > 0 || shut == -1 || shut == -2);
+
+        silly_transport::silly_native_tls_release(client.provider, c_sess);
+        silly_transport::silly_native_tls_release(server_prov, s_sess);
+        assert(silly_transport::close(c_fd).status == silly_transport::IoStatus.Ready);
+        assert(silly_transport::close(s_fd).status == silly_transport::IoStatus.Ready);
     }
-    assert(got == msg);
-
-    let shut = silly_transport::silly_native_tls_close(client.provider, c_sess);
-    assert(shut > 0 || shut == -1 || shut == -2);
-
-    silly_transport::silly_native_tls_release(client.provider, c_sess);
-    silly_transport::silly_native_tls_release(server_prov, s_sess);
-    assert(silly_transport::close(c_fd).status == silly_transport::IoStatus.Ready);
-    assert(silly_transport::close(s_fd).status == silly_transport::IoStatus.Ready);
-}
 
 fn::main() {
     let cert_pem = "-----BEGIN CERTIFICATE-----\nMIIBpTCCAUugAwIBAgIUYpbYT6ATL7gZ3VOuJpcbxX57ZGQwCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxMjIwMzU0M1oXDTM2MTIwOTIw\nMzU0M1owFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAElQLqKrhnH1fn5juyGcP5cHDPrRFG23dOsH7xBJdFN7Becxrd7XY/TR0U\n38n2Z8ecJTcrN4d0rSV7QiHY5DS7/aN7MHkwHQYDVR0OBBYEFK5bBhEaP+UGKRlO\nhJxtYpm/vkXSMB8GA1UdIwQYMBaAFK5bBhEaP+UGKRlOhJxtYpm/vkXSMA8GA1Ud\nEwEB/wQFMAMBAf8wJgYDVR0RBB8wHYIJbG9jYWxob3N0ghBnb29kLmV4YW1wbGUu\nY29tMAoGCCqGSM49BAMCA0gAMEUCIQCLglUUFKltqFMghPZDWVIM5cIDWZObW77+\nUlx7TbLJhgIgDlMyrl925GBe6rU2yPZPIul2JVCjM0wQqS5Ibtpq7KU=\n-----END CERTIFICATE-----\n";
@@ -149,16 +149,19 @@ fn::main() {
     let port = port_res.count as i32;
 
     let bad_ca = silly_tls::create_client_dispatch("good.example.com", "/tmp/nonexistent_ca.pem");
-    assert(bad_ca.provider == 0 && bad_ca.context == 0);
+    assert(bad_ca.provider == 0);
+    assert(bad_ca.context == 0);
 
     let verified = silly_tls::create_client_dispatch("good.example.com", cert_path);
-    assert(verified.provider != 0 && verified.context != 0);
+    assert(verified.provider != 0);
+    assert(verified.context != 0);
     client_tls_test::verify_roundtrip(listener.descriptor, port, server_ctx.handle, server_prov, verified);
     client_tls_test::verify_roundtrip(listener.descriptor, port, server_ctx.handle, server_prov, verified);
     silly_transport::silly_native_tls_context_release(verified.provider, verified.context);
 
     let mismatched = silly_tls::create_client_dispatch("bad.example.com", cert_path);
-    assert(mismatched.provider != 0 && mismatched.context != 0);
+    assert(mismatched.provider != 0);
+    assert(mismatched.context != 0);
     var c_fd = client_tls_test::connect_tcp(port);
     var s_fd = client_tls_test::accept_tcp(listener.descriptor);
     let c_sess = silly_transport::create_tls_session(mismatched.provider, mismatched.context, c_fd.fd);
@@ -172,7 +175,8 @@ fn::main() {
 
     let skipped = silly_tls::create_client_dispatch("bad.example.com", "",
         silly_tls::ClientVerify.Skip);
-    assert(skipped.provider != 0 && skipped.context != 0);
+    assert(skipped.provider != 0);
+    assert(skipped.context != 0);
     client_tls_test::verify_roundtrip(listener.descriptor, port, server_ctx.handle, server_prov, skipped);
     silly_transport::silly_native_tls_context_release(skipped.provider, skipped.context);
 

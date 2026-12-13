@@ -11,51 +11,59 @@ import src.tunnel.tunnel_io;
 import src.tunnel.tunnel_slots;
 import src.tunnel.tunnel_types;
 
-fn accept_tunnel<A, S>(ctx: Context<A, S>&, upstream: silly_transport::Descriptor,
-    status: i32 = 101, connect_pending: bool = false, tls_provider: i64 = 0,
-    tls_context: i64 = 0, tls_session: i64 = 0, lease_id: i64 = 0) -> ResponseError {
-    let pending = ctx.response.tunnel_accept;
-    guard pending else {
-        return ResponseError.InvalidState;
-    }
-    if pending.selected {
-        return ResponseError.AlreadyStarted;
-    }
-    if upstream.fd < 0 {
-        return ResponseError.InvalidState;
-    }
-    if ctx.response.phase == ResponsePhase.Empty {
-        let init_status = if status == 101 {
-            200
-        } else {
-            status
-        };
-        let err = begin_response(ctx.response, init_status);
-        if err != ResponseError.None {
-            return err;
+fn accept_tunnel_with<A, S>(ctx: Context<A, S> & , upstream: silly_transport::Descriptor,
+    options: TunnelAcceptOptions = TunnelAcceptOptions {
+    }) -> ResponseError {
+        let pending = ctx.response.tunnel_accept;
+        guard pending else {
+            return ResponseError.InvalidState;
         }
-        let prep = prepare_response(ctx.response);
-        if prep != ResponseError.None {
-            return prep;
+        if pending.selected {
+            return ResponseError.AlreadyStarted;
         }
-    } else if ctx.response.phase == ResponsePhase.Preparing {
-        let prep = prepare_response(ctx.response);
-        if prep != ResponseError.None {
-            return prep;
+        if upstream.fd < 0 {
+            return ResponseError.InvalidState;
         }
-    } else if ctx.response.phase != ResponsePhase.Prepared {
-        return ResponseError.InvalidState;
+        if ctx.response.phase == ResponsePhase.Empty {
+            let init_status = if options.status == 101 {
+                200
+            } else {
+                options.status
+            };
+            let err = begin_response(ctx.response, init_status);
+            if err != ResponseError.None {
+                return err;
+            }
+            let prep = prepare_response(ctx.response);
+            if prep != ResponseError.None {
+                return prep;
+            }
+        } else if ctx.response.phase == ResponsePhase.Preparing {
+            let prep = prepare_response(ctx.response);
+            if prep != ResponseError.None {
+                return prep;
+            }
+        } else if ctx.response.phase != ResponsePhase.Prepared {
+            return ResponseError.InvalidState;
+        }
+        pending.selected = true;
+        pending.status = options.status;
+        pending.upstream = upstream;
+        pending.connect_pending = options.connect_pending;
+        pending.tls_provider = options.tls_provider;
+        pending.tls_context = options.tls_context;
+        pending.tls_session = options.tls_session;
+        pending.lease_id = options.lease_id;
+        return ResponseError.None;
     }
-    pending.selected = true;
-    pending.status = status;
-    pending.upstream = upstream;
-    pending.connect_pending = connect_pending;
-    pending.tls_provider = tls_provider;
-    pending.tls_context = tls_context;
-    pending.tls_session = tls_session;
-    pending.lease_id = lease_id;
-    return ResponseError.None;
-}
+
+fn accept_tunnel<A, S>(ctx: Context<A, S> & , upstream: silly_transport::Descriptor,
+    status: i32 = 101) -> ResponseError {
+        return accept_tunnel_with(ctx, upstream, TunnelAcceptOptions {
+            status: status,
+            ..
+        });
+    }
 
 fn release_tunnel_accept(accept: TunnelAccept&) {
     if accept.tls_session != 0 {
@@ -88,84 +96,89 @@ fn tunnel_format_101_head(response: Response, out: u8[>..]&) {
 
 fn enter_tunnel_phase(tunnels: TunnelStorage&, connection: Connection&, accept: TunnelAccept&,
     head: const u8[:], staging: const u8[:], now: i64) -> bool {
-    if !accept.selected || tunnels.slots.len == 0 {
-        release_tunnel_accept(accept);
-        return false;
-    }
-    let slot_index = tunnel_allocate_slot(tunnels, connection.slot, connection.generation, now);
-    if slot_index < 0 {
-        release_tunnel_accept(accept);
-        return false;
-    }
-    let slot .= tunnels.slots[slot_index];
-    if head.len > tunnel_ring_free(slot.us_to_ds) || staging.len > tunnel_ring_free(slot.ds_to_us) {
-        tunnel_release_slot(tunnels, slot_index);
-        release_tunnel_accept(accept);
-        return false;
-    }
-    if head.len > 0 {
-        tunnel_ring_push(slot.us_to_ds, head);
-    }
-    if staging.len > 0 {
-        tunnel_ring_push(slot.ds_to_us, staging);
-    }
-    slot.upstream = accept.upstream;
-    slot.us_tls_provider = accept.tls_provider;
-    slot.us_tls_context = accept.tls_context;
-    slot.us_tls_session = accept.tls_session;
-    slot.lease_id = accept.lease_id;
-    if accept.connect_pending {
-        slot.connect_phase = TunnelConnectPhase.Connecting;
-    } else if accept.tls_provider != 0 && accept.tls_context != 0 && accept.tls_session == 0 {
-        slot.us_tls_session = silly_transport::create_tls_session(accept.tls_provider,
-            accept.tls_context, slot.upstream.fd);
-        if slot.us_tls_session == 0 {
-            tunnel_release_slot(tunnels, slot_index);
-            accept.upstream.fd = -1;
-            accept.selected = false;
+        if !accept.selected || tunnels.slots.len == 0 {
+            release_tunnel_accept(accept);
             return false;
         }
-        slot.connect_phase = TunnelConnectPhase.TlsHandshake;
-    } else {
-        slot.connect_phase = TunnelConnectPhase.Connected;
+        let slot_index = tunnel_allocate_slot(tunnels, connection.slot, connection.generation, now);
+        if slot_index < 0 {
+            release_tunnel_accept(accept);
+            return false;
+        }
+        let slot .= tunnels.slots[slot_index];
+        if head.len > tunnel_ring_free(slot.us_to_ds) || staging.len > tunnel_ring_free(slot.ds_to_us) {
+            tunnel_release_slot(tunnels, slot_index);
+            release_tunnel_accept(accept);
+            return false;
+        }
+        if head.len > 0 {
+            tunnel_ring_push(slot.us_to_ds, head);
+        }
+        if staging.len > 0 {
+            tunnel_ring_push(slot.ds_to_us, staging);
+        }
+        slot.upstream = accept.upstream;
+        slot.us_tls_provider = accept.tls_provider;
+        slot.us_tls_context = accept.tls_context;
+        slot.us_tls_session = accept.tls_session;
+        slot.lease_id = accept.lease_id;
+        if accept.connect_pending {
+            slot.connect_phase = TunnelConnectPhase.Connecting;
+        } else if accept.tls_provider != 0 && accept.tls_context != 0 && accept.tls_session == 0 {
+            slot.us_tls_session = silly_transport::create_tls_session(accept.tls_provider,
+                accept.tls_context, slot.upstream.fd);
+            if slot.us_tls_session == 0 {
+                tunnel_release_slot(tunnels, slot_index);
+                accept.upstream.fd = -1;
+                accept.selected = false;
+                return false;
+            }
+            slot.connect_phase = TunnelConnectPhase.TlsHandshake;
+        } else {
+            slot.connect_phase = TunnelConnectPhase.Connected;
+        }
+        accept.upstream.fd = -1;
+        accept.tls_session = 0;
+        accept.selected = false;
+        connection.tunnel_slot = slot_index as i32;
+        connection.phase = ConnectionPhase.Tunnel;
+        connection.close_after_reply = true;
+        connection.staged_read = connection.staged_bytes;
+        connection.head_bytes = 0;
+        connection.head_sent = 0;
+        connection.body_bytes = 0;
+        connection.body_sent = 0;
+        connection.terminal_bytes = 0;
+        connection.terminal_sent = 0;
+        connection.tls_want = 0;
+        connection.tls_operation = 0;
+        connection.tls_write_len = 0;
+        connection.active_ms = now;
+        return true;
     }
-    accept.upstream.fd = -1;
-    accept.tls_session = 0;
-    accept.selected = false;
-    connection.tunnel_slot = slot_index as i32;
-    connection.phase = ConnectionPhase.Tunnel;
-    connection.close_after_reply = true;
-    connection.staged_read = connection.staged_bytes;
-    connection.head_bytes = 0;
-    connection.head_sent = 0;
-    connection.body_bytes = 0;
-    connection.body_sent = 0;
-    connection.terminal_bytes = 0;
-    connection.terminal_sent = 0;
-    connection.tls_want = 0;
-    connection.tls_operation = 0;
-    connection.tls_write_len = 0;
-    connection.active_ms = now;
-    return true;
-}
 
 fn service_tunnel_connection<D, O>(storage: ServerStorage&, options: ServerOptions,
     now: i64, driver: D&, index: i64) {
-    let connection .= storage.connections[index];
-    let slot_index = connection.tunnel_slot;
-    let ds_events = storage.events[index + 2];
-    let us_events = if slot_index >= 0 && slot_index < storage.tunnels.slots.len {
-        storage.events[2 + storage.connections.len + slot_index]
-    } else {
-        0
-    };
-    let outcome = tunnel_pump_turn(storage.tunnels, connection, ds_events, us_events,
-        options.work_bytes_per_turn, options.tunnel.io_timeout_ms, now);
-    if outcome == TunnelTurnOutcome.ClosedClean {
-        tunnel_close_connection(storage.tunnels, connection);
-        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Delivered, O);
-    } else if outcome == TunnelTurnOutcome.Failed {
-        tunnel_close_connection(storage.tunnels, connection);
-        finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+        let connection .= storage.connections[index];
+        let slot_index = connection.tunnel_slot;
+        let ds_events = storage.events[index + 2];
+        let us_events = if slot_index >= 0 && slot_index < storage.tunnels.slots.len {
+            storage.events[2 + storage.connections.len + slot_index]
+        } else {
+            0
+        };
+        let outcome = tunnel_pump_turn(storage.tunnels, connection, TunnelPumpParams {
+            ds_events: ds_events,
+            us_events: us_events,
+            budget: options.work_bytes_per_turn,
+            io_timeout_ms: options.tunnel.io_timeout_ms,
+            now: now,
+        });
+        if outcome == TunnelTurnOutcome.ClosedClean {
+            tunnel_close_connection(storage.tunnels, connection);
+            finish_transfer(connection, driver, storage.hooks, TransferOutcome.Delivered, O);
+        } else if outcome == TunnelTurnOutcome.Failed {
+            tunnel_close_connection(storage.tunnels, connection);
+            finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+        }
     }
-}

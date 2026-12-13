@@ -31,9 +31,12 @@ fn test_initial_settings_toggle() {
     assert(base_frame.flags == 0);
     assert(base_frame.stream_id == 0);
     assert(base_frame.bytes.len == 18);
-    assert(base_frame.bytes[0] == 0 && base_frame.bytes[1] == 3);
-    assert(base_frame.bytes[6] == 0 && base_frame.bytes[7] == 6);
-    assert(base_frame.bytes[12] == 0 && base_frame.bytes[13] == 4);
+    assert(base_frame.bytes[0] == 0);
+    assert(base_frame.bytes[1] == 3);
+    assert(base_frame.bytes[6] == 0);
+    assert(base_frame.bytes[7] == 6);
+    assert(base_frame.bytes[12] == 0);
+    assert(base_frame.bytes[13] == 4);
 
     var connect_limits = silly::Http2Limits {
         enable_connect_protocol: true,
@@ -50,9 +53,12 @@ fn test_initial_settings_toggle() {
     assert(h2_frame.kind == 4);
     assert(h2_frame.bytes.len == 24);
     assert(h2_frame.bytes[..18] == base_frame.bytes[..18]);
-    assert(h2_frame.bytes[18] == 0 && h2_frame.bytes[19] == 8);
-    assert(h2_frame.bytes[20] == 0 && h2_frame.bytes[21] == 0
-        && h2_frame.bytes[22] == 0 && h2_frame.bytes[23] == 1);
+    assert(h2_frame.bytes[18] == 0);
+    assert(h2_frame.bytes[19] == 8);
+    assert(h2_frame.bytes[20] == 0);
+    assert(h2_frame.bytes[21] == 0);
+    assert(h2_frame.bytes[22] == 0);
+    assert(h2_frame.bytes[23] == 1);
 
     var h2c_conn = silly::Connection {
         http2_limits: connect_limits,
@@ -64,7 +70,7 @@ fn test_initial_settings_toggle() {
         ..
     };
     silly::h2c_init_session(h2c_session, h2c_conn, http2_wire::ConnectionSettings {
-        });
+    });
     silly::h2_queue_initial_settings(h2c_session);
     assert(h2c_session.control_count == 1);
     let h2c_frame .= h2c_session.controls[0];
@@ -72,8 +78,7 @@ fn test_initial_settings_toggle() {
     assert(h2c_frame.bytes[18..24] == "\x00\x08\x00\x00\x00\x01");
 }
 
-fn test_pseudo_header_matrix() {
-    // 1. Classic CONNECT (without :protocol) works regardless of enable_connect_protocol.
+fn test_classic_connect_pseudo_headers() {
     var classic = hpack::HpackFields {
     };
     h2_connect_settings_test::add(classic, ":method", "CONNECT");
@@ -88,7 +93,6 @@ fn test_pseudo_header_matrix() {
     assert(classic_on.parsed.result == silly::HeadResult.Complete);
     assert(classic_on.parsed.target_form == silly::TargetForm.Authority);
 
-    // 2. Classic CONNECT carrying :path without :protocol fails with PROTOCOL_ERROR.
     var classic_with_path = hpack::HpackFields {
     };
     h2_connect_settings_test::add(classic_with_path, ":method", "CONNECT");
@@ -97,7 +101,6 @@ fn test_pseudo_header_matrix() {
     assert(silly::h2_request_head(classic_with_path, false).parsed.result != silly::HeadResult.Complete);
     assert(silly::h2_request_head(classic_with_path, true).parsed.result != silly::HeadResult.Complete);
 
-    // 3. Classic CONNECT carrying :scheme without :protocol fails with PROTOCOL_ERROR.
     var classic_with_scheme = hpack::HpackFields {
     };
     h2_connect_settings_test::add(classic_with_scheme, ":method", "CONNECT");
@@ -105,24 +108,35 @@ fn test_pseudo_header_matrix() {
     h2_connect_settings_test::add(classic_with_scheme, ":authority", "backend.internal:443");
     assert(silly::h2_request_head(classic_with_scheme, true).parsed.result != silly::HeadResult.Complete);
 
-    // 4. Classic CONNECT without port in :authority fails.
     var classic_no_port = hpack::HpackFields {
     };
     h2_connect_settings_test::add(classic_no_port, ":method", "CONNECT");
     h2_connect_settings_test::add(classic_no_port, ":authority", "backend.internal");
     assert(silly::h2_request_head(classic_no_port, true).parsed.result != silly::HeadResult.Complete);
+}
 
-    // 5. Extended CONNECT rejected when enable_connect_protocol == false.
-    var ext_ws = hpack::HpackFields {
-    };
-    h2_connect_settings_test::add(ext_ws, ":method", "CONNECT");
-    h2_connect_settings_test::add(ext_ws, ":protocol", "websocket");
-    h2_connect_settings_test::add(ext_ws, ":scheme", "https");
-    h2_connect_settings_test::add(ext_ws, ":authority", "example.com");
-    h2_connect_settings_test::add(ext_ws, ":path", "/ws");
+fn make_ext_headers(method: u8[:], protocol: u8[:], scheme: u8[:], authority: u8[:], path: u8[:])
+    -> hpack::HpackFields {
+        var fields = hpack::HpackFields {
+        };
+        h2_connect_settings_test::add(fields, ":method", method);
+        h2_connect_settings_test::add(fields, ":protocol", protocol);
+        if scheme.len > 0 {
+            h2_connect_settings_test::add(fields, ":scheme", scheme);
+        }
+        if authority.len > 0 {
+            h2_connect_settings_test::add(fields, ":authority", authority);
+        }
+        if path.len > 0 {
+            h2_connect_settings_test::add(fields, ":path", path);
+        }
+        return fields;
+}
+
+fn test_extended_connect_pseudo_headers() {
+    let ext_ws = make_ext_headers("CONNECT", "websocket", "https", "example.com", "/ws");
     assert(silly::h2_request_head(ext_ws, false).parsed.result != silly::HeadResult.Complete);
 
-    // 6. Extended CONNECT accepted when enable_connect_protocol == true.
     let ext_ok = silly::h2_request_head(ext_ws, true);
     assert(ext_ok.parsed.result == silly::HeadResult.Complete);
     assert(ext_ok.parsed.method == "CONNECT");
@@ -132,61 +146,23 @@ fn test_pseudo_header_matrix() {
     assert(ext_ok.parsed.target == "/ws");
     assert(ext_ok.protocol == "websocket");
 
-    // 7. Extended CONNECT missing :scheme fails.
-    var ext_no_scheme = hpack::HpackFields {
-    };
-    h2_connect_settings_test::add(ext_no_scheme, ":method", "CONNECT");
-    h2_connect_settings_test::add(ext_no_scheme, ":protocol", "websocket");
-    h2_connect_settings_test::add(ext_no_scheme, ":authority", "example.com");
-    h2_connect_settings_test::add(ext_no_scheme, ":path", "/ws");
+    let ext_no_scheme = make_ext_headers("CONNECT", "websocket", "", "example.com", "/ws");
     assert(silly::h2_request_head(ext_no_scheme, true).parsed.result != silly::HeadResult.Complete);
 
-    // 8. Extended CONNECT missing :path fails.
-    var ext_no_path = hpack::HpackFields {
-    };
-    h2_connect_settings_test::add(ext_no_path, ":method", "CONNECT");
-    h2_connect_settings_test::add(ext_no_path, ":protocol", "websocket");
-    h2_connect_settings_test::add(ext_no_path, ":scheme", "https");
-    h2_connect_settings_test::add(ext_no_path, ":authority", "example.com");
+    let ext_no_path = make_ext_headers("CONNECT", "websocket", "https", "example.com", "");
     assert(silly::h2_request_head(ext_no_path, true).parsed.result != silly::HeadResult.Complete);
 
-    // 9. Extended CONNECT missing :authority fails even if host header is present.
-    var ext_no_auth = hpack::HpackFields {
-    };
-    h2_connect_settings_test::add(ext_no_auth, ":method", "CONNECT");
-    h2_connect_settings_test::add(ext_no_auth, ":protocol", "websocket");
-    h2_connect_settings_test::add(ext_no_auth, ":scheme", "https");
-    h2_connect_settings_test::add(ext_no_auth, ":path", "/ws");
+    var ext_no_auth = make_ext_headers("CONNECT", "websocket", "https", "", "/ws");
     h2_connect_settings_test::add(ext_no_auth, "host", "example.com");
     assert(silly::h2_request_head(ext_no_auth, true).parsed.result != silly::HeadResult.Complete);
 
-    // 10. Extended CONNECT with empty or invalid :protocol fails.
-    var ext_empty_proto = hpack::HpackFields {
-    };
-    h2_connect_settings_test::add(ext_empty_proto, ":method", "CONNECT");
-    h2_connect_settings_test::add(ext_empty_proto, ":protocol", "");
-    h2_connect_settings_test::add(ext_empty_proto, ":scheme", "https");
-    h2_connect_settings_test::add(ext_empty_proto, ":authority", "example.com");
-    h2_connect_settings_test::add(ext_empty_proto, ":path", "/ws");
+    let ext_empty_proto = make_ext_headers("CONNECT", "", "https", "example.com", "/ws");
     assert(silly::h2_request_head(ext_empty_proto, true).parsed.result != silly::HeadResult.Complete);
 
-    var ext_bad_proto = hpack::HpackFields {
-    };
-    h2_connect_settings_test::add(ext_bad_proto, ":method", "CONNECT");
-    h2_connect_settings_test::add(ext_bad_proto, ":protocol", "bad proto");
-    h2_connect_settings_test::add(ext_bad_proto, ":scheme", "https");
-    h2_connect_settings_test::add(ext_bad_proto, ":authority", "example.com");
-    h2_connect_settings_test::add(ext_bad_proto, ":path", "/ws");
+    let ext_bad_proto = make_ext_headers("CONNECT", "bad proto", "https", "example.com", "/ws");
     assert(silly::h2_request_head(ext_bad_proto, true).parsed.result != silly::HeadResult.Complete);
 
-    // 11. Non-CONNECT request carrying :protocol fails even when enable_connect_protocol == true.
-    var get_with_proto = hpack::HpackFields {
-    };
-    h2_connect_settings_test::add(get_with_proto, ":method", "GET");
-    h2_connect_settings_test::add(get_with_proto, ":protocol", "websocket");
-    h2_connect_settings_test::add(get_with_proto, ":scheme", "https");
-    h2_connect_settings_test::add(get_with_proto, ":authority", "example.com");
-    h2_connect_settings_test::add(get_with_proto, ":path", "/ws");
+    let get_with_proto = make_ext_headers("GET", "websocket", "https", "example.com", "/ws");
     assert(silly::h2_request_head(get_with_proto, true).parsed.result != silly::HeadResult.Complete);
 }
 
@@ -255,6 +231,7 @@ fn test_prepare_request_no_unconditional_501() {
 
 fn::main() {
     h2_connect_settings_test::test_initial_settings_toggle();
-    h2_connect_settings_test::test_pseudo_header_matrix();
+    h2_connect_settings_test::test_classic_connect_pseudo_headers();
+    h2_connect_settings_test::test_extended_connect_pseudo_headers();
     h2_connect_settings_test::test_prepare_request_no_unconditional_501();
 }

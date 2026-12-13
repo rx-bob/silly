@@ -15,6 +15,7 @@ import descriptor_budget;
 import managed.supervisor;
 import ocsp.prepare;
 import prepare_routes;
+import prepare_settings;
 import response_identity;
 import site;
 import ticket_file;
@@ -175,48 +176,8 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
     return options;
 }
 
-fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure: bool,
-    tunnel_enabled: bool = false, tunnel_io_timeout_ms: i64 = 30000) {
-    if proxy {
-        options.tls_provider = 0;
-        var h2_limits = silly::Http2Limits {
-        };
-        if tunnel_enabled {
-            h2_limits.enable_connect_protocol = true;
-            var max_tunnels = options.connections_max;
-            let poll_room = silly_transport::POLL_MAX - options.connections_max - 5;
-            if poll_room < max_tunnels {
-                max_tunnels = poll_room;
-            }
-            if max_tunnels < 0 {
-                max_tunnels = 0;
-            }
-            options.tunnel = silly::TunnelOptions {
-                enabled: true,
-                max_tunnels: max_tunnels,
-                io_timeout_ms: tunnel_io_timeout_ms,
-            };
-        }
-        options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
-            tls_provider: if secure {
-                silly_tls::dispatch_http2()
-            } else {
-                0
-            },
-            limits: h2_limits,
-        };
-    }
-}
-
 fn site_options_valid_for_listeners(prepared: PreparedSite&, listener_count: i64) -> bool {
     return server_options_valid_for_listeners(site_options(prepared), listener_count);
-}
-
-fn server_options_valid_for_listeners(options: silly::ServerOptions, listener_count: i64) -> bool {
-    let provider = silly::server_tls_provider(options);
-    return silly::stream_poll_capacity_valid(options.connections_max, listener_count)
-        && silly::valid_server_options(options)
-        && silly_transport::silly_native_tls_inventory_fits(provider, options.connections_max) != 0;
 }
 
 fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::ServerOptions {
@@ -343,6 +304,41 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
     };
 }
 
+fn prepare_runtime_settings(prepared: PreparedSite&, config: Config&) {
+    prepared.listen_kind = config.listen_kind;
+    prepared.proxy_protocol = config.proxy_protocol;
+    prepared.unix_path = config.unix_path;
+    prepared.unix_owner = config.unix_owner;
+    prepared.unix_group = config.unix_group;
+    prepared.unix_permission = config.unix_permission;
+    prepared.error_log = config.error_log;
+    prepared.pid_path = config.pid_path;
+    prepared.pid_origin = prepare_failure_at(config, config.pid_mark, "");
+    prepared.crash_path = config.crash_path;
+    prepared.crash_origin = prepare_failure_at(config, config.crash_mark, "");
+    prepared.crash_wait = config.crash_wait;
+    prepared.crash_wait_origin = prepare_failure_at(config, config.crash_wait_mark, "");
+    prepared.user_name = config.user_name;
+    prepared.user_origin = prepare_failure_at(config, config.user_mark, "");
+    prepared.capabilities_explicit = config.capabilities_explicit;
+    prepared.retain_bind_service = config.retain_bind_service;
+    prepared.capabilities_origin = prepare_failure_at(config, config.capabilities_mark, "");
+    if config.listen_kind == ListenKind.Unix {
+        prepared.unix_path_origin = prepare_failure_at(config, config.unix_path_mark, "");
+        prepared.unix_owner_origin = prepare_failure_at(config, config.unix_owner_mark, "");
+        prepared.unix_group_origin = prepare_failure_at(config, config.unix_group_mark, "");
+        prepared.unix_permission_origin = prepare_failure_at(config, config.unix_permission_mark, "");
+    }
+    prepared.address = config.address;
+    prepared.has_address = config.has_address;
+    prepared.max_connections = config.max_connections;
+    prepared.max_connections_mark = prepare_failure_at(config, config.max_connections_mark, "");
+    prepared.tls_chain_path = config.tls_chain_path;
+    prepared.tls_key_path = config.tls_key_path;
+    prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
+    prepared.port = config.port;
+}
+
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {
     prepared.proxy_actions = config.proxy_actions;
     var tunnel_enabled = false;
@@ -386,38 +382,7 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
             prepared.acme_names.append(str(host.acme_name.len, ":", host.acme_name));
         }
     }
-    prepared.listen_kind = config.listen_kind;
-    prepared.proxy_protocol = config.proxy_protocol;
-    prepared.unix_path = config.unix_path;
-    prepared.unix_owner = config.unix_owner;
-    prepared.unix_group = config.unix_group;
-    prepared.unix_permission = config.unix_permission;
-    prepared.error_log = config.error_log;
-    prepared.pid_path = config.pid_path;
-    prepared.pid_origin = prepare_failure_at(config, config.pid_mark, "");
-    prepared.crash_path = config.crash_path;
-    prepared.crash_origin = prepare_failure_at(config, config.crash_mark, "");
-    prepared.crash_wait = config.crash_wait;
-    prepared.crash_wait_origin = prepare_failure_at(config, config.crash_wait_mark, "");
-    prepared.user_name = config.user_name;
-    prepared.user_origin = prepare_failure_at(config, config.user_mark, "");
-    prepared.capabilities_explicit = config.capabilities_explicit;
-    prepared.retain_bind_service = config.retain_bind_service;
-    prepared.capabilities_origin = prepare_failure_at(config, config.capabilities_mark, "");
-    if config.listen_kind == ListenKind.Unix {
-        prepared.unix_path_origin = prepare_failure_at(config, config.unix_path_mark, "");
-        prepared.unix_owner_origin = prepare_failure_at(config, config.unix_owner_mark, "");
-        prepared.unix_group_origin = prepare_failure_at(config, config.unix_group_mark, "");
-        prepared.unix_permission_origin = prepare_failure_at(config, config.unix_permission_mark, "");
-    }
-    prepared.address = config.address;
-    prepared.has_address = config.has_address;
-    prepared.max_connections = config.max_connections;
-    prepared.max_connections_mark = prepare_failure_at(config, config.max_connections_mark, "");
-    prepared.tls_chain_path = config.tls_chain_path;
-    prepared.tls_key_path = config.tls_key_path;
-    prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
-    prepared.port = config.port;
+    prepare_runtime_settings(prepared, config);
 }
 
 fn prepare_site(path: const u8[:], prepared: PreparedSite&,
@@ -494,21 +459,6 @@ fn close_prepared_site(site: PreparedSite&) -> bool {
     }
     site.owns_roots = false;
     return success;
-}
-
-fn standalone_ticket_policy(config: Config&) -> silly_tls::Policy {
-    if !config.tickets.enabled {
-        return silly_tls::Policy {
-            tickets: silly_tls::Tickets.Off,
-            max_tickets: config.max_tickets
-        };
-    }
-    return silly_tls::Policy {
-        tickets: silly_tls::Tickets.Internal {
-            lifetime_seconds: config.tickets.lifetime_seconds
-        },
-        max_tickets: config.max_tickets
-    };
 }
 
 fn prepare_ticket_file(prepared: PreparedSite&, config: Config&) -> PrepareResult {

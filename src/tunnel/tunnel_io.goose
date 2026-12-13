@@ -75,13 +75,13 @@ fn tunnel_input_pending(tunnels: TunnelStorage&, connection: Connection&) -> boo
     if connection.tls_session != 0 && connection.tls_want == 0 && !slot.ds_eof
         && tunnel_ring_free(slot.ds_to_us) > 0
         && silly_transport::silly_native_tls_pending(connection.tls_provider, connection.tls_session) > 0 {
-        return true;
+            return true;
     }
     if slot.connect_phase == TunnelConnectPhase.Connected && slot.us_tls_session != 0
         && slot.us_tls_want == 0 && slot.us_read_armed && !slot.us_eof
         && tunnel_ring_free(slot.us_to_ds) > 0
         && silly_transport::silly_native_tls_pending(slot.us_tls_provider, slot.us_tls_session) > 0 {
-        return true;
+            return true;
     }
     return false;
 }
@@ -99,15 +99,15 @@ fn tunnel_expired(tunnels: TunnelStorage&, connection: Connection&, io_timeout_m
 
 fn tunnel_wait_ms(tunnels: TunnelStorage&, connection: Connection&, io_timeout_ms: i64,
     poll_timeout_ms: i32, now: i64) -> i64 {
-    if connection.tunnel_slot < 0 || connection.tunnel_slot >= tunnels.slots.len {
-        return poll_timeout_ms;
+        if connection.tunnel_slot < 0 || connection.tunnel_slot >= tunnels.slots.len {
+            return poll_timeout_ms;
+        }
+        let slot .= tunnels.slots[connection.tunnel_slot];
+        if !slot.active {
+            return poll_timeout_ms;
+        }
+        return min(poll_timeout_ms as i64, timeout_remaining(now, slot.last_progress_ms, io_timeout_ms));
     }
-    let slot .= tunnels.slots[connection.tunnel_slot];
-    if !slot.active {
-        return poll_timeout_ms;
-    }
-    return min(poll_timeout_ms as i64, timeout_remaining(now, slot.last_progress_ms, io_timeout_ms));
-}
 
 fn tunnel_ds_read(connection: Connection&, dst: u8[:]) -> silly_transport::IoResult {
     return connection_read(connection, dst);
@@ -129,16 +129,16 @@ fn tunnel_us_read(slot: TunnelSlot&, dst: u8[:]) -> silly_transport::IoResult {
 
 fn tunnel_plain_write_ring(descriptor: silly_transport::Descriptor, ring: TunnelRing&,
     budget: i64) -> silly_transport::IoResult {
-    let first = tunnel_ring_readable_first(ring);
-    let second = tunnel_ring_readable_second(ring);
-    let first_len = min(first.len, budget);
-    let second_len = min(second.len, max(0, budget - first_len));
-    let result = silly_transport::write_parts(descriptor, first[..first_len], second[..second_len]);
-    if result.status == silly_transport::IoStatus.Ready && result.count > 0 {
-        tunnel_ring_consume(ring, result.count);
+        let first = tunnel_ring_readable_first(ring);
+        let second = tunnel_ring_readable_second(ring);
+        let first_len = min(first.len, budget);
+        let second_len = min(second.len, max(0, budget - first_len));
+        let result = silly_transport::write_parts(descriptor, first[..first_len], second[..second_len]);
+        if result.status == silly_transport::IoStatus.Ready && result.count > 0 {
+            tunnel_ring_consume(ring, result.count);
+        }
+        return result;
     }
-    return result;
-}
 
 fn tunnel_ds_write(connection: Connection&, ring: TunnelRing&, budget: i64) -> silly_transport::IoResult {
     if connection.tls_session == 0 {
@@ -246,21 +246,21 @@ fn tunnel_us_shutdown_write(slot: TunnelSlot&) -> bool {
 
 fn tunnel_drain_to_ds(connection: Connection&, slot: TunnelSlot&, budget: i64,
     progress: bool&) -> bool {
-    var written: i64 = 0;
-    while !tunnel_ring_empty(slot.us_to_ds) && written < budget {
-        let res = tunnel_ds_write(connection, slot.us_to_ds, budget - written);
-        if res.status == silly_transport::IoStatus.Ready && res.count > 0 {
-            written += res.count;
-            progress = true;
-        } else if res.status == silly_transport::IoStatus.WouldBlock
-            || res.status == silly_transport::IoStatus.Interrupted {
-            break;
-        } else {
-            return false;
+        var written: i64 = 0;
+        while !tunnel_ring_empty(slot.us_to_ds) && written < budget {
+            let res = tunnel_ds_write(connection, slot.us_to_ds, budget - written);
+            if res.status == silly_transport::IoStatus.Ready && res.count > 0 {
+                written += res.count;
+                progress = true;
+            } else if res.status == silly_transport::IoStatus.WouldBlock
+                || res.status == silly_transport::IoStatus.Interrupted {
+                    break;
+            } else {
+                return false;
+            }
         }
+        return true;
     }
-    return true;
-}
 
 fn tunnel_drain_to_us(slot: TunnelSlot&, budget: i64, progress: bool&) -> bool {
     if slot.connect_phase != TunnelConnectPhase.Connected {
@@ -274,7 +274,7 @@ fn tunnel_drain_to_us(slot: TunnelSlot&, budget: i64, progress: bool&) -> bool {
             progress = true;
         } else if res.status == silly_transport::IoStatus.WouldBlock
             || res.status == silly_transport::IoStatus.Interrupted {
-            break;
+                break;
         } else {
             return false;
         }
@@ -284,31 +284,31 @@ fn tunnel_drain_to_us(slot: TunnelSlot&, budget: i64, progress: bool&) -> bool {
 
 fn tunnel_read_ds(connection: Connection&, slot: TunnelSlot&, budget: i64,
     progress: bool&) -> i64 {
-    var read_bytes: i64 = 0;
-    while !slot.ds_eof && tunnel_ring_free(slot.ds_to_us) > 0 && read_bytes < budget {
-        let dst = tunnel_ring_writable_first(slot.ds_to_us);
-        let limit = min(dst.len, budget - read_bytes);
-        if limit <= 0 {
-            break;
+        var read_bytes: i64 = 0;
+        while !slot.ds_eof && tunnel_ring_free(slot.ds_to_us) > 0 && read_bytes < budget {
+            let dst = tunnel_ring_writable_first(slot.ds_to_us);
+            let limit = min(dst.len, budget - read_bytes);
+            if limit <= 0 {
+                break;
+            }
+            let res = tunnel_ds_read(connection, dst[..limit]);
+            if res.status == silly_transport::IoStatus.Ready && res.count > 0 {
+                tunnel_ring_commit(slot.ds_to_us, res.count);
+                read_bytes += res.count;
+                progress = true;
+            } else if res.status == silly_transport::IoStatus.Closed {
+                slot.ds_eof = true;
+                progress = true;
+                break;
+            } else if res.status == silly_transport::IoStatus.WouldBlock
+                || res.status == silly_transport::IoStatus.Interrupted {
+                    break;
+            } else {
+                return -1;
+            }
         }
-        let res = tunnel_ds_read(connection, dst[..limit]);
-        if res.status == silly_transport::IoStatus.Ready && res.count > 0 {
-            tunnel_ring_commit(slot.ds_to_us, res.count);
-            read_bytes += res.count;
-            progress = true;
-        } else if res.status == silly_transport::IoStatus.Closed {
-            slot.ds_eof = true;
-            progress = true;
-            break;
-        } else if res.status == silly_transport::IoStatus.WouldBlock
-            || res.status == silly_transport::IoStatus.Interrupted {
-            break;
-        } else {
-            return -1;
-        }
+        return read_bytes;
     }
-    return read_bytes;
-}
 
 fn tunnel_read_us(slot: TunnelSlot&, budget: i64, progress: bool&) -> i64 {
     if slot.connect_phase != TunnelConnectPhase.Connected || !slot.us_read_armed {
@@ -332,7 +332,7 @@ fn tunnel_read_us(slot: TunnelSlot&, budget: i64, progress: bool&) -> i64 {
             break;
         } else if res.status == silly_transport::IoStatus.WouldBlock
             || res.status == silly_transport::IoStatus.Interrupted {
-            break;
+                break;
         } else {
             return -1;
         }
@@ -340,8 +340,7 @@ fn tunnel_read_us(slot: TunnelSlot&, budget: i64, progress: bool&) -> i64 {
     return read_bytes;
 }
 
-fn tunnel_pump_turn(tunnels: TunnelStorage&, connection: Connection&, ds_events: i32,
-    us_events: i32, budget: i64, io_timeout_ms: i64, now: i64) -> TunnelTurnOutcome {
+fn tunnel_pump_turn(tunnels: TunnelStorage&, connection: Connection&, params: TunnelPumpParams) -> TunnelTurnOutcome {
     if connection.tunnel_slot < 0 || connection.tunnel_slot >= tunnels.slots.len {
         return TunnelTurnOutcome.Failed;
     }
@@ -349,47 +348,47 @@ fn tunnel_pump_turn(tunnels: TunnelStorage&, connection: Connection&, ds_events:
     if !slot.active {
         return TunnelTurnOutcome.Failed;
     }
-    if (ds_events & silly_transport::ERROR) != 0 || (us_events & silly_transport::ERROR) != 0 {
+    if (params.ds_events & silly_transport::ERROR) != 0 || (params.us_events & silly_transport::ERROR) != 0 {
         return TunnelTurnOutcome.Failed;
     }
-    if timeout_elapsed(now, slot.last_progress_ms, io_timeout_ms) {
+    if timeout_elapsed(params.now, slot.last_progress_ms, params.io_timeout_ms) {
         return TunnelTurnOutcome.Failed;
     }
     var progress = false;
     if slot.connect_phase != TunnelConnectPhase.Connected {
-        if !tunnel_handshake_step(slot, us_events) {
+        if !tunnel_handshake_step(slot, params.us_events) {
             return TunnelTurnOutcome.Failed;
         }
         if slot.connect_phase == TunnelConnectPhase.Connected {
             progress = true;
         }
     }
-    if !tunnel_drain_to_ds(connection, slot, budget, progress) {
+    if !tunnel_drain_to_ds(connection, slot, params.budget, progress) {
         return TunnelTurnOutcome.Failed;
     }
-    if !tunnel_drain_to_us(slot, budget, progress) {
+    if !tunnel_drain_to_us(slot, params.budget, progress) {
         return TunnelTurnOutcome.Failed;
     }
-    let ds_read = tunnel_read_ds(connection, slot, budget, progress);
+    let ds_read = tunnel_read_ds(connection, slot, params.budget, progress);
     if ds_read < 0 {
         return TunnelTurnOutcome.Failed;
     }
-    let us_read = tunnel_read_us(slot, budget, progress);
+    let us_read = tunnel_read_us(slot, params.budget, progress);
     if us_read < 0 {
         return TunnelTurnOutcome.Failed;
     }
-    if us_read > 0 && !tunnel_drain_to_ds(connection, slot, budget, progress) {
+    if us_read > 0 && !tunnel_drain_to_ds(connection, slot, params.budget, progress) {
         return TunnelTurnOutcome.Failed;
     }
-    if ds_read > 0 && !tunnel_drain_to_us(slot, budget, progress) {
+    if ds_read > 0 && !tunnel_drain_to_us(slot, params.budget, progress) {
         return TunnelTurnOutcome.Failed;
     }
     if slot.ds_eof && tunnel_ring_empty(slot.ds_to_us) && !slot.us_write_shutdown
         && slot.connect_phase == TunnelConnectPhase.Connected {
-        if tunnel_us_shutdown_write(slot) {
-            slot.us_write_shutdown = true;
-            progress = true;
-        }
+            if tunnel_us_shutdown_write(slot) {
+                slot.us_write_shutdown = true;
+                progress = true;
+            }
     }
     if slot.us_eof && tunnel_ring_empty(slot.us_to_ds) && !slot.ds_write_shutdown {
         if tunnel_ds_shutdown_write(connection) {
@@ -398,12 +397,12 @@ fn tunnel_pump_turn(tunnels: TunnelStorage&, connection: Connection&, ds_events:
         }
     }
     if progress {
-        slot.last_progress_ms = now;
-        connection.active_ms = now;
+        slot.last_progress_ms = params.now;
+        connection.active_ms = params.now;
     }
     if slot.ds_eof && slot.us_eof && tunnel_ring_empty(slot.ds_to_us) && tunnel_ring_empty(slot.us_to_ds)
         && slot.ds_write_shutdown && slot.us_write_shutdown {
-        return TunnelTurnOutcome.ClosedClean;
+            return TunnelTurnOutcome.ClosedClean;
     }
     return TunnelTurnOutcome.Active;
 }

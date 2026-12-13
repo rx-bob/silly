@@ -380,6 +380,37 @@ struct ServerResult {
     unrecovered_owners: u8 = 0,
 }
 
+fn valid_server_buffer_budget(options: ServerOptions) -> bool {
+    let per_slot = options.buffer_bytes_max / options.connections_max;
+    if options.limits.head_bytes_max > per_slot {
+        return false;
+    }
+    let remainder = per_slot - options.limits.head_bytes_max;
+    if options.response_head_bytes_max > remainder {
+        return false;
+    }
+    var remaining = remainder - options.response_head_bytes_max;
+    if options.limits.output_bytes_max > remaining {
+        return false;
+    }
+    remaining -= options.limits.output_bytes_max;
+    if options.limits.body_bytes_max > remaining {
+        return false;
+    }
+    remaining -= options.limits.body_bytes_max;
+    if server_tls_provider(options) != 0 {
+        remaining -= TLS_SESSION_BYTES;
+    }
+    if server_read_bytes(options) > remaining {
+        return false;
+    }
+    if server_http2_enabled(options) && server_read_bytes(options) < 24 {
+        return false;
+    }
+    let required = server_required_buffer_bytes(options);
+    return required.ok && required.bytes <= options.buffer_bytes_max;
+}
+
 fn valid_server_options(options: ServerOptions) -> bool {
     if !valid_header_value(options.response_identity.name) {
         return false;
@@ -425,37 +456,7 @@ fn valid_server_options(options: ServerOptions) -> bool {
         || options.poll_timeout_ms <= 0 || options.poll_timeout_ms > options.idle_timeout_ms {
         return false;
     }
-    let per_slot = options.buffer_bytes_max / options.connections_max;
-    if options.limits.head_bytes_max > per_slot {
-        return false;
-    }
-    let remainder = per_slot - options.limits.head_bytes_max;
-    if options.response_head_bytes_max > remainder {
-        return false;
-    }
-    var remaining = remainder - options.response_head_bytes_max;
-    if options.limits.output_bytes_max > remaining {
-        return false;
-    }
-    remaining -= options.limits.output_bytes_max;
-    if options.limits.body_bytes_max > remaining {
-        return false;
-    }
-    remaining -= options.limits.body_bytes_max;
-    if server_tls_provider(options) != 0 {
-        remaining -= TLS_SESSION_BYTES;
-    }
-    if server_read_bytes(options) > remaining {
-        return false;
-    }
-    if server_http2_enabled(options) && server_read_bytes(options) < 24 {
-        return false;
-    }
-    let required = server_required_buffer_bytes(options);
-    if !required.ok || required.bytes > options.buffer_bytes_max {
-        return false;
-    }
-    return true;
+    return valid_server_buffer_budget(options);
 }
 
 fn server_read_bytes(options: ServerOptions) -> i64 {

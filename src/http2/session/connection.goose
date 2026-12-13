@@ -201,7 +201,7 @@ fn reset_h2_request_slot(request: H2RequestSlot&) {
 let EMPTY_H2_CONNECTIONS: H2ConnectionState[0] = [];
 let EMPTY_H2_REQUESTS: H2RequestSlot[0] = [];
 let EMPTY_H2_BYTES: u8[0] = [];
-var EMPTY_H2_EVENTS: i32[0] = [];
+let EMPTY_H2_EVENTS: i32[0] = [];
 
 struct H2OwnerStorage {
     identity: ResponseIdentityOptions = ResponseIdentityOptions {

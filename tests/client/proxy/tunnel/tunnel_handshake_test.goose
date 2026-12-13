@@ -1,8 +1,8 @@
 namespace tunnel_handshake_test;
 
-import client from "../../../packages/client";
-import quill from "../../../vendors/quill";
-import silly from "../../../";
+import client from "../../../../packages/client";
+import quill from "../../../../vendors/quill";
+import silly from "../../../../";
 
 import std;
 
@@ -26,24 +26,75 @@ fn test_rfc6455_accept_vector() {
     assert(!silly_client::ws_verify_accept("", accept));
     let syn = silly_client::ws_synthesize_key(42);
     assert(syn.len == 24);
-    assert(syn[22] == '=' && syn[23] == '=');
+    assert(syn[22] == '=');
+    assert(syn[23] == '=');
     let syn_accept = silly_client::ws_compute_accept(syn);
     assert(silly_client::ws_verify_accept(syn, syn_accept));
 }
 
-fn test_h1_websocket_formatting_and_hop_filtering() {
-    let headers = [
-        silly::HeaderView { name: "Host", value: "public.example" },
-        silly::HeaderView { name: "Connection", value: "keep-alive, Upgrade, X-Custom-Hop" },
-        silly::HeaderView { name: "Upgrade", value: "websocket" },
-        silly::HeaderView { name: "Sec-WebSocket-Key", value: "dGhlIHNhbXBsZSBub25jZQ==" },
-        silly::HeaderView { name: "Sec-WebSocket-Version", value: "13" },
-        silly::HeaderView { name: "X-Custom-Hop", value: "drop-me" },
-        silly::HeaderView { name: "Keep-Alive", value: "timeout=5" },
-        silly::HeaderView { name: "TE", value: "trailers" },
-        silly::HeaderView { name: "Expect", value: "100-continue" },
-        silly::HeaderView { name: "X-App-Header", value: "kept" },
+fn assert_h1_ws_output(out: const u8[:]) {
+    assert(contains_str(out, "GET /chat?room=1 HTTP/1.1\r\n"));
+    assert(contains_str(out, "Host: public.example\r\n"));
+    assert(contains_str(out, "Connection: Upgrade\r\n"));
+    assert(contains_str(out, "Upgrade: websocket\r\n"));
+    assert(contains_str(out, "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"));
+    assert(contains_str(out, "Via: 1.1 public.example\r\n"));
+    assert(contains_str(out, "X-Forwarded-For: 192.0.2.10\r\n"));
+    assert(contains_str(out, "X-Forwarded-Proto: http\r\n"));
+    assert(contains_str(out, "X-App-Header: kept\r\n"));
+    assert(!contains_str(out, "X-Custom-Hop"));
+    assert(!contains_str(out, "Keep-Alive"));
+    assert(!contains_str(out, "TE:"));
+    assert(!contains_str(out, "Expect:"));
+}
+
+fn build_h1_ws_test_headers() -> silly::HeaderView[10] {
+    return [
+        silly::HeaderView {
+            name: "Host",
+            value: "public.example"
+        },
+        silly::HeaderView {
+            name: "Connection",
+            value: "keep-alive, Upgrade, X-Custom-Hop"
+        },
+        silly::HeaderView {
+            name: "Upgrade",
+            value: "websocket"
+        },
+        silly::HeaderView {
+            name: "Sec-WebSocket-Key",
+            value: "dGhlIHNhbXBsZSBub25jZQ=="
+        },
+        silly::HeaderView {
+            name: "Sec-WebSocket-Version",
+            value: "13"
+        },
+        silly::HeaderView {
+            name: "X-Custom-Hop",
+            value: "drop-me"
+        },
+        silly::HeaderView {
+            name: "Keep-Alive",
+            value: "timeout=5"
+        },
+        silly::HeaderView {
+            name: "TE",
+            value: "trailers"
+        },
+        silly::HeaderView {
+            name: "Expect",
+            value: "100-continue"
+        },
+        silly::HeaderView {
+            name: "X-App-Header",
+            value: "kept"
+        },
     ];
+}
+
+fn test_h1_websocket_formatting_and_hop_filtering() {
+    let headers = build_h1_ws_test_headers();
     let req = silly::Request {
         http_version: silly::HttpVersion.Http11,
         method: "GET",
@@ -67,7 +118,9 @@ fn test_h1_websocket_formatting_and_hop_filtering() {
     };
     var ws_key: u8[..32] = [];
     let out, err = silly_client::format_upstream_handshake(req, silly_client::ProxyOptions {
-        client: silly_client::Client { .. },
+        client: silly_client::Client {
+            ..
+        },
         host: silly_client::ProxyHost.Incoming,
         emit_via_header: true,
         emit_x_forwarded_headers: true,
@@ -75,25 +128,19 @@ fn test_h1_websocket_formatting_and_hop_filtering() {
     }, target, endpoints, rules, ws_key);
     assert(err == silly_client::ClientError.None);
     assert(ws_key == "dGhlIHNhbXBsZSBub25jZQ==");
-    assert(contains_str(out, "GET /chat?room=1 HTTP/1.1\r\n"));
-    assert(contains_str(out, "Host: public.example\r\n"));
-    assert(contains_str(out, "Connection: Upgrade\r\n"));
-    assert(contains_str(out, "Upgrade: websocket\r\n"));
-    assert(contains_str(out, "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"));
-    assert(contains_str(out, "Via: 1.1 public.example\r\n"));
-    assert(contains_str(out, "X-Forwarded-For: 192.0.2.10\r\n"));
-    assert(contains_str(out, "X-Forwarded-Proto: http\r\n"));
-    assert(contains_str(out, "X-App-Header: kept\r\n"));
-    assert(!contains_str(out, "X-Custom-Hop"));
-    assert(!contains_str(out, "Keep-Alive"));
-    assert(!contains_str(out, "TE:"));
-    assert(!contains_str(out, "Expect:"));
+    assert_h1_ws_output(out);
 }
 
 fn test_h2_extended_connect_translation() {
     let headers = [
-        silly::HeaderView { name: "host", value: "h2.example" },
-        silly::HeaderView { name: "sec-websocket-protocol", value: "chat" },
+        silly::HeaderView {
+            name: "host",
+            value: "h2.example"
+        },
+        silly::HeaderView {
+            name: "sec-websocket-protocol",
+            value: "chat"
+        },
     ];
     let req = silly::Request {
         http_version: silly::HttpVersion.Http2,
@@ -115,11 +162,15 @@ fn test_h2_extended_connect_translation() {
     endpoints.client_addr.text = "198.51.100.7";
     var ws_key: u8[..32] = [];
     let out, err = silly_client::format_upstream_handshake(req, silly_client::ProxyOptions {
-        client: silly_client::Client { .. },
+        client: silly_client::Client {
+            ..
+        },
         emit_via_header: true,
         emit_x_forwarded_headers: true,
         ..
-    }, target, endpoints, silly::HeaderRewriteProgram { .. }, ws_key);
+    }, target, endpoints, silly::HeaderRewriteProgram {
+        ..
+    }, ws_key);
     assert(err == silly_client::ClientError.None);
     assert(ws_key.len == 24);
     assert(contains_str(out, "GET /ws-h2 HTTP/1.1\r\n"));
@@ -133,11 +184,26 @@ fn test_h2_extended_connect_translation() {
 
 fn test_connect_formatting() {
     let headers = [
-        silly::HeaderView { name: "Host", value: "tunnel.target:443" },
-        silly::HeaderView { name: "Content-Length", value: "0" },
-        silly::HeaderView { name: "Expect", value: "100-continue" },
-        silly::HeaderView { name: "Proxy-Connection", value: "keep-alive" },
-        silly::HeaderView { name: "User-Agent", value: "silly-test" },
+        silly::HeaderView {
+            name: "Host",
+            value: "tunnel.target:443"
+        },
+        silly::HeaderView {
+            name: "Content-Length",
+            value: "0"
+        },
+        silly::HeaderView {
+            name: "Expect",
+            value: "100-continue"
+        },
+        silly::HeaderView {
+            name: "Proxy-Connection",
+            value: "keep-alive"
+        },
+        silly::HeaderView {
+            name: "User-Agent",
+            value: "silly-test"
+        },
     ];
     let req = silly::Request {
         http_version: silly::HttpVersion.Http11,
@@ -155,11 +221,15 @@ fn test_connect_formatting() {
     };
     var ws_key: u8[..32] = [];
     let out, err = silly_client::format_upstream_handshake(req, silly_client::ProxyOptions {
-        client: silly_client::Client { .. },
+        client: silly_client::Client {
+            ..
+        },
         emit_via_header: true,
         emit_x_forwarded_headers: false,
         ..
-    }, target, endpoints, silly::HeaderRewriteProgram { .. }, ws_key);
+    }, target, endpoints, silly::HeaderRewriteProgram {
+        ..
+    }, ws_key);
     assert(err == silly_client::ClientError.None);
     assert(ws_key.len == 0);
     assert(contains_str(out, "CONNECT tunnel.target:443 HTTP/1.1\r\n"));
