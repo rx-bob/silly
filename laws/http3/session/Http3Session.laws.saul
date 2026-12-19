@@ -1,0 +1,66 @@
+# HTTP/3 Session, Stream Lifecycle, Generation Guard, GOAWAY, and Alt-Svc Contract.
+machine Http3Session
+  field h3_enabled: Bool
+  field alt_svc_emitted: Bool
+  field allocated_sessions: Nat
+  field last_stream_id: Nat
+  field last_stream_is_client_bidi: Bool
+  field open_ok: Bool
+  field slot_generation: Nat
+  field stale_release_rejected: Bool
+  field completion_count: Nat
+  field goaway_cutoff: Nat
+  field goaway_monotone_ok: Bool
+  field admitted_past_goaway: Bool
+  field sibling_open: Bool
+
+  init()
+  action check_disabled()
+  action open_stream(stream_id: Nat, is_client_bidi: Bool)
+  action release_with_gen(gen: Nat)
+  action complete_terminal()
+  action send_goaway(cutoff: Nat)
+  action reset_primary_stream()
+
+  law :open_id_is_monotone_and_client_bidi do
+    case Http3Session.new(h3_enabled: true, alt_svc_emitted: true, allocated_sessions: 1, last_stream_id: 0, last_stream_is_client_bidi: true, open_ok: true, slot_generation: 1, stale_release_rejected: false, completion_count: 0, goaway_cutoff: 100, goaway_monotone_ok: true, admitted_past_goaway: false, sibling_open: true).open_stream(4, true)
+    when StepResult.accepted(n) then n.open_ok and n.last_stream_is_client_bidi and n.last_stream_id == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :stale_generation_cannot_release_reused_slot do
+    case Http3Session.new(h3_enabled: true, alt_svc_emitted: true, allocated_sessions: 1, last_stream_id: 4, last_stream_is_client_bidi: true, open_ok: true, slot_generation: 2, stale_release_rejected: false, completion_count: 0, goaway_cutoff: 100, goaway_monotone_ok: true, admitted_past_goaway: false, sibling_open: true).release_with_gen(1)
+    when StepResult.accepted(n) then n.stale_release_rejected and n.slot_generation == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :terminal_event_completes_once do
+    case Http3Session.new(h3_enabled: true, alt_svc_emitted: true, allocated_sessions: 1, last_stream_id: 4, last_stream_is_client_bidi: true, open_ok: true, slot_generation: 2, stale_release_rejected: true, completion_count: 1, goaway_cutoff: 100, goaway_monotone_ok: true, admitted_past_goaway: false, sibling_open: true).complete_terminal()
+    when StepResult.accepted(n) then n.completion_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :goaway_cutoff_is_monotone_non_increasing do
+    case Http3Session.new(h3_enabled: true, alt_svc_emitted: true, allocated_sessions: 1, last_stream_id: 4, last_stream_is_client_bidi: true, open_ok: true, slot_generation: 2, stale_release_rejected: true, completion_count: 1, goaway_cutoff: 8, goaway_monotone_ok: true, admitted_past_goaway: false, sibling_open: true).send_goaway(4)
+    when StepResult.accepted(n) then n.goaway_monotone_ok and n.goaway_cutoff <= 8 and not n.admitted_past_goaway
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :reset_isolates_sibling_streams do
+    case Http3Session.new(h3_enabled: true, alt_svc_emitted: true, allocated_sessions: 1, last_stream_id: 4, last_stream_is_client_bidi: true, open_ok: true, slot_generation: 2, stale_release_rejected: true, completion_count: 1, goaway_cutoff: 4, goaway_monotone_ok: true, admitted_past_goaway: false, sibling_open: true).reset_primary_stream()
+    when StepResult.accepted(n) then n.sibling_open
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :disabled_h3_allocates_zero_and_emits_no_alt_svc do
+    case Http3Session.new(h3_enabled: false, alt_svc_emitted: false, allocated_sessions: 0, last_stream_id: 0, last_stream_is_client_bidi: true, open_ok: true, slot_generation: 1, stale_release_rejected: false, completion_count: 0, goaway_cutoff: 100, goaway_monotone_ok: true, admitted_past_goaway: false, sibling_open: false).check_disabled()
+    when StepResult.accepted(n) then not n.h3_enabled and n.allocated_sessions == 0 and not n.alt_svc_emitted
+    when StepResult.rejected(_) then false
+    end
+  end
+end
