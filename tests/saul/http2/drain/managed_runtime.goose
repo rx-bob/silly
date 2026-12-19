@@ -1,5 +1,6 @@
 import cli from "../../../../cmd/silly-server";
 import client from "../../../../packages/client";
+import quic from "../../../../packages/quic";
 import quill from "../../../../vendors/quill";
 import silly from "../../../..";
 import tls from "../../../../packages/tls";
