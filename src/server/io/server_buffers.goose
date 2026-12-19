@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.http.response.response_identity;
+import src.http3.session.options;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
 import src.server.connection.connection;
@@ -272,14 +273,25 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         build_failure(connection, buffers, options, minor);
         return;
     }
-    let error = stage_reply(connection, buffers, response, wire_options, options.response_head_bytes_max);
+    let error = stage_reply(connection, buffers, response, wire_options, options.response_head_bytes_max, -1, options.http3_config);
     if error != ResponseError.None {
         build_failure(connection, buffers, options, minor);
     }
 }
 
+fn append_h1_alt_svc_if_enabled(wire: u8[>..]&, cfg: http3::Http3ListenerConfig, is_tls: bool) -> bool {
+    if !is_tls || !http3::http3_alt_svc_enabled(cfg) || wire.len < 2 {
+        return false;
+    }
+    wire.resize(wire.len - 2, 0);
+    let ok = http3::h3_maybe_append_alt_svc_line(cfg, is_tls, wire);
+    wire.push('\r');
+    wire.push('\n');
+    return ok;
+}
+
 fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Response&,
-    wire_options: ResponseWireOptions, cap: i64, stamp: i64 = -1) -> ResponseError {
+    wire_options: ResponseWireOptions, cap: i64, stamp: i64 = -1, http3_config: i64 = 0) -> ResponseError {
     var wire: u8[>..] = [];
     if response.mode != ResponseBodyMode.Buffered {
         return ResponseError.InvalidState;
@@ -290,6 +302,9 @@ fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Re
     let plan = prepare_timed_h1_head(wire, response, wire_options, min(cap, buffers.head.len), connection, stamp);
     if plan.error != ResponseError.None {
         return plan.error;
+    }
+    if http3_config != 0 {
+        let _ = append_h1_alt_svc_if_enabled(wire, http3::http3_config_from_handle(http3_config), connection.tls_session != 0);
     }
     var terminal: u8[>..] = [];
     if plan.trailers {

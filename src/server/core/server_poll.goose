@@ -9,6 +9,7 @@ import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_loop;
 import src.server.core.server_options;
+import src.http3.session.driver;
 import src.tunnel.tunnel_io;
 import src.tunnel.tunnel_types;
 
@@ -141,15 +142,40 @@ fn input_pending(connection: Connection&) -> bool {
         && connection.staged_read < connection.staged_bytes);
 }
 
+fn register_http3_poll_fd(storage: ServerStorage&, http3_fd: i32) {
+    if http3_fd < 0 {
+        return;
+    }
+    let h3_idx = 2 + storage.connections.len + storage.tunnels.slots.len;
+    if h3_idx < storage.fds.len {
+        storage.fds[h3_idx] = http3_fd;
+        storage.interests[h3_idx] = silly_transport::READ;
+    }
+}
+
 fn server_poll_timeout(storage: ServerStorage&, options: ServerOptions) -> i32 {
+    var empty_h3 = http3::H3OwnerStorage {
+    };
+    return server_poll_timeout_with_h3(storage, options, empty_h3);
+}
+
+fn server_poll_timeout_with_h3(storage: ServerStorage&, options: ServerOptions,
+    h3_owner: http3::H3OwnerStorage&) -> i32 {
     let clock = silly_transport::monotonic_ms();
     if clock.status != silly_transport::IoStatus.Ready {
         return 0;
     }
-    return server_poll_deadline(storage, options, clock.count);
+    return server_poll_deadline_with_h3(storage, options, h3_owner, clock.count);
 }
 
 fn server_poll_deadline(storage: ServerStorage&, options: ServerOptions, now: i64) -> i32 {
+    var empty_h3 = http3::H3OwnerStorage {
+    };
+    return server_poll_deadline_with_h3(storage, options, empty_h3, now);
+}
+
+fn server_poll_deadline_with_h3(storage: ServerStorage&, options: ServerOptions,
+    h3_owner: http3::H3OwnerStorage&, now: i64) -> i32 {
     if storage.service_pending {
         return 0;
     }
@@ -163,6 +189,9 @@ fn server_poll_deadline(storage: ServerStorage&, options: ServerOptions, now: i6
             return 0;
         }
         timeout = min(timeout, server_connection_wait_ms(storage, options, index, now));
+    }
+    if options.http3_config != 0 {
+        timeout = http3::h3_driver_next_poll_timeout_ms(h3_owner, timeout as i32, now);
     }
     return status_wait(storage, now, timeout) as i32;
 }

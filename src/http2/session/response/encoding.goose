@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.http2.hpack.hpack;
+import src.http3.session.options;
 
 fn h2_add_response_field(fields: hpack::HpackFields&, name: u8[:], value: u8[:]) -> bool {
     if fields.fields.len >= fields.fields.cap || name.len + value.len > fields.bytes.cap - fields.bytes.len {
@@ -30,6 +31,17 @@ struct H2ResponsePlan {
     trailers_eligible: bool = false,
     timing_pending: bool = false,
     timing_head_bytes: i64 = 0,
+}
+
+fn h2_append_alt_svc_field(fields: hpack::HpackFields&, cfg: http3::Http3ListenerConfig, is_tls: bool) -> bool {
+    if !is_tls || !http3::http3_alt_svc_enabled(cfg) {
+        return false;
+    }
+    var val: u8[>..] = [];
+    if !http3::http3_alt_svc_header_value(cfg, val) {
+        return false;
+    }
+    return h2_add_response_field(fields, "alt-svc", val);
 }
 
 fn h2_encode_response(response: Response&, wire_options: ResponseWireOptions, peer_header_limit: i64,
@@ -180,7 +192,8 @@ fn h2_connection_named_field(response: Response&, name: u8[:]) -> bool {
     return false;
 }
 
-fn h2_encode_response_fields(response: Response&, fields: hpack::HpackFields&, plan: H2ResponsePlan&) -> bool {
+fn h2_encode_response_fields(response: Response&, fields: hpack::HpackFields&, plan: H2ResponsePlan&,
+    http3_config: i64 = 0, is_tls: bool = false) -> bool {
     for field in response.header_fields[..response_head_count(response)] {
         if !valid_response_offsets(field, response.header_bytes.len) {
             plan.error = ResponseError.InvalidHeader;
@@ -216,6 +229,9 @@ fn h2_encode_response_fields(response: Response&, fields: hpack::HpackFields&, p
             plan.error = ResponseError.HeaderBytesLimit;
             return false;
         }
+    }
+    if http3_config != 0 && is_tls {
+        let _ = h2_append_alt_svc_field(fields, http3::http3_config_from_handle(http3_config), is_tls);
     }
     return true;
 }

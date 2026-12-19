@@ -9,3 +9,6 @@ import src.http3.qpack.codec;
 import src.http3.session.streams;
 import src.http3.session.connection;
 import src.http3.session.executor;
+import src.http3.session.options;
+import src.http3.session.drain;
+import src.http3.session.driver;

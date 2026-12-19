@@ -1,0 +1,74 @@
+namespace http3;
+
+import src.http3.session.streams;
+import src.http3.session.connection;
+
+const H3_ERR_REQUEST_REJECTED: u64 = 0x010b;
+
+struct H3DrainState {
+    draining: bool = false,
+    goaway_sent: bool = false,
+    goaway_cutoff_id: i64 = -1,
+    drain_started_ms: i64 = -1,
+    graceful_timeout_ms: i64 = 5000,
+    closed: bool = false,
+    close_error_code: u64 = H3_ERR_NO_ERROR,
+}
+
+fn h3_drain_next_cutoff(session: H3ConnectionSession&) -> i64 {
+    if session.conn.highest_bidi_id < 0 {
+        return 0;
+    }
+    return session.conn.highest_bidi_id + 4;
+}
+
+fn h3_drain_begin(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i64,
+    graceful_timeout_ms: i64) -> i64 {
+    let candidate = h3_drain_next_cutoff(session);
+    if !drain.goaway_sent {
+        drain.goaway_sent = true;
+        drain.goaway_cutoff_id = candidate;
+        drain.draining = true;
+        drain.drain_started_ms = now_ms;
+        drain.graceful_timeout_ms = if graceful_timeout_ms > 0 { graceful_timeout_ms } else { 5000 };
+    } else if candidate < drain.goaway_cutoff_id {
+        drain.goaway_cutoff_id = candidate;
+    }
+    session.conn.peer_goaway = true;
+    session.conn.goaway_cutoff = drain.goaway_cutoff_id;
+    return drain.goaway_cutoff_id;
+}
+
+fn h3_drain_should_reject(drain: H3DrainState&, stream_id: i64) -> bool {
+    return drain.goaway_sent && stream_id >= drain.goaway_cutoff_id;
+}
+
+fn h3_drain_accept_or_reject(drain: H3DrainState&, stream_id: i64) -> H3FrameResult {
+    if h3_drain_should_reject(drain, stream_id) {
+        return H3FrameResult {
+            ok: false,
+            error_code: H3_ERR_REQUEST_REJECTED,
+        };
+    }
+    return H3FrameResult {
+        ok: true,
+        error_code: H3_ERR_NO_ERROR,
+    };
+}
+
+fn h3_drain_tick(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i64) -> bool {
+    if !drain.draining {
+        return false;
+    }
+    if drain.closed {
+        return true;
+    }
+    let timed_out = drain.drain_started_ms >= 0
+        && (now_ms - drain.drain_started_ms) >= drain.graceful_timeout_ms;
+    if session.streams.active == 0 || timed_out {
+        drain.closed = true;
+        drain.close_error_code = H3_ERR_NO_ERROR;
+        return true;
+    }
+    return false;
+}
