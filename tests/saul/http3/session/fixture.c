@@ -94,7 +94,6 @@ static int run_negative(const char *host, const char *port, const char *mode) {
         const uint8_t cs[] = {0x00, 0x04, 0x00};
         send_raw_stream(&c, ctrl, cs, sizeof(cs), 0);
         if (ngtcp2_conn_open_bidi_stream(c.conn, &req, NULL) != 0) { cli_free(&c); return 1; }
-        /* Frame type 0x01 (HEADERS), length 16385 (0x80004001) */
         const uint8_t big[] = {0x01, 0x80, 0x00, 0x40, 0x01, 0x00, 0x00};
         send_raw_stream(&c, req, big, sizeof(big), 1); exp_err = 0x0106;
     } else if (strcmp(mode, "data_before_headers") == 0 || strcmp(mode, "dyn_qpack") == 0) {

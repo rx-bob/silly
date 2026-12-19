@@ -170,7 +170,8 @@ int64_t silly_quic_udp_recv(int64_t fd, QuicBytes buf, QuicBytes peer_buf, QuicB
     return (int64_t)n;
 }
 
-int64_t silly_quic_udp_send(int64_t fd, QuicConstBytes buf, QuicConstBytes peer_buf, QuicConstBytes local_buf) {
+int64_t silly_quic_udp_send(int64_t fd, QuicConstBytes buf, QuicConstBytes peer_buf,
+    QuicConstBytes local_buf) {
     if (fd < 0 || !buf.data || buf.len < 0) {
         return QUIC_ERR_INVAL;
     }
@@ -188,7 +189,8 @@ int64_t silly_quic_udp_send(int64_t fd, QuicConstBytes buf, QuicConstBytes peer_
     msg.msg_iov = &iov;
     msg.msg_iovlen = 1;
 
-    if (local_buf.data && local_buf.len >= QUIC_ADDR_BUF_SIZE && local_buf.data[0] == peer_buf.data[0]) {
+    if (local_buf.data && local_buf.len >= QUIC_ADDR_BUF_SIZE &&
+        local_buf.data[0] == peer_buf.data[0]) {
         msg.msg_control = cbuf;
         msg.msg_controllen = sizeof(cbuf);
         struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);

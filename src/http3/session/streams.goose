@@ -66,7 +66,13 @@ fn h3_stream_current(owner: H3StreamOwner&, key: H3StreamKey) -> bool {
 }
 
 fn h3_stream_owner_init(owner: H3StreamOwner&, capacity: i64) {
-    let cap = if capacity > H3_MAX_STREAMS { H3_MAX_STREAMS } else if capacity < 0 { 0 } else { capacity };
+    let cap = if capacity > H3_MAX_STREAMS {
+        H3_MAX_STREAMS
+    } else if capacity < 0 {
+        0
+    } else {
+        capacity
+    };
     owner.slots.resize(cap, H3StreamSlot {
     });
     for index in cap {
@@ -88,8 +94,8 @@ fn h3_stream_open(owner: H3StreamOwner&, conn: H3StreamConnection&, id: i64) -> 
     if conn.slot < 0 || conn.generation == 0 || id < 0 || id % 4 != 0
         || id <= conn.highest_bidi_id || conn.active >= conn.max_streams
         || owner.free_slots.len == 0 {
-        return H3StreamKey {
-        };
+            return H3StreamKey {
+            };
     }
     let slot_idx = owner.free_slots.pop();
     owner.free_present[slot_idx] = false;

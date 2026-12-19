@@ -222,89 +222,51 @@ def build_base_server(tmp: Path) -> Path:
     return out_bin
 
 
-def write_tcp_proxy_cfg(path: Path, port: int, upstream_port: int,
-                        cert: Path | None, key: Path | None,
-                        quic_port: int | None = None) -> None:
+def _ssl_block(indent: str, cert: Path, key: Path) -> list[str]:
+    return [f"{indent}ssl:", f"{indent}  certificate-file: {cert}", f"{indent}  key-file: {key}"]
+
+
+def write_tcp_proxy_cfg(
+    path: Path, port: int, upstream_port: int, cert: Path | None, key: Path | None, quic_port: int | None = None
+) -> None:
     if quic_port is None:
-        lines = [
-            "listen:",
-            "  host: 127.0.0.1",
-            f"  port: {port}",
-        ]
+        lines = ["listen:", "  host: 127.0.0.1", f"  port: {port}"]
         if cert is not None and key is not None:
-            lines.extend([
-                "  ssl:",
-                f"    certificate-file: {cert}",
-                f"    key-file: {key}",
-            ])
+            lines.extend(_ssl_block("  ", cert, key))
     else:
         assert cert is not None and key is not None
-        lines = [
-            "listen:",
-            "  - type: tcp",
-            "    host: 127.0.0.1",
-            f"    port: {port}",
-        ]
+        lines = ["listen:", "  - type: tcp", "    host: 127.0.0.1", f"    port: {port}"]
         if "h2" in path.name:
-            lines.extend([
-                "    ssl:",
-                f"      certificate-file: {cert}",
-                f"      key-file: {key}",
-            ])
-        lines.extend([
-            "  - type: quic",
-            "    host: 127.0.0.1",
-            f"    port: {quic_port}",
-            "    ssl:",
-            f"      certificate-file: {cert}",
-            f"      key-file: {key}",
-        ])
-    lines.extend([
-        "hosts:",
-        '  "bench.local":',
-        "    paths:",
-        '      "/":',
-        f"        proxy.reverse.url: http://127.0.0.1:{upstream_port}",
-    ])
+            lines.extend(_ssl_block("    ", cert, key))
+        lines.extend(["  - type: quic", "    host: 127.0.0.1", f"    port: {quic_port}", *_ssl_block("    ", cert, key)])
+    lines.extend(["hosts:", '  "bench.local":', "    paths:", '      "/":', f"        proxy.reverse.url: http://127.0.0.1:{upstream_port}"])
     path.write_text("\n".join(lines) + "\n")
 
 
-def run_ab_bench(label: str, base_bin: Path, cand_bin: Path, node_script: Path,
-                 upstream_port: int, cert: Path, key: Path, tmp: Path,
-                 with_idle_quic: bool) -> None:
-    b_h1, b_h2 = pick_port(), pick_port()
-    c_h1, c_h2 = pick_port(), pick_port()
-    q_h2 = c_h2 if with_idle_quic else None
-
-    b_h1_cfg = tmp / f"base_{label}_h1.yaml"
-    b_h2_cfg = tmp / f"base_{label}_h2.yaml"
-    c_h1_cfg = tmp / f"cand_{label}_h1.yaml"
-    c_h2_cfg = tmp / f"cand_{label}_h2.yaml"
-    write_tcp_proxy_cfg(b_h1_cfg, b_h1, upstream_port, None, None, None)
-    write_tcp_proxy_cfg(b_h2_cfg, b_h2, upstream_port, cert, key, None)
-    write_tcp_proxy_cfg(c_h1_cfg, c_h1, upstream_port, None, None, None)
-    write_tcp_proxy_cfg(c_h2_cfg, c_h2, upstream_port, cert, key, q_h2)
-
-    procs = [
-        subprocess.Popen([str(base_bin), "-c", str(b_h1_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-        subprocess.Popen([str(base_bin), "-c", str(b_h2_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-        subprocess.Popen([str(cand_bin), "-c", str(c_h1_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-        subprocess.Popen([str(cand_bin), "-c", str(c_h2_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+def run_ab_bench(
+    label: str, base_bin: Path, cand_bin: Path, node_script: Path,
+    upstream_port: int, cert: Path, key: Path, tmp: Path, with_idle_quic: bool,
+) -> None:
+    b_h1, b_h2, c_h1, c_h2 = pick_port(), pick_port(), pick_port(), pick_port()
+    cfgs = [
+        (base_bin, tmp / f"base_{label}_h1.yaml", b_h1, None, None, None),
+        (base_bin, tmp / f"base_{label}_h2.yaml", b_h2, cert, key, None),
+        (cand_bin, tmp / f"cand_{label}_h1.yaml", c_h1, None, None, None),
+        (cand_bin, tmp / f"cand_{label}_h2.yaml", c_h2, cert, key, c_h2 if with_idle_quic else None),
     ]
+    for _, cfg_p, p, c, k, qp in cfgs:
+        write_tcp_proxy_cfg(cfg_p, p, upstream_port, c, k, qp)
+    procs = [subprocess.Popen([str(b), "-c", str(cfg_p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for b, cfg_p, *_ in cfgs]
     try:
-        wait_tcp(b_h1)
-        wait_tcp(b_h2)
-        wait_tcp(c_h1)
-        wait_tcp(c_h2)
+        for p in (b_h1, b_h2, c_h1, c_h2):
+            wait_tcp(p)
         res = subprocess.run(
-            ["node", str(node_script), "bench",
-             str(b_h1), str(b_h2), str(c_h1), str(c_h2), "80"],
+            ["node", str(node_script), "bench", str(b_h1), str(b_h2), str(c_h1), str(c_h2), "80"],
             check=True, capture_output=True, text=True,
         )
         data = json.loads(res.stdout)
         for key_name in ("h1_get", "h1_post", "h2_get", "h2_post"):
-            b_p50 = data["base"][key_name]["p50_ms"]
-            c_p50 = data["cand"][key_name]["p50_ms"]
+            b_p50, c_p50 = data["base"][key_name]["p50_ms"], data["cand"][key_name]["p50_ms"]
             ratio = c_p50 / b_p50 if b_p50 > 0 else 1.0
             delta_ms = c_p50 - b_p50
             print(f"[{label}] {key_name}: base={b_p50:.3f}ms cand={c_p50:.3f}ms ratio={ratio:.3f}x delta={delta_ms:+.3f}ms")
@@ -327,66 +289,39 @@ def run_h3_soak_and_drain(cand_bin: Path, cert: Path, key: Path, tmp: Path) -> N
 
     port = pick_port()
     cfg = tmp / "h3_soak.yaml"
+    ssl = f"    ssl:\n      certificate-file: {cert}\n      key-file: {key}\n"
+    host_blk = f'    paths:\n      "/":\n        file.dir: {docroot}\n'
     cfg.write_text(
-        f"listen:\n"
-        f"  - type: tcp\n"
-        f"    host: 127.0.0.1\n"
-        f"    port: {port}\n"
-        f"    ssl:\n"
-        f"      certificate-file: {cert}\n"
-        f"      key-file: {key}\n"
-        f"  - type: quic\n"
-        f"    host: 127.0.0.1\n"
-        f"    port: {port}\n"
-        f"    ssl:\n"
-        f"      certificate-file: {cert}\n"
-        f"      key-file: {key}\n"
-        f"http3-alt-svc: ON\n"
-        f"hosts:\n"
-        f'  "localhost:{port}":\n'
-        f"    paths:\n"
-        f'      "/":\n'
-        f"        file.dir: {docroot}\n"
-        f'  "localhost":\n'
-        f"    paths:\n"
-        f'      "/":\n'
-        f"        file.dir: {docroot}\n"
+        f"listen:\n  - type: tcp\n    host: 127.0.0.1\n    port: {port}\n{ssl}"
+        f"  - type: quic\n    host: 127.0.0.1\n    port: {port}\n{ssl}"
+        f'http3-alt-svc: ON\nhosts:\n  "localhost:{port}":\n{host_blk}  "localhost":\n{host_blk}'
     )
 
     fixture_bin = tmp / "h3_fixture"
     cpath = os.environ.get("CPATH", "/opt/homebrew/opt/openssl@3/include:/opt/homebrew/include")
     lpath = os.environ.get("LIBRARY_PATH", "/opt/homebrew/opt/openssl@3/lib:/opt/homebrew/lib")
     cmd = [
-        "cc", "-O2",
-        str(HERE / "fixture.c"), str(HERE / "fixture_client.c"),
-        "-o", str(fixture_bin),
+        "cc", "-O2", str(HERE / "fixture.c"), str(HERE / "fixture_client.c"), "-o", str(fixture_bin),
         "-lnghttp3", "-lngtcp2", "-lngtcp2_crypto_ossl", "-lssl", "-lcrypto",
+        *[f"-I{p}" for p in cpath.split(":") if p],
+        *[f"-L{p}" for p in lpath.split(":") if p],
     ]
-    for p in cpath.split(":"):
-        if p:
-            cmd.extend(["-I", p])
-    for p in lpath.split(":"):
-        if p:
-            cmd.extend(["-L", p])
     subprocess.run(cmd, check=True)
 
-    proc = subprocess.Popen([str(cand_bin), "-c", str(cfg)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen([str(cand_bin), "-c", str(cfg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         wait_tcp(port)
         time.sleep(0.2)
-        # Warm up 256 cycles (2x 128 QuicConn slots) before baseline RSS
         for idx in range(256):
             for attempt in range(5):
-                r = subprocess.run([str(fixture_bin), "127.0.0.1", str(port), "positive"],
-                                   capture_output=True, text=True)
+                r = subprocess.run([str(fixture_bin), "127.0.0.1", str(port), "positive"], capture_output=True, text=True)
                 if r.returncode == 0:
                     break
                 if idx == 0 and attempt < 4:
                     time.sleep(0.2)
                     continue
                 proc.terminate()
-                out, err = proc.communicate(timeout=2)
+                _, err = proc.communicate(timeout=2)
                 raise RuntimeError(f"h3_fixture failed (rc={r.returncode}): {r.stdout} {r.stderr}\nserver stderr:\n{err}")
         rss_before = get_rss_kb(proc.pid)
         for _ in range(200):
@@ -399,8 +334,7 @@ def run_h3_soak_and_drain(cand_bin: Path, cert: Path, key: Path, tmp: Path) -> N
 
         cpu0 = get_cpu_sec(proc.pid)
         time.sleep(2.0)
-        cpu1 = get_cpu_sec(proc.pid)
-        cpu_delta = cpu1 - cpu0
+        cpu_delta = get_cpu_sec(proc.pid) - cpu0
         print(f"H3 idle CPU delta (2s): {cpu_delta:.3f}s (limit <0.25s)")
         assert cpu_delta < 0.25, f"H3 idle CPU delta {cpu_delta:.3f}s >= 0.25s"
 

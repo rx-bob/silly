@@ -8,7 +8,8 @@ struct Http3ControlState {
     has_qpack_decoder_stream: bool = false,
     qpack_decoder_stream_id: u64 = 0,
     settings_received: bool = false,
-    peer_settings: Http3Settings = Http3Settings {},
+    peer_settings: Http3Settings = Http3Settings {
+    },
     has_goaway: bool = false,
     last_goaway_id: u64 = 0,
 }

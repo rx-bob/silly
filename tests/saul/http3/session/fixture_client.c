@@ -131,7 +131,8 @@ int cli_connect(h3_cli_t *c, const char *host, const char *port) {
     memcpy(&c->remote, res->ai_addr, res->ai_addrlen); c->remote_len = res->ai_addrlen;
     freeaddrinfo(res);
     if (c->fd < 0 || connect(c->fd, (struct sockaddr *)&c->remote, c->remote_len) < 0) return -1;
-    c->local_len = sizeof(c->local); getsockname(c->fd, (struct sockaddr *)&c->local, &c->local_len);
+    c->local_len = sizeof(c->local);
+    getsockname(c->fd, (struct sockaddr *)&c->local, &c->local_len);
     if (init_tls(c, host) != 0) return -1;
     ngtcp2_callbacks cb = {
         .client_initial = ngtcp2_crypto_client_initial_cb,

@@ -1,12 +1,10 @@
 namespace http3_wire;
 
-// RFC 9114 §6.2 Unidirectional Stream Types
 let STREAM_CONTROL: u64 = 0x00;
 let STREAM_PUSH: u64 = 0x01;
 let STREAM_QPACK_ENCODER: u64 = 0x02;
 let STREAM_QPACK_DECODER: u64 = 0x03;
 
-// RFC 9114 §7.2 Frame Types
 let FRAME_DATA: u64 = 0x00;
 let FRAME_HEADERS: u64 = 0x01;
 let FRAME_CANCEL_PUSH: u64 = 0x03;
@@ -15,7 +13,6 @@ let FRAME_PUSH_PROMISE: u64 = 0x05;
 let FRAME_GOAWAY: u64 = 0x07;
 let FRAME_MAX_PUSH_ID: u64 = 0x0d;
 
-// RFC 9114 §8.1 HTTP/3 Error Codes
 let H3_NO_ERROR: u64 = 0x0100;
 let H3_GENERAL_PROTOCOL_ERROR: u64 = 0x0101;
 let H3_INTERNAL_ERROR: u64 = 0x0102;
@@ -60,7 +57,8 @@ struct FrameHeader {
 struct FrameStep {
     status: FrameDecodeStatus = FrameDecodeStatus.NeedMore,
     consumed: i64 = 0,
-    header: FrameHeader = FrameHeader {},
+    header: FrameHeader = FrameHeader {
+    },
     payload: u8[..16384] = [],
 }
 
@@ -213,7 +211,11 @@ fn frame_decoder_step(dec: FrameDecoder&, chunk: u8[:]) -> FrameStep {
             }
         } else if dec.phase == DecoderPhase.ReadPayload {
             let avail = (chunk.len - pos) as u64;
-            let take = if avail < dec.remaining { avail } else { dec.remaining };
+            let take = if avail < dec.remaining {
+                avail
+            } else {
+                dec.remaining
+            };
             for i in 0..(take as i64) {
                 dec.payload.push(chunk[pos + i]);
             }
@@ -224,7 +226,11 @@ fn frame_decoder_step(dec: FrameDecoder&, chunk: u8[:]) -> FrameStep {
             }
         } else if dec.phase == DecoderPhase.SkipPayload {
             let avail = (chunk.len - pos) as u64;
-            let take = if avail < dec.remaining { avail } else { dec.remaining };
+            let take = if avail < dec.remaining {
+                avail
+            } else {
+                dec.remaining
+            };
             pos = pos + (take as i64);
             dec.remaining = dec.remaining - take;
             if dec.remaining == 0 {

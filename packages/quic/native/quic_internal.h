@@ -90,4 +90,4 @@ void silly_quic_conn_cleanup(QuicConn *qc);
 QuicConn *silly_quic_find_conn_by_id(QuicEngine *eng, int64_t conn_id);
 void silly_quic_fill_callbacks(ngtcp2_callbacks *cb);
 
-#endif /* SILLY_QUIC_INTERNAL_H */
+#endif

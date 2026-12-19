@@ -1,8 +1,8 @@
 namespace udp_shim_test;
 
+import quic from "../../packages/quic";
 import quill from "../../vendors/quill";
 import silly from "../..";
-import quic from "../../packages/quic";
 
 import quic.quic;
 

@@ -144,7 +144,6 @@ def main():
         cert, key = gen_cert(tmpdir)
         fixture = build_fixture(tmpdir)
 
-        # 1. Alt-Svc OFF check
         p_off = pick_port()
         cfg_off = write_cfg(tmpdir, p_off, cert, key, docroot, "OFF")
         srv_off = subprocess.Popen([args.server, "-c", cfg_off], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -156,7 +155,6 @@ def main():
             srv_off.terminate()
             srv_off.wait(timeout=5)
 
-        # 2. Main live wire suite
         port = pick_port()
         cfg = write_cfg(tmpdir, port, cert, key, docroot, "ON")
         srv = subprocess.Popen([args.server, "-c", cfg], stdout=subprocess.PIPE, stderr=subprocess.PIPE)

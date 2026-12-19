@@ -1,6 +1,7 @@
 namespace silly_quic_dispatch;
 
 import quic from "../../packages/quic";
+
 import quic.quic;
 
 const QUIC_EV_CONN_OPEN: i64 = 1;
@@ -16,7 +17,9 @@ struct QuicProvider {
 
 fn quic_provider_open(cert_path: const u8[:], key_path: const u8[:], max_conns: i64) -> QuicProvider {
     let h = silly_quic::engine_new(cert_path, key_path, max_conns);
-    return QuicProvider { handle: h };
+    return QuicProvider {
+        handle: h
+    };
 }
 
 fn quic_provider_is_valid(p: QuicProvider) -> bool {
@@ -58,12 +61,13 @@ fn quic_provider_open_uni_stream(p: QuicProvider, conn_id: i64) -> i64 {
     return silly_quic::engine_open_uni_stream(p.handle, conn_id);
 }
 
-fn quic_provider_write_stream(p: QuicProvider, conn_id: i64, stream_id: i64, data: const u8[:], fin: i64, out_pkt: u8[:]) -> i64 {
-    if p.handle == 0 {
-        return -22;
+fn quic_provider_write_stream(p: QuicProvider, conn_id: i64, stream_id: i64, data: const u8[:],
+    fin: i64, out_pkt: u8[:]) -> i64 {
+        if p.handle == 0 {
+            return -22;
+        }
+        return silly_quic::engine_write_stream(p.handle, conn_id, stream_id, data, fin, out_pkt);
     }
-    return silly_quic::engine_write_stream(p.handle, conn_id, stream_id, data, fin, out_pkt);
-}
 
 fn quic_provider_shutdown_stream(p: QuicProvider, conn_id: i64, stream_id: i64, app_error_code: i64) -> i64 {
     if p.handle == 0 {
@@ -90,5 +94,7 @@ fn quic_provider_close(p: QuicProvider) -> QuicProvider {
     if p.handle != 0 {
         silly_quic::engine_free(p.handle);
     }
-    return QuicProvider { handle: 0 };
+    return QuicProvider {
+        handle: 0
+    };
 }

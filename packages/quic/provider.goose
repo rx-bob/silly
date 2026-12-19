@@ -7,14 +7,18 @@ struct QuicEngineVtable {
 }
 
 fn provider_create(cert_path: const u8[:], key_path: const u8[:], max_conns: i64) -> QuicEngineVtable {
-    return QuicEngineVtable { handle: silly_quic::engine_new(cert_path, key_path, max_conns) };
+    return QuicEngineVtable {
+        handle: silly_quic::engine_new(cert_path, key_path, max_conns)
+    };
 }
 
 fn provider_destroy(v: QuicEngineVtable) -> QuicEngineVtable {
     if v.handle != 0 {
         silly_quic::engine_free(v.handle);
     }
-    return QuicEngineVtable { handle: 0 };
+    return QuicEngineVtable {
+        handle: 0
+    };
 }
 
 fn provider_is_valid(v: QuicEngineVtable) -> bool {
@@ -42,12 +46,13 @@ fn provider_open_uni_stream(v: QuicEngineVtable, conn_id: i64) -> i64 {
     return silly_quic::engine_open_uni_stream(v.handle, conn_id);
 }
 
-fn provider_write_stream(v: QuicEngineVtable, conn_id: i64, stream_id: i64, data: const u8[:], fin: i64, out_pkt: u8[:]) -> i64 {
-    if v.handle == 0 {
-        return -22;
+fn provider_write_stream(v: QuicEngineVtable, conn_id: i64, stream_id: i64, data: const u8[:],
+    fin: i64, out_pkt: u8[:]) -> i64 {
+        if v.handle == 0 {
+            return -22;
+        }
+        return silly_quic::engine_write_stream(v.handle, conn_id, stream_id, data, fin, out_pkt);
     }
-    return silly_quic::engine_write_stream(v.handle, conn_id, stream_id, data, fin, out_pkt);
-}
 
 fn provider_shutdown_stream(v: QuicEngineVtable, conn_id: i64, stream_id: i64, app_error_code: i64) -> i64 {
     if v.handle == 0 {

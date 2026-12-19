@@ -1,11 +1,12 @@
-import cli from "../../cmd/silly-server";
-import client from "../../packages/client";
-import quill from "../../vendors/quill";
-import quic from "../../packages/quic";
-import silly from "../..";
-import tls from "../../packages/tls";
+import cli from "../../../cmd/silly-server";
+import client from "../../../packages/client";
+import quic from "../../../packages/quic";
+import quill from "../../../vendors/quill";
+import silly from "../../..";
+import tls from "../../../packages/tls";
 
 import std;
+
 import cli.descriptor_budget;
 
 fn test_fd_budget_delta() {

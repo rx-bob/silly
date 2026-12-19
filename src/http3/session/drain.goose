@@ -1,7 +1,7 @@
 namespace http3;
 
-import src.http3.session.streams;
 import src.http3.session.connection;
+import src.http3.session.streams;
 
 const H3_ERR_REQUEST_REJECTED: u64 = 0x010b;
 
@@ -24,20 +24,24 @@ fn h3_drain_next_cutoff(session: H3ConnectionSession&) -> i64 {
 
 fn h3_drain_begin(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i64,
     graceful_timeout_ms: i64) -> i64 {
-    let candidate = h3_drain_next_cutoff(session);
-    if !drain.goaway_sent {
-        drain.goaway_sent = true;
-        drain.goaway_cutoff_id = candidate;
-        drain.draining = true;
-        drain.drain_started_ms = now_ms;
-        drain.graceful_timeout_ms = if graceful_timeout_ms > 0 { graceful_timeout_ms } else { 5000 };
-    } else if candidate < drain.goaway_cutoff_id {
-        drain.goaway_cutoff_id = candidate;
+        let candidate = h3_drain_next_cutoff(session);
+        if !drain.goaway_sent {
+            drain.goaway_sent = true;
+            drain.goaway_cutoff_id = candidate;
+            drain.draining = true;
+            drain.drain_started_ms = now_ms;
+            drain.graceful_timeout_ms = if graceful_timeout_ms > 0 {
+                graceful_timeout_ms
+            } else {
+                5000
+            };
+        } else if candidate < drain.goaway_cutoff_id {
+            drain.goaway_cutoff_id = candidate;
+        }
+        session.conn.peer_goaway = true;
+        session.conn.goaway_cutoff = drain.goaway_cutoff_id;
+        return drain.goaway_cutoff_id;
     }
-    session.conn.peer_goaway = true;
-    session.conn.goaway_cutoff = drain.goaway_cutoff_id;
-    return drain.goaway_cutoff_id;
-}
 
 fn h3_drain_should_reject(drain: H3DrainState&, stream_id: i64) -> bool {
     return drain.goaway_sent && stream_id >= drain.goaway_cutoff_id;

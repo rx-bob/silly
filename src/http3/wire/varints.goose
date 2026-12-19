@@ -79,7 +79,7 @@ fn encode_varint_bytes(value: u64) -> u8[..8] {
     return out;
 }
 
-fn append_varint(out: u8[..]& , value: u64) -> bool {
+fn append_varint(out: u8[..]&, value: u64) -> bool {
     let encoded = encode_varint_bytes(value);
     if encoded.len == 0 {
         return false;

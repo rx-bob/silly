@@ -6,7 +6,7 @@ import silly from "../../../../";
 import os;
 import std;
 
-import.subject;
+import .subject;
 
 let EXPECTED_OBSERVATIONS = 12;
 

@@ -6,9 +6,9 @@ import silly from "../../..";
 import os;
 import std;
 
+import http3.dispatch;
 import prepare;
 import quic.provider;
-import http3.dispatch;
 
 struct QuicRuntime {
     active: bool = false,
@@ -115,12 +115,12 @@ fn quic_runtime_stop(rt: QuicRuntime&) {
 
 fn quic_runtime_flush_conn(udp_fd: i64, provider: silly_quic_provider::QuicEngineVtable,
     conn_id: i64, peer: const u8[:], local: const u8[:], out_pkt: u8[:]) {
-    var written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
-    while written > 0 {
-        let _ = silly_quic::udp_send(udp_fd, out_pkt[..written], peer, local);
-        written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
+        var written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
+        while written > 0 {
+            let _ = silly_quic::udp_send(udp_fd, out_pkt[..written], peer, local);
+            written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
+        }
     }
-}
 
 thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
     let provider = silly_quic_provider::QuicEngineVtable {
@@ -139,11 +139,20 @@ thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
     };
     var h3_drain = http3::H3DrainState {
     };
+    let target = H3DispatchTarget {
+        provider: provider,
+        udp_fd: udp_fd,
+        peer: peer,
+        local: local,
+        out_pkt: out_pkt,
+    };
 
     while true {
-        let stop_read = silly_transport::read(silly_transport::Descriptor { fd: stop_fd as i32 }, pkt[..1]);
+        let stop_read = silly_transport::read(silly_transport::Descriptor {
+            fd: stop_fd as i32
+        }, pkt[..1]);
         if stop_read.status != silly_transport::IoStatus.WouldBlock {
-            h3_dispatch_goaway(conn_entry, h3_session, h3_drain, provider, udp_fd, peer, local, out_pkt);
+            h3_dispatch_goaway(conn_entry, h3_session, h3_drain, target);
             break;
         }
         var did_work = false;
@@ -153,32 +162,36 @@ thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
             let cid = silly_quic_provider::provider_recv(provider, pkt[..n], peer, local);
             if cid > 0 {
                 last_conn_id = cid;
-                h3_flush_conn_pkts(udp_fd, provider, cid, peer, local, out_pkt);
+                h3_flush_conn_pkts(target, cid);
             }
             var ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             while ev > 0 {
                 last_conn_id = ev_meta[0];
                 if ev == silly_quic::QUIC_EV_CONN_OPEN {
-                    h3_dispatch_conn_open(conn_entry, h3_session, provider, udp_fd, last_conn_id, peer, local, out_pkt);
+                    let io = H3IoTarget {
+                        provider: provider,
+                        udp_fd: udp_fd,
+                        conn_id: last_conn_id,
+                    };
+                    h3_dispatch_conn_open(conn_entry, h3_session, io, peer, local, out_pkt);
                 } else if ev == silly_quic::QUIC_EV_CONN_CLOSE {
                     if ev_meta[0] == conn_entry.conn_id {
                         conn_entry.active = false;
                     }
                 } else if ev_meta[0] == conn_entry.conn_id {
                     let ev_len = ev_meta[2];
-                    h3_dispatch_stream_event(conn_entry, h3_session, provider, udp_fd, ev, ev_meta[1],
-                        ev_data[..ev_len], peer, local, out_pkt);
+                    h3_dispatch_stream_event(conn_entry, h3_session, target, ev, ev_meta[1], ev_data[..ev_len]);
                 }
                 ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             }
             if last_conn_id > 0 {
-                h3_flush_conn_pkts(udp_fd, provider, last_conn_id, peer, local, out_pkt);
+                h3_flush_conn_pkts(target, last_conn_id);
             }
             n = silly_quic::udp_recv(udp_fd, pkt, peer, local);
         }
         let _ = silly_quic_provider::provider_handle_expiry(provider);
         if conn_entry.active && last_conn_id > 0 {
-            h3_flush_conn_pkts(udp_fd, provider, last_conn_id, peer, local, out_pkt);
+            h3_flush_conn_pkts(target, last_conn_id);
         }
         if !did_work {
             sleep_ms(5);

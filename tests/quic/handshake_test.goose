@@ -1,10 +1,11 @@
 namespace handshake_test;
 
-import quill from "../../vendors/quill";
 import quic from "../../packages/quic";
-import quic.quic;
-import quic.provider;
+import quill from "../../vendors/quill";
 import silly from "../..";
+
+import quic.provider;
+import quic.quic;
 import silly.src.transport.quic_dispatch;
 
 extern fn c_usleep(usec: u32) -> i32 = "usleep";
@@ -81,7 +82,8 @@ fn test_live_handshake_and_events() {
 
     let sid = silly_quic_dispatch::quic_provider_open_uni_stream(p, conn_id);
     assert_true(sid >= 0, "open_uni_stream should succeed");
-    assert_true(silly_quic_dispatch::quic_provider_shutdown_stream(p, conn_id, sid, 0) == 0, "shutdown_stream should succeed");
+    let shut = silly_quic_dispatch::quic_provider_shutdown_stream(p, conn_id, sid, 0);
+    assert_true(shut == 0, "shutdown_stream should succeed");
 
     let cn = silly_quic_dispatch::quic_provider_close_conn(p, conn_id, 0, out_pkt);
     assert_true(cn >= 0, "close_conn should succeed");

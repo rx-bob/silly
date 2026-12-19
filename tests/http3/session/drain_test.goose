@@ -1,7 +1,7 @@
 namespace http3_drain_test;
 
-import quill from "../../vendors/quill";
-import silly from "../..";
+import quill from "../../../vendors/quill";
+import silly from "../../..";
 
 fn::main() {
     http3_drain_test::test_goaway_monotonicity_and_cutoff();
@@ -30,7 +30,6 @@ fn test_goaway_monotonicity_and_cutoff() {
     assert(!rej.ok);
     assert(rej.error_code == http3::H3_ERR_REQUEST_REJECTED);
 
-    // Repeated GOAWAY must be monotone non-increasing
     session.conn.highest_bidi_id = 12;
     let cutoff2 = http3::h3_drain_begin(drain, session, 1100, 5000);
     assert(cutoff2 == 8);
@@ -110,7 +109,9 @@ fn test_alt_svc_toggle() {
     assert(h1_wire == "HTTP/1.1 200 OK\r\nAlt-Svc: h3=\":443\"; ma=86400\r\n\r\n");
 
     let decoded_cfg = http3::http3_config_from_handle(443);
-    assert(decoded_cfg.enabled && decoded_cfg.advertise_alt_svc && decoded_cfg.port == 443);
+    assert(decoded_cfg.enabled);
+    assert(decoded_cfg.advertise_alt_svc);
+    assert(decoded_cfg.port == 443);
     let zero_cfg = http3::http3_config_from_handle(0);
     assert(!zero_cfg.enabled);
 }

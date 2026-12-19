@@ -38,7 +38,8 @@ fn snapshot(p: ControlProjection) -> u8[>..] {
 }
 
 fn trace_control_and_settings(output: u8[>..]&, p: ControlProjection&) {
-    var st = http3_wire::Http3ControlState {};
+    var st = http3_wire::Http3ControlState {
+    };
     let reg = http3_wire::control_register_unidi_stream(st, 2, 0);
     assert(reg.ok);
     p.has_control_stream = st.has_peer_control_stream;
@@ -49,7 +50,12 @@ fn trace_control_and_settings(output: u8[>..]&, p: ControlProjection&) {
     assert(!dup_ctrl.ok);
     p.duplicate_control_stream_rejected = !dup_ctrl.ok;
     p.last_error = dup_ctrl.error_code as i64;
-    format(output, "recv_duplicate_control_stream\t{\"name\":\"recv_duplicate_control_stream\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "recv_duplicate_control_stream\t{\"name\":\"recv_duplicate_control_stream\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
 
     let push_res = http3_wire::control_register_unidi_stream(st, 10, 1);
     assert(!push_res.ok);
@@ -72,14 +78,20 @@ fn trace_control_and_settings(output: u8[>..]&, p: ControlProjection&) {
 }
 
 fn trace_frames_and_qpack(output: u8[>..]&, p: ControlProjection&) {
-    var fresh = http3_wire::Http3ControlState {};
+    var fresh = http3_wire::Http3ControlState {
+    };
     let _ = http3_wire::control_register_unidi_stream(fresh, 2, 0);
     let goaway_payload: u8[1] = [0x00];
     let r3 = http3_wire::control_on_frame(fresh, 7, goaway_payload[0..1]);
     assert(!r3.ok);
     p.missing_settings_rejected = !r3.ok;
     p.last_error = r3.error_code as i64;
-    format(output, "recv_frame_before_settings\t{\"name\":\"recv_frame_before_settings\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "recv_frame_before_settings\t{\"name\":\"recv_frame_before_settings\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
 
     let h2_payload: u8[2] = [0x02, 0x00];
     let r4 = http3_wire::decode_settings_payload(h2_payload[0..2]);
@@ -93,7 +105,12 @@ fn trace_frames_and_qpack(output: u8[>..]&, p: ControlProjection&) {
     assert(r5.status != http3_wire::VarintStatus.Ok);
     p.non_canonical_varint_rejected = r5.status != http3_wire::VarintStatus.Ok;
     p.last_error = 262;
-    format(output, "recv_non_canonical_varint\t{\"name\":\"recv_non_canonical_varint\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "recv_non_canonical_varint\t{\"name\":\"recv_non_canonical_varint\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
 
     var dec = http3_wire::frame_decoder_new(4096);
     let grease_bytes: u8[2] = [0x21, 0x00];
@@ -114,7 +131,11 @@ fn trace_frames_and_qpack(output: u8[>..]&, p: ControlProjection&) {
     let fs_ok = http3_wire::check_field_section_size(20000, 16384);
     assert(!fs_ok);
     p.field_section_ok = fs_ok;
-    p.last_error = if fs_ok { 0 } else { 268 };
+    p.last_error = if fs_ok {
+        0
+    } else {
+        268
+    };
     format(output, "recv_field_section\t{\"name\":\"recv_field_section\",\"args\":[false]}\t", snapshot(p), "\n");
 }
 

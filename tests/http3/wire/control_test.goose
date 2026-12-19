@@ -1,10 +1,11 @@
 namespace wire_control_test;
 
-import quill from "../../vendors/quill";
-import silly from "../..";
+import quill from "../../../vendors/quill";
+import silly from "../../..";
 
 fn test_missing_settings_first_frame() {
-    var state = http3_wire::Http3ControlState {};
+    var state = http3_wire::Http3ControlState {
+    };
     let empty: u8[0] = [];
     let res = http3_wire::control_on_frame(state, http3_wire::FRAME_GOAWAY, empty[0..0]);
     assert(!res.ok);
@@ -12,7 +13,8 @@ fn test_missing_settings_first_frame() {
 }
 
 fn test_second_settings_rejected() {
-    var state = http3_wire::Http3ControlState {};
+    var state = http3_wire::Http3ControlState {
+    };
     let empty: u8[0] = [];
     let r1 = http3_wire::control_on_frame(state, http3_wire::FRAME_SETTINGS, empty[0..0]);
     assert(r1.ok);
@@ -22,7 +24,8 @@ fn test_second_settings_rejected() {
 }
 
 fn test_disallowed_frames_on_control() {
-    var state = http3_wire::Http3ControlState {};
+    var state = http3_wire::Http3ControlState {
+    };
     let empty: u8[0] = [];
     assert(http3_wire::control_on_frame(state, http3_wire::FRAME_SETTINGS, empty[0..0]).ok);
 
@@ -41,7 +44,8 @@ fn test_disallowed_frames_on_control() {
 }
 
 fn test_unidi_stream_rules_and_critical_close() {
-    var state = http3_wire::Http3ControlState {};
+    var state = http3_wire::Http3ControlState {
+    };
 
     assert(http3_wire::control_register_unidi_stream(state, 2, http3_wire::STREAM_CONTROL).ok);
     let dup_ctrl = http3_wire::control_register_unidi_stream(state, 6, http3_wire::STREAM_CONTROL);
@@ -58,10 +62,8 @@ fn test_unidi_stream_rules_and_critical_close() {
     assert(http3_wire::control_register_unidi_stream(state, 22, http3_wire::STREAM_QPACK_DECODER).ok);
     assert(!http3_wire::control_register_unidi_stream(state, 26, http3_wire::STREAM_QPACK_DECODER).ok);
 
-    // Non-critical stream close is ok
     assert(http3_wire::control_on_stream_close(state, 99).ok);
 
-    // Critical stream close yields H3_CLOSED_CRITICAL_STREAM
     let close_ctrl = http3_wire::control_on_stream_close(state, 2);
     assert(!close_ctrl.ok);
     assert(close_ctrl.error_code == http3_wire::H3_CLOSED_CRITICAL_STREAM);
@@ -72,27 +74,24 @@ fn test_unidi_stream_rules_and_critical_close() {
 }
 
 fn test_goaway_validation_and_monotonicity() {
-    var state = http3_wire::Http3ControlState {};
+    var state = http3_wire::Http3ControlState {
+    };
     let empty: u8[0] = [];
     assert(http3_wire::control_on_frame(state, http3_wire::FRAME_SETTINGS, empty[0..0]).ok);
 
-    // Non-client-bidi ID (e.g. 1) -> H3_ID_ERROR
     let bad_id = http3_wire::encode_varint_bytes(1);
     let r_bad = http3_wire::control_on_frame(state, http3_wire::FRAME_GOAWAY, bad_id[0..bad_id.len]);
     assert(!r_bad.ok);
     assert(r_bad.error_code == http3_wire::H3_ID_ERROR);
 
-    // Valid ID 8
     let id8 = http3_wire::encode_varint_bytes(8);
     assert(http3_wire::control_on_frame(state, http3_wire::FRAME_GOAWAY, id8[0..id8.len]).ok);
 
-    // Increasing ID 12 -> H3_ID_ERROR
     let id12 = http3_wire::encode_varint_bytes(12);
     let r_inc = http3_wire::control_on_frame(state, http3_wire::FRAME_GOAWAY, id12[0..id12.len]);
     assert(!r_inc.ok);
     assert(r_inc.error_code == http3_wire::H3_ID_ERROR);
 
-    // Non-increasing ID 4 -> ok
     let id4 = http3_wire::encode_varint_bytes(4);
     assert(http3_wire::control_on_frame(state, http3_wire::FRAME_GOAWAY, id4[0..id4.len]).ok);
 }

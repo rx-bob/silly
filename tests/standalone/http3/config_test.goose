@@ -1,14 +1,15 @@
-import cli from "../../cmd/silly-server";
-import client from "../../packages/client";
-import quill from "../../vendors/quill";
-import silly from "../..";
+import cli from "../../../cmd/silly-server";
+import client from "../../../packages/client";
+import quill from "../../../vendors/quill";
+import silly from "../../..";
 
 import cli.config;
 import cli.configuration.types;
 import cli.directives;
 
 fn check_paired_tcp_quic() {
-    var cfg = standalone::Config {};
+    var cfg = standalone::Config {
+    };
     let yaml = str(
         "listen:\n",
         "  - type: tcp\n",
@@ -44,7 +45,8 @@ fn check_paired_tcp_quic() {
 }
 
 fn check_quic_only() {
-    var cfg = standalone::Config {};
+    var cfg = standalone::Config {
+    };
     let yaml = str(
         "listen:\n",
         "  type: quic\n",
@@ -68,31 +70,35 @@ fn check_quic_only() {
 }
 
 fn check_quic_errors() {
-    var no_ssl = standalone::Config {};
+    var no_ssl = standalone::Config {
+    };
     let res1 = standalone::parse_config("/site/silly.conf",
         "listen:\n  type: quic\n  port: 443\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n",
         no_ssl);
     assert(!res1.ok);
 
-    var pp_on = standalone::Config {};
+    var pp_on = standalone::Config {
+    };
     let res2 = standalone::parse_config("/site/silly.conf",
         str("listen:\n  type: quic\n  port: 443\n  proxy-protocol: ON\n",
-            "  ssl:\n    certificate-file: c.pem\n    key-file: k.key\n",
-            "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"),
+        "  ssl:\n    certificate-file: c.pem\n    key-file: k.key\n",
+        "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"),
         pp_on);
     assert(!res2.ok);
 
-    var tcp_no_ssl = standalone::Config {};
+    var tcp_no_ssl = standalone::Config {
+    };
     let res3 = standalone::parse_config("/site/silly.conf",
         str("listen:\n  - type: tcp\n    port: 443\n",
-            "  - type: quic\n    port: 443\n    ssl:\n      certificate-file: c.pem\n      key-file: k.key\n",
-            "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"),
+        "  - type: quic\n    port: 443\n    ssl:\n      certificate-file: c.pem\n      key-file: k.key\n",
+        "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"),
         tcp_no_ssl);
     assert(!res3.ok);
 }
 
 fn check_http3_directives() {
-    var cfg = standalone::Config {};
+    var cfg = standalone::Config {
+    };
     let yaml = str(
         "listen: 8080\n",
         "http3-alt-svc: OFF\n",
@@ -110,7 +116,8 @@ fn check_http3_directives() {
     assert(cfg.http3.idle_timeout_ms == 60000);
     assert(cfg.http3.graceful_shutdown_timeout_ms == 1000);
 
-    var bad = standalone::Config {};
+    var bad = standalone::Config {
+    };
     let res_bad = standalone::parse_config("/site/silly.conf",
         "listen: 8080\nhttp3-max-streams: 0\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n",
         bad);

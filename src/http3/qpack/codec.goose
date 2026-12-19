@@ -1,6 +1,6 @@
 namespace http3_qpack;
 
-import.static_table;
+import .static_table;
 import src.http2.hpack.huffman;
 
 let QPACK_DECOMPRESSION_FAILED: u64 = 0x0200;
@@ -193,7 +193,10 @@ fn decode_field_line(
         if !decode_prefix_int(input, pos, 6, idx) {
             return QpackStatus.DecompressionFailed;
         }
-        var entry = QpackStaticEntry { name: "", value: "" };
+        var entry = QpackStaticEntry {
+            name: "",
+            value: ""
+        };
         if !static_table_get(idx as i64, entry) {
             return QpackStatus.DecompressionFailed;
         }
@@ -207,7 +210,10 @@ fn decode_field_line(
         if !decode_prefix_int(input, pos, 4, idx) {
             return QpackStatus.DecompressionFailed;
         }
-        var entry = QpackStaticEntry { name: "", value: "" };
+        var entry = QpackStaticEntry {
+            name: "",
+            value: ""
+        };
         if !static_table_get(idx as i64, entry) {
             return QpackStatus.DecompressionFailed;
         }

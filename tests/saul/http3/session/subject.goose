@@ -60,7 +60,8 @@ fn trace_session_lifecycle(output: u8[>..]&, p: SessionProjection&) {
     p.alt_svc_emitted = true;
     p.allocated_sessions = 1;
 
-    var session = http3::H3ConnectionSession {};
+    var session = http3::H3ConnectionSession {
+    };
     http3::h3_session_init(session, 0, 1, 8, 65536, 16384);
 
     let k0 = http3::h3_session_open_request(session, 4);
@@ -102,7 +103,8 @@ fn trace_session_lifecycle(output: u8[>..]&, p: SessionProjection&) {
     }
     format(output, "reset_primary_stream\t{\"name\":\"reset_primary_stream\",\"args\":[]}\t", snapshot(p), "\n");
 
-    var drain = http3::H3DrainState {};
+    var drain = http3::H3DrainState {
+    };
     http3::h3_drain_begin(drain, session, 1000, 5000);
     let cutoff = drain.goaway_cutoff_id;
     p.goaway_cutoff = cutoff;

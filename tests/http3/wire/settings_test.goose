@@ -1,7 +1,7 @@
 namespace wire_settings_test;
 
-import quill from "../../vendors/quill";
-import silly from "../..";
+import quill from "../../../vendors/quill";
+import silly from "../../..";
 
 fn append_varint(buf: u8[..128]&, value: u64) {
     let enc = http3_wire::encode_varint_bytes(value);
@@ -14,7 +14,6 @@ fn append_varint(buf: u8[..128]&, value: u64) {
 fn test_encode_decode_local_settings() {
     let frame = http3_wire::encode_local_settings(16384);
     assert(frame.len > 2);
-    // Decode frame header using FrameDecoder
     var dec = http3_wire::frame_decoder_new(16384);
     let step = http3_wire::frame_decoder_step(dec, frame[0..frame.len]);
     assert(step.status == http3_wire::FrameDecodeStatus.Frame);
@@ -54,12 +53,10 @@ fn test_reject_duplicate_setting_id() {
 
 fn test_ignore_unknown_and_grease_settings() {
     var payload: u8[..128] = [];
-    // GREASE ID 0x21 + 0x1f = 0x40
     append_varint(payload, 0x40);
     append_varint(payload, 123);
     append_varint(payload, http3_wire::SETTING_MAX_FIELD_SECTION_SIZE);
     append_varint(payload, 32768);
-    // Unknown ID 0x9999
     append_varint(payload, 0x9999);
     append_varint(payload, 1);
 
