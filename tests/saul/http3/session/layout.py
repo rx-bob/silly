@@ -58,13 +58,13 @@ DIR_CAPS = [
     "packages/quic",
     "packages/quic/native",
     "cmd/silly-server/http3",
-    "cmd/silly-server/configuration/http3",
+    "cmd/silly-server/configuration",
     "tests/saul/http3/control",
     "tests/saul/http3/session",
 ]
 
 NEW_GOOSE_FILES = [
-    "cmd/silly-server/configuration/http3/http3.goose",
+    "cmd/silly-server/http3/config.goose",
     "cmd/silly-server/http3/dispatch.goose",
     "cmd/silly-server/http3/runtime.goose",
     "packages/quic/provider.goose",

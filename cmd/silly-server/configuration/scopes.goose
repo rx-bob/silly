@@ -12,7 +12,7 @@ import config;
 import configuration.acme;
 import configuration.extensions;
 import configuration.header_rewrites;
-import configuration.http3.http3;
+import http3.config;
 import configuration.listen;
 import configuration.members;
 import configuration.ocsp;

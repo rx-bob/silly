@@ -1,6 +1,6 @@
 namespace standalone;
 
-import silly from "../../../..";
+import silly from "../../..";
 
 import config;
 import configuration.members;
