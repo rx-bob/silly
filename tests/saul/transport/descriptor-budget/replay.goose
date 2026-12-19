@@ -1,6 +1,7 @@
 import cli from "../../../../cmd/silly-server";
 import client from "../../../../packages/client";
 import observations from "../../observations";
+import quic from "../../../../packages/quic";
 import quill from "../../../../vendors/quill";
 import saul from "../../../../../saul.goose";
 import silly from "../../../..";
