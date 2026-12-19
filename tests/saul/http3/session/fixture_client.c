@@ -254,6 +254,16 @@ int send_raw_stream(h3_cli_t *c, int64_t sid, const uint8_t *data, size_t len, i
 }
 
 void cli_free(h3_cli_t *c) {
+    if (c->conn && !c->closed && c->fd >= 0) {
+        uint8_t buf[1280];
+        ngtcp2_path_storage ps;
+        ngtcp2_ccerr ccerr;
+        ngtcp2_path_storage_zero(&ps);
+        ngtcp2_ccerr_default(&ccerr);
+        ngtcp2_ssize n = ngtcp2_conn_write_connection_close(
+            c->conn, &ps.path, NULL, buf, sizeof(buf), &ccerr, now_ns());
+        if (n > 0) send(c->fd, buf, (size_t)n, 0);
+    }
     if (c->h3) nghttp3_conn_del(c->h3); if (c->conn) ngtcp2_conn_del(c->conn);
     if (c->ossl) ngtcp2_crypto_ossl_ctx_del(c->ossl); if (c->ssl) SSL_free(c->ssl);
     if (c->ssl_ctx) SSL_CTX_free(c->ssl_ctx); if (c->fd >= 0) close(c->fd);

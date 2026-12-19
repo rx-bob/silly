@@ -174,6 +174,7 @@ int64_t silly_quic_engine_new(QuicConstBytes cert_path, QuicConstBytes key_path,
     }
     SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION);
     SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION);
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
     SSL_CTX_set_alpn_select_cb(ctx, alpn_select_cb, NULL);
 
     if (SSL_CTX_use_certificate_chain_file(ctx, cert_buf) != 1 ||
