@@ -161,8 +161,10 @@ thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
                 if ev == silly_quic::QUIC_EV_CONN_OPEN {
                     h3_dispatch_conn_open(conn_entry, h3_session, provider, udp_fd, last_conn_id, peer, local, out_pkt);
                 } else if ev == silly_quic::QUIC_EV_CONN_CLOSE {
-                    conn_entry.active = false;
-                } else {
+                    if ev_meta[0] == conn_entry.conn_id {
+                        conn_entry.active = false;
+                    }
+                } else if ev_meta[0] == conn_entry.conn_id {
                     let ev_len = ev_meta[2];
                     h3_dispatch_stream_event(conn_entry, h3_session, provider, udp_fd, ev, ev_meta[1],
                         ev_data[..ev_len], peer, local, out_pkt);
@@ -175,6 +177,9 @@ thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
             n = silly_quic::udp_recv(udp_fd, pkt, peer, local);
         }
         let _ = silly_quic_provider::provider_handle_expiry(provider);
+        if conn_entry.active && last_conn_id > 0 {
+            h3_flush_conn_pkts(udp_fd, provider, last_conn_id, peer, local, out_pkt);
+        }
         if !did_work {
             sleep_ms(5);
         }

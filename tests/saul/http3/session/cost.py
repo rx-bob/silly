@@ -375,8 +375,8 @@ def run_h3_soak_and_drain(cand_bin: Path, cert: Path, key: Path, tmp: Path) -> N
     try:
         wait_tcp(port)
         time.sleep(0.2)
-        # Warm up 160 cycles (>128 QuicConn slots) before baseline RSS
-        for idx in range(160):
+        # Warm up 256 cycles (2x 128 QuicConn slots) before baseline RSS
+        for idx in range(256):
             for attempt in range(5):
                 r = subprocess.run([str(fixture_bin), "127.0.0.1", str(port), "positive"],
                                    capture_output=True, text=True)
