@@ -69,9 +69,10 @@ fn descriptor_budget(
     unix: bool,
     executor: silly::FileExecutorOptions,
     process: i64 = 0,
+    quic_listeners: i64 = 0,
 ) -> DescriptorBudget {
     if !silly::stream_poll_capacity_valid(connections, listeners)
-        || roots < 0 || process < 0 || executor.capacity <= 0 || executor.workers <= 0 {
+        || roots < 0 || process < 0 || quic_listeners < 0 || executor.capacity <= 0 || executor.workers <= 0 {
         return DescriptorBudget {
         };
     }
@@ -80,8 +81,8 @@ fn descriptor_budget(
     if unix {
         parent = 1;
     }
-    let terms: i64[8] = [roots, connections, listeners, parent, 4, executor.capacity,
-        2 * (executor.workers as i64), process];
+    let terms: i64[9] = [roots, connections, listeners, parent, 4, executor.capacity,
+        2 * (executor.workers as i64), process, quic_listeners];
     for term in terms {
         if term > DESCRIPTOR_DOMAIN - total {
             return DescriptorBudget {

@@ -1,0 +1,182 @@
+namespace standalone;
+
+import quic from "../../../packages/quic";
+import silly from "../../..";
+
+import os;
+import std;
+
+import prepare;
+import quic.provider;
+import http3.dispatch;
+
+struct QuicRuntime {
+    active: bool = false,
+    udp_fd: i64 = -1,
+    provider: silly_quic_provider::QuicEngineVtable = silly_quic_provider::QuicEngineVtable {
+        handle: 0,
+    },
+    port: i64 = 0,
+}
+
+fn quic_bind_address(prepared: PreparedSite&) -> u8[>..] {
+    if prepared.has_address && prepared.address.len > 0 {
+        return str(prepared.address, ":", prepared.port);
+    }
+    return str("0.0.0.0:", prepared.port);
+}
+
+fn fill_configured_v4(buf: u8[:], has_address: bool, address: const u8[:], port: u16) {
+    for i in 20 {
+        buf[i] = 0;
+    }
+    buf[1] = 2;
+    buf[2] = ((port >> 8) & 0xff) as u8;
+    buf[3] = (port & 0xff) as u8;
+    if !has_address || address.len == 0 || address == "0.0.0.0" {
+        return;
+    }
+    if address == "127.0.0.1" {
+        silly_quic::fill_loopback_v4(buf, port);
+        return;
+    }
+    var octets: u8[4] = [0; 4];
+    var idx: i64 = 0;
+    var val: i64 = 0;
+    for ch in address {
+        if ch == '.' {
+            if idx < 3 {
+                octets[idx] = val as u8;
+                idx = idx + 1;
+                val = 0;
+            }
+        } else if ch >= '0' && ch <= '9' {
+            val = val * 10 + (ch - '0');
+        }
+    }
+    octets[idx] = val as u8;
+    for i in 4 {
+        buf[4 + i] = octets[i];
+    }
+}
+
+fn quic_runtime_start(path: const u8[:], prepared: PreparedSite&) -> QuicRuntime {
+    if !prepared.quic_enabled {
+        return QuicRuntime {
+        };
+    }
+    var addr_buf: u8[20] = [0; 20];
+    fill_configured_v4(addr_buf, prepared.has_address, prepared.address, prepared.port as u16);
+    let udp_fd = silly_quic::udp_open(addr_buf);
+    if udp_fd < 0 {
+        write_stderr(str(path, ": quic: udp_open failed on port ", prepared.port, " (error ", udp_fd, ")\n"));
+        return QuicRuntime {
+        };
+    }
+    let provider = silly_quic_provider::provider_create(
+        prepared.tls_chain_path, prepared.tls_key_path, prepared.max_connections);
+    if !silly_quic_provider::provider_is_valid(provider) {
+        let _ = silly_quic::udp_close(udp_fd);
+        write_stderr(str(path, ": quic: TLS/QUIC provider initialization failed\n"));
+        return QuicRuntime {
+        };
+    }
+    let bound_port = silly_quic::udp_port(udp_fd);
+    return QuicRuntime {
+        active: true,
+        udp_fd: udp_fd,
+        provider: provider,
+        port: bound_port,
+    };
+}
+
+fn quic_runtime_check(path: const u8[:], prepared: PreparedSite&) -> bool {
+    if !prepared.quic_enabled {
+        return true;
+    }
+    var rt = quic_runtime_start(path, prepared);
+    if !rt.active {
+        return false;
+    }
+    quic_runtime_stop(rt);
+    return true;
+}
+
+fn quic_runtime_stop(rt: QuicRuntime&) {
+    if rt.udp_fd >= 0 {
+        let _ = silly_quic::udp_close(rt.udp_fd);
+        rt.udp_fd = -1;
+    }
+    if silly_quic_provider::provider_is_valid(rt.provider) {
+        rt.provider = silly_quic_provider::provider_destroy(rt.provider);
+    }
+    rt.active = false;
+}
+
+fn quic_runtime_flush_conn(udp_fd: i64, provider: silly_quic_provider::QuicEngineVtable,
+    conn_id: i64, peer: const u8[:], local: const u8[:], out_pkt: u8[:]) {
+    var written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
+    while written > 0 {
+        let _ = silly_quic::udp_send(udp_fd, out_pkt[..written], peer, local);
+        written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
+    }
+}
+
+thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
+    let provider = silly_quic_provider::QuicEngineVtable {
+        handle: provider_handle,
+    };
+    var pkt: u8[2048] = [0; 2048];
+    var out_pkt: u8[2048] = [0; 2048];
+    var peer: u8[20] = [0; 20];
+    var local: u8[20] = [0; 20];
+    var ev_data: u8[4096] = [0; 4096];
+    var ev_meta: i64[8] = [0; 8];
+    var last_conn_id: i64 = 0;
+    var conn_entry = H3ConnEntry {
+    };
+    var h3_session = http3::H3ConnectionSession {
+    };
+    var h3_drain = http3::H3DrainState {
+    };
+
+    while true {
+        let stop_read = silly_transport::read(silly_transport::Descriptor { fd: stop_fd as i32 }, pkt[..1]);
+        if stop_read.status != silly_transport::IoStatus.WouldBlock {
+            h3_dispatch_goaway(conn_entry, h3_session, h3_drain, provider, udp_fd, peer, local, out_pkt);
+            break;
+        }
+        var did_work = false;
+        var n = silly_quic::udp_recv(udp_fd, pkt, peer, local);
+        while n > 0 {
+            did_work = true;
+            let cid = silly_quic_provider::provider_recv(provider, pkt[..n], peer, local);
+            if cid > 0 {
+                last_conn_id = cid;
+                h3_flush_conn_pkts(udp_fd, provider, cid, peer, local, out_pkt);
+            }
+            var ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
+            while ev > 0 {
+                last_conn_id = ev_meta[1];
+                if ev == silly_quic::QUIC_EV_CONN_OPEN {
+                    h3_dispatch_conn_open(conn_entry, h3_session, provider, udp_fd, last_conn_id, peer, local, out_pkt);
+                } else if ev == silly_quic::QUIC_EV_CONN_CLOSE {
+                    conn_entry.active = false;
+                } else {
+                    let ev_len = ev_meta[3];
+                    h3_dispatch_stream_event(conn_entry, h3_session, provider, udp_fd, ev, ev_meta[2],
+                        ev_data[..ev_len], peer, local, out_pkt);
+                }
+                ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
+            }
+            if last_conn_id > 0 {
+                h3_flush_conn_pkts(udp_fd, provider, last_conn_id, peer, local, out_pkt);
+            }
+            n = silly_quic::udp_recv(udp_fd, pkt, peer, local);
+        }
+        let _ = silly_quic_provider::provider_handle_expiry(provider);
+        if !did_work {
+            sleep_ms(5);
+        }
+    }
+}

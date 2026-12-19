@@ -203,8 +203,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     if tunnel_accept.selected && tunnel_accept.status == 101 {
         response.status = 101;
     }
-    let error = stage_application_reply(driver, connection, buffers, response, wire_options,
-        options.response_head_bytes_max);
+    let error = stage_application_reply(driver, connection, buffers, response, wire_options, options.response_head_bytes_max, options.http3_config);
     if error != ResponseError.None {
         release_tunnel_accept(tunnel_accept);
         return serialization_failure(error);

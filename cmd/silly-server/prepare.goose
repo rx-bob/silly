@@ -60,6 +60,9 @@ root struct PreparedSite {
     acme_version: i64 = 0,
     acme_candidate_version: i64 = -1,
     listen_kind: ListenKind = ListenKind.Tcp,
+    quic_enabled: bool = false,
+    http3: Http3Settings = Http3Settings {
+    },
     proxy_protocol: bool = false,
     unix_path: u8[..UNIX_PATH_STORAGE] = [],
     unix_owner: u8[..ACCOUNT_NAME_BYTES_MAX] = [],
@@ -149,7 +152,7 @@ fn prepare_failure_at(config: Config&, mark: ConfigMark, message: const u8[:], s
     return failure;
 }
 
-fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
+fn site_options(prepared: PreparedSite&, quic_port: i64 = 0) -> silly::ServerOptions {
     let defaults = silly::ServerOptions {
     };
     var accepts_per_turn = defaults.accepts_per_turn;
@@ -169,6 +172,11 @@ fn site_options(prepared: PreparedSite&) -> silly::ServerOptions {
         port: prepared.port,
         connections_max: prepared.max_connections,
         accepts_per_turn: accepts_per_turn,
+        http3_config: if prepared.quic_enabled && prepared.http3.alt_svc {
+            if quic_port > 0 { quic_port } else { prepared.port }
+        } else {
+            0
+        },
         ..
     };
     configure_site_protocols(options, prepared.proxy_actions > 0, prepared.tls_context.handle != 0,
@@ -197,26 +205,29 @@ fn configured_descriptor_budget(
     listeners: i64,
     unix: bool,
     executor: silly::FileExecutorOptions,
-    process: i64 = 0
+    process: i64 = 0,
+    quic_listeners: i64 = 0
 ) -> DescriptorBudget {
     if !server_options_valid_for_listeners(options, listeners) {
         return DescriptorBudget {
         };
     }
-    return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process);
+    return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process, quic_listeners);
 }
 
 fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool,
     inherited: i64 = 0) -> PrepareResult {
         let unix = config.listen_kind == ListenKind.Unix;
         let listeners = listener_budget(unix, config.has_address, config.address);
+        let quic_listeners: i64 = if config.quic_enabled { 1 } else { 0 };
         let roots = config.actions.len - config.proxy_actions;
         let site_opts = static_site_options(prepared, config);
         var budget = configured_descriptor_budget(site_opts, roots,
             listeners, unix, prepared.executor_options, process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
             + backend_descriptor_count(config)
-            + (if site_opts.tunnel.enabled { site_opts.tunnel.max_tunnels } else { 0 }));
+            + (if site_opts.tunnel.enabled { site_opts.tunnel.max_tunnels } else { 0 }),
+            quic_listeners);
         if inherited > 0 {
             budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
                 prepared.ticket_inherited);
@@ -337,6 +348,8 @@ fn prepare_runtime_settings(prepared: PreparedSite&, config: Config&) {
     prepared.tls_key_path = config.tls_key_path;
     prepared.listen_origin = prepare_failure_at(config, config.listen_mark, "");
     prepared.port = config.port;
+    prepared.quic_enabled = config.quic_enabled;
+    prepared.http3 = config.http3;
 }
 
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {

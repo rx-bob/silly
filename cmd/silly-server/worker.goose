@@ -20,6 +20,7 @@ import pid_file;
 import prepare;
 import privilege;
 import privilege_gate;
+import http3.runtime;
 import shutdown;
 import silly.src.files.static.static_extensions;
 import site;
@@ -284,9 +285,44 @@ fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
     return served;
 }
 
+fn start_quic_worker(path: const u8[:], prepared: PreparedSite&, quic_rt: QuicRuntime&,
+    quic_stop_reader: silly_transport::Descriptor&, quic_stop_writer: silly_transport::Descriptor&) -> bool {
+    quic_rt = quic_runtime_start(path, prepared);
+    if !quic_rt.active {
+        return false;
+    }
+    let quic_stop = silly_transport::wake_pair();
+    if quic_stop.status != silly_transport::IoStatus.Ready {
+        quic_runtime_stop(quic_rt);
+        worker_error(path, "quic wake pair failed", quic_stop.error);
+        return false;
+    }
+    quic_stop_reader = quic_stop.reader;
+    quic_stop_writer = quic_stop.writer;
+    return true;
+}
+
 fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, wake: silly_transport::Descriptor, managed: bool = false) -> bool {
-    let options = site_options(prepared);
+    var quic_rt = QuicRuntime {
+    };
+    var quic_stop_reader = silly_transport::Descriptor {
+    };
+    var quic_stop_writer = silly_transport::Descriptor {
+    };
+    var quic_thread_active = false;
+    if prepared.quic_enabled {
+        if !start_quic_worker(path, prepared, quic_rt, quic_stop_reader, quic_stop_writer) {
+            return false;
+        }
+        quic_thread_active = true;
+    }
+    let quic_thread = if quic_thread_active {
+        thread_spawn(quic_runtime_loop, quic_rt.udp_fd, quic_rt.provider.handle, quic_stop_reader.fd)
+    } else {
+        0
+    };
+    let options = site_options(prepared, quic_rt.port);
     fn site_media(state: silly::StaticTransfer&) {
         if state.mount.extension_count == 0 {
             silly::default_static_media(state);
@@ -321,6 +357,12 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
             options, activation.listeners, wake, managed, plan, prepared.app,
             handle_mixed_site, mixed_step, site_lifecycle)
     };
+    if quic_thread_active {
+        let _ = silly_transport::close(quic_stop_writer);
+        let _ = thread_wait(quic_thread);
+        let _ = silly_transport::close(quic_stop_reader);
+        quic_runtime_stop(quic_rt);
+    }
     if !result.ok {
         worker_error(path, result.message, result.system_error);
     }
