@@ -1,0 +1,125 @@
+import cli from "../../cmd/silly-server";
+import client from "../../packages/client";
+import quill from "../../vendors/quill";
+import silly from "../..";
+
+import cli.config;
+import cli.configuration.types;
+import cli.directives;
+
+fn check_paired_tcp_quic() {
+    var cfg = standalone::Config {};
+    let yaml = str(
+        "listen:\n",
+        "  - type: tcp\n",
+        "    host: 0.0.0.0\n",
+        "    port: 443\n",
+        "    ssl:\n",
+        "      certificate-file: server.pem\n",
+        "      key-file: server.key\n",
+        "  - type: quic\n",
+        "    host: 0.0.0.0\n",
+        "    port: 443\n",
+        "    ssl:\n",
+        "      certificate-file: server.pem\n",
+        "      key-file: server.key\n",
+        "hosts:\n",
+        "  example.test:\n",
+        "    paths:\n",
+        "      /:\n",
+        "        file.dir: ./public\n"
+    );
+    let res = standalone::parse_config("/site/silly.conf", yaml, cfg);
+    assert(res.ok);
+    assert(cfg.listen_kind == standalone::ListenKind.Tcp);
+    assert(cfg.port == 443);
+    assert(cfg.tls_enabled);
+    assert(cfg.quic_enabled);
+    assert(cfg.quic_port == 443);
+    assert(cfg.http3.alt_svc);
+    assert(cfg.http3.max_field_section_size == 16384);
+    assert(cfg.http3.max_streams == 100);
+    assert(cfg.http3.idle_timeout_ms == 30000);
+    assert(cfg.http3.graceful_shutdown_timeout_ms == 5000);
+}
+
+fn check_quic_only() {
+    var cfg = standalone::Config {};
+    let yaml = str(
+        "listen:\n",
+        "  type: quic\n",
+        "  host: 127.0.0.1\n",
+        "  port: 8443\n",
+        "  ssl:\n",
+        "    certificate-file: server.pem\n",
+        "    key-file: server.key\n",
+        "hosts:\n",
+        "  example.test:\n",
+        "    paths:\n",
+        "      /:\n",
+        "        file.dir: ./public\n"
+    );
+    let res = standalone::parse_config("/site/silly.conf", yaml, cfg);
+    assert(res.ok);
+    assert(cfg.listen_kind == standalone::ListenKind.Quic);
+    assert(cfg.quic_enabled);
+    assert(cfg.quic_port == 8443);
+    assert(!cfg.http3.alt_svc);
+}
+
+fn check_quic_errors() {
+    var no_ssl = standalone::Config {};
+    let res1 = standalone::parse_config("/site/silly.conf",
+        "listen:\n  type: quic\n  port: 443\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n",
+        no_ssl);
+    assert(!res1.ok);
+
+    var pp_on = standalone::Config {};
+    let res2 = standalone::parse_config("/site/silly.conf",
+        str("listen:\n  type: quic\n  port: 443\n  proxy-protocol: ON\n",
+            "  ssl:\n    certificate-file: c.pem\n    key-file: k.key\n",
+            "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"),
+        pp_on);
+    assert(!res2.ok);
+
+    var tcp_no_ssl = standalone::Config {};
+    let res3 = standalone::parse_config("/site/silly.conf",
+        str("listen:\n  - type: tcp\n    port: 443\n",
+            "  - type: quic\n    port: 443\n    ssl:\n      certificate-file: c.pem\n      key-file: k.key\n",
+            "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"),
+        tcp_no_ssl);
+    assert(!res3.ok);
+}
+
+fn check_http3_directives() {
+    var cfg = standalone::Config {};
+    let yaml = str(
+        "listen: 8080\n",
+        "http3-alt-svc: OFF\n",
+        "http3-max-field-section-size: 32768\n",
+        "http3-max-streams: 200\n",
+        "http3-idle-timeout: 60000\n",
+        "http3-graceful-shutdown-timeout: 1000\n",
+        "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"
+    );
+    let res = standalone::parse_config("/site/silly.conf", yaml, cfg);
+    assert(res.ok);
+    assert(!cfg.http3.alt_svc);
+    assert(cfg.http3.max_field_section_size == 32768);
+    assert(cfg.http3.max_streams == 200);
+    assert(cfg.http3.idle_timeout_ms == 60000);
+    assert(cfg.http3.graceful_shutdown_timeout_ms == 1000);
+
+    var bad = standalone::Config {};
+    let res_bad = standalone::parse_config("/site/silly.conf",
+        "listen: 8080\nhttp3-max-streams: 0\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n",
+        bad);
+    assert(!res_bad.ok);
+}
+
+fn::main() {
+    check_paired_tcp_quic();
+    check_quic_only();
+    check_quic_errors();
+    check_http3_directives();
+}

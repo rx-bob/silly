@@ -12,6 +12,7 @@ import config;
 import configuration.acme;
 import configuration.extensions;
 import configuration.header_rewrites;
+import configuration.http3.http3;
 import configuration.listen;
 import configuration.members;
 import configuration.ocsp;
@@ -424,7 +425,8 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
         || !read_acme(doc, config.acme, result)
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)
         || !read_ticket_settings(doc, config.tickets, result)
-        || !read_ocsp_cap(doc, config, result) {
+        || !read_ocsp_cap(doc, config, result)
+        || !read_http3_settings(doc, config.http3, result) {
             return result;
     }
     let listener = member(doc, doc.root, "listen");
@@ -433,6 +435,10 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     };
     if listener >= 0 && !merge_listener(doc, listener, config, global_host, result) {
         return result;
+    }
+    if !config.http3.alt_svc_explicit {
+        config.http3.alt_svc = config.quic_enabled && config.tls_enabled
+            && config.listen_kind == ListenKind.Tcp && config.port == config.quic_port;
     }
     let max_connections = member(doc, doc.root, "max-connections");
     if max_connections >= 0 {

@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[56] = [
+const DIRECTIVES: DirectiveEntry[61] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -110,9 +110,34 @@ const DIRECTIVES: DirectiveEntry[56] = [
         shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
+        name: "http3-alt-svc",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-graceful-shutdown-timeout",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-idle-timeout",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-max-field-section-size",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-max-streams",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "listen",
         scopes: [DirectiveScope.Global, DirectiveScope.Host],
-        shapes: [YamlKind.Scalar, YamlKind.Mapping]
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
     },
     DirectiveEntry {
         name: "max-connections",
