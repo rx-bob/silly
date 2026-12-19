@@ -1,0 +1,78 @@
+require "LAWS"
+
+implement Http3Control
+  def init() : StepResult(Http3Control)
+    StepResult.accepted(Http3Control.new(
+      has_control_stream: false,
+      settings_received: false,
+      duplicate_control_stream_rejected: false,
+      push_rejected: false,
+      duplicate_settings_rejected: false,
+      missing_settings_rejected: false,
+      h2_setting_rejected: false,
+      non_canonical_varint_rejected: false,
+      grease_skipped: false,
+      qpack_dynamic_rejected: false,
+      field_section_ok: true,
+      last_error: 0
+    ))
+  end
+
+  on open_control() do
+    self.with(has_control_stream: true, last_error: 0)
+  end
+
+  on recv_duplicate_control_stream() do
+    self.with(duplicate_control_stream_rejected: true, last_error: 259)
+  end
+
+  on recv_push() do
+    self.with(push_rejected: true, last_error: 259)
+  end
+
+  on recv_settings() do
+    self.with(settings_received: true, last_error: 0)
+  end
+
+  on recv_duplicate_settings() do
+    self.with(duplicate_settings_rejected: true, last_error: 261)
+  end
+
+  on recv_frame_before_settings() do
+    self.with(missing_settings_rejected: true, last_error: 266)
+  end
+
+  on recv_h2_setting() do
+    self.with(h2_setting_rejected: true, last_error: 265)
+  end
+
+  on recv_non_canonical_varint() do
+    self.with(non_canonical_varint_rejected: true, last_error: 262)
+  end
+
+  on recv_grease_frame() do
+    self.with(grease_skipped: true, last_error: 0)
+  end
+
+  on recv_qpack_dynamic_ref() do
+    self.with(qpack_dynamic_rejected: true, last_error: 512)
+  end
+
+  on recv_field_section(within_limit: Bool) do
+    if within_limit
+      self.with(field_section_ok: true, last_error: 0)
+    else
+      self.with(field_section_ok: false, last_error: 268)
+    end
+  end
+end
+
+proof :first_control_frame_must_be_settings do qed end
+proof :duplicate_control_stream_rejected do qed end
+proof :push_rejected do qed end
+proof :duplicate_settings_rejected do qed end
+proof :forbidden_h2_settings_rejected do qed end
+proof :non_canonical_varint_rejected do qed end
+proof :unknown_grease_frame_skipped do qed end
+proof :qpack_dynamic_ref_rejected_at_zero_cap do qed end
+proof :field_section_limit_enforced do qed end

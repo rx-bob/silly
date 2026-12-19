@@ -1,0 +1,91 @@
+# HTTP/3 Control Stream, Settings, Varint, GREASE, and Baseline QPACK Contract.
+machine Http3Control
+  field has_control_stream: Bool
+  field settings_received: Bool
+  field duplicate_control_stream_rejected: Bool
+  field push_rejected: Bool
+  field duplicate_settings_rejected: Bool
+  field missing_settings_rejected: Bool
+  field h2_setting_rejected: Bool
+  field non_canonical_varint_rejected: Bool
+  field grease_skipped: Bool
+  field qpack_dynamic_rejected: Bool
+  field field_section_ok: Bool
+  field last_error: Nat
+
+  init()
+  action open_control()
+  action recv_duplicate_control_stream()
+  action recv_push()
+  action recv_settings()
+  action recv_duplicate_settings()
+  action recv_frame_before_settings()
+  action recv_h2_setting()
+  action recv_non_canonical_varint()
+  action recv_grease_frame()
+  action recv_qpack_dynamic_ref()
+  action recv_field_section(within_limit: Bool)
+
+  law :first_control_frame_must_be_settings do
+    case Http3Control.new(has_control_stream: true, settings_received: false, duplicate_control_stream_rejected: false, push_rejected: false, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_frame_before_settings()
+    when StepResult.accepted(n) then n.missing_settings_rejected and n.last_error == 266
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :duplicate_control_stream_rejected do
+    case Http3Control.new(has_control_stream: true, settings_received: false, duplicate_control_stream_rejected: false, push_rejected: false, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_duplicate_control_stream()
+    when StepResult.accepted(n) then n.duplicate_control_stream_rejected and n.last_error == 259
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :push_rejected do
+    case Http3Control.new(has_control_stream: true, settings_received: false, duplicate_control_stream_rejected: false, push_rejected: false, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_push()
+    when StepResult.accepted(n) then n.push_rejected and n.last_error == 259
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :duplicate_settings_rejected do
+    case Http3Control.new(has_control_stream: true, settings_received: true, duplicate_control_stream_rejected: true, push_rejected: true, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_duplicate_settings()
+    when StepResult.accepted(n) then n.duplicate_settings_rejected and n.last_error == 261
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :forbidden_h2_settings_rejected do
+    case Http3Control.new(has_control_stream: true, settings_received: false, duplicate_control_stream_rejected: true, push_rejected: true, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_h2_setting()
+    when StepResult.accepted(n) then n.h2_setting_rejected and n.last_error == 265
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_canonical_varint_rejected do
+    case Http3Control.new(has_control_stream: true, settings_received: true, duplicate_control_stream_rejected: true, push_rejected: true, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_non_canonical_varint()
+    when StepResult.accepted(n) then n.non_canonical_varint_rejected and n.last_error == 262
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unknown_grease_frame_skipped do
+    case Http3Control.new(has_control_stream: true, settings_received: true, duplicate_control_stream_rejected: true, push_rejected: true, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_grease_frame()
+    when StepResult.accepted(n) then n.grease_skipped and n.last_error == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :qpack_dynamic_ref_rejected_at_zero_cap do
+    case Http3Control.new(has_control_stream: true, settings_received: true, duplicate_control_stream_rejected: true, push_rejected: true, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_qpack_dynamic_ref()
+    when StepResult.accepted(n) then n.qpack_dynamic_rejected and n.last_error == 512
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :field_section_limit_enforced do
+    case Http3Control.new(has_control_stream: true, settings_received: true, duplicate_control_stream_rejected: true, push_rejected: true, duplicate_settings_rejected: false, missing_settings_rejected: false, h2_setting_rejected: false, non_canonical_varint_rejected: false, grease_skipped: false, qpack_dynamic_rejected: false, field_section_ok: true, last_error: 0).recv_field_section(false)
+    when StepResult.accepted(n) then not n.field_section_ok and n.last_error == 268
+    when StepResult.rejected(_) then false
+    end
+  end
+end
