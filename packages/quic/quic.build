@@ -1,0 +1,2 @@
+c_sources = ["native/quic_udp.c"];
+c_libs = ["ngtcp2", "ngtcp2_crypto_ossl", "ssl", "crypto"];
