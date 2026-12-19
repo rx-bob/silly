@@ -157,14 +157,14 @@ thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
             }
             var ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             while ev > 0 {
-                last_conn_id = ev_meta[1];
+                last_conn_id = ev_meta[0];
                 if ev == silly_quic::QUIC_EV_CONN_OPEN {
                     h3_dispatch_conn_open(conn_entry, h3_session, provider, udp_fd, last_conn_id, peer, local, out_pkt);
                 } else if ev == silly_quic::QUIC_EV_CONN_CLOSE {
                     conn_entry.active = false;
                 } else {
-                    let ev_len = ev_meta[3];
-                    h3_dispatch_stream_event(conn_entry, h3_session, provider, udp_fd, ev, ev_meta[2],
+                    let ev_len = ev_meta[2];
+                    h3_dispatch_stream_event(conn_entry, h3_session, provider, udp_fd, ev, ev_meta[1],
                         ev_data[..ev_len], peer, local, out_pkt);
                 }
                 ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
