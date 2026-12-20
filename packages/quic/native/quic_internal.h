@@ -17,6 +17,9 @@
 #define QUIC_ERR_SYS -1
 #define QUIC_ERR_WOULDBLOCK -11
 #define QUIC_ERR_INVAL -22
+#define QUIC_RECV_NEW_INITIAL -30
+#define QUIC_RECV_DROPPED -31
+#define QUIC_ERR_HANDSHAKE_TIMEOUT -236
 
 #define QUIC_EV_CONN_OPEN 1
 #define QUIC_EV_STREAM_DATA 2
@@ -69,12 +72,24 @@ typedef struct {
     QuicSockAddr local_addr;
     int handshake_completed;
     int closing;
+    int addr_validated;
+    uint64_t bytes_recv;
+    uint64_t bytes_sent;
+    uint64_t initial_pkts_recv;
+    uint64_t initial_pkts_sent;
+    uint64_t amp_limit;
+    uint64_t max_initial_pkts;
+    uint64_t rtt_mult;
+    uint64_t idle_cap_ns;
+    ngtcp2_tstamp created_ns;
+    ngtcp2_tstamp handshake_deadline_ns;
 } QuicConn;
 
 struct QuicEngine {
     SSL_CTX *ssl_ctx;
     QuicConn conns[QUIC_MAX_CONNS];
     size_t max_conns;
+    size_t active_handshakes;
     QuicEvent events[QUIC_EVENT_RING_CAP];
     size_t ev_head;
     size_t ev_tail;
@@ -89,5 +104,15 @@ void silly_quic_push_event(QuicEngine *eng, int64_t type, int64_t conn_id,
 void silly_quic_conn_cleanup(QuicConn *qc);
 QuicConn *silly_quic_find_conn_by_id(QuicEngine *eng, int64_t conn_id);
 void silly_quic_fill_callbacks(ngtcp2_callbacks *cb);
+int silly_quic_decode_addr(QuicConstBytes addr, QuicSockAddr *out);
+
+static inline size_t silly_quic_amp_clamp(const QuicConn *qc, size_t len) {
+    if (qc->addr_validated) {
+        return len;
+    }
+    uint64_t limit = qc->amp_limit * qc->bytes_recv;
+    uint64_t budget = limit > qc->bytes_sent ? (limit - qc->bytes_sent) : 0;
+    return (uint64_t)len > budget ? (size_t)budget : len;
+}
 
 #endif

@@ -122,10 +122,242 @@ fn quic_runtime_flush_conn(udp_fd: i64, provider: silly_quic_provider::QuicEngin
         }
     }
 
-thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
-    let provider = silly_quic_provider::QuicEngineVtable {
-        handle: provider_handle,
+fn quic_build_handshake_policy(retry_flag: i64, amp_limit: i64, rtt_mult: i64,
+    max_init_pkts: i64, max_handshakes: i64, retry_lifetime_ms: i64) -> http3::Http3HandshakePolicy {
+        return http3::Http3HandshakePolicy {
+            retry_enabled: retry_flag != 0,
+            amp_limit: amp_limit,
+            handshake_timeout_rtt_multiplier: rtt_mult,
+            max_initial_handshake_packets: max_init_pkts,
+            max_concurrent_handshakes: max_handshakes,
+            retry_token_lifetime_ms: retry_lifetime_ms,
+        };
+    }
+
+fn quic_init_retry_ring(policy: http3::Http3HandshakePolicy, now_ms: i64) -> http3::Http3RetryKeyRing {
+    var ring = http3::Http3RetryKeyRing {
+        rotation_period_ms: http3::H3_RETRY_KEY_ROTATION_PERIOD_MS,
+        token_lifetime_ms: policy.retry_token_lifetime_ms,
     };
+    if policy.retry_enabled {
+        var secret: u8[32] = [0; 32];
+        let _ = silly_quic::rand_bytes(secret);
+        ring.active_secret = secret;
+        ring.rotation_start_ms = now_ms;
+    }
+    return ring;
+}
+
+fn quic_zero_retry_ring(ring: http3::Http3RetryKeyRing&) {
+    http3::h3_retry_key_zero(ring);
+    var i: i64 = 0;
+    while i < 32 {
+        ring.active_secret[i] = 0;
+        i += 1;
+    }
+}
+
+struct QuicLoopConfig {
+    udp_fd: i64,
+    provider_handle: i64,
+    stop_fd: i64,
+    policy: http3::Http3HandshakePolicy,
+    idle_timeout_ms: i64,
+    max_conns: i64,
+}
+
+struct QuicInitialHeader {
+    version: i64,
+    dcid: const u8[:],
+    scid: const u8[:],
+    token: const u8[:],
+    pkt_len: i64,
+    now_ms: i64,
+}
+
+fn quic_send_stateless_retry(
+    target: H3DispatchTarget,
+    policy: http3::Http3HandshakePolicy,
+    ring: http3::Http3RetryKeyRing&,
+    hdr: QuicInitialHeader,
+) -> i64 {
+    if http3::h3_retry_key_rotation_due(ring, hdr.now_ms) {
+        var new_secret: u8[32] = [0; 32];
+        let _ = silly_quic::rand_bytes(new_secret);
+        http3::h3_retry_key_rotate(ring, new_secret, hdr.now_ms);
+    }
+    var retry_scid: u8[16] = [0; 16];
+    let _ = silly_quic::rand_bytes(retry_scid);
+    var token_buf: u8[256] = [0; 256];
+    let gen_args = silly_quic::QuicRetryGenArgs {
+        secret: ring.active_secret,
+        version: hdr.version,
+        peer: target.peer,
+        retry_scid: retry_scid,
+        odcid: hdr.dcid,
+        now_ns: hdr.now_ms * 1000000,
+    };
+    let tok_len = silly_quic::generate_retry_token(gen_args, token_buf);
+    if tok_len <= 0 {
+        return 0;
+    }
+    let written = silly_quic::write_retry(hdr.version, hdr.scid, retry_scid, hdr.dcid,
+        token_buf[..tok_len], target.out_pkt);
+    if written > 0 && written <= policy.amp_limit * hdr.pkt_len {
+        let _ = silly_quic::udp_send(target.udp_fd, target.out_pkt[..written],
+            target.peer, target.local);
+    }
+    return 0;
+}
+
+fn quic_verify_and_accept(
+    target: H3DispatchTarget,
+    policy: http3::Http3HandshakePolicy,
+    ring: http3::Http3RetryKeyRing,
+    pkt: const u8[:],
+    hdr: QuicInitialHeader,
+    idle_timeout_ms: i64,
+) -> i64 {
+    var odcid: u8[20] = [0; 20];
+    let timeout_ns = policy.retry_token_lifetime_ms * 1000000;
+    let now_ns = hdr.now_ms * 1000000;
+    let active_args = silly_quic::QuicRetryVerifyArgs {
+        secret: ring.active_secret,
+        version: hdr.version,
+        peer: target.peer,
+        dcid: hdr.dcid,
+        token: hdr.token,
+        timeout_ns: timeout_ns,
+        now_ns: now_ns,
+    };
+    var odcid_len = silly_quic::verify_retry_token(active_args, odcid);
+    if odcid_len < 0 && http3::h3_retry_key_prev_valid(ring, hdr.now_ms) {
+        let prev_args = silly_quic::QuicRetryVerifyArgs {
+            secret: ring.prev_secret,
+            version: hdr.version,
+            peer: target.peer,
+            dcid: hdr.dcid,
+            token: hdr.token,
+            timeout_ns: timeout_ns,
+            now_ns: now_ns,
+        };
+        odcid_len = silly_quic::verify_retry_token(prev_args, odcid);
+    }
+    if odcid_len < 0 {
+        return 0;
+    }
+    var params_i64: i64[5] = [
+        policy.amp_limit,
+        policy.max_initial_handshake_packets,
+        policy.handshake_timeout_rtt_multiplier,
+        idle_timeout_ms,
+        http3::h3_handshake_effective_timeout_ms(policy, idle_timeout_ms, 333),
+    ];
+    let accept_args = silly_quic::QuicAcceptArgs {
+        pkt: pkt,
+        peer: target.peer,
+        local: target.local,
+        odcid: odcid[..odcid_len],
+        retry_scid: hdr.dcid,
+        retry_verified: 1,
+        params_i64: params_i64,
+    };
+    return silly_quic_provider::provider_accept_conn(target.provider, accept_args);
+}
+
+fn quic_handle_new_initial(
+    target: H3DispatchTarget,
+    policy: http3::Http3HandshakePolicy,
+    ring: http3::Http3RetryKeyRing&,
+    pkt: const u8[:],
+    idle_timeout_ms: i64,
+    max_conns: i64,
+) -> i64 {
+    var meta: i64[8] = [0; 8];
+    var dcid: u8[20] = [0; 20];
+    var scid: u8[20] = [0; 20];
+    var token: u8[256] = [0; 256];
+    if silly_quic::decode_initial_hd(pkt, meta, dcid, scid, token) != 0 {
+        return 0;
+    }
+    let now_ms = silly_transport::monotonic_ms().count;
+    let probe = http3::H3InitialProbe {
+        active_handshakes: silly_quic_provider::provider_handshake_count(target.provider),
+        active_conns: silly_quic_provider::provider_conn_count(target.provider),
+        max_conns: max_conns,
+        is_initial: true,
+        pkt_len: meta[1],
+        token_len: meta[4],
+    };
+    let action = http3::h3_handshake_classify_initial(policy, probe);
+    if action == http3::H3InitialAction.DropInvalid || action == http3::H3InitialAction.DropBudget {
+        return 0;
+    }
+    if action == http3::H3InitialAction.AcceptDirect {
+        var params_i64: i64[5] = [
+            policy.amp_limit,
+            policy.max_initial_handshake_packets,
+            policy.handshake_timeout_rtt_multiplier,
+            idle_timeout_ms,
+            http3::h3_handshake_effective_timeout_ms(policy, idle_timeout_ms, 333),
+        ];
+        let accept_args = silly_quic::QuicAcceptArgs {
+            pkt: pkt,
+            peer: target.peer,
+            local: target.local,
+            odcid: dcid[..0],
+            retry_scid: dcid[..0],
+            retry_verified: 0,
+            params_i64: params_i64,
+        };
+        return silly_quic_provider::provider_accept_conn(target.provider, accept_args);
+    }
+    let hdr = QuicInitialHeader {
+        version: meta[0],
+        dcid: dcid[..meta[2]],
+        scid: scid[..meta[3]],
+        token: token[..meta[4]],
+        pkt_len: meta[1],
+        now_ms: now_ms,
+    };
+    if action == http3::H3InitialAction.SendRetry {
+        return quic_send_stateless_retry(target, policy, ring, hdr);
+    }
+    return quic_verify_and_accept(target, policy, ring, pkt, hdr, idle_timeout_ms);
+}
+
+fn quic_dispatch_polled_event(
+    target: H3DispatchTarget,
+    conn_entry: H3ConnEntry&,
+    h3_session: http3::H3ConnectionSession&,
+    ev: i64,
+    ev_meta: i64[:],
+    ev_data: u8[:],
+) {
+    if ev == silly_quic::QUIC_EV_CONN_CLOSE {
+        if ev_meta[0] == conn_entry.conn_id {
+            conn_entry.active = false;
+        }
+        return;
+    }
+    if ev_meta[0] == conn_entry.conn_id {
+        let ev_len = ev_meta[2];
+        h3_dispatch_stream_event(
+            conn_entry,
+            h3_session,
+            target,
+            ev,
+            ev_meta[1],
+            ev_data[..ev_len],
+        );
+    }
+}
+
+thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
+    let provider = silly_quic_provider::QuicEngineVtable {
+        handle: cfg.provider_handle,
+    };
+    var ring = quic_init_retry_ring(cfg.policy, silly_transport::monotonic_ms().count);
     var pkt: u8[2048] = [0; 2048];
     var out_pkt: u8[2048] = [0; 2048];
     var peer: u8[20] = [0; 20];
@@ -139,30 +371,47 @@ thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
     };
     var h3_drain = http3::H3DrainState {
     };
-    let target = H3DispatchTarget {
-        provider: provider,
-        udp_fd: udp_fd,
-        peer: peer,
-        local: local,
-        out_pkt: out_pkt,
-    };
-
     while true {
         let stop_read = silly_transport::read(silly_transport::Descriptor {
-            fd: stop_fd as i32
+            fd: cfg.stop_fd as i32
         }, pkt[..1]);
         if stop_read.status != silly_transport::IoStatus.WouldBlock {
-            h3_dispatch_goaway(conn_entry, h3_session, h3_drain, target);
+            let stop_target = H3DispatchTarget {
+                provider: provider,
+                udp_fd: cfg.udp_fd,
+                peer: peer,
+                local: local,
+                out_pkt: out_pkt,
+            };
+            h3_dispatch_goaway(conn_entry, h3_session, h3_drain, stop_target);
             break;
         }
         var did_work = false;
-        var n = silly_quic::udp_recv(udp_fd, pkt, peer, local);
+        var n = silly_quic::udp_recv(cfg.udp_fd, pkt, peer, local);
         while n > 0 {
             did_work = true;
-            let cid = silly_quic_provider::provider_recv(provider, pkt[..n], peer, local);
+            var cid = silly_quic_provider::provider_recv_existing(provider, pkt[..n], peer, local);
+            if cid == silly_quic::QUIC_RECV_NEW_INITIAL {
+                let init_target = H3DispatchTarget {
+                    provider: provider,
+                    udp_fd: cfg.udp_fd,
+                    peer: peer,
+                    local: local,
+                    out_pkt: out_pkt,
+                };
+                cid = quic_handle_new_initial(init_target, cfg.policy, ring, pkt[..n],
+                    cfg.idle_timeout_ms, cfg.max_conns);
+            }
             if cid > 0 {
                 last_conn_id = cid;
-                h3_flush_conn_pkts(target, cid);
+                let flush_target = H3DispatchTarget {
+                    provider: provider,
+                    udp_fd: cfg.udp_fd,
+                    peer: peer,
+                    local: local,
+                    out_pkt: out_pkt,
+                };
+                h3_flush_conn_pkts(flush_target, cid);
             }
             var ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             while ev > 0 {
@@ -170,31 +419,48 @@ thread_fn quic_runtime_loop(udp_fd: i64, provider_handle: i64, stop_fd: i64) {
                 if ev == silly_quic::QUIC_EV_CONN_OPEN {
                     let io = H3IoTarget {
                         provider: provider,
-                        udp_fd: udp_fd,
+                        udp_fd: cfg.udp_fd,
                         conn_id: last_conn_id,
                     };
                     h3_dispatch_conn_open(conn_entry, h3_session, io, peer, local, out_pkt);
-                } else if ev == silly_quic::QUIC_EV_CONN_CLOSE {
-                    if ev_meta[0] == conn_entry.conn_id {
-                        conn_entry.active = false;
-                    }
-                } else if ev_meta[0] == conn_entry.conn_id {
-                    let ev_len = ev_meta[2];
-                    h3_dispatch_stream_event(conn_entry, h3_session, target, ev, ev_meta[1], ev_data[..ev_len]);
+                } else {
+                    let ev_target = H3DispatchTarget {
+                        provider: provider,
+                        udp_fd: cfg.udp_fd,
+                        peer: peer,
+                        local: local,
+                        out_pkt: out_pkt,
+                    };
+                    quic_dispatch_polled_event(ev_target, conn_entry, h3_session, ev, ev_meta, ev_data);
                 }
                 ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             }
             if last_conn_id > 0 {
-                h3_flush_conn_pkts(target, last_conn_id);
+                let post_target = H3DispatchTarget {
+                    provider: provider,
+                    udp_fd: cfg.udp_fd,
+                    peer: peer,
+                    local: local,
+                    out_pkt: out_pkt,
+                };
+                h3_flush_conn_pkts(post_target, last_conn_id);
             }
-            n = silly_quic::udp_recv(udp_fd, pkt, peer, local);
+            n = silly_quic::udp_recv(cfg.udp_fd, pkt, peer, local);
         }
         let _ = silly_quic_provider::provider_handle_expiry(provider);
         if conn_entry.active && last_conn_id > 0 {
-            h3_flush_conn_pkts(target, last_conn_id);
+            let exp_target = H3DispatchTarget {
+                provider: provider,
+                udp_fd: cfg.udp_fd,
+                peer: peer,
+                local: local,
+                out_pkt: out_pkt,
+            };
+            h3_flush_conn_pkts(exp_target, last_conn_id);
         }
         if !did_work {
             sleep_ms(5);
         }
     }
+    quic_zero_retry_ring(ring);
 }

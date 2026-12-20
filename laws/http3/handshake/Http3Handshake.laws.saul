@@ -1,0 +1,93 @@
+# HTTP/3 Address Validation (QUIC Retry) and Handshake Bounds Contract.
+#
+# Explicit trust assumptions:
+# - `libngtcp2` AEAD/Retry integrity tag generation and verification are sound.
+# - `openssl@3` `RAND_bytes` provides cryptographically strong retry key material.
+# - Monotonic clock source is non-decreasing for token TTL and handshake deadlines.
+# - Single QUIC worker owns handshake state transitions without data races.
+machine Http3Handshake
+  field retry_enabled: Bool
+  field addr_validated: Bool
+  field conn_slot_allocated: Bool
+  field retry_sent: Bool
+  field token_accepted: Bool
+  field token_rejected: Bool
+  field key_epoch: Nat
+  field bytes_recv: Nat
+  field bytes_sent: Nat
+  field amp_limit: Nat
+  field amp_blocked: Bool
+  field initial_pkts: Nat
+  field max_initial_pkts: Nat
+  field active_handshakes: Nat
+  field max_handshakes: Nat
+  field handshake_expired: Bool
+  field last_action_ok: Bool
+
+  init()
+  action recv_initial_retry_off(pkt_len: Nat)
+  action recv_initial_no_token(pkt_len: Nat, retry_len: Nat)
+  action verify_retry_token(valid_mac: Bool, ip_match: Bool, version_match: Bool, dcid_match: Bool, within_ttl: Bool, epoch_ok: Bool)
+  action rotate_retry_key()
+  action send_unvalidated_bytes(chunk_len: Nat)
+  action mark_addr_validated()
+  action recv_handshake_initial_pkt()
+  action check_handshake_deadline(elapsed_ms: Nat, deadline_ms: Nat)
+  action admit_handshake_slot()
+
+  law :retry_without_token_allocates_zero_slots do
+    case Http3Handshake.new(retry_enabled: true, addr_validated: false, conn_slot_allocated: false, retry_sent: false, token_accepted: false, token_rejected: false, key_epoch: 1, bytes_recv: 0, bytes_sent: 0, amp_limit: 0, amp_blocked: false, initial_pkts: 0, max_initial_pkts: 8, active_handshakes: 0, max_handshakes: 4, handshake_expired: false, last_action_ok: true).recv_initial_no_token(1200, 128)
+    when StepResult.accepted(n) then not n.conn_slot_allocated and n.retry_sent and n.bytes_recv == 1200 and n.bytes_sent <= 3 * 1200 and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :retry_off_fast_path_skips_retry do
+    case Http3Handshake.new(retry_enabled: false, addr_validated: false, conn_slot_allocated: false, retry_sent: false, token_accepted: false, token_rejected: false, key_epoch: 1, bytes_recv: 0, bytes_sent: 0, amp_limit: 0, amp_blocked: false, initial_pkts: 0, max_initial_pkts: 8, active_handshakes: 0, max_handshakes: 4, handshake_expired: false, last_action_ok: true).recv_initial_retry_off(1200)
+    when StepResult.accepted(n) then not n.retry_sent and n.conn_slot_allocated and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_expired_or_mismatched_token_dropped do
+    case Http3Handshake.new(retry_enabled: true, addr_validated: false, conn_slot_allocated: false, retry_sent: true, token_accepted: false, token_rejected: false, key_epoch: 1, bytes_recv: 1200, bytes_sent: 128, amp_limit: 3600, amp_blocked: false, initial_pkts: 0, max_initial_pkts: 8, active_handshakes: 0, max_handshakes: 4, handshake_expired: false, last_action_ok: true).verify_retry_token(false, true, true, true, true, true)
+    when StepResult.accepted(n) then n.token_rejected and not n.token_accepted and not n.addr_validated and not n.conn_slot_allocated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :rotated_previous_key_accepts_within_overlap do
+    case Http3Handshake.new(retry_enabled: true, addr_validated: false, conn_slot_allocated: false, retry_sent: true, token_accepted: false, token_rejected: false, key_epoch: 2, bytes_recv: 1200, bytes_sent: 128, amp_limit: 3600, amp_blocked: false, initial_pkts: 0, max_initial_pkts: 8, active_handshakes: 0, max_handshakes: 4, handshake_expired: false, last_action_ok: true).verify_retry_token(true, true, true, true, true, true)
+    when StepResult.accepted(n) then n.token_accepted and not n.token_rejected and n.addr_validated and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :pre_validation_amplification_capped do
+    case Http3Handshake.new(retry_enabled: false, addr_validated: false, conn_slot_allocated: true, retry_sent: false, token_accepted: false, token_rejected: false, key_epoch: 1, bytes_recv: 1200, bytes_sent: 3000, amp_limit: 3600, amp_blocked: false, initial_pkts: 1, max_initial_pkts: 8, active_handshakes: 1, max_handshakes: 4, handshake_expired: false, last_action_ok: true).send_unvalidated_bytes(1000)
+    when StepResult.accepted(n) then n.amp_blocked and n.bytes_sent <= n.amp_limit and not n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :initial_packet_cap_drops_handshake do
+    case Http3Handshake.new(retry_enabled: true, addr_validated: true, conn_slot_allocated: true, retry_sent: true, token_accepted: true, token_rejected: false, key_epoch: 1, bytes_recv: 2400, bytes_sent: 128, amp_limit: 7200, amp_blocked: false, initial_pkts: 8, max_initial_pkts: 8, active_handshakes: 1, max_handshakes: 4, handshake_expired: false, last_action_ok: true).recv_handshake_initial_pkt()
+    when StepResult.accepted(n) then not n.last_action_ok and n.initial_pkts == 8
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :handshake_timeout_frees_slot do
+    case Http3Handshake.new(retry_enabled: true, addr_validated: true, conn_slot_allocated: true, retry_sent: true, token_accepted: true, token_rejected: false, key_epoch: 1, bytes_recv: 2400, bytes_sent: 128, amp_limit: 7200, amp_blocked: false, initial_pkts: 1, max_initial_pkts: 8, active_handshakes: 1, max_handshakes: 4, handshake_expired: false, last_action_ok: true).check_handshake_deadline(5000, 5000)
+    when StepResult.accepted(n) then n.handshake_expired and n.active_handshakes == 0 and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :handshake_slot_budget_reserves_capacity do
+    case Http3Handshake.new(retry_enabled: true, addr_validated: true, conn_slot_allocated: false, retry_sent: true, token_accepted: true, token_rejected: false, key_epoch: 1, bytes_recv: 2400, bytes_sent: 128, amp_limit: 7200, amp_blocked: false, initial_pkts: 1, max_initial_pkts: 8, active_handshakes: 4, max_handshakes: 4, handshake_expired: false, last_action_ok: true).admit_handshake_slot()
+    when StepResult.accepted(n) then not n.last_action_ok and n.active_handshakes == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+end

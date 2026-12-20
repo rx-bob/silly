@@ -26,6 +26,10 @@ void silly_quic_conn_cleanup(QuicConn *qc) {
         SSL_free(qc->ssl);
         qc->ssl = NULL;
     }
+    if (!qc->handshake_completed && qc->engine &&
+        qc->engine->active_handshakes > 0) {
+        qc->engine->active_handshakes--;
+    }
     qc->in_use = 0;
 }
 
@@ -74,44 +78,30 @@ static QuicConn *alloc_conn(QuicEngine *eng) {
             eng->conns[i].in_use = 1;
             eng->conns[i].engine = eng;
             eng->conns[i].conn_id = eng->next_conn_id++;
+            eng->active_handshakes++;
             return &eng->conns[i];
         }
     }
     return NULL;
 }
 
-static int decode_addr(QuicConstBytes addr, QuicSockAddr *out) {
-    if (!addr.data || addr.len < QUIC_ADDR_BUF_SIZE) {
-        return -1;
-    }
-    memset(out, 0, sizeof(*out));
-    uint8_t fam = addr.data[0];
-    uint16_t port = (uint16_t)(((uint16_t)addr.data[1] << 8) | addr.data[2]);
-    if (fam == 4) {
-        struct sockaddr_in *s4 = (struct sockaddr_in *)&out->ss;
-        s4->sin_family = AF_INET;
-        s4->sin_port = htons(port);
-        memcpy(&s4->sin_addr, addr.data + 4, 4);
-        out->len = sizeof(struct sockaddr_in);
-        return 0;
-    }
-    if (fam == 6) {
-        struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&out->ss;
-        s6->sin6_family = AF_INET6;
-        s6->sin6_port = htons(port);
-        memcpy(&s6->sin6_addr, addr.data + 4, 16);
-        out->len = sizeof(struct sockaddr_in6);
-        return 0;
-    }
-    return -1;
-}
-
 static int setup_new_conn(QuicEngine *eng, QuicConn *qc,
                           const ngtcp2_pkt_hd *hd,
                           const QuicSockAddr *peer,
-                          const QuicSockAddr *local) {
+                          const QuicSockAddr *local,
+                          const ngtcp2_cid *odcid,
+                          const ngtcp2_cid *retry_scid,
+                          int retry_verified,
+                          const int64_t *policy) {
     qc->peer_addr = *peer;
     qc->local_addr = *local;
+    qc->amp_limit = (uint64_t)policy[0];
+    qc->max_initial_pkts = (uint64_t)policy[1];
+    qc->rtt_mult = (uint64_t)policy[2];
+    qc->idle_cap_ns = (uint64_t)policy[3] * NGTCP2_MILLISECONDS;
+    ngtcp2_tstamp now = silly_quic_timestamp();
+    qc->created_ns = now;
+    qc->handshake_deadline_ns = now + (uint64_t)policy[4] * NGTCP2_MILLISECONDS;
     qc->scid.datalen = NGTCP2_MAX_CIDLEN;
     if (RAND_bytes(qc->scid.data, (int)qc->scid.datalen) != 1) {
         return -1;
@@ -136,7 +126,8 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc,
 
     ngtcp2_settings settings;
     ngtcp2_settings_default(&settings);
-    settings.initial_ts = silly_quic_timestamp();
+    settings.initial_ts = now;
+    settings.handshake_timeout = (uint64_t)policy[4] * NGTCP2_MILLISECONDS;
 
     ngtcp2_transport_params params;
     ngtcp2_transport_params_default(&params);
@@ -148,8 +139,13 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc,
     params.initial_max_streams_uni = 3;
     params.max_idle_timeout = 30 * NGTCP2_SECONDS;
     params.max_udp_payload_size = 1452;
-    params.original_dcid = hd->dcid;
+    params.original_dcid = odcid ? *odcid : hd->dcid;
     params.original_dcid_present = 1;
+    if (retry_verified && retry_scid) {
+        params.retry_scid = *retry_scid;
+        params.retry_scid_present = 1;
+        qc->addr_validated = 1;
+    }
 
     ngtcp2_path path = {
         {(struct sockaddr *)&qc->local_addr.ss, qc->local_addr.len},
@@ -166,34 +162,13 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc,
     return 0;
 }
 
-int64_t silly_quic_engine_recv(int64_t handle, QuicConstBytes pkt,
-                               QuicConstBytes peer, QuicConstBytes local) {
-    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng || !pkt.data || pkt.len <= 0) {
-        return QUIC_ERR_INVAL;
-    }
-    QuicSockAddr peer_sa, local_sa;
-    if (decode_addr(peer, &peer_sa) != 0 || decode_addr(local, &local_sa) != 0) {
-        return QUIC_ERR_INVAL;
-    }
-    ngtcp2_version_cid vc;
-    if (ngtcp2_pkt_decode_version_cid(&vc, pkt.data, (size_t)pkt.len,
-                                      NGTCP2_MAX_CIDLEN) != 0) {
-        return QUIC_ERR_INVAL;
-    }
-    QuicConn *qc = find_conn_by_dcid(eng, vc.dcid, vc.dcidlen);
-    if (!qc) {
-        ngtcp2_pkt_hd hd;
-        if (ngtcp2_accept(&hd, pkt.data, (size_t)pkt.len) != 0) {
-            return QUIC_ERR_INVAL;
-        }
-        qc = alloc_conn(eng);
-        if (!qc) {
-            return 0;
-        }
-        if (setup_new_conn(eng, qc, &hd, &peer_sa, &local_sa) != 0) {
+static int64_t read_conn_pkt(QuicEngine *eng, QuicConn *qc, QuicConstBytes pkt,
+                             int is_initial) {
+    if (!qc->handshake_completed && is_initial) {
+        qc->initial_pkts_recv++;
+        if (qc->initial_pkts_recv + qc->initial_pkts_sent > qc->max_initial_pkts) {
             silly_quic_conn_cleanup(qc);
-            return QUIC_ERR_SYS;
+            return QUIC_RECV_DROPPED;
         }
     }
     ngtcp2_path path = {
@@ -204,19 +179,125 @@ int64_t silly_quic_engine_recv(int64_t handle, QuicConstBytes pkt,
     ngtcp2_pkt_info pi = {0};
     int rv = ngtcp2_conn_read_pkt(qc->conn, &path, &pi, pkt.data,
                                   (size_t)pkt.len, silly_quic_timestamp());
+    if (rv == NGTCP2_ERR_DROP_CONN) {
+        silly_quic_conn_cleanup(qc);
+        return QUIC_RECV_DROPPED;
+    }
+    if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
+        silly_quic_push_event(eng, QUIC_EV_CONN_CLOSE, qc->conn_id, -1, 0, NULL, 0);
+        silly_quic_conn_cleanup(qc);
+        return 0;
+    }
     if (rv != 0) {
-        if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
-            silly_quic_push_event(eng, QUIC_EV_CONN_CLOSE, qc->conn_id, -1, 0, NULL, 0);
-            silly_quic_conn_cleanup(qc);
-            return 0;
-        }
         return QUIC_ERR_SYS;
     }
+    qc->bytes_recv += (uint64_t)pkt.len;
     if (!qc->handshake_completed && ngtcp2_conn_get_handshake_completed(qc->conn)) {
         qc->handshake_completed = 1;
+        qc->addr_validated = 1;
+        if (eng->active_handshakes > 0) {
+            eng->active_handshakes--;
+        }
         silly_quic_push_event(eng, QUIC_EV_CONN_OPEN, qc->conn_id, -1, 0, NULL, 0);
     }
     return qc->conn_id;
+}
+
+int64_t silly_quic_engine_recv_existing(int64_t handle, QuicConstBytes pkt,
+                                        QuicConstBytes peer,
+                                        QuicConstBytes local) {
+    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
+    if (!eng || !pkt.data || pkt.len <= 0) {
+        return QUIC_ERR_INVAL;
+    }
+    QuicSockAddr peer_sa;
+    QuicSockAddr local_sa;
+    if (silly_quic_decode_addr(peer, &peer_sa) != 0 ||
+        silly_quic_decode_addr(local, &local_sa) != 0) {
+        return QUIC_ERR_INVAL;
+    }
+    ngtcp2_version_cid vc;
+    if (ngtcp2_pkt_decode_version_cid(&vc, pkt.data, (size_t)pkt.len,
+                                      NGTCP2_MAX_CIDLEN) != 0) {
+        return QUIC_ERR_INVAL;
+    }
+    QuicConn *qc = find_conn_by_dcid(eng, vc.dcid, vc.dcidlen);
+    if (!qc) {
+        return QUIC_RECV_NEW_INITIAL;
+    }
+    int is_initial = 0;
+    if (!qc->handshake_completed) {
+        ngtcp2_pkt_hd hd;
+        if (ngtcp2_pkt_decode_hd_long(&hd, pkt.data, (size_t)pkt.len) > 0 &&
+            hd.type == NGTCP2_PKT_INITIAL) {
+            is_initial = 1;
+        }
+    }
+    return read_conn_pkt(eng, qc, pkt, is_initial);
+}
+
+static const ngtcp2_cid *to_cid(QuicConstBytes b, ngtcp2_cid *cid) {
+    if (b.data && b.len > 0 && b.len <= NGTCP2_MAX_CIDLEN) {
+        memcpy(cid->data, b.data, (size_t)b.len);
+        cid->datalen = (size_t)b.len;
+        return cid;
+    }
+    return NULL;
+}
+
+int64_t silly_quic_engine_accept_conn(int64_t handle, QuicConstBytes pkt, QuicConstBytes peer,
+                                      QuicConstBytes local, QuicConstBytes cids,
+                                      QuicI64Slice meta_i64) {
+    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
+    if (!eng || !pkt.data || pkt.len <= 0 || !meta_i64.data || meta_i64.len < 8) {
+        return QUIC_ERR_INVAL;
+    }
+    int64_t retry_verified = meta_i64.data[5];
+    int64_t odcid_len = meta_i64.data[6];
+    int64_t rscid_len = meta_i64.data[7];
+    if (odcid_len < 0 || rscid_len < 0 || odcid_len + rscid_len > cids.len) {
+        return QUIC_ERR_INVAL;
+    }
+    QuicSockAddr peer_sa;
+    QuicSockAddr local_sa;
+    if (silly_quic_decode_addr(peer, &peer_sa) != 0 ||
+        silly_quic_decode_addr(local, &local_sa) != 0) {
+        return QUIC_ERR_INVAL;
+    }
+    ngtcp2_pkt_hd hd;
+    if (ngtcp2_accept(&hd, pkt.data, (size_t)pkt.len) != 0) {
+        return QUIC_ERR_INVAL;
+    }
+    QuicConn *qc = alloc_conn(eng);
+    if (!qc) {
+        return 0;
+    }
+    QuicConstBytes odcid = {cids.data, odcid_len};
+    QuicConstBytes rscid = {cids.data ? cids.data + odcid_len : NULL, rscid_len};
+    ngtcp2_cid odcid_cid;
+    ngtcp2_cid rscid_cid;
+    if (setup_new_conn(eng, qc, &hd, &peer_sa, &local_sa, to_cid(odcid, &odcid_cid),
+                       to_cid(rscid, &rscid_cid), (int)retry_verified, meta_i64.data) != 0) {
+        silly_quic_conn_cleanup(qc);
+        return QUIC_ERR_SYS;
+    }
+    int64_t rv = read_conn_pkt(eng, qc, pkt, 1);
+    if (rv < 0 && qc->in_use) {
+        silly_quic_conn_cleanup(qc);
+    }
+    return rv;
+}
+
+int64_t silly_quic_engine_recv(int64_t handle, QuicConstBytes pkt,
+                               QuicConstBytes peer, QuicConstBytes local) {
+    int64_t rv = silly_quic_engine_recv_existing(handle, pkt, peer, local);
+    if (rv != QUIC_RECV_NEW_INITIAL) {
+        return rv;
+    }
+    int64_t def[8] = {3, 1000, 400, 30000, 30000, 0, 0, 0};
+    QuicConstBytes empty = {NULL, 0};
+    QuicI64Slice pol = {def, 8};
+    return silly_quic_engine_accept_conn(handle, pkt, peer, local, empty, pol);
 }
 
 int64_t silly_quic_engine_write_pkt(int64_t handle, int64_t conn_id,
@@ -229,92 +310,35 @@ int64_t silly_quic_engine_write_pkt(int64_t handle, int64_t conn_id,
     if (!qc || !qc->conn) {
         return 0;
     }
-    ngtcp2_path_storage ps;
-    ngtcp2_path_storage_zero(&ps);
-    ngtcp2_pkt_info pi = {0};
-    ngtcp2_ssize n = ngtcp2_conn_write_pkt(
-        qc->conn, &ps.path, &pi, out_pkt.data, (size_t)out_pkt.len,
-        silly_quic_timestamp());
-    return n < 0 ? 0 : (int64_t)n;
-}
-
-int64_t silly_quic_engine_open_uni_stream(int64_t handle, int64_t conn_id) {
-    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng) {
-        return QUIC_ERR_INVAL;
-    }
-    QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
-    if (!qc || !qc->conn) {
-        return QUIC_ERR_INVAL;
-    }
-    int64_t stream_id = -1;
-    int rv = ngtcp2_conn_open_uni_stream(qc->conn, &stream_id, NULL);
-    return rv == 0 ? stream_id : QUIC_ERR_SYS;
-}
-
-int64_t silly_quic_engine_write_stream(int64_t handle, int64_t conn_id,
-                                       int64_t stream_id, QuicConstBytes data,
-                                       int64_t fin, QuicBytes out_pkt) {
-    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng || !out_pkt.data || out_pkt.len <= 0) {
-        return QUIC_ERR_INVAL;
-    }
-    QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
-    if (!qc || !qc->conn) {
-        return QUIC_ERR_INVAL;
-    }
-    ngtcp2_path_storage ps;
-    ngtcp2_path_storage_zero(&ps);
-    ngtcp2_pkt_info pi = {0};
-    ngtcp2_vec vec = {(uint8_t *)(uintptr_t)data.data,
-                      data.data && data.len > 0 ? (size_t)data.len : 0};
-    uint32_t flags = fin ? NGTCP2_WRITE_STREAM_FLAG_FIN : 0;
-    ngtcp2_ssize n = ngtcp2_conn_writev_stream(
-        qc->conn, &ps.path, &pi, out_pkt.data, (size_t)out_pkt.len, NULL,
-        flags, stream_id, &vec, vec.len > 0 ? 1 : 0, silly_quic_timestamp());
-    return n < 0 ? QUIC_ERR_SYS : (int64_t)n;
-}
-
-int64_t silly_quic_engine_shutdown_stream(int64_t handle, int64_t conn_id,
-                                          int64_t stream_id,
-                                          int64_t app_error_code) {
-    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng) {
-        return QUIC_ERR_INVAL;
-    }
-    QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
-    if (!qc || !qc->conn) {
-        return QUIC_ERR_INVAL;
-    }
-    int rv = ngtcp2_conn_shutdown_stream(qc->conn, 0, stream_id,
-                                         (uint64_t)app_error_code);
-    return rv == 0 ? QUIC_OK : QUIC_ERR_SYS;
-}
-
-int64_t silly_quic_engine_close_conn(int64_t handle, int64_t conn_id,
-                                     int64_t app_error_code,
-                                     QuicBytes out_pkt) {
-    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng || !out_pkt.data || out_pkt.len <= 0) {
-        return QUIC_ERR_INVAL;
-    }
-    QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
-    if (!qc || !qc->conn) {
+    size_t destlen = silly_quic_amp_clamp(qc, (size_t)out_pkt.len);
+    if (destlen == 0) {
         return 0;
     }
     ngtcp2_path_storage ps;
     ngtcp2_path_storage_zero(&ps);
     ngtcp2_pkt_info pi = {0};
-    ngtcp2_ccerr ccerr;
-    ngtcp2_ccerr_set_application_error(&ccerr, (uint64_t)app_error_code, NULL, 0);
-    ngtcp2_ssize n = ngtcp2_conn_write_connection_close(
-        qc->conn, &ps.path, &pi, out_pkt.data, (size_t)out_pkt.len, &ccerr,
+    ngtcp2_ssize n = ngtcp2_conn_write_pkt(
+        qc->conn, &ps.path, &pi, out_pkt.data, destlen,
         silly_quic_timestamp());
-    silly_quic_push_event(eng, QUIC_EV_CONN_CLOSE, qc->conn_id, -1,
-                          (uint64_t)app_error_code, NULL, 0);
-    silly_quic_conn_cleanup(qc);
-    return n < 0 ? 0 : (int64_t)n;
+    if (n <= 0) {
+        return 0;
+    }
+    qc->bytes_sent += (uint64_t)n;
+    if (!qc->handshake_completed) {
+        ngtcp2_pkt_hd hd;
+        if (ngtcp2_pkt_decode_hd_long(&hd, out_pkt.data, (size_t)n) > 0 &&
+            hd.type == NGTCP2_PKT_INITIAL) {
+            qc->initial_pkts_sent++;
+            if (qc->initial_pkts_sent + qc->initial_pkts_recv >
+                qc->max_initial_pkts) {
+                silly_quic_conn_cleanup(qc);
+                return 0;
+            }
+        }
+    }
+    return (int64_t)n;
 }
+
 
 int64_t silly_quic_engine_handle_expiry(int64_t handle) {
     QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
@@ -327,6 +351,26 @@ int64_t silly_quic_engine_handle_expiry(int64_t handle) {
         QuicConn *qc = &eng->conns[i];
         if (!qc->in_use || !qc->conn) {
             continue;
+        }
+        if (!qc->handshake_completed) {
+            ngtcp2_conn_info cinfo;
+            ngtcp2_conn_get_conn_info2(qc->conn, &cinfo);
+            uint64_t bound = cinfo.smoothed_rtt * qc->rtt_mult;
+            if (bound < 100 * NGTCP2_MILLISECONDS) {
+                bound = 100 * NGTCP2_MILLISECONDS;
+            }
+            if (bound > qc->idle_cap_ns) {
+                bound = qc->idle_cap_ns;
+            }
+            ngtcp2_tstamp cand = qc->created_ns + bound;
+            if (cand < qc->handshake_deadline_ns) {
+                qc->handshake_deadline_ns = cand;
+            }
+            if (now >= qc->handshake_deadline_ns) {
+                silly_quic_push_event(eng, QUIC_EV_CONN_CLOSE, qc->conn_id, -1, 0, NULL, 0);
+                silly_quic_conn_cleanup(qc);
+                continue;
+            }
         }
         int rv = ngtcp2_conn_handle_expiry(qc->conn, now);
         if (rv != 0) {
