@@ -54,6 +54,11 @@ fn h3_extract_request_fields(table: H3ConnTable&, key: http3::H3StreamKey,
             let val = qpack_out.buf[f.value_off..f.value_off + f.value_len];
             if h3_bytes_eq(name, ":method") {
                 table.stream_slots[key.slot].is_head = h3_bytes_eq(val, "HEAD");
+                let mlen = min(val.len, 16);
+                table.stream_slots[key.slot].req_method_len = mlen;
+                for mj in mlen {
+                    table.stream_slots[key.slot].req_method[mj] = val[mj];
+                }
             } else if h3_bytes_eq(name, ":path") {
                 table.stream_slots[key.slot].req_path.clear();
                 let copy_len = min(val.len, 256);
@@ -143,6 +148,17 @@ fn h3_try_unblock_qpack_streams(
             slot_generation: st.generation,
         };
         h3_extract_request_fields(table, key, qpack_out);
+        if table.stream_slots[i].received_in_0rtt {
+            let mlen = table.stream_slots[i].req_method_len;
+            let verdict = http3::h3_early_data_classify_method(
+                table.resumption_policy,
+                table.stream_slots[i].req_method[0..mlen],
+                true,
+            );
+            if verdict == http3::H3EarlyDataVerdict.Reject425 {
+                table.stream_slots[i].early_rejected_425 = true;
+            }
+        }
         if dec_instr.len > 0 {
             h3_flush_uni_stream(ct, conn_id, table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
         }

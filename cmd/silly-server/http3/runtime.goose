@@ -9,6 +9,7 @@ import std;
 import http3.conns;
 import http3.dispatch;
 import http3.handshake;
+import http3.resumption_runtime;
 import http3.sched_runtime;
 import prepare;
 import quic.provider;
@@ -155,6 +156,15 @@ struct QuicLoopConfig {
     qpack_blocked_streams: i64 = 0,
     docroot_fd: i64 = -1,
     docroot_path: u8[..256] = [],
+    ticket_enabled: bool = false,
+    allow_early_data: bool = false,
+    max_tickets: i64 = 2,
+    ticket_lifetime_s: i64 = 3600,
+    ticket_seed: H3SharedTicketSeed = H3SharedTicketSeed {
+    },
+    store_file: bool = false,
+    ticket_path: u8[..256] = [],
+    service_uid: i64 = 0,
 }
 
 /// Advance two-phase graceful drain; returns true when all connections are closed.
@@ -222,6 +232,18 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     let _ = silly_quic_provider::provider_set_transport_params(
         provider, min(cfg.flow.max_streams_bidi, http3::H3_MAX_STREAMS),
         cfg.flow.input_window_size, cfg.flow.conn_window_size, cfg.idle_timeout_ms);
+    var res_state = h3_resumption_setup(provider, http3::Http3ResumptionPolicy {
+        enabled: cfg.ticket_enabled,
+        allow_early_data: cfg.allow_early_data,
+        max_tickets: cfg.max_tickets,
+        ticket_lifetime_s: cfg.ticket_lifetime_s,
+    }, cfg.ticket_seed.keys, cfg.ticket_seed.count, cfg.ticket_seed.scope_digest,
+        silly_transport::monotonic_ms().count);
+    res_state.store_file = cfg.store_file;
+    res_state.service_uid = cfg.service_uid;
+    for ti in min(cfg.ticket_path.len, 256) {
+        res_state.ticket_path.push(cfg.ticket_path[ti]);
+    }
     var ring = quic_init_retry_ring(cfg.policy, silly_transport::monotonic_ms().count);
     var stop_byte: u8[1] = [0];
     var out_pkt: u8[2048] = [0; 2048];
@@ -265,6 +287,7 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var qenc_t3 = http3_qpack::QpackDynamicTable {
     };
     h3_conn_table_init(conn_table, quota);
+    conn_table.resumption_policy = res_state.policy;
     for di in cfg.docroot_path.len {
         conn_table.docroot_path.push(cfg.docroot_path[di]);
     }
@@ -318,8 +341,26 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
             var ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             while ev > 0 {
                 recv_state.last_conn_id = ev_meta[0];
-                if ev == silly_quic::QUIC_EV_CONN_OPEN {
-                    let opened = quic_open_conn_slot(conn_table, recv_state, target);
+                if ev == silly_quic::QUIC_EV_EARLY_CONN_OPEN || ev == silly_quic::QUIC_EV_CONN_OPEN {
+                    let is_early = ev == silly_quic::QUIC_EV_EARLY_CONN_OPEN;
+                    let existing = h3_conn_table_find(conn_table, ev_meta[0]);
+                    var opened: i64 = -1;
+                    if existing >= 0 {
+                        if !is_early {
+                            conn_table.slots[existing].early_data_phase = false;
+                            conn_table.slots[existing].resumed = (ev_meta[3] & 1) != 0;
+                            conn_table.slots[existing].early_data_accepted = (ev_meta[3] & 2) != 0;
+                        }
+                    } else {
+                        opened = quic_open_conn_slot(conn_table, recv_state, target);
+                        if opened >= 0 {
+                            conn_table.slots[opened].early_data_phase = is_early;
+                            if !is_early {
+                                conn_table.slots[opened].resumed = (ev_meta[3] & 1) != 0;
+                                conn_table.slots[opened].early_data_accepted = (ev_meta[3] & 2) != 0;
+                            }
+                        }
+                    }
                     if opened >= 0 {
                         let bcap = min(h3_cfg.qpack_blocked_streams, h3_cfg.max_streams);
                         let dc = h3_cfg.qpack_decoder_table_capacity;
@@ -353,6 +394,7 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
                             stream_id: ev_meta[1],
                             data: ev_data[..ev_meta[2]],
                             now_ms: now_ms,
+                            is_0rtt: ev_meta[3] != 0,
                         };
                         if http3::h3_is_client_unidi_stream(stream_ev.stream_id) {
                             var res = H3UniTypeResult {
@@ -439,6 +481,7 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
         }
         last_conn_id = recv_state.last_conn_id;
         let _ = silly_quic_provider::provider_handle_expiry(provider);
+        h3_resumption_tick(res_state, provider, silly_transport::monotonic_ms().count);
         let has_pending_sched = h3_sched_pump(sched, conn_table, target);
         if conn_table.active_count > 0 && last_conn_id > 0 {
             h3_flush_conn_pkts(target, last_conn_id);
@@ -451,4 +494,5 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
             has_pending_sched);
     }
     quic_zero_retry_ring(ring);
+    http3::h3_ticket_ring_zero(res_state.ring);
 }

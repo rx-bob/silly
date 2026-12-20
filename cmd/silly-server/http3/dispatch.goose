@@ -5,6 +5,7 @@ import silly from "../../..";
 
 import http3.conns;
 import http3.qpack_runtime;
+import http3.resumption_runtime;
 import quic.provider;
 import silly.src.http3.qpack.codec;
 import silly.src.http3.qpack.decoder;
@@ -244,6 +245,7 @@ fn h3_apply_bidi_frame(
             return http3::H3_ERR_QPACK_DECOMPRESSION_FAILED;
         }
         h3_extract_request_fields(table, key, qpack_out);
+        h3_classify_0rtt_request(table, key);
         if dec_instr.len > 0 {
             h3_flush_uni_stream(
                 target, table.slots[slot_idx].conn_id,
@@ -374,6 +376,17 @@ fn h3_replay_pending_bidi(
     }
 }
 
+fn h3_buffer_pending_data(table: H3ConnTable&, key: http3::H3StreamKey, event: H3StreamEvent) {
+    for b in event.data {
+        if table.stream_slots[key.slot].pending_data.len < 4096 {
+            table.stream_slots[key.slot].pending_data.push(b);
+        }
+    }
+    if event.ev_type == silly_quic::QUIC_EV_STREAM_FIN {
+        table.stream_slots[key.slot].fin_received = true;
+    }
+}
+
 fn h3_dispatch_bidi_stream(
     table: H3ConnTable&,
     slot_idx: i64,
@@ -399,20 +412,16 @@ fn h3_dispatch_bidi_stream(
             table.slots[slot_idx].conn.highest_bidi_id = stream_id;
         }
     }
+    if event.is_0rtt {
+        table.stream_slots[key.slot].received_in_0rtt = true;
+    }
     if event.data.len > 0 {
         table.stream_slots[key.slot].permit.retained_bytes += event.data.len;
         table.slots[slot_idx].conn_retained_bytes += event.data.len;
     }
     let is_fin = event.ev_type == silly_quic::QUIC_EV_STREAM_FIN;
     if !h3_slot_acquire_permits(table, slot_idx, key, !is_fin) {
-        for b in event.data {
-            if table.stream_slots[key.slot].pending_data.len < 4096 {
-                table.stream_slots[key.slot].pending_data.push(b);
-            }
-        }
-        if is_fin {
-            table.stream_slots[key.slot].fin_received = true;
-        }
+        h3_buffer_pending_data(table, key, event);
         return;
     }
     if is_fin {
@@ -450,6 +459,7 @@ struct H3StreamEvent {
     stream_id: i64,
     data: const u8[:],
     now_ms: i64,
+    is_0rtt: bool = false,
 }
 
 fn h3_dispatch_goaway(slot: H3ConnSlot&, target: H3DispatchTarget,

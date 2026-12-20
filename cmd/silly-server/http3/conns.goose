@@ -39,6 +39,10 @@ struct H3ConnStreamEntry {
     blocked_headers_len: i64 = 0,
     pending_data: u8[..4096] = [],
     ready_to_stage: bool = false,
+    received_in_0rtt: bool = false,
+    early_rejected_425: bool = false,
+    req_method: u8[16] = [0; 16],
+    req_method_len: i64 = 0,
 }
 
 struct H3StreamLoc {
@@ -93,6 +97,9 @@ struct H3ConnSlot {
     qpack_blocked_streams: i64 = 16,
     peer_uni_ids: i64[..16] = [],
     peer_uni_types: u64[..16] = [],
+    early_data_phase: bool = false,
+    resumed: bool = false,
+    early_data_accepted: bool = false,
 }
 
 /// Bounded per-worker table of active HTTP/3 connections and lazy stream pools.
@@ -106,6 +113,8 @@ root struct H3ConnTable {
     blocked_headers_buf: u8[>..] = [],
     docroot_path: u8[..256] = [],
     resp_bufs: H3ResponseBuf[>..] = [],
+    resumption_policy: http3::Http3ResumptionPolicy = http3::Http3ResumptionPolicy {
+    },
 }
 
 /// Initialize H3ConnTable preallocated to conn_quota with an O(1) free list.
