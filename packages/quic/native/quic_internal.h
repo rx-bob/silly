@@ -19,6 +19,7 @@
 #define QUIC_ERR_INVAL (-22)
 #define QUIC_RECV_NEW_INITIAL (-30)
 #define QUIC_RECV_DROPPED (-31)
+#define QUIC_ERR_KEY_UPDATE_BUSY (-32)
 #define QUIC_ERR_HANDSHAKE_TIMEOUT (-236)
 
 #define QUIC_EV_CONN_OPEN 1
@@ -28,6 +29,14 @@
 #define QUIC_EV_STOP_SENDING 5
 #define QUIC_EV_CONN_CLOSE 6
 #define QUIC_EV_ERR_OVERFLOW 7
+#define QUIC_EV_EARLY_CONN_OPEN 8
+#define QUIC_EV_PATH_VALIDATED 9
+#define QUIC_EV_PATH_FAILED 10
+#define QUIC_EV_KEY_UPDATED 11
+
+#define QUIC_TICKET_KEY_CAP 8
+/* Packed ticket key slot: 16B name + 32B cipher + 32B mac + 3x8B LE ms timestamps. */
+#define QUIC_TICKET_SLOT_BYTES 104
 
 typedef struct {
     uint8_t *data;
@@ -72,6 +81,9 @@ typedef struct {
     QuicSockAddr peer_addr;
     QuicSockAddr local_addr;
     int handshake_completed;
+    int early_opened;
+    int resumed;
+    int early_data_accepted;
     int closing;
     int addr_validated;
     uint64_t bytes_recv;
@@ -85,6 +97,15 @@ typedef struct {
     ngtcp2_tstamp created_ns;
     ngtcp2_tstamp handshake_deadline_ns;
 } QuicConn;
+
+typedef struct {
+    uint8_t name[16];
+    uint8_t cipher[32];
+    uint8_t mac[32];
+    uint64_t start_ms;
+    uint64_t issue_end_ms;
+    uint64_t accept_end_ms;
+} QuicTicketKey;
 
 struct QuicEngine {
     SSL_CTX *ssl_ctx;
@@ -101,6 +122,15 @@ struct QuicEngine {
     uint64_t initial_max_data;
     uint64_t max_idle_timeout_ns;
     int ev_overflow;
+    int resumption_enabled;
+    int allow_early_data;
+    int64_t max_tickets;
+    int64_t ticket_lifetime_s;
+    QuicTicketKey ticket_keys[QUIC_TICKET_KEY_CAP];
+    size_t ticket_key_count;
+    uint8_t scope_digest[32];
+    int disable_active_migration;
+    uint64_t active_connection_id_limit;
 };
 
 ngtcp2_tstamp silly_quic_timestamp(void);
@@ -112,6 +142,11 @@ void silly_quic_fill_callbacks(ngtcp2_callbacks *cb);
 int silly_quic_decode_addr(QuicConstBytes addr, QuicSockAddr *out);
 int silly_quic_encode_addr(const struct sockaddr *sa, uint8_t *out, int64_t len);
 void silly_quic_apply_transport_params(const QuicEngine *eng, ngtcp2_transport_params *params);
+void silly_quic_setup_conn_resumption(QuicEngine *eng, QuicConn *qc);
+int64_t silly_quic_engine_set_resumption_policy(int64_t handle, int64_t enabled,
+    int64_t allow_early_data, int64_t max_tickets, int64_t lifetime_s);
+int64_t silly_quic_engine_set_ticket_keys(int64_t handle, QuicConstBytes keys_bytes,
+    int64_t key_count, QuicConstBytes scope_digest);
 
 static inline size_t silly_quic_amp_clamp(const QuicConn *qc, size_t len) {
     if (qc->addr_validated) {

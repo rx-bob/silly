@@ -104,6 +104,7 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc, const ngtcp2_pkt_hd *hd
     if (ngtcp2_crypto_ossl_configure_server_session(qc->ssl) != 0) {
         return -1;
     }
+    silly_quic_setup_conn_resumption(eng, qc);
     SSL_set_accept_state(qc->ssl);
     qc->conn_ref.get_conn = get_conn_ref_cb;
     qc->conn_ref.user_data = qc;
