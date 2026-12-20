@@ -143,7 +143,7 @@ int64_t silly_quic_verify_retry_token(QuicConstBytes secret, int64_t version,
     if (o_cid.datalen > 0) {
         memcpy(out_odcid.data, o_cid.data, o_cid.datalen);
     }
-    return QUIC_OK;
+    return (int64_t)o_cid.datalen;
 }
 
 int64_t silly_quic_write_retry(int64_t version, QuicConstBytes dcid,
