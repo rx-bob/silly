@@ -14,7 +14,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-static int quic_encode_addr(const struct sockaddr *sa, uint8_t *out, int64_t len) {
+int silly_quic_encode_addr(const struct sockaddr *sa, uint8_t *out, int64_t len) {
     if (!sa || !out || len < QUIC_ADDR_BUF_SIZE) {
         return QUIC_ERR_INVAL;
     }
@@ -165,7 +165,7 @@ int64_t silly_quic_udp_recv(int64_t fd, QuicBytes buf, QuicBytes peer_buf, QuicB
     if (n < 0) {
         return (errno == EAGAIN || errno == EWOULDBLOCK) ? QUIC_ERR_WOULDBLOCK : QUIC_ERR_SYS;
     }
-    (void)quic_encode_addr((struct sockaddr *)&peer_ss, peer_buf.data, peer_buf.len);
+    (void)silly_quic_encode_addr((struct sockaddr *)&peer_ss, peer_buf.data, peer_buf.len);
     quic_extract_pktinfo(&msg, local_buf.data, local_buf.len);
     return (int64_t)n;
 }

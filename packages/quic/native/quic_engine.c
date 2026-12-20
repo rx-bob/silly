@@ -17,7 +17,11 @@ ngtcp2_tstamp silly_quic_timestamp(void) {
 void silly_quic_push_event(QuicEngine *eng, int64_t type, int64_t conn_id,
                            int64_t stream_id, uint64_t error_code,
                            const uint8_t *data, size_t len) {
-    if (!eng || eng->ev_count >= QUIC_EVENT_RING_CAP) {
+    if (!eng) {
+        return;
+    }
+    if (eng->ev_count >= QUIC_EVENT_RING_CAP) {
+        eng->ev_overflow = 1;
         return;
     }
     QuicEvent *ev = &eng->events[eng->ev_tail];
@@ -90,11 +94,25 @@ static int recv_stream_data_cb(ngtcp2_conn *conn, uint32_t flags,
     (void)offset;
     (void)stream_user_data;
     QuicConn *qc = (QuicConn *)user_data;
-    if (datalen > 0) {
+    size_t off = 0;
+    while (off < datalen) {
+        if (qc->engine->ev_count >= QUIC_EVENT_RING_CAP) {
+            qc->engine->ev_overflow = 1;
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+        size_t chunk = datalen - off;
+        if (chunk > sizeof(qc->engine->events[0].data)) {
+            chunk = sizeof(qc->engine->events[0].data);
+        }
         silly_quic_push_event(qc->engine, QUIC_EV_STREAM_DATA, qc->conn_id,
-                              stream_id, 0, data, datalen);
+                              stream_id, 0, data + off, chunk);
+        off += chunk;
     }
     if (flags & NGTCP2_STREAM_DATA_FLAG_FIN) {
+        if (qc->engine->ev_count >= QUIC_EVENT_RING_CAP) {
+            qc->engine->ev_overflow = 1;
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
         silly_quic_push_event(qc->engine, QUIC_EV_STREAM_FIN, qc->conn_id,
                               stream_id, 0, NULL, 0);
     }
@@ -213,6 +231,11 @@ int64_t silly_quic_engine_new(QuicConstBytes cert_path, QuicConstBytes key_path,
                          ? (size_t)max_conns
                          : QUIC_MAX_CONNS;
     eng->next_conn_id = 1;
+    eng->initial_max_streams_bidi = 100;
+    eng->initial_max_stream_data_bidi_remote = 256 * 1024;
+    eng->initial_max_data = 1024 * 1024;
+    eng->max_idle_timeout_ns = 30 * NGTCP2_SECONDS;
+    eng->ev_overflow = 0;
     return (int64_t)(intptr_t)eng;
 }
 
@@ -233,7 +256,20 @@ void silly_quic_engine_free(int64_t handle) {
 int64_t silly_quic_engine_poll_event(int64_t handle, QuicBytes out_data,
                                      QuicI64Slice out_meta) {
     QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng || eng->ev_count == 0) {
+    if (!eng) {
+        return 0;
+    }
+    if (eng->ev_count == 0) {
+        if (eng->ev_overflow) {
+            eng->ev_overflow = 0;
+            if (out_meta.data && out_meta.len >= 4) {
+                out_meta.data[0] = -1;
+                out_meta.data[1] = -1;
+                out_meta.data[2] = 0;
+                out_meta.data[3] = 0;
+            }
+            return QUIC_EV_ERR_OVERFLOW;
+        }
         return 0;
     }
     QuicEvent *ev = &eng->events[eng->ev_head];

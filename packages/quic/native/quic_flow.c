@@ -1,0 +1,90 @@
+#include "quic_internal.h"
+#include <stddef.h>
+
+/**
+ * Apply configured transport parameters from QuicEngine to ngtcp2_transport_params.
+ */
+void silly_quic_apply_transport_params(const QuicEngine *eng,
+                                       ngtcp2_transport_params *params) {
+    if (!eng || !params) {
+        return;
+    }
+    params->initial_max_stream_data_bidi_local = eng->initial_max_stream_data_bidi_remote;
+    params->initial_max_stream_data_bidi_remote = eng->initial_max_stream_data_bidi_remote;
+    params->initial_max_stream_data_uni = 16 * 1024;
+    params->initial_max_data = eng->initial_max_data;
+    params->initial_max_streams_bidi = eng->initial_max_streams_bidi;
+    params->initial_max_streams_uni = 3;
+    params->max_idle_timeout = eng->max_idle_timeout_ns;
+}
+
+/**
+ * Configure initial QUIC transport parameters on the engine for future connections.
+ */
+int64_t silly_quic_engine_set_transport_params(int64_t handle,
+                                               int64_t max_streams_bidi,
+                                               int64_t max_stream_data_bidi_remote,
+                                               int64_t max_data,
+                                               int64_t max_idle_timeout_ms) {
+    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
+    if (!eng || max_streams_bidi <= 0 || max_stream_data_bidi_remote <= 0 ||
+        max_data <= 0 || max_idle_timeout_ms <= 0) {
+        return QUIC_ERR_INVAL;
+    }
+    eng->initial_max_streams_bidi = (uint64_t)max_streams_bidi;
+    eng->initial_max_stream_data_bidi_remote = (uint64_t)max_stream_data_bidi_remote;
+    eng->initial_max_data = (uint64_t)max_data;
+    eng->max_idle_timeout_ns = (uint64_t)max_idle_timeout_ms * NGTCP2_MILLISECONDS;
+    return QUIC_OK;
+}
+
+/**
+ * Extend stream and/or connection flow-control credit for an active connection.
+ */
+int64_t silly_quic_engine_extend_stream_credit(int64_t handle, int64_t conn_id,
+                                               int64_t stream_id,
+                                               int64_t stream_delta,
+                                               int64_t conn_delta) {
+    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
+    if (!eng || stream_delta < 0 || conn_delta < 0) {
+        return QUIC_ERR_INVAL;
+    }
+    QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
+    if (!qc || !qc->conn || qc->closing) {
+        return QUIC_ERR_INVAL;
+    }
+    if (stream_delta > 0 && stream_id >= 0) {
+        int rv = ngtcp2_conn_extend_max_stream_offset(qc->conn, stream_id,
+                                                      (uint64_t)stream_delta);
+        if (rv != 0) {
+            return rv == NGTCP2_ERR_INVALID_ARGUMENT ? QUIC_ERR_INVAL : QUIC_ERR_SYS;
+        }
+    }
+    if (conn_delta > 0) {
+        ngtcp2_conn_extend_max_offset(qc->conn, (uint64_t)conn_delta);
+    }
+    return QUIC_OK;
+}
+
+/**
+ * Copy encoded peer and local socket addresses for a connection into 20-byte buffers.
+ */
+int64_t silly_quic_engine_conn_addrs(int64_t handle, int64_t conn_id,
+                                     QuicBytes out_peer, QuicBytes out_local) {
+    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
+    if (!eng || !out_peer.data || out_peer.len < QUIC_ADDR_BUF_SIZE ||
+        !out_local.data || out_local.len < QUIC_ADDR_BUF_SIZE) {
+        return QUIC_ERR_INVAL;
+    }
+    QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
+    if (!qc) {
+        return QUIC_ERR_INVAL;
+    }
+    int rv = silly_quic_encode_addr((const struct sockaddr *)&qc->peer_addr.ss,
+                                    out_peer.data, out_peer.len);
+    if (rv != QUIC_OK) {
+        return rv;
+    }
+    return silly_quic_encode_addr((const struct sockaddr *)&qc->local_addr.ss,
+                                  out_local.data, out_local.len);
+}

@@ -131,13 +131,7 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc,
 
     ngtcp2_transport_params params;
     ngtcp2_transport_params_default(&params);
-    params.initial_max_stream_data_bidi_local = 256 * 1024;
-    params.initial_max_stream_data_bidi_remote = 256 * 1024;
-    params.initial_max_stream_data_uni = 16 * 1024;
-    params.initial_max_data = 1024 * 1024;
-    params.initial_max_streams_bidi = 100;
-    params.initial_max_streams_uni = 3;
-    params.max_idle_timeout = 30 * NGTCP2_SECONDS;
+    silly_quic_apply_transport_params(eng, &params);
     params.max_udp_payload_size = 1452;
     params.original_dcid = odcid ? *odcid : hd->dcid;
     params.original_dcid_present = 1;

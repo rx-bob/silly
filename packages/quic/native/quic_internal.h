@@ -27,6 +27,7 @@
 #define QUIC_EV_STREAM_RESET 4
 #define QUIC_EV_STOP_SENDING 5
 #define QUIC_EV_CONN_CLOSE 6
+#define QUIC_EV_ERR_OVERFLOW 7
 
 typedef struct {
     uint8_t *data;
@@ -95,6 +96,11 @@ struct QuicEngine {
     size_t ev_tail;
     size_t ev_count;
     int64_t next_conn_id;
+    uint64_t initial_max_streams_bidi;
+    uint64_t initial_max_stream_data_bidi_remote;
+    uint64_t initial_max_data;
+    uint64_t max_idle_timeout_ns;
+    int ev_overflow;
 };
 
 ngtcp2_tstamp silly_quic_timestamp(void);
@@ -105,6 +111,9 @@ void silly_quic_conn_cleanup(QuicConn *qc);
 QuicConn *silly_quic_find_conn_by_id(QuicEngine *eng, int64_t conn_id);
 void silly_quic_fill_callbacks(ngtcp2_callbacks *cb);
 int silly_quic_decode_addr(QuicConstBytes addr, QuicSockAddr *out);
+int silly_quic_encode_addr(const struct sockaddr *sa, uint8_t *out, int64_t len);
+void silly_quic_apply_transport_params(const QuicEngine *eng,
+                                       ngtcp2_transport_params *params);
 
 static inline size_t silly_quic_amp_clamp(const QuicConn *qc, size_t len) {
     if (qc->addr_validated) {
