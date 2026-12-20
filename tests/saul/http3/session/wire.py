@@ -36,10 +36,11 @@ def build_fixture(tmpdir):
     out = os.path.join(tmpdir, "h3_fixture")
     src1 = os.path.join(HERE, "fixture.c")
     src2 = os.path.join(HERE, "fixture_client.c")
+    src3 = os.path.join(HERE, "client", "h3_ops.c")
     cmd = [
         "cc", "-Wall", "-Wextra", "-Werror", "-std=c11",
         "-I/opt/homebrew/opt/openssl@3/include", "-I/opt/homebrew/include",
-        src1, src2,
+        src1, src2, src3,
         "-L/opt/homebrew/opt/openssl@3/lib", "-L/opt/homebrew/lib",
         "-Wl,-rpath,/opt/homebrew/opt/openssl@3/lib", "-Wl,-rpath,/opt/homebrew/lib",
         "-lngtcp2", "-lngtcp2_crypto_ossl", "-lnghttp3", "-lssl", "-lcrypto",

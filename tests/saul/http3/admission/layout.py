@@ -87,6 +87,7 @@ TOUCHED_C_FILES = [
     "packages/quic/native/quic_flow.c",
     "packages/quic/native/quic_udp.c",
     "tests/saul/http3/admission/fixture_flow.c",
+    "tests/saul/http3/admission/fixture_flow_drain.c",
 ]
 
 

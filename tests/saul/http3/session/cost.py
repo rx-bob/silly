@@ -301,7 +301,8 @@ def run_h3_soak_and_drain(cand_bin: Path, cert: Path, key: Path, tmp: Path) -> N
     cpath = os.environ.get("CPATH", "/opt/homebrew/opt/openssl@3/include:/opt/homebrew/include")
     lpath = os.environ.get("LIBRARY_PATH", "/opt/homebrew/opt/openssl@3/lib:/opt/homebrew/lib")
     cmd = [
-        "cc", "-O2", str(HERE / "fixture.c"), str(HERE / "fixture_client.c"), "-o", str(fixture_bin),
+        "cc", "-O2", str(HERE / "fixture.c"), str(HERE / "fixture_client.c"),
+        str(HERE / "client" / "h3_ops.c"), "-o", str(fixture_bin),
         "-lnghttp3", "-lngtcp2", "-lngtcp2_crypto_ossl", "-lssl", "-lcrypto",
         *[f"-I{p}" for p in cpath.split(":") if p],
         *[f"-L{p}" for p in lpath.split(":") if p],
