@@ -2,6 +2,8 @@ namespace http3;
 
 import src.http3.session.connection;
 import src.http3.session.streams;
+import src.http3.wire.frames;
+import src.http3.wire.varints;
 
 const H3_ERR_REQUEST_REJECTED: u64 = 0x010b;
 
@@ -30,7 +32,7 @@ fn h3_drain_begin(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i
             drain.goaway_cutoff_id = candidate;
             drain.draining = true;
             drain.drain_started_ms = now_ms;
-            drain.graceful_timeout_ms = if graceful_timeout_ms > 0 {
+            drain.graceful_timeout_ms = if graceful_timeout_ms >= 0 {
                 graceful_timeout_ms
             } else {
                 5000
@@ -67,7 +69,8 @@ fn h3_drain_tick(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i6
     if drain.closed {
         return true;
     }
-    let timed_out = drain.drain_started_ms >= 0
+    let timed_out = drain.graceful_timeout_ms > 0
+        && drain.drain_started_ms >= 0
         && (now_ms - drain.drain_started_ms) >= drain.graceful_timeout_ms;
     if session.streams.active == 0 || timed_out {
         drain.closed = true;
@@ -75,4 +78,40 @@ fn h3_drain_tick(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i6
         return true;
     }
     return false;
+}
+
+/// Returns true when drain has closed or timed out, factoring in `pending_count == 0`.
+fn h3_drain_has_pending_expired(drain: H3DrainState&, session: H3ConnectionSession&,
+    pending_count: i64, now_ms: i64) -> bool {
+    if !drain.draining {
+        return false;
+    }
+    if drain.closed {
+        return true;
+    }
+    let timed_out = drain.graceful_timeout_ms > 0
+        && drain.drain_started_ms >= 0
+        && (now_ms - drain.drain_started_ms) >= drain.graceful_timeout_ms;
+    if (session.streams.active == 0 && pending_count == 0) || timed_out {
+        drain.closed = true;
+        drain.close_error_code = H3_ERR_NO_ERROR;
+        return true;
+    }
+    return false;
+}
+
+/// Encodes an RFC 9114 `FRAME_GOAWAY` (`0x07`) frame for `cutoff_id` into `out`.
+fn h3_drain_encode_goaway(cutoff_id: i64, out: u8[>..]& ) {
+    let payload = http3_wire::encode_varint_bytes(cutoff_id as u64);
+    let type_bytes = http3_wire::encode_varint_bytes(http3_wire::FRAME_GOAWAY);
+    let len_bytes = http3_wire::encode_varint_bytes(payload.len as u64);
+    for b in type_bytes {
+        out.push(b);
+    }
+    for b in len_bytes {
+        out.push(b);
+    }
+    for b in payload {
+        out.push(b);
+    }
 }

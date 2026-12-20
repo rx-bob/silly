@@ -57,13 +57,8 @@ fn h3_session_init(session: H3ConnectionSession&, conn_slot: i64, conn_gen: u64,
         h3_stream_owner_init(session.streams, cap);
         session.control = http3_wire::Http3ControlState {
         };
-        session.requests.resize(cap, H3RequestSlot {
+        session.requests.resize(0, H3RequestSlot {
         });
-        for i in cap {
-            session.requests[i] = H3RequestSlot {
-                headers: http3_qpack::qpack_field_section_init(field_section_max as i64),
-            };
-        }
         session.body_bytes_max = if body_bytes_max > 0 {
             body_bytes_max
         } else {
@@ -95,11 +90,28 @@ fn h3_session_on_unidi_stream(
 fn h3_session_open_request(session: H3ConnectionSession&, stream_id: i64) -> H3StreamKey {
     let key = h3_stream_open(session.streams, session.conn, stream_id);
     if key.slot >= 0 {
+        while session.requests.len <= key.slot {
+            session.requests.push(H3RequestSlot {
+                headers: http3_qpack::qpack_field_section_init(session.field_section_max as i64),
+            });
+        }
         session.requests[key.slot] = H3RequestSlot {
             headers: http3_qpack::qpack_field_section_init(session.field_section_max as i64),
         };
     }
     return key;
+}
+
+/// Looks up an open stream by `stream_id` in O(active), returning an invalid key if not found.
+fn h3_session_lookup_stream(session: H3ConnectionSession&, stream_id: i64) -> H3StreamKey {
+    for slot_idx in session.streams.active_slots {
+        let slot .= session.streams.slots[slot_idx];
+        if slot.phase != H3StreamPhase.Free && slot.key.stream_id == stream_id {
+            return slot.key;
+        }
+    }
+    return H3StreamKey {
+    };
 }
 
 fn h3_handle_headers_frame(session: H3ConnectionSession&, slot: H3StreamSlot&,
@@ -152,7 +164,12 @@ fn h3_handle_data_frame(session: H3ConnectionSession&, slot: H3StreamSlot&,
                 error_code: H3_ERR_FRAME_UNEXPECTED,
             };
         }
-        if slot.body_bytes + payload.len > session.body_bytes_max {
+        let effective_body_max = if session.body_bytes_max < req.body.cap {
+            session.body_bytes_max
+        } else {
+            req.body.cap
+        };
+        if slot.body_bytes + payload.len > effective_body_max {
             return H3FrameResult {
                 ok: false,
                 error_code: H3_ERR_REQUEST_CANCELLED,
