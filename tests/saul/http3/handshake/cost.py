@@ -230,6 +230,7 @@ def build_h3_fixture(tmp: Path) -> Path:
     lpath = os.environ.get("LIBRARY_PATH", "/opt/homebrew/opt/openssl@3/lib:/opt/homebrew/lib")
     cmd = [
         "cc", "-O2", str(SESSION_DIR / "fixture.c"), str(SESSION_DIR / "fixture_client.c"),
+        str(SESSION_DIR / "client" / "h3_ops.c"),
         "-o", str(fixture_bin),
         "-lnghttp3", "-lngtcp2", "-lngtcp2_crypto_ossl", "-lssl", "-lcrypto",
         *[f"-I{p}" for p in cpath.split(":") if p],

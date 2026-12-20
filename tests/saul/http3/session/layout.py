@@ -91,6 +91,7 @@ NEW_C_FILES = [
     "packages/quic/native/quic_udp.c",
     "tests/saul/http3/session/fixture.c",
     "tests/saul/http3/session/fixture_client.c",
+    "tests/saul/http3/session/client/h3_ops.c",
 ]
 
 

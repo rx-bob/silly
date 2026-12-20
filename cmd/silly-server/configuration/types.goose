@@ -103,6 +103,18 @@ struct Http3Settings {
     retry_token_lifetime_ms: i64 = 10000,
     retry_token_lifetime_mark: ConfigMark = ConfigMark {
     },
+    input_window_size: i64 = 262144,
+    input_window_size_mark: ConfigMark = ConfigMark {
+    },
+    max_concurrent_streaming_requests: i64 = 1,
+    max_concurrent_streaming_requests_mark: ConfigMark = ConfigMark {
+    },
+    max_quic_connections: i64 = 128,
+    max_quic_connections_mark: ConfigMark = ConfigMark {
+    },
+    num_quic_threads: i64 = 1,
+    num_quic_threads_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct HostConfig {

@@ -2,6 +2,7 @@ namespace http3;
 
 import src.http3.qpack.codec;
 import src.http3.qpack.static_table;
+import src.http3.session.admission;
 import src.http3.session.connection;
 import src.http3.session.drain;
 import src.http3.session.driver;

@@ -3,7 +3,7 @@ namespace silly_check;
 import os;
 import std;
 
-import.config;
+import .config;
 
 fn append_sources(out: u8[>..]&, root: u8[:], directory: u8[:]) -> bool {
     var listing: u8[>..] = [];
@@ -101,6 +101,7 @@ fn external_fixture(path: u8[:]) -> bool {
         || path == "tests/standalone/tickets/file_preflight.goose"
         || ends_with(path, "/tls_client_order_fixture.goose")
         || path == "tests/quic/handshake_fixture.goose"
+        || path == "tests/quic/flow_control_test.goose"
         || ends_with(path, "/client_transport_test.goose")
         || ends_with(path, "/client_http_test.goose")
         || path == "tests/client/proxy/backend_pool/wire.goose"
@@ -111,7 +112,7 @@ fn ffi_fixture(path: u8[:]) -> bool {
     if ends_with(path, "/files_fixture.goose") || ends_with(path, "/file_fixture.goose")
         || ends_with(path, "/client_fixture.goose")
         || ends_with(path, "/static_portal_fixture.goose") {
-        return true;
+            return true;
     }
     let exceptions = [
         "tests/support/goose_check/process.goose",

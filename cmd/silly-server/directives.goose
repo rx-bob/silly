@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[67] = [
+const DIRECTIVES: DirectiveEntry[71] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -135,7 +135,17 @@ const DIRECTIVES: DirectiveEntry[67] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "http3-input-window-size",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "http3-max-concurrent-handshakes",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-max-concurrent-streaming-requests-per-connection",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },
@@ -175,7 +185,17 @@ const DIRECTIVES: DirectiveEntry[67] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "max-quic-connections",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "num-ocsp-updaters",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "num-quic-threads",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

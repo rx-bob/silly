@@ -14,6 +14,7 @@ const QUIC_EV_STREAM_FIN: i64 = 3;
 const QUIC_EV_STREAM_RESET: i64 = 4;
 const QUIC_EV_STOP_SENDING: i64 = 5;
 const QUIC_EV_CONN_CLOSE: i64 = 6;
+const QUIC_EV_ERR_OVERFLOW: i64 = 7;
 
 struct QuicAcceptArgs {
     pkt: const u8[:],
@@ -45,6 +46,10 @@ struct QuicRetryVerifyArgs {
 }
 
 extern fn c_udp_open(addr: const u8[:]) -> i64 = "silly_quic_udp_open";
+
+extern fn c_udp_open_reuseport(addr: const u8[:]) -> i64 = "silly_quic_udp_open_reuseport";
+
+extern fn c_reuseport_lb_supported() -> i64 = "silly_quic_reuseport_lb_supported";
 
 extern fn c_udp_port(fd: i64) -> i64 = "silly_quic_udp_port";
 
@@ -94,8 +99,41 @@ extern fn c_engine_close_conn(handle: i64, conn_id: i64, app_error_code: i64,
 
 extern fn c_engine_poll_event(handle: i64, out_data: u8[:], out_meta: i64[:]) -> i64 = "silly_quic_engine_poll_event";
 
+extern fn c_engine_set_transport_params(
+    handle: i64,
+    max_streams_bidi: i64,
+    max_stream_data_bidi_remote: i64,
+    max_data: i64,
+    max_idle_timeout_ms: i64,
+) -> i64 = "silly_quic_engine_set_transport_params";
+
+extern fn c_engine_extend_stream_credit(
+    handle: i64,
+    conn_id: i64,
+    stream_id: i64,
+    stream_delta: i64,
+    conn_delta: i64,
+) -> i64 = "silly_quic_engine_extend_stream_credit";
+
+extern fn c_engine_conn_addrs(
+    handle: i64,
+    conn_id: i64,
+    out_peer: u8[:],
+    out_local: u8[:],
+) -> i64 = "silly_quic_engine_conn_addrs";
+
 fn udp_open(addr: const u8[:]) -> i64 {
     return c_udp_open(addr);
+}
+
+/// Open a non-blocking UDP socket with kernel reuseport load balancing if supported.
+fn udp_open_reuseport(addr: const u8[:]) -> i64 {
+    return c_udp_open_reuseport(addr);
+}
+
+/// Return 1 when kernel reuseport load balancing is supported, 0 otherwise.
+fn reuseport_lb_supported() -> i64 {
+    return c_reuseport_lb_supported();
 }
 
 fn udp_port(fd: i64) -> i64 {
@@ -300,3 +338,36 @@ fn write_retry(version: i64, dcid: const u8[:], scid: const u8[:],
     odcid: const u8[:], token: const u8[:], out_pkt: u8[:]) -> i64 {
         return c_write_retry(version, dcid, scid, odcid, token, out_pkt);
     }
+
+/// Configure initial QUIC transport parameters on the engine for future connections.
+fn engine_set_transport_params(
+    handle: i64,
+    max_streams_bidi: i64,
+    max_stream_data_bidi_remote: i64,
+    max_data: i64,
+    max_idle_timeout_ms: i64,
+) -> i64 {
+    return c_engine_set_transport_params(
+        handle,
+        max_streams_bidi,
+        max_stream_data_bidi_remote,
+        max_data,
+        max_idle_timeout_ms,
+    );
+}
+
+/// Extend stream and/or connection flow-control credit for an active connection.
+fn engine_extend_stream_credit(
+    handle: i64,
+    conn_id: i64,
+    stream_id: i64,
+    stream_delta: i64,
+    conn_delta: i64,
+) -> i64 {
+    return c_engine_extend_stream_credit(handle, conn_id, stream_id, stream_delta, conn_delta);
+}
+
+/// Copy encoded peer and local socket addresses for a connection into 20-byte buffers.
+fn engine_conn_addrs(handle: i64, conn_id: i64, out_peer: u8[:], out_local: u8[:]) -> i64 {
+    return c_engine_conn_addrs(handle, conn_id, out_peer, out_local);
+}

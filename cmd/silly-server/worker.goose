@@ -285,70 +285,136 @@ fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
         return served;
     }
 
-fn start_quic_worker(path: const u8[:], prepared: PreparedSite&, quic_rt: QuicRuntime&,
-    quic_stop_reader: silly_transport::Descriptor&, quic_stop_writer: silly_transport::Descriptor&) -> bool {
-        quic_rt = quic_runtime_start(path, prepared);
-        if !quic_rt.active {
+struct QuicWorkerSlot {
+    rt: QuicRuntime = QuicRuntime {
+    },
+    stop_reader: silly_transport::Descriptor = silly_transport::Descriptor {
+    },
+    stop_writer: silly_transport::Descriptor = silly_transport::Descriptor {
+    },
+    thread: i64 = 0,
+    quota: i64 = 0,
+    active: bool = false,
+}
+
+fn start_quic_worker(path: const u8[:], prepared: PreparedSite&, use_reuseport: bool,
+    quota: i64, slot: QuicWorkerSlot&) -> bool {
+        slot.rt = quic_runtime_start(path, prepared, use_reuseport, quota);
+        if !slot.rt.active {
             return false;
         }
         let quic_stop = silly_transport::wake_pair();
         if quic_stop.status != silly_transport::IoStatus.Ready {
-            quic_runtime_stop(quic_rt);
+            quic_runtime_stop(slot.rt);
             worker_error(path, "quic wake pair failed", quic_stop.error);
             return false;
         }
-        quic_stop_reader = quic_stop.reader;
-        quic_stop_writer = quic_stop.writer;
+        slot.stop_reader = quic_stop.reader;
+        slot.stop_writer = quic_stop.writer;
+        slot.quota = quota;
+        slot.active = true;
         return true;
     }
 
-fn spawn_quic_runtime_thread(quic_rt: QuicRuntime, stop_fd: i64, prepared: PreparedSite&) -> i64 {
-    let retry_flag = if prepared.http3.retry {
-        1
-    } else {
-        0
-    };
-    let max_handshakes = min(prepared.http3.max_concurrent_handshakes, prepared.max_connections);
-    let policy = quic_build_handshake_policy(
-        retry_flag,
-        prepared.http3.amp_limit,
-        prepared.http3.handshake_timeout_rtt_multiplier,
-        prepared.http3.max_initial_handshake_packets,
-        max_handshakes,
-        prepared.http3.retry_token_lifetime_ms,
-    );
-    let cfg = QuicLoopConfig {
-        udp_fd: quic_rt.udp_fd,
-        provider_handle: quic_rt.provider.handle,
-        stop_fd: stop_fd,
-        policy: policy,
-        idle_timeout_ms: prepared.http3.idle_timeout_ms,
-        max_conns: prepared.max_connections,
-    };
-    return thread_spawn(quic_runtime_loop, cfg);
-}
-
-fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
-    activation: SiteActivation&, wake: silly_transport::Descriptor, managed: bool = false) -> bool {
-        var quic_rt = QuicRuntime {
-        };
-        var quic_stop_reader = silly_transport::Descriptor {
-        };
-        var quic_stop_writer = silly_transport::Descriptor {
-        };
-        var quic_thread_active = false;
-        if prepared.quic_enabled {
-            if !start_quic_worker(path, prepared, quic_rt, quic_stop_reader, quic_stop_writer) {
-                return false;
-            }
-            quic_thread_active = true;
-        }
-        let quic_thread = if quic_thread_active {
-            spawn_quic_runtime_thread(quic_rt, quic_stop_reader.fd, prepared)
+fn spawn_quic_runtime_thread(slot: QuicWorkerSlot, worker_idx: i64,
+    prepared: PreparedSite&) -> i64 {
+        let retry_flag = if prepared.http3.retry {
+            1
         } else {
             0
         };
-        let options = site_options(prepared, quic_rt.port);
+        let max_handshakes = min(prepared.http3.max_concurrent_handshakes, slot.quota);
+        let policy = quic_build_handshake_policy(
+            retry_flag,
+            prepared.http3.amp_limit,
+            prepared.http3.handshake_timeout_rtt_multiplier,
+            prepared.http3.max_initial_handshake_packets,
+            max_handshakes,
+            prepared.http3.retry_token_lifetime_ms,
+        );
+        let max_streams = if prepared.http3.max_streams < http3::H3_MAX_STREAMS {
+            prepared.http3.max_streams
+        } else {
+            http3::H3_MAX_STREAMS
+        };
+        let flow = http3::H3FlowLimits {
+            max_streams_bidi: max_streams,
+            input_window_size: prepared.http3.input_window_size,
+            conn_window_size: http3::h3_derive_conn_window_size(max_streams, prepared.http3.input_window_size),
+            max_concurrent_streaming_requests: prepared.http3.max_concurrent_streaming_requests,
+            max_quic_connections: prepared.http3.max_quic_connections,
+            num_quic_threads: prepared.http3.num_quic_threads,
+        };
+        let cfg = QuicLoopConfig {
+            udp_fd: slot.rt.udp_fd,
+            provider_handle: slot.rt.provider.handle,
+            stop_fd: slot.stop_reader.fd,
+            policy: policy,
+            idle_timeout_ms: prepared.http3.idle_timeout_ms,
+            max_conns: slot.quota,
+            flow: flow,
+            conn_quota: slot.quota,
+            graceful_shutdown_timeout_ms: prepared.http3.graceful_shutdown_timeout_ms,
+            worker_idx: worker_idx,
+        };
+        return thread_spawn(quic_runtime_loop, cfg);
+    }
+
+fn stop_quic_workers(workers: QuicWorkerSlot[:]) {
+    for i in workers.len {
+        if workers[i].active {
+            let _ = silly_transport::close(workers[i].stop_writer);
+        }
+    }
+    for i in workers.len {
+        if workers[i].active {
+            if workers[i].thread > 0 {
+                let _ = thread_wait(workers[i].thread);
+            }
+            let _ = silly_transport::close(workers[i].stop_reader);
+            quic_runtime_stop(workers[i].rt);
+            workers[i].active = false;
+        }
+    }
+}
+
+fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
+    workers: QuicWorkerSlot[..16]&, quic_port: i64&) -> bool {
+        if !prepared.quic_enabled {
+            return true;
+        }
+        let res = http3::h3_compute_worker_reservation(
+            prepared.max_connections,
+            prepared.http3.max_quic_connections,
+            prepared.http3.num_quic_threads,
+            silly_quic::reuseport_lb_supported() != 0,
+        );
+        let use_reuseport = res.effective_workers > 1;
+        for i in res.effective_workers {
+            let quota = http3::h3_worker_conn_quota(i, res.effective_workers, res.quic_conn_cap);
+            var slot = QuicWorkerSlot {
+            };
+            if !start_quic_worker(path, prepared, use_reuseport, quota, slot) {
+                stop_quic_workers(workers);
+                return false;
+            }
+            slot.thread = spawn_quic_runtime_thread(slot, i, prepared);
+            workers.push(slot);
+        }
+        if workers.len > 0 {
+            quic_port = workers[0].rt.port;
+        }
+        return true;
+    }
+
+fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
+    activation: SiteActivation&, wake: silly_transport::Descriptor, managed: bool = false) -> bool {
+        var quic_workers: QuicWorkerSlot[..16] = [];
+        var quic_port: i64 = 0;
+        if !start_quic_workers(path, prepared, quic_workers, quic_port) {
+            return false;
+        }
+        let options = site_options(prepared, quic_port);
         fn site_media(state: silly::StaticTransfer&) {
             if state.mount.extension_count == 0 {
                 silly::default_static_media(state);
@@ -387,12 +453,7 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_mixed_site, mixed_step, site_lifecycle)
         };
-        if quic_thread_active {
-            let _ = silly_transport::close(quic_stop_writer);
-            let _ = thread_wait(quic_thread);
-            let _ = silly_transport::close(quic_stop_reader);
-            quic_runtime_stop(quic_rt);
-        }
+        stop_quic_workers(quic_workers);
         if !result.ok {
             worker_error(path, result.message, result.system_error);
         }
