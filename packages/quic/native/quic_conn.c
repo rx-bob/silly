@@ -80,32 +80,6 @@ static QuicConn *alloc_conn(QuicEngine *eng) {
     return NULL;
 }
 
-static int decode_addr(QuicConstBytes addr, QuicSockAddr *out) {
-    if (!addr.data || addr.len < QUIC_ADDR_BUF_SIZE) {
-        return -1;
-    }
-    memset(out, 0, sizeof(*out));
-    uint8_t fam = addr.data[0];
-    uint16_t port = (uint16_t)(((uint16_t)addr.data[1] << 8) | addr.data[2]);
-    if (fam == 4) {
-        struct sockaddr_in *s4 = (struct sockaddr_in *)&out->ss;
-        s4->sin_family = AF_INET;
-        s4->sin_port = htons(port);
-        memcpy(&s4->sin_addr, addr.data + 4, 4);
-        out->len = sizeof(struct sockaddr_in);
-        return 0;
-    }
-    if (fam == 6) {
-        struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&out->ss;
-        s6->sin6_family = AF_INET6;
-        s6->sin6_port = htons(port);
-        memcpy(&s6->sin6_addr, addr.data + 4, 16);
-        out->len = sizeof(struct sockaddr_in6);
-        return 0;
-    }
-    return -1;
-}
-
 static int setup_new_conn(QuicEngine *eng, QuicConn *qc,
                           const ngtcp2_pkt_hd *hd,
                           const QuicSockAddr *peer,
@@ -173,7 +147,8 @@ int64_t silly_quic_engine_recv(int64_t handle, QuicConstBytes pkt,
         return QUIC_ERR_INVAL;
     }
     QuicSockAddr peer_sa, local_sa;
-    if (decode_addr(peer, &peer_sa) != 0 || decode_addr(local, &local_sa) != 0) {
+    if (silly_quic_decode_addr(peer, &peer_sa) != 0 ||
+        silly_quic_decode_addr(local, &local_sa) != 0) {
         return QUIC_ERR_INVAL;
     }
     ngtcp2_version_cid vc;

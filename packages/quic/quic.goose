@@ -145,3 +145,49 @@ fn addr_port(addr: const u8[:]) -> u16 {
     }
     return ((addr[1] as u16) << 8) | addr[2];
 }
+
+extern fn c_now_ns() -> i64 = "silly_quic_now_ns";
+
+extern fn c_rand_bytes(out: u8[:]) -> i64 = "silly_quic_rand_bytes";
+
+extern fn c_decode_initial_hd(pkt: const u8[:], out_meta: i64[:], out_dcid: u8[:],
+    out_scid: u8[:], out_token: u8[:]) -> i64 = "silly_quic_decode_initial_hd";
+
+extern fn c_generate_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
+    retry_scid: const u8[:], odcid: const u8[:], now_ns: i64,
+    out_token: u8[:]) -> i64 = "silly_quic_generate_retry_token";
+
+extern fn c_verify_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
+    dcid: const u8[:], token: const u8[:], timeout_ns: i64, now_ns: i64,
+    out_odcid: u8[:]) -> i64 = "silly_quic_verify_retry_token";
+
+extern fn c_write_retry(version: i64, dcid: const u8[:], scid: const u8[:],
+    odcid: const u8[:], token: const u8[:], out_pkt: u8[:]) -> i64 = "silly_quic_write_retry";
+
+fn now_ns() -> i64 {
+    return c_now_ns();
+}
+
+fn rand_bytes(out: u8[:]) -> i64 {
+    return c_rand_bytes(out);
+}
+
+fn decode_initial_hd(pkt: const u8[:], out_meta: i64[:], out_dcid: u8[:],
+    out_scid: u8[:], out_token: u8[:]) -> i64 {
+    return c_decode_initial_hd(pkt, out_meta, out_dcid, out_scid, out_token);
+}
+
+fn generate_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
+    retry_scid: const u8[:], odcid: const u8[:], now_ns: i64, out_token: u8[:]) -> i64 {
+    return c_generate_retry_token(secret, version, peer, retry_scid, odcid, now_ns, out_token);
+}
+
+fn verify_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
+    dcid: const u8[:], token: const u8[:], timeout_ns: i64, now_ns: i64, out_odcid: u8[:]) -> i64 {
+    return c_verify_retry_token(secret, version, peer, dcid, token, timeout_ns, now_ns, out_odcid);
+}
+
+fn write_retry(version: i64, dcid: const u8[:], scid: const u8[:],
+    odcid: const u8[:], token: const u8[:], out_pkt: u8[:]) -> i64 {
+    return c_write_retry(version, dcid, scid, odcid, token, out_pkt);
+}
