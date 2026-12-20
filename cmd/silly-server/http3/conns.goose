@@ -4,6 +4,9 @@ import quic from "../../../packages/quic";
 import silly from "../../..";
 
 import quic.provider;
+import silly.src.http3.qpack.decoder;
+import silly.src.http3.qpack.encoder;
+import silly.src.http3.qpack.table;
 import silly.src.http3.session.admission;
 import silly.src.http3.session.connection;
 import silly.src.http3.session.drain;
@@ -11,6 +14,8 @@ import silly.src.http3.session.options;
 import silly.src.http3.session.streams;
 import silly.src.http3.wire.control;
 import silly.src.http3.wire.frames;
+import silly.src.http3.wire.priority;
+import silly.src.http3.wire.settings;
 
 /// Per-stream state, persistent FrameDecoder, and permit in H3ConnTable (non-resizable).
 struct H3ConnStreamEntry {
@@ -24,6 +29,14 @@ struct H3ConnStreamEntry {
     headers_received: bool = false,
     is_head: bool = false,
     body_len: i64 = 0,
+    qpack_blocked: bool = false,
+    qpack_ric: u64 = 0,
+    fin_received: bool = false,
+    req_path: u8[..256] = [],
+    req_priority: http3_wire::H3Priority = http3_wire::H3Priority {
+    },
+    blocked_headers_off: i64 = 0,
+    blocked_headers_len: i64 = 0,
 }
 
 /// Per-connection metadata slot in H3ConnTable (non-resizable).
@@ -53,6 +66,13 @@ struct H3ConnSlot {
     streaming_requests: i64 = 0,
     conn_retained_bytes: i64 = 0,
     conn_credit_owed: i64 = 0,
+    qpack_enc_stream_id: i64 = -1,
+    qpack_dec_stream_id: i64 = -1,
+    qpack_encoder_cap: i64 = 4096,
+    qpack_decoder_cap: i64 = 4096,
+    qpack_blocked_streams: i64 = 16,
+    peer_uni_ids: i64[..16] = [],
+    peer_uni_types: u64[..16] = [],
 }
 
 /// Bounded per-worker table of active HTTP/3 connections and lazy stream pools.
@@ -63,6 +83,7 @@ root struct H3ConnTable {
     active_count: i64 = 0,
     stream_slots: H3ConnStreamEntry[>..] = [],
     stream_free_list: i64[>..] = [],
+    blocked_headers_buf: u8[>..] = [],
 }
 
 /// Initialize H3ConnTable preallocated to conn_quota with an O(1) free list.
@@ -80,6 +101,7 @@ fn h3_conn_table_init(table: H3ConnTable&, conn_quota: i64) {
     table.stream_slots.resize(0, H3ConnStreamEntry {
     });
     table.stream_free_list.resize(0, 0);
+    table.blocked_headers_buf = [];
     for i in cap {
         table.slots.push(H3ConnSlot {
         });
@@ -187,6 +209,44 @@ fn h3_conn_close_stream(table: H3ConnTable&, key: http3::H3StreamKey) {
     }
 }
 
+/// Open server control (0x00), QPACK encoder (0x02), and QPACK decoder (0x03) uni streams.
+fn h3_open_conn_uni_streams(table: H3ConnTable&, idx: i64, io: H3IoTarget,
+    cfg: http3::Http3ListenerConfig, blocked_cap: i64, out_pkt: u8[:]) {
+        let target = H3DispatchTarget {
+            provider: io.provider,
+            udp_fd: io.udp_fd,
+            peer: table.slots[idx].peer,
+            local: table.slots[idx].local,
+            out_pkt: out_pkt,
+        };
+        let uni_id = silly_quic_provider::provider_open_uni_stream(io.provider, io.conn_id);
+        if uni_id >= 0 {
+            table.slots[idx].control_stream_id = uni_id;
+            let settings_frame = http3_wire::encode_local_settings_full(
+                cfg.max_field_section_size,
+                cfg.qpack_decoder_table_capacity as u64,
+                blocked_cap as u64,
+            );
+            var ctrl_buf: u8[>..] = [0x00];
+            for b in settings_frame {
+                ctrl_buf.push(b);
+            }
+            h3_flush_uni_stream(target, io.conn_id, uni_id, ctrl_buf);
+        }
+        let enc_id = silly_quic_provider::provider_open_uni_stream(io.provider, io.conn_id);
+        if enc_id >= 0 {
+            table.slots[idx].qpack_enc_stream_id = enc_id;
+            let enc_hdr: u8[1] = [0x02];
+            h3_flush_uni_stream(target, io.conn_id, enc_id, enc_hdr);
+        }
+        let dec_id = silly_quic_provider::provider_open_uni_stream(io.provider, io.conn_id);
+        if dec_id >= 0 {
+            table.slots[idx].qpack_dec_stream_id = dec_id;
+            let dec_hdr: u8[1] = [0x03];
+            h3_flush_uni_stream(target, io.conn_id, dec_id, dec_hdr);
+        }
+    }
+
 /// Open a connection slot, capture peer/local addresses, init limits/control, and send SETTINGS.
 fn h3_conn_table_open(table: H3ConnTable&, io: H3IoTarget, cfg: http3::Http3ListenerConfig,
     now_ms: i64, out_pkt: u8[:]) -> i64 {
@@ -206,6 +266,7 @@ fn h3_conn_table_open(table: H3ConnTable&, io: H3IoTarget, cfg: http3::Http3List
             max_quic_connections: cfg.max_connections,
             num_quic_threads: cfg.num_quic_threads,
         };
+        let blocked_cap = min(cfg.qpack_blocked_streams, max_streams);
         table.slots[idx] = H3ConnSlot {
             active: true,
             conn_id: io.conn_id,
@@ -216,31 +277,14 @@ fn h3_conn_table_open(table: H3ConnTable&, io: H3IoTarget, cfg: http3::Http3List
             field_section_max: cfg.max_field_section_size,
             control_dec: http3_wire::frame_decoder_new(dec_cap),
             limits: limits,
+            qpack_encoder_cap: cfg.qpack_encoder_table_capacity,
+            qpack_decoder_cap: cfg.qpack_decoder_table_capacity,
+            qpack_blocked_streams: blocked_cap,
         };
+        // QPACK decoder/encoder/tables initialized per-worker in quic_runtime_loop.
         let _ = silly_quic_provider::provider_conn_addrs(
             io.provider, io.conn_id, table.slots[idx].peer, table.slots[idx].local);
-        let uni_id = silly_quic_provider::provider_open_uni_stream(io.provider, io.conn_id);
-        if uni_id >= 0 {
-            table.slots[idx].control_stream_id = uni_id;
-            var ctrl_buf: u8[>..] = [];
-            ctrl_buf.push(0x00);
-            ctrl_buf.push(0x04);
-            ctrl_buf.push(0x00);
-            let n = silly_quic_provider::provider_write_stream(
-                io.provider, io.conn_id, uni_id, ctrl_buf, 0, out_pkt);
-            if n > 0 {
-                let _ = silly_quic::udp_send(
-                    io.udp_fd, out_pkt[..n], table.slots[idx].peer, table.slots[idx].local);
-            }
-            let target = H3DispatchTarget {
-                provider: io.provider,
-                udp_fd: io.udp_fd,
-                peer: table.slots[idx].peer,
-                local: table.slots[idx].local,
-                out_pkt: out_pkt,
-            };
-            h3_flush_conn_pkts(target, io.conn_id);
-        }
+        h3_open_conn_uni_streams(table, idx, io, cfg, blocked_cap, out_pkt);
         table.active_count = table.active_count + 1;
         return idx;
     }
@@ -263,6 +307,8 @@ fn h3_conn_table_close(table: H3ConnTable&, idx: i64) {
     table.slots[idx].active = false;
     table.slots[idx].conn_id = 0;
     table.slots[idx].control_stream_id = -1;
+    table.slots[idx].qpack_enc_stream_id = -1;
+    table.slots[idx].qpack_dec_stream_id = -1;
     table.slots[idx].running_requests = 0;
     table.slots[idx].streaming_requests = 0;
     table.slots[idx].conn_retained_bytes = 0;
