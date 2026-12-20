@@ -61,34 +61,32 @@ fn fill_configured_v4(buf: u8[:], has_address: bool, address: const u8[:], port:
     }
 }
 
-fn quic_runtime_start(path: const u8[:], prepared: PreparedSite&) -> QuicRuntime {
+fn quic_runtime_start(path: const u8[:], prepared: PreparedSite&,
+    use_reuseport: bool = false, conn_quota: i64 = 0) -> QuicRuntime {
     if !prepared.quic_enabled {
-        return QuicRuntime {
-        };
+        return QuicRuntime {};
     }
     var addr_buf: u8[20] = [0; 20];
     fill_configured_v4(addr_buf, prepared.has_address, prepared.address, prepared.port as u16);
-    let udp_fd = silly_quic::udp_open(addr_buf);
+    let udp_fd = if use_reuseport {
+        silly_quic::udp_open_reuseport(addr_buf)
+    } else {
+        silly_quic::udp_open(addr_buf)
+    };
     if udp_fd < 0 {
         write_stderr(str(path, ": quic: udp_open failed on port ", prepared.port, " (error ", udp_fd, ")\n"));
-        return QuicRuntime {
-        };
+        return QuicRuntime {};
     }
+    let quota = if conn_quota > 0 { conn_quota } else { prepared.max_connections };
     let provider = silly_quic_provider::provider_create(
-        prepared.tls_chain_path, prepared.tls_key_path, prepared.max_connections);
+        prepared.tls_chain_path, prepared.tls_key_path, quota);
     if !silly_quic_provider::provider_is_valid(provider) {
         let _ = silly_quic::udp_close(udp_fd);
         write_stderr(str(path, ": quic: TLS/QUIC provider initialization failed\n"));
-        return QuicRuntime {
-        };
+        return QuicRuntime {};
     }
     let bound_port = silly_quic::udp_port(udp_fd);
-    return QuicRuntime {
-        active: true,
-        udp_fd: udp_fd,
-        provider: provider,
-        port: bound_port,
-    };
+    return QuicRuntime { active: true, udp_fd: udp_fd, provider: provider, port: bound_port };
 }
 
 fn quic_runtime_check(path: const u8[:], prepared: PreparedSite&) -> bool {
@@ -165,6 +163,11 @@ struct QuicLoopConfig {
     policy: http3::Http3HandshakePolicy,
     idle_timeout_ms: i64,
     max_conns: i64,
+    flow: http3::H3FlowLimits = http3::H3FlowLimits {
+    },
+    conn_quota: i64 = 0,
+    graceful_shutdown_timeout_ms: i64 = 0,
+    worker_idx: i64 = 0,
 }
 
 struct QuicInitialHeader {
@@ -273,7 +276,11 @@ fn quic_handle_new_initial(
     pkt: const u8[:],
     idle_timeout_ms: i64,
     max_conns: i64,
+    draining: bool = false,
 ) -> i64 {
+    if draining || silly_quic_provider::provider_conn_count(target.provider) >= max_conns {
+        return 0;
+    }
     var meta: i64[8] = [0; 8];
     var dcid: u8[20] = [0; 20];
     var scid: u8[20] = [0; 20];
@@ -355,10 +362,89 @@ fn quic_dispatch_polled_event(
     );
 }
 
-thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
-    let provider = silly_quic_provider::QuicEngineVtable {
-        handle: cfg.provider_handle,
+/// Advance two-phase graceful drain; returns true when all connections are closed.
+fn quic_drain_step(conn_table: H3ConnTable&, target: H3DispatchTarget,
+    now_ms: i64, drain_deadline_ms: i64, has_timeout: bool) -> bool {
+    let expired = has_timeout && now_ms >= drain_deadline_ms;
+    for i in conn_table.slots.len {
+        if conn_table.slots[i].active {
+            let idle = conn_table.slots[i].conn.active == 0 && conn_table.slots[i].running_requests == 0 && conn_table.slots[i].streaming_requests == 0;
+            if idle || expired {
+                h3_close_with_err(conn_table, i, target, http3_wire::H3_NO_ERROR);
+            }
+        }
+    }
+    return conn_table.active_count == 0 || expired;
+}
+
+/// Wait on stop_fd (until draining) and udp_fd using poll with clamped timeout.
+fn quic_poll_wait(stop_fd: i64, udp_fd: i64, draining: bool,
+    drain_deadline_ms: i64, has_timeout: bool) {
+    var timeout_ms: i64 = 50;
+    if draining && has_timeout {
+        let rem = drain_deadline_ms - silly_transport::monotonic_ms().count;
+        timeout_ms = if rem < 0 { 0 } else { min(timeout_ms, rem) };
+    }
+    timeout_ms = max(0, min(timeout_ms, 50));
+    if draining {
+        var ev: i32[1] = [0];
+        let _ = silly_transport::poll([udp_fd as i32], [silly_transport::READ], ev, timeout_ms as i32);
+    } else {
+        var ev: i32[2] = [0; 2];
+        let _ = silly_transport::poll([stop_fd as i32, udp_fd as i32],
+            [silly_transport::READ, silly_transport::READ], ev, timeout_ms as i32);
+    }
+}
+
+/// Receive UDP packets, accept new Initials if not draining, and dispatch QUIC events.
+fn quic_recv_and_dispatch(cfg: QuicLoopConfig, provider: silly_quic_provider::QuicEngineVtable,
+    ring: http3::Http3RetryKeyRing&, conn_table: H3ConnTable&, h3_cfg: http3::Http3ListenerConfig,
+    pkt: u8[:], out_pkt: u8[:], peer: u8[:], local: u8[:],
+    ev_data: u8[:], ev_meta: i64[:], quota: i64, draining: bool,
+    last_conn_id: i64&) {
+    let target = H3DispatchTarget {
+        provider: provider, udp_fd: cfg.udp_fd, peer: peer, local: local, out_pkt: out_pkt,
     };
+    var n = silly_quic::udp_recv(cfg.udp_fd, pkt, peer, local);
+    while n > 0 {
+        var cid = silly_quic_provider::provider_recv_existing(provider, pkt[..n], peer, local);
+        if cid == silly_quic::QUIC_RECV_NEW_INITIAL {
+            cid = quic_handle_new_initial(target, cfg.policy, ring, pkt[..n],
+                cfg.idle_timeout_ms, quota, draining);
+        }
+        if cid > 0 {
+            last_conn_id = cid;
+            h3_flush_conn_pkts(target, cid);
+        }
+        var ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
+        while ev > 0 {
+            last_conn_id = ev_meta[0];
+            if ev == silly_quic::QUIC_EV_CONN_OPEN {
+                let io = H3IoTarget {
+                    provider: provider, udp_fd: cfg.udp_fd, conn_id: last_conn_id,
+                };
+                let _ = h3_conn_table_open(
+                    conn_table, io, h3_cfg, silly_transport::monotonic_ms().count, out_pkt);
+            } else {
+                quic_dispatch_polled_event(
+                    target, conn_table, ev, ev_meta, ev_data,
+                    silly_transport::monotonic_ms().count);
+            }
+            ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
+        }
+        if last_conn_id > 0 {
+            h3_flush_conn_pkts(target, last_conn_id);
+        }
+        n = silly_quic::udp_recv(cfg.udp_fd, pkt, peer, local);
+    }
+}
+
+thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
+    let provider = silly_quic_provider::QuicEngineVtable { handle: cfg.provider_handle };
+    let quota = if cfg.conn_quota > 0 { cfg.conn_quota } else { cfg.max_conns };
+    let _ = silly_quic_provider::provider_set_transport_params(
+        provider, min(cfg.flow.max_streams_bidi, http3::H3_MAX_STREAMS),
+        cfg.flow.input_window_size, cfg.flow.conn_window_size, cfg.idle_timeout_ms);
     var ring = quic_init_retry_ring(cfg.policy, silly_transport::monotonic_ms().count);
     var pkt: u8[2048] = [0; 2048];
     var out_pkt: u8[2048] = [0; 2048];
@@ -367,108 +453,40 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var ev_data: u8[4096] = [0; 4096];
     var ev_meta: i64[8] = [0; 8];
     var last_conn_id: i64 = 0;
-    var conn_table = H3ConnTable {
-    };
-    h3_conn_table_init(conn_table, cfg.max_conns);
+    var conn_table = H3ConnTable {};
+    h3_conn_table_init(conn_table, quota);
     let h3_cfg = http3::default_http3_listener_config();
+    var draining = false;
+    var drain_deadline_ms: i64 = 0;
+    let has_drain_timeout = cfg.graceful_shutdown_timeout_ms > 0;
     while true {
-        let stop_read = silly_transport::read(silly_transport::Descriptor {
-            fd: cfg.stop_fd as i32
-        }, pkt[..1]);
-        if stop_read.status != silly_transport::IoStatus.WouldBlock {
-            let stop_target = H3DispatchTarget {
-                provider: provider,
-                udp_fd: cfg.udp_fd,
-                peer: peer,
-                local: local,
-                out_pkt: out_pkt,
-            };
-            for i in conn_table.slots.len {
-                if conn_table.slots[i].active {
-                    h3_dispatch_goaway(conn_table.slots[i], stop_target,
-                        silly_transport::monotonic_ms().count, h3_cfg.graceful_shutdown_timeout_ms);
+        let target = H3DispatchTarget {
+            provider: provider, udp_fd: cfg.udp_fd, peer: peer, local: local, out_pkt: out_pkt,
+        };
+        if !draining {
+            let stop_read = silly_transport::read(silly_transport::Descriptor { fd: cfg.stop_fd as i32 }, pkt[..1]);
+            if stop_read.status != silly_transport::IoStatus.WouldBlock {
+                draining = true;
+                let now_ms = silly_transport::monotonic_ms().count;
+                if has_drain_timeout { drain_deadline_ms = now_ms + cfg.graceful_shutdown_timeout_ms; }
+                for i in conn_table.slots.len {
+                    if conn_table.slots[i].active {
+                        h3_dispatch_goaway(conn_table.slots[i], target, now_ms, cfg.graceful_shutdown_timeout_ms);
+                    }
                 }
             }
-            break;
         }
-        var did_work = false;
-        var n = silly_quic::udp_recv(cfg.udp_fd, pkt, peer, local);
-        while n > 0 {
-            did_work = true;
-            var cid = silly_quic_provider::provider_recv_existing(provider, pkt[..n], peer, local);
-            if cid == silly_quic::QUIC_RECV_NEW_INITIAL {
-                let init_target = H3DispatchTarget {
-                    provider: provider,
-                    udp_fd: cfg.udp_fd,
-                    peer: peer,
-                    local: local,
-                    out_pkt: out_pkt,
-                };
-                cid = quic_handle_new_initial(init_target, cfg.policy, ring, pkt[..n],
-                    cfg.idle_timeout_ms, cfg.max_conns);
-            }
-            if cid > 0 {
-                last_conn_id = cid;
-                let flush_target = H3DispatchTarget {
-                    provider: provider,
-                    udp_fd: cfg.udp_fd,
-                    peer: peer,
-                    local: local,
-                    out_pkt: out_pkt,
-                };
-                h3_flush_conn_pkts(flush_target, cid);
-            }
-            var ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
-            while ev > 0 {
-                last_conn_id = ev_meta[0];
-                if ev == silly_quic::QUIC_EV_CONN_OPEN {
-                    let io = H3IoTarget {
-                        provider: provider,
-                        udp_fd: cfg.udp_fd,
-                        conn_id: last_conn_id,
-                    };
-                    let _ = h3_conn_table_open(
-                        conn_table, io, h3_cfg, silly_transport::monotonic_ms().count, out_pkt);
-                } else {
-                    let ev_target = H3DispatchTarget {
-                        provider: provider,
-                        udp_fd: cfg.udp_fd,
-                        peer: peer,
-                        local: local,
-                        out_pkt: out_pkt,
-                    };
-                    quic_dispatch_polled_event(
-                        ev_target, conn_table, ev, ev_meta, ev_data,
-                        silly_transport::monotonic_ms().count);
-                }
-                ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
-            }
-            if last_conn_id > 0 {
-                let post_target = H3DispatchTarget {
-                    provider: provider,
-                    udp_fd: cfg.udp_fd,
-                    peer: peer,
-                    local: local,
-                    out_pkt: out_pkt,
-                };
-                h3_flush_conn_pkts(post_target, last_conn_id);
-            }
-            n = silly_quic::udp_recv(cfg.udp_fd, pkt, peer, local);
-        }
+        quic_recv_and_dispatch(cfg, provider, ring, conn_table, h3_cfg,
+            pkt, out_pkt, peer, local, ev_data, ev_meta, quota, draining, last_conn_id);
         let _ = silly_quic_provider::provider_handle_expiry(provider);
         if conn_table.active_count > 0 && last_conn_id > 0 {
-            let exp_target = H3DispatchTarget {
-                provider: provider,
-                udp_fd: cfg.udp_fd,
-                peer: peer,
-                local: local,
-                out_pkt: out_pkt,
-            };
-            h3_flush_conn_pkts(exp_target, last_conn_id);
+            h3_flush_conn_pkts(target, last_conn_id);
         }
-        if !did_work {
-            sleep_ms(5);
+        if draining && quic_drain_step(conn_table, target,
+            silly_transport::monotonic_ms().count, drain_deadline_ms, has_drain_timeout) {
+                break;
         }
+        quic_poll_wait(cfg.stop_fd, cfg.udp_fd, draining, drain_deadline_ms, has_drain_timeout);
     }
     quic_zero_retry_ring(ring);
 }

@@ -185,7 +185,8 @@ fn h3_send_slot_response(table: H3ConnTable&, slot_idx: i64, key: http3::H3Strea
             let empty_body: u8[0] = [];
             http3::h3_encode_response_frames(200, empty_hdrs, empty_body, empty_trailers, resp_wire);
         } else {
-            http3::h3_encode_response_frames(200, empty_hdrs, "ok", empty_trailers, resp_wire);
+            var body_buf: u8[1024] = ['x'; 1024];
+            http3::h3_encode_response_frames(200, empty_hdrs, body_buf, empty_trailers, resp_wire);
         }
         let conn_id = table.slots[slot_idx].conn_id;
         let n = silly_quic_provider::provider_write_stream(
@@ -261,6 +262,9 @@ fn h3_apply_bidi_frame(table: H3ConnTable&, slot_idx: i64, key: http3::H3StreamK
             return 0;
         }
         if frame_type == http3_wire::FRAME_DATA {
+            if !table.stream_slots[key.slot].headers_received {
+                return http3::H3_ERR_FRAME_UNEXPECTED;
+            }
             let max_body = table.slots[slot_idx].body_bytes_max;
             if table.stream_slots[key.slot].body_len + payload.len > max_body {
                 return http3::H3_ERR_EXCESSIVE_LOAD;
