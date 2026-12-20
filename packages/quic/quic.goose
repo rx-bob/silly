@@ -228,8 +228,8 @@ fn engine_write_stream(handle: i64, conn_id: i64, stream_id: i64, data: const u8
 
 fn engine_write_stream_chunk(handle: i64, conn_id: i64, stream_id: i64, data: const u8[:],
     fin: i64, out_pkt: u8[:], out_meta: i64[:]) -> i64 {
-    return c_engine_write_stream_chunk(handle, conn_id, stream_id, data, fin, out_pkt, out_meta);
-}
+        return c_engine_write_stream_chunk(handle, conn_id, stream_id, data, fin, out_pkt, out_meta);
+    }
 
 fn engine_shutdown_stream(handle: i64, conn_id: i64, stream_id: i64, app_error_code: i64) -> i64 {
     return c_engine_shutdown_stream(handle, conn_id, stream_id, app_error_code);

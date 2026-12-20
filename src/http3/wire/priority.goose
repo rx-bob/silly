@@ -77,7 +77,11 @@ fn apply_priority_member(pri: H3Priority&, raw: const u8[:], start: i64, end: i6
             eq = i;
         }
     }
-    let key_end = if eq >= 0 { eq } else { semi };
+    let key_end = if eq >= 0 {
+        eq
+    } else {
+        semi
+    };
     let ks = trim_ows_start(raw, ms, key_end);
     let ke = trim_ows_end(raw, ks, key_end);
     if bytes_eq_ascii(raw, ks, ke, "u") {

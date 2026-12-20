@@ -25,7 +25,7 @@ root struct QpackEncoder {
     dec_pending: u8[>..] = [],
 }
 
-fn enc_prefix_int(val: u64, prefix_bits: i64, mask: u8, out: u8[>..]& ) {
+fn enc_prefix_int(val: u64, prefix_bits: i64, mask: u8, out: u8[>..]&) {
     let max_prefix = ((1 as u64) << (prefix_bits as u64)) - 1;
     if val < max_prefix {
         out.push(mask | (val as u8));
@@ -40,7 +40,7 @@ fn enc_prefix_int(val: u64, prefix_bits: i64, mask: u8, out: u8[>..]& ) {
     out.push(rem as u8);
 }
 
-fn enc_string_lit(s: u8[:], prefix_bits: i64, mask: u8, out: u8[>..]& ) {
+fn enc_string_lit(s: u8[:], prefix_bits: i64, mask: u8, out: u8[>..]&) {
     enc_prefix_int(s.len as u64, prefix_bits, mask, out);
     for i in s.len {
         out.push(s[i]);
@@ -96,7 +96,9 @@ fn qpack_encoder_apply_peer_settings(
 
 fn find_static_exact(name: u8[:], value: u8[:]) -> i64 {
     for i in static_table_len() {
-        var e = QpackStaticEntry { .. };
+        var e = QpackStaticEntry {
+            ..
+        };
         if static_table_get(i, e) {
             if e.name == name && e.value == value {
                 return i;
@@ -108,7 +110,9 @@ fn find_static_exact(name: u8[:], value: u8[:]) -> i64 {
 
 fn find_static_name(name: u8[:]) -> i64 {
     for i in static_table_len() {
-        var e = QpackStaticEntry { .. };
+        var e = QpackStaticEntry {
+            ..
+        };
         if static_table_get(i, e) {
             if e.name == name {
                 return i;
@@ -175,7 +179,7 @@ fn encode_one_header(
     name: u8[:],
     value: u8[:],
     sref: QpackEncoderStreamRef&,
-    enc_instr_out: u8[>..]& ,
+    enc_instr_out: u8[>..]&,
     lines_out: u8[>..]&
 ) {
     let st_exact = find_static_exact(name, value);
@@ -222,7 +226,7 @@ fn encode_one_header(
     }
 }
 
-fn encode_section_prefix(table: QpackDynamicTable&, ric: u64, base: u64, out: u8[>..]& ) {
+fn encode_section_prefix(table: QpackDynamicTable&, ric: u64, base: u64, out: u8[>..]&) {
     var enc_ric: u64 = 0;
     if ric > 0 {
         let max_entries = (table.max_capacity / 32) as u64;
@@ -236,7 +240,7 @@ fn encode_section_prefix(table: QpackDynamicTable&, ric: u64, base: u64, out: u8
     }
 }
 
-fn format_status_bytes(status: i64, out: u8[>..]& ) {
+fn format_status_bytes(status: i64, out: u8[>..]&) {
     var v = status;
     if v < 100 || v > 599 {
         v = 200;
@@ -252,11 +256,15 @@ fn qpack_encoder_encode_response(
     stream_id: i64,
     status: i64,
     headers: QpackFieldSection&,
-    enc_instr_out: u8[>..]& ,
+    enc_instr_out: u8[>..]&,
     section_out: u8[>..]&
 ) -> QpackStatus {
     let base = table.insert_count;
-    var sref = QpackEncoderStreamRef { stream_id: stream_id, active: true, .. };
+    var sref = QpackEncoderStreamRef {
+        stream_id: stream_id,
+        active: true,
+        ..
+    };
     var lines: u8[>..] = [];
     var status_buf: u8[>..] = [];
     format_status_bytes(status, status_buf);

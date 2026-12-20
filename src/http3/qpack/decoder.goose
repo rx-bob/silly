@@ -96,7 +96,9 @@ fn qpack_decoder_lookup_dyn_name(
     if abs_idx < 0 {
         return false;
     }
-    var entry = QpackDynEntry { .. };
+    var entry = QpackDynEntry {
+        ..
+    };
     if !qpack_table_get_abs(t, abs_idx as u64, entry) {
         return false;
     }
@@ -130,7 +132,10 @@ fn qpack_decoder_exec_enc_instr(
             return vs;
         }
         if is_static {
-            var se = QpackStaticEntry { name: "", value: "" };
+            var se = QpackStaticEntry {
+                name: "",
+                value: ""
+            };
             if !static_table_get(name_idx as i64, se) {
                 return 2;
             }
@@ -164,13 +169,21 @@ fn qpack_decoder_exec_enc_instr(
     }
     if (b & 0x20) != 0 {
         var new_cap: u64 = 0;
-        if !decode_prefix_int(buf, pos, 5, new_cap) { return 1; }
-        if !qpack_table_set_capacity(table, new_cap as i64, false) { return 2; }
+        if !decode_prefix_int(buf, pos, 5, new_cap) {
+            return 1;
+        }
+        if !qpack_table_set_capacity(table, new_cap as i64, false) {
+            return 2;
+        }
         return 0;
     }
     var rel_idx: u64 = 0;
-    if !decode_prefix_int(buf, pos, 5, rel_idx) { return 1; }
-    if !qpack_table_duplicate(table, rel_idx, false) { return 2; }
+    if !decode_prefix_int(buf, pos, 5, rel_idx) {
+        return 1;
+    }
+    if !qpack_table_duplicate(table, rel_idx, false) {
+        return 2;
+    }
     return 0;
 }
 
@@ -312,7 +325,9 @@ fn qpack_decoder_append_dyn_field(
     if abs_idx < 0 || (abs_idx as u64) >= ric || (abs_idx as u64) < table.dropped_count {
         return QpackStatus.DecompressionFailed;
     }
-    var entry = QpackDynEntry { .. };
+    var entry = QpackDynEntry {
+        ..
+    };
     if !qpack_table_get_abs(table, abs_idx as u64, entry) {
         return QpackStatus.DecompressionFailed;
     }
@@ -343,7 +358,10 @@ fn qpack_decoder_decode_name_ref_field(
         return vst;
     }
     if is_static {
-        var se = QpackStaticEntry { name: "", value: "" };
+        var se = QpackStaticEntry {
+            name: "",
+            value: ""
+        };
         if !static_table_get(idx as i64, se) {
             return QpackStatus.DecompressionFailed;
         }
@@ -367,10 +385,17 @@ fn qpack_decoder_decode_field_line(
     if (b & 0x80) != 0 {
         let is_static = (b & 0x40) != 0;
         var idx: u64 = 0;
-        if !decode_prefix_int(input, pos, 6, idx) { return QpackStatus.DecompressionFailed; }
+        if !decode_prefix_int(input, pos, 6, idx) {
+            return QpackStatus.DecompressionFailed;
+        }
         if is_static {
-            var se = QpackStaticEntry { name: "", value: "" };
-            if !static_table_get(idx as i64, se) { return QpackStatus.DecompressionFailed; }
+            var se = QpackStaticEntry {
+                name: "",
+                value: ""
+            };
+            if !static_table_get(idx as i64, se) {
+                return QpackStatus.DecompressionFailed;
+            }
             return append_field(out, se.name, se.value);
         }
         let abs = qpack_table_rel_to_abs_section(base, idx);
@@ -381,21 +406,31 @@ fn qpack_decoder_decode_field_line(
     }
     if (b & 0x20) != 0 {
         let nst = decode_qpack_string(input, pos, 3, 0x08, name_scratch);
-        if nst != QpackStatus.Ok { return nst; }
+        if nst != QpackStatus.Ok {
+            return nst;
+        }
         let vst = decode_qpack_string(input, pos, 7, 0x80, val_scratch);
-        if vst != QpackStatus.Ok { return vst; }
+        if vst != QpackStatus.Ok {
+            return vst;
+        }
         return append_field(out, name_scratch[..], val_scratch[..]);
     }
     if (b & 0x10) != 0 {
         var idx: u64 = 0;
-        if !decode_prefix_int(input, pos, 4, idx) { return QpackStatus.DecompressionFailed; }
+        if !decode_prefix_int(input, pos, 4, idx) {
+            return QpackStatus.DecompressionFailed;
+        }
         let abs = qpack_table_post_base_to_abs(base, idx);
         return qpack_decoder_append_dyn_field(table, abs as i64, ric, val_scratch[0..0], false, out);
     }
     var idx: u64 = 0;
-    if !decode_prefix_int(input, pos, 3, idx) { return QpackStatus.DecompressionFailed; }
+    if !decode_prefix_int(input, pos, 3, idx) {
+        return QpackStatus.DecompressionFailed;
+    }
     let vst = decode_qpack_string(input, pos, 7, 0x80, val_scratch);
-    if vst != QpackStatus.Ok { return vst; }
+    if vst != QpackStatus.Ok {
+        return vst;
+    }
     let abs = qpack_table_post_base_to_abs(base, idx);
     return qpack_decoder_append_dyn_field(table, abs as i64, ric, val_scratch[..], true, out);
 }

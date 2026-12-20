@@ -13,9 +13,13 @@ fn assert_field(sec: http3_qpack::QpackFieldSection&, idx: i64, expected_name: u
 }
 
 fn test_encoder_stream_1byte_chunks_and_all_4_instructions() {
-    var dec = http3_qpack::QpackDecoder { .. };
+    var dec = http3_qpack::QpackDecoder {
+        ..
+    };
     http3_qpack::qpack_decoder_init(dec, 4);
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(tbl, 4096);
     var dec_out: u8[>..] = [];
 
@@ -32,13 +36,19 @@ fn test_encoder_stream_1byte_chunks_and_all_4_instructions() {
     stream.push(0x01);
 
     stream.push(0x4a);
-    for b in "custom-key" { stream.push(b); }
+    for b in "custom-key" {
+        stream.push(b);
+    }
     stream.push(0x0c);
-    for b in "custom-value" { stream.push(b); }
+    for b in "custom-value" {
+        stream.push(b);
+    }
 
     stream.push(0xc1);
     stream.push(0x0b);
-    for b in "example.com" { stream.push(b); }
+    for b in "example.com" {
+        stream.push(b);
+    }
 
     stream.push(0x01);
 
@@ -56,9 +66,13 @@ fn test_encoder_stream_1byte_chunks_and_all_4_instructions() {
 }
 
 fn test_all_5_field_line_representations_and_post_base() {
-    var dec = http3_qpack::QpackDecoder { .. };
+    var dec = http3_qpack::QpackDecoder {
+        ..
+    };
     http3_qpack::qpack_decoder_init(dec, 4);
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(tbl, 4096);
     var dec_out: u8[>..] = [];
 
@@ -67,12 +81,16 @@ fn test_all_5_field_line_representations_and_post_base() {
     // abs 1: "x-b" = "2"
     var enc: u8[>..] = [0x3f, 0xbd, 0x01];
     enc.push(0x43);
-    for b in "x-a" { enc.push(b); }
+    for b in "x-a" {
+        enc.push(b);
+    }
     enc.push(0x01);
     enc.push(0x31);
 
     enc.push(0x43);
-    for b in "x-b" { enc.push(b); }
+    for b in "x-b" {
+        enc.push(b);
+    }
     enc.push(0x01);
     enc.push(0x32);
 
@@ -87,12 +105,18 @@ fn test_all_5_field_line_representations_and_post_base() {
     // 5. Post-base literal name ref idx=0 (abs 1: x-b), val "pbval" -> 0x00, 0x05, "pbval"
     // 6. Literal with literal name "x-lit" = "v" -> 0x25, "x-lit", 0x01, "v"
     var sec_bytes: u8[>..] = [0x03, 0x80, 0xd1, 0x80, 0x10, 0x40, 0x08];
-    for b in "override" { sec_bytes.push(b); }
+    for b in "override" {
+        sec_bytes.push(b);
+    }
     sec_bytes.push(0x00);
     sec_bytes.push(0x05);
-    for b in "pbval" { sec_bytes.push(b); }
+    for b in "pbval" {
+        sec_bytes.push(b);
+    }
     sec_bytes.push(0x25);
-    for b in "x-lit" { sec_bytes.push(b); }
+    for b in "x-lit" {
+        sec_bytes.push(b);
+    }
     sec_bytes.push(0x01);
     sec_bytes.push(0x76);
 
@@ -114,9 +138,13 @@ fn test_all_5_field_line_representations_and_post_base() {
 }
 
 fn test_blocked_streams_unblock_and_cancel() {
-    var dec = http3_qpack::QpackDecoder { .. };
+    var dec = http3_qpack::QpackDecoder {
+        ..
+    };
     http3_qpack::qpack_decoder_init(dec, 1);
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(tbl, 4096);
     var dec_out: u8[>..] = [];
     var sec = http3_qpack::qpack_field_section_init(16384);
@@ -133,7 +161,9 @@ fn test_blocked_streams_unblock_and_cancel() {
 
     // Feed insert for abs 0
     var enc: u8[>..] = [0x3f, 0xbd, 0x01, 0x43];
-    for b in "x-k" { enc.push(b); }
+    for b in "x-k" {
+        enc.push(b);
+    }
     enc.push(0x01);
     enc.push(0x76);
     assert(http3_qpack::qpack_decoder_feed_encoder_stream(dec, tbl, enc[..], dec_out) == http3_qpack::QpackStatus.Ok);
@@ -159,9 +189,13 @@ fn test_blocked_streams_unblock_and_cancel() {
 }
 
 fn test_error_codes() {
-    var dec = http3_qpack::QpackDecoder { .. };
+    var dec = http3_qpack::QpackDecoder {
+        ..
+    };
     http3_qpack::qpack_decoder_init(dec, 1);
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(tbl, 128);
     var dec_out: u8[>..] = [];
 
@@ -185,9 +219,13 @@ fn test_error_codes() {
 
 fn test_abs_ge_ric_evicted_zero_blocked_and_ric_wrap() {
     // 1. max_blocked_streams == 0 rejects any section with RIC > insert_count
-    var dec0 = http3_qpack::QpackDecoder { .. };
+    var dec0 = http3_qpack::QpackDecoder {
+        ..
+    };
     http3_qpack::qpack_decoder_init(dec0, 0);
-    var tbl0 = http3_qpack::QpackDynamicTable { .. };
+    var tbl0 = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(tbl0, 4096);
     var dec_out: u8[>..] = [];
     var sec = http3_qpack::qpack_field_section_init(16384);
@@ -196,9 +234,13 @@ fn test_abs_ge_ric_evicted_zero_blocked_and_ric_wrap() {
 
     // 2. abs >= RIC rejection & evicted dynamic entry reference (abs < dropped_count)
     // max_capacity = 64 => MaxEntries = 2, FullRange = 4.
-    var dec = http3_qpack::QpackDecoder { .. };
+    var dec = http3_qpack::QpackDecoder {
+        ..
+    };
     http3_qpack::qpack_decoder_init(dec, 4);
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(tbl, 64);
     // Set capacity = 64 (001xxxxx -> 0x3f, 33 -> 0x21)
     let set_cap: u8[2] = [0x3f, 0x21];

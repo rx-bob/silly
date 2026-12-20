@@ -53,12 +53,16 @@ fn emit_obs(output: u8[>..]&, label: const u8[:], action: const u8[:], p: QpackP
 fn build_observations() -> u8[>..] {
     var output: u8[>..] = [];
 
-    var table = http3_qpack::QpackDynamicTable {};
+    var table = http3_qpack::QpackDynamicTable {
+    };
     http3_qpack::qpack_table_init(table, 128);
-    var dec = http3_qpack::QpackDecoder {};
+    var dec = http3_qpack::QpackDecoder {
+    };
     http3_qpack::qpack_decoder_init(dec, 2);
-    var enc = http3_qpack::QpackEncoder {};
-    var enc_table = http3_qpack::QpackDynamicTable {};
+    var enc = http3_qpack::QpackEncoder {
+    };
+    var enc_table = http3_qpack::QpackDynamicTable {
+    };
     http3_qpack::qpack_encoder_init(enc, enc_table, 128);
 
     var p = QpackProjection {
@@ -91,7 +95,11 @@ fn build_observations() -> u8[>..] {
 
     // 2. Capacity exceeding max fails encoder stream (513 = 0x0201)
     let over_ok = http3_qpack::qpack_table_set_capacity(table, 256, false);
-    p.last_error = if over_ok { 0 } else { 513 };
+    p.last_error = if over_ok {
+        0
+    } else {
+        513
+    };
     p.last_evicted = false;
     emit_obs(output, "set_capacity_over", "{\"name\":\"set_capacity\",\"args\":[256]}", p);
 
@@ -131,7 +139,11 @@ fn build_observations() -> u8[>..] {
         dec, table, 12, blocked_sec, 16384, headers_out, dec_ack,
     );
     p.last_decoded = false;
-    p.last_error = if st_over == http3_qpack::QpackStatus.DecompressionFailed { 512 } else { 0 };
+    p.last_error = if st_over == http3_qpack::QpackStatus.DecompressionFailed {
+        512
+    } else {
+        0
+    };
     emit_obs(output, "decode_section_overflow", "{\"name\":\"decode_section\",\"args\":[99]}", p);
 
     // 7. Stream cancel releases blocked slot
@@ -143,7 +155,11 @@ fn build_observations() -> u8[>..] {
     // 7. Invalid decoder ack fails decoder stream (514 = 0x0202)
     let bad_ack: u8[1] = [0x00]; // Insert Count Increment = 0 -> DecoderStreamError
     let st_ack = http3_qpack::qpack_encoder_feed_decoder_stream(enc, enc_table, bad_ack);
-    p.last_error = if st_ack == http3_qpack::QpackStatus.DecoderStreamError { 514 } else { 0 };
+    p.last_error = if st_ack == http3_qpack::QpackStatus.DecoderStreamError {
+        514
+    } else {
+        0
+    };
     emit_obs(output, "ack_section_invalid", "{\"name\":\"ack_section\",\"args\":[0]}", p);
 
     return output;

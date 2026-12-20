@@ -90,27 +90,44 @@ fn h3_try_unblock_qpack_streams(table: H3ConnTable&, slot_idx: i64,
     qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
     qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
     sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, docroot_fd: i64, docroot_path: const u8[:]) {
-    var pkt_buf: u8[2048] = [0; 2048];
-    let conn_id = table.slots[slot_idx].conn_id;
-    let max_size = table.slots[slot_idx].field_section_max as i64;
-    for i in table.stream_slots.len {
-        let st = table.stream_slots[i];
-        if !st.occupied || st.conn_slot != slot_idx || !st.qpack_blocked {
-            continue;
-        }
-        if st.qpack_ric > qdec_t.insert_count {
-            continue;
-        }
-        var qpack_out = http3_qpack::qpack_field_section_init(max_size);
-        var dec_instr: u8[>..] = [];
-        let hdr_slice = table.blocked_headers_buf[
-            st.blocked_headers_off..st.blocked_headers_off + st.blocked_headers_len];
-        let status = http3_qpack::qpack_decoder_decode_section(
-            qdec, qdec_t, st.stream_id, hdr_slice, max_size, qpack_out, dec_instr);
-        if status == http3_qpack::QpackStatus.Blocked {
-            continue;
-        }
-        if status != http3_qpack::QpackStatus.Ok {
+        var pkt_buf: u8[2048] = [0; 2048];
+        let conn_id = table.slots[slot_idx].conn_id;
+        let max_size = table.slots[slot_idx].field_section_max as i64;
+        for i in table.stream_slots.len {
+            let st = table.stream_slots[i];
+            if !st.occupied || st.conn_slot != slot_idx || !st.qpack_blocked {
+                continue;
+            }
+            if st.qpack_ric > qdec_t.insert_count {
+                continue;
+            }
+            var qpack_out = http3_qpack::qpack_field_section_init(max_size);
+            var dec_instr: u8[>..] = [];
+            let hdr_slice = table.blocked_headers_buf[
+                st.blocked_headers_off..st.blocked_headers_off + st.blocked_headers_len];
+            let status = http3_qpack::qpack_decoder_decode_section(
+                qdec, qdec_t, st.stream_id, hdr_slice, max_size, qpack_out, dec_instr);
+            if status == http3_qpack::QpackStatus.Blocked {
+                continue;
+            }
+            if status != http3_qpack::QpackStatus.Ok {
+                let ct = H3DispatchTarget {
+                    provider: provider,
+                    udp_fd: udp_fd,
+                    peer: table.slots[slot_idx].peer,
+                    local: table.slots[slot_idx].local,
+                    out_pkt: pkt_buf,
+                };
+                h3_close_with_err(table, slot_idx, ct, http3::H3_ERR_QPACK_DECOMPRESSION_FAILED);
+                return;
+            }
+            h3_clear_blocked_headers(table, i);
+            table.stream_slots[i].headers_received = true;
+            let key = http3::H3StreamKey {
+                slot: i,
+                slot_generation: st.generation,
+            };
+            h3_extract_request_fields(table, key, qpack_out);
             let ct = H3DispatchTarget {
                 provider: provider,
                 udp_fd: udp_fd,
@@ -118,41 +135,24 @@ fn h3_try_unblock_qpack_streams(table: H3ConnTable&, slot_idx: i64,
                 local: table.slots[slot_idx].local,
                 out_pkt: pkt_buf,
             };
-            h3_close_with_err(table, slot_idx, ct, http3::H3_ERR_QPACK_DECOMPRESSION_FAILED);
-            return;
-        }
-        h3_clear_blocked_headers(table, i);
-        table.stream_slots[i].headers_received = true;
-        let key = http3::H3StreamKey {
-            slot: i,
-            slot_generation: st.generation,
-        };
-        h3_extract_request_fields(table, key, qpack_out);
-        let ct = H3DispatchTarget {
-            provider: provider,
-            udp_fd: udp_fd,
-            peer: table.slots[slot_idx].peer,
-            local: table.slots[slot_idx].local,
-            out_pkt: pkt_buf,
-        };
-        if dec_instr.len > 0 {
-            h3_flush_uni_stream(ct, conn_id, table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
-        }
-        if table.stream_slots[i].fin_received && table.slots[slot_idx].active {
-            let pri = table.stream_slots[i].req_priority;
-            let plen = table.stream_slots[i].req_path.len;
-            var pbuf: u8[256] = [0; 256];
-            var pi: i64 = 0;
-            while pi < plen && pi < 256 {
-                pbuf[pi] = table.stream_slots[i].req_path[pi];
-                pi = pi + 1;
+            if dec_instr.len > 0 {
+                h3_flush_uni_stream(ct, conn_id, table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
             }
-            h3_stage_response(
-                sched_rt, sched, table, slot_idx, key, provider, udp_fd, st.stream_id,
-                docroot_fd, docroot_path, pbuf[0..pi], qenc, qenc_t, pri);
+            if table.stream_slots[i].fin_received && table.slots[slot_idx].active {
+                let pri = table.stream_slots[i].req_priority;
+                let plen = table.stream_slots[i].req_path.len;
+                var pbuf: u8[256] = [0; 256];
+                var pi: i64 = 0;
+                while pi < plen && pi < 256 {
+                    pbuf[pi] = table.stream_slots[i].req_path[pi];
+                    pi = pi + 1;
+                }
+                h3_stage_response(
+                    sched_rt, sched, table, slot_idx, key, provider, udp_fd, st.stream_id,
+                    docroot_fd, docroot_path, pbuf[0..pi], qenc, qenc_t, pri);
+            }
         }
     }
-}
 
 /// Process decoded control stream frames on slot_idx.
 fn h3_process_control_chunk(table: H3ConnTable&, slot_idx: i64,
@@ -364,7 +364,11 @@ fn quic_dispatch_event_slot(
     sched: http3::H3PriorityScheduler&,
 ) {
     let sidx = h3_conn_table_find(conn_table, ev_meta[0]);
-    let s = if sidx >= 0 { sidx % 4 } else { 0 };
+    let s = if sidx >= 0 {
+        sidx % 4
+    } else {
+        0
+    };
     let now_ms = silly_transport::monotonic_ms().count;
     if s == 0 {
         quic_dispatch_polled_event(

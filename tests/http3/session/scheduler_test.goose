@@ -21,7 +21,8 @@ fn make_pri(u: i64, inc: bool) -> http3_wire::H3Priority {
 }
 
 fn test_urgency_preemption() {
-    var sched = http3::H3PriorityScheduler {};
+    var sched = http3::H3PriorityScheduler {
+    };
     assert_eq_i64(sched.entries.len, 0, "lazy init entries");
     assert_eq_i64(sched.staged.len, 0, "lazy init staged");
 
@@ -42,7 +43,8 @@ fn test_urgency_preemption() {
 }
 
 fn test_non_inc_fifo_and_inc_rr_fairness() {
-    var sched = http3::H3PriorityScheduler {};
+    var sched = http3::H3PriorityScheduler {
+    };
     http3::h3_sched_enqueue(sched, 10, make_pri(3, false));
     http3::h3_sched_enqueue(sched, 20, make_pri(3, false));
     http3::h3_sched_enqueue(sched, 30, make_pri(3, true));
@@ -83,7 +85,8 @@ fn test_non_inc_fifo_and_inc_rr_fairness() {
 }
 
 fn test_dynamic_reprioritization_and_staged() {
-    var sched = http3::H3PriorityScheduler {};
+    var sched = http3::H3PriorityScheduler {
+    };
     // Pre-HEADERS staged PRIORITY_UPDATE for stream 4 overrides HEADERS priority.
     http3::h3_sched_update_priority(sched, 4, make_pri(1, false));
     http3::h3_sched_enqueue(sched, 8, make_pri(2, false));
@@ -100,7 +103,8 @@ fn test_dynamic_reprioritization_and_staged() {
 }
 
 fn test_staged_cap_and_remove() {
-    var sched = http3::H3PriorityScheduler {};
+    var sched = http3::H3PriorityScheduler {
+    };
     var i: i64 = 0;
     while i < 150 {
         http3::h3_sched_update_priority(sched, 1000 + i, make_pri(2, false));

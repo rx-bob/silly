@@ -8,8 +8,8 @@ import std;
 
 import http3.conns;
 import http3.dispatch;
-import http3.sched_runtime;
 import http3.handshake;
+import http3.sched_runtime;
 import prepare;
 import quic.provider;
 import silly.src.http3.qpack.decoder;
@@ -211,7 +211,11 @@ fn quic_drain_step(conn_table: H3ConnTable&, sched: http3::H3PriorityScheduler&,
 /// Wait on stop_fd (until draining) and udp_fd using poll with clamped timeout.
 fn quic_poll_wait(stop_fd: i64, udp_fd: i64, draining: bool,
     drain_deadline_ms: i64, has_timeout: bool, has_pending_sched: bool) {
-        var timeout_ms: i64 = if has_pending_sched { 0 } else { 50 };
+        var timeout_ms: i64 = if has_pending_sched {
+            0
+        } else {
+            50
+        };
         if draining && has_timeout {
             let rem = drain_deadline_ms - silly_transport::monotonic_ms().count;
             timeout_ms = if rem < 0 {
@@ -333,19 +337,32 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     };
     var qenc = http3_qpack::QpackEncoder {
     };
-    var qenc_t = http3_qpack::QpackDynamicTable {};
-    var qdec1 = http3_qpack::QpackDecoder {};
-    var qdec_t1 = http3_qpack::QpackDynamicTable {};
-    var qenc1 = http3_qpack::QpackEncoder {};
-    var qenc_t1 = http3_qpack::QpackDynamicTable {};
-    var qdec2 = http3_qpack::QpackDecoder {};
-    var qdec_t2 = http3_qpack::QpackDynamicTable {};
-    var qenc2 = http3_qpack::QpackEncoder {};
-    var qenc_t2 = http3_qpack::QpackDynamicTable {};
-    var qdec3 = http3_qpack::QpackDecoder {};
-    var qdec_t3 = http3_qpack::QpackDynamicTable {};
-    var qenc3 = http3_qpack::QpackEncoder {};
-    var qenc_t3 = http3_qpack::QpackDynamicTable {};
+    var qenc_t = http3_qpack::QpackDynamicTable {
+    };
+    var qdec1 = http3_qpack::QpackDecoder {
+    };
+    var qdec_t1 = http3_qpack::QpackDynamicTable {
+    };
+    var qenc1 = http3_qpack::QpackEncoder {
+    };
+    var qenc_t1 = http3_qpack::QpackDynamicTable {
+    };
+    var qdec2 = http3_qpack::QpackDecoder {
+    };
+    var qdec_t2 = http3_qpack::QpackDynamicTable {
+    };
+    var qenc2 = http3_qpack::QpackEncoder {
+    };
+    var qenc_t2 = http3_qpack::QpackDynamicTable {
+    };
+    var qdec3 = http3_qpack::QpackDecoder {
+    };
+    var qdec_t3 = http3_qpack::QpackDynamicTable {
+    };
+    var qenc3 = http3_qpack::QpackEncoder {
+    };
+    var qenc_t3 = http3_qpack::QpackDynamicTable {
+    };
     h3_conn_table_init(conn_table, quota);
     var h3_cfg = http3::default_http3_listener_config();
     h3_cfg.max_streams = cfg.flow.max_streams_bidi;

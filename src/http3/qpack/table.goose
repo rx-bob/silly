@@ -181,7 +181,9 @@ fn qpack_table_duplicate(t: QpackDynamicTable&, rel_idx: u64, enforce_refs: bool
     if abs_i < 0 {
         return false;
     }
-    var entry = QpackDynEntry { .. };
+    var entry = QpackDynEntry {
+        ..
+    };
     if !qpack_table_get_abs(t, abs_i as u64, entry) {
         return false;
     }

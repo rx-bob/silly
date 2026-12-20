@@ -5,9 +5,13 @@ import silly from "../../..";
 
 fn add_hdr(sec: http3_qpack::QpackFieldSection&, name: u8[:], val: u8[:]) {
     let noff = sec.buf.len;
-    for b in name { sec.buf.push(b); }
+    for b in name {
+        sec.buf.push(b);
+    }
     let voff = sec.buf.len;
-    for b in val { sec.buf.push(b); }
+    for b in val {
+        sec.buf.push(b);
+    }
     sec.fields.push(http3_qpack::QpackFieldSpan {
         name_off: noff,
         name_len: name.len,
@@ -24,12 +28,20 @@ fn assert_field(sec: http3_qpack::QpackFieldSection&, idx: i64, name: u8[:], val
 }
 
 fn test_encoder_decoder_roundtrip_10_responses() {
-    var enc = http3_qpack::QpackEncoder { .. };
-    var enc_tbl = http3_qpack::QpackDynamicTable { .. };
+    var enc = http3_qpack::QpackEncoder {
+        ..
+    };
+    var enc_tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_encoder_init(enc, enc_tbl, 4096);
 
-    var dec = http3_qpack::QpackDecoder { .. };
-    var dec_tbl = http3_qpack::QpackDynamicTable { .. };
+    var dec = http3_qpack::QpackDecoder {
+        ..
+    };
+    var dec_tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_decoder_init(dec, 16);
     http3_qpack::qpack_table_init(dec_tbl, 4096);
 
@@ -85,8 +97,12 @@ fn test_encoder_decoder_roundtrip_10_responses() {
 }
 
 fn test_eviction_protection_and_ack() {
-    var enc = http3_qpack::QpackEncoder { .. };
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var enc = http3_qpack::QpackEncoder {
+        ..
+    };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_encoder_init(enc, tbl, 64);
 
     var enc_instr: u8[>..] = [];
@@ -121,8 +137,12 @@ fn test_eviction_protection_and_ack() {
 }
 
 fn test_decoder_stream_errors() {
-    var enc = http3_qpack::QpackEncoder { .. };
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var enc = http3_qpack::QpackEncoder {
+        ..
+    };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_encoder_init(enc, tbl, 4096);
 
     // Unknown stream ack (stream_id = 4 -> 0x84)
@@ -139,8 +159,12 @@ fn test_decoder_stream_errors() {
 }
 
 fn test_zero_capacity_fast_path() {
-    var enc = http3_qpack::QpackEncoder { .. };
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var enc = http3_qpack::QpackEncoder {
+        ..
+    };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_encoder_init(enc, tbl, 0);
 
     var enc_instr: u8[>..] = [];
@@ -158,8 +182,12 @@ fn test_zero_capacity_fast_path() {
 }
 
 fn test_peer_max_blocked_streams_cap() {
-    var enc = http3_qpack::QpackEncoder { .. };
-    var tbl = http3_qpack::QpackDynamicTable { .. };
+    var enc = http3_qpack::QpackEncoder {
+        ..
+    };
+    var tbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_encoder_init(enc, tbl, 4096);
 
     var enc_instr: u8[>..] = [];

@@ -203,5 +203,3 @@ fn::main() {
     wire_priority_test::test_frame_decoder_delivers_priority_update();
     wire_priority_test::test_bidi_stream_rejects_priority_update();
 }
-
-

@@ -16,7 +16,8 @@ struct H3SchedEntry {
 
 struct H3StagedPriority {
     stream_id: i64 = 0,
-    priority: http3_wire::H3Priority = http3_wire::H3Priority {},
+    priority: http3_wire::H3Priority = http3_wire::H3Priority {
+    },
     occupied: bool = false,
     staged_seq: u64 = 0,
 }

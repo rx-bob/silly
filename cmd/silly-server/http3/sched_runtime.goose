@@ -119,7 +119,7 @@ fn h3_read_docroot_file(
     is_head: bool,
     docroot_path: const u8[:],
     req_path: const u8[:],
-    body_buf: u8[>..]& ,
+    body_buf: u8[>..]&,
 ) -> bool {
     if !is_head && docroot_path.len > 0 && req_path.len > 1 && req_path[0] == '/' && !h3_path_has_dotdot(req_path) {
         var full_path: u8[>..] = [];
@@ -219,14 +219,14 @@ fn h3_stage_response(
 
 fn h3_sched_clear_stream(rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&,
     slot_idx: i64, conn_id: i64, stream_id: i64) {
-    http3::h3_sched_remove(sched, h3_sched_key(slot_idx, stream_id));
-    let idx = h3_find_response_buf(rt, conn_id, stream_id);
-    if idx >= 0 {
-        rt.bufs[idx].active = false;
-        rt.bufs[idx].len = 0;
-        rt.bufs[idx].offset = 0;
+        http3::h3_sched_remove(sched, h3_sched_key(slot_idx, stream_id));
+        let idx = h3_find_response_buf(rt, conn_id, stream_id);
+        if idx >= 0 {
+            rt.bufs[idx].active = false;
+            rt.bufs[idx].len = 0;
+            rt.bufs[idx].offset = 0;
+        }
     }
-}
 
 fn h3_finish_staged_stream(
     rt: H3SchedRuntime&,
@@ -278,7 +278,11 @@ fn h3_sched_pump(
         }
         let chunk_len = min(rem, H3_SCHED_QUANTUM);
         let end_off = rt.bufs[buf_idx].offset + chunk_len;
-        let fin = if end_off == rt.bufs[buf_idx].len { 1 } else { 0 };
+        let fin = if end_off == rt.bufs[buf_idx].len {
+            1
+        } else {
+            0
+        };
         out_meta[0] = 0;
         out_meta[1] = 0;
         let n = silly_quic_provider::provider_write_stream_chunk(

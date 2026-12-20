@@ -4,7 +4,9 @@ import quill from "../../../vendors/quill";
 import silly from "../../..";
 
 fn test_fifo_evict_and_capacity_shrink() {
-    var t = http3_qpack::QpackDynamicTable { .. };
+    var t = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(t, 128);
     assert(t.entries.len == 0);
     assert(t.bytes.len == 0);
@@ -36,7 +38,9 @@ fn test_fifo_evict_and_capacity_shrink() {
 }
 
 fn test_duplicate_under_eviction_and_invalid_rel() {
-    var t = http3_qpack::QpackDynamicTable { .. };
+    var t = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(t, 100);
     assert(http3_qpack::qpack_table_set_capacity(t, 80, false));
     assert(!http3_qpack::qpack_table_duplicate(t, 0, false));
@@ -50,7 +54,9 @@ fn test_duplicate_under_eviction_and_invalid_rel() {
     assert(t.insert_count == 3);
     assert(t.used_bytes == 72);
 
-    var entry = http3_qpack::QpackDynEntry { .. };
+    var entry = http3_qpack::QpackDynEntry {
+        ..
+    };
     assert(http3_qpack::qpack_table_get_abs(t, 2, entry));
     assert(entry.name_len == 2 && entry.val_len == 2);
     assert(t.bytes[entry.name_off] == 'k' && t.bytes[entry.name_off + 1] == '1');
@@ -58,7 +64,9 @@ fn test_duplicate_under_eviction_and_invalid_rel() {
 }
 
 fn test_ref_count_eviction_protection() {
-    var t = http3_qpack::QpackDynamicTable { .. };
+    var t = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(t, 100);
     assert(http3_qpack::qpack_table_set_capacity(t, 80, true));
     assert(http3_qpack::qpack_table_insert(t, "a1", "b1", true));
@@ -78,7 +86,9 @@ fn test_ref_count_eviction_protection() {
 }
 
 fn test_index_boundaries() {
-    var t = http3_qpack::QpackDynamicTable { .. };
+    var t = http3_qpack::QpackDynamicTable {
+        ..
+    };
     http3_qpack::qpack_table_init(t, 100);
     assert(http3_qpack::qpack_table_set_capacity(t, 80, false));
     assert(http3_qpack::qpack_table_insert(t, "h1", "1", false));
@@ -86,7 +96,9 @@ fn test_index_boundaries() {
     assert(http3_qpack::qpack_table_insert(t, "h3", "3", false));
     assert(t.dropped_count == 1);
 
-    var entry = http3_qpack::QpackDynEntry { .. };
+    var entry = http3_qpack::QpackDynEntry {
+        ..
+    };
     assert(!http3_qpack::qpack_table_get_abs(t, 0, entry));
     assert(!http3_qpack::qpack_table_get_abs(t, 3, entry));
     assert(http3_qpack::qpack_table_get_abs(t, 1, entry));
