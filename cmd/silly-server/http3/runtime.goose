@@ -6,6 +6,7 @@ import silly from "../../..";
 import os;
 import std;
 
+import http3.conns;
 import http3.dispatch;
 import prepare;
 import quic.provider;
@@ -328,29 +329,30 @@ fn quic_handle_new_initial(
 
 fn quic_dispatch_polled_event(
     target: H3DispatchTarget,
-    conn_entry: H3ConnEntry&,
-    h3_session: http3::H3ConnectionSession&,
+    conn_table: H3ConnTable&,
     ev: i64,
     ev_meta: i64[:],
     ev_data: u8[:],
+    now_ms: i64,
 ) {
+    let conn_id = ev_meta[0];
     if ev == silly_quic::QUIC_EV_CONN_CLOSE {
-        if ev_meta[0] == conn_entry.conn_id {
-            conn_entry.active = false;
+        let idx = h3_conn_table_find(conn_table, conn_id);
+        if idx >= 0 {
+            h3_conn_table_close(conn_table, idx);
         }
         return;
     }
-    if ev_meta[0] == conn_entry.conn_id {
-        let ev_len = ev_meta[2];
-        h3_dispatch_stream_event(
-            conn_entry,
-            h3_session,
-            target,
-            ev,
-            ev_meta[1],
-            ev_data[..ev_len],
-        );
-    }
+    let ev_len = ev_meta[2];
+    h3_dispatch_stream_event(
+        conn_table,
+        conn_id,
+        target,
+        ev,
+        ev_meta[1],
+        ev_data[..ev_len],
+        now_ms,
+    );
 }
 
 thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
@@ -365,12 +367,10 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var ev_data: u8[4096] = [0; 4096];
     var ev_meta: i64[8] = [0; 8];
     var last_conn_id: i64 = 0;
-    var conn_entry = H3ConnEntry {
+    var conn_table = H3ConnTable {
     };
-    var h3_session = http3::H3ConnectionSession {
-    };
-    var h3_drain = http3::H3DrainState {
-    };
+    h3_conn_table_init(conn_table, cfg.max_conns);
+    let h3_cfg = http3::default_http3_listener_config();
     while true {
         let stop_read = silly_transport::read(silly_transport::Descriptor {
             fd: cfg.stop_fd as i32
@@ -383,7 +383,12 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
                 local: local,
                 out_pkt: out_pkt,
             };
-            h3_dispatch_goaway(conn_entry, h3_session, h3_drain, stop_target);
+            for i in conn_table.slots.len {
+                if conn_table.slots[i].active {
+                    h3_dispatch_goaway(conn_table.slots[i], stop_target,
+                        silly_transport::monotonic_ms().count, h3_cfg.graceful_shutdown_timeout_ms);
+                }
+            }
             break;
         }
         var did_work = false;
@@ -422,7 +427,8 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
                         udp_fd: cfg.udp_fd,
                         conn_id: last_conn_id,
                     };
-                    h3_dispatch_conn_open(conn_entry, h3_session, io, peer, local, out_pkt);
+                    let _ = h3_conn_table_open(
+                        conn_table, io, h3_cfg, silly_transport::monotonic_ms().count, out_pkt);
                 } else {
                     let ev_target = H3DispatchTarget {
                         provider: provider,
@@ -431,7 +437,9 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
                         local: local,
                         out_pkt: out_pkt,
                     };
-                    quic_dispatch_polled_event(ev_target, conn_entry, h3_session, ev, ev_meta, ev_data);
+                    quic_dispatch_polled_event(
+                        ev_target, conn_table, ev, ev_meta, ev_data,
+                        silly_transport::monotonic_ms().count);
                 }
                 ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             }
@@ -448,7 +456,7 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
             n = silly_quic::udp_recv(cfg.udp_fd, pkt, peer, local);
         }
         let _ = silly_quic_provider::provider_handle_expiry(provider);
-        if conn_entry.active && last_conn_id > 0 {
+        if conn_table.active_count > 0 && last_conn_id > 0 {
             let exp_target = H3DispatchTarget {
                 provider: provider,
                 udp_fd: cfg.udp_fd,

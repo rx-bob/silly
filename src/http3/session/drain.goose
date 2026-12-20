@@ -24,9 +24,14 @@ fn h3_drain_next_cutoff(session: H3ConnectionSession&) -> i64 {
     return session.conn.highest_bidi_id + 4;
 }
 
-fn h3_drain_begin(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i64,
+/// Begin graceful drain on a connection, setting goaway_sent and computing the cutoff stream ID.
+fn h3_drain_begin_with_conn(drain: H3DrainState&, conn: H3StreamConnection&, now_ms: i64,
     graceful_timeout_ms: i64) -> i64 {
-        let candidate = h3_drain_next_cutoff(session);
+        let candidate = if conn.highest_bidi_id < 0 {
+            0
+        } else {
+            conn.highest_bidi_id + 4
+        };
         if !drain.goaway_sent {
             drain.goaway_sent = true;
             drain.goaway_cutoff_id = candidate;
@@ -40,9 +45,14 @@ fn h3_drain_begin(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i
         } else if candidate < drain.goaway_cutoff_id {
             drain.goaway_cutoff_id = candidate;
         }
-        session.conn.peer_goaway = true;
-        session.conn.goaway_cutoff = drain.goaway_cutoff_id;
+        conn.peer_goaway = true;
+        conn.goaway_cutoff = drain.goaway_cutoff_id;
         return drain.goaway_cutoff_id;
+    }
+
+fn h3_drain_begin(drain: H3DrainState&, session: H3ConnectionSession&, now_ms: i64,
+    graceful_timeout_ms: i64) -> i64 {
+        return h3_drain_begin_with_conn(drain, session.conn, now_ms, graceful_timeout_ms);
     }
 
 fn h3_drain_should_reject(drain: H3DrainState&, stream_id: i64) -> bool {
