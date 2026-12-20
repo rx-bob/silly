@@ -350,6 +350,25 @@ static int run_active_goaway_drain(const char *host, const char *port) {
     return 1;
 }
 
+static int run_hold_idle(const char *host, const char *port, int n) {
+    h3_cli_t *cs = calloc((size_t)n, sizeof(h3_cli_t));
+    if (!cs) return 1;
+    for (int i = 0; i < n; i++) {
+        if (cli_connect(&cs[i], host, port) != 0 || wait_handshake(&cs[i]) != 0) {
+            for (int j = 0; j <= i; j++) cli_free(&cs[j]);
+            free(cs);
+            return 1;
+        }
+    }
+    printf("READY\n");
+    fflush(stdout);
+    char buf[8];
+    (void)fgets(buf, sizeof(buf), stdin);
+    for (int i = 0; i < n; i++) cli_free(&cs[i]);
+    free(cs);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
     const char *mode = argv[1], *host = argv[2], *port = argv[3];
@@ -368,5 +387,7 @@ int main(int argc, char **argv) {
     if (strcmp(mode, "idle_timeout") == 0 && argc >= 5)
         return run_idle_timeout(host, port, atoi(argv[4]));
     if (strcmp(mode, "active_goaway_drain") == 0) return run_active_goaway_drain(host, port);
+    if (strcmp(mode, "hold_idle") == 0 && argc >= 5)
+        return run_hold_idle(host, port, atoi(argv[4]));
     return 2;
 }
