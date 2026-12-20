@@ -11,6 +11,7 @@ import src.http3.session.drain;
 import src.http3.session.driver;
 import src.http3.session.executor;
 import src.http3.session.options;
+import src.http3.session.scheduler;
 import src.http3.session.streams;
 import src.http3.wire.control;
 import src.http3.wire.frames;

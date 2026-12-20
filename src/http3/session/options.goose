@@ -17,6 +17,9 @@ struct Http3ListenerConfig {
     idle_timeout_ms: i64 = 30000,
     graceful_shutdown_timeout_ms: i64 = 5000,
     advertise_alt_svc: bool = false,
+    qpack_encoder_table_capacity: i64 = 4096,
+    qpack_decoder_table_capacity: i64 = 4096,
+    qpack_blocked_streams: i64 = 16,
     handshake: Http3HandshakePolicy = Http3HandshakePolicy {
     },
 }
