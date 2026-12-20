@@ -42,6 +42,12 @@ fn check_paired_tcp_quic() {
     assert(cfg.http3.max_streams == 100);
     assert(cfg.http3.idle_timeout_ms == 30000);
     assert(cfg.http3.graceful_shutdown_timeout_ms == 5000);
+    assert(!cfg.http3.retry);
+    assert(cfg.http3.amp_limit == 3);
+    assert(cfg.http3.handshake_timeout_rtt_multiplier == 400);
+    assert(cfg.http3.max_initial_handshake_packets == 1000);
+    assert(cfg.http3.max_concurrent_handshakes == 64);
+    assert(cfg.http3.retry_token_lifetime_ms == 10000);
 }
 
 fn check_quic_only() {
@@ -106,6 +112,12 @@ fn check_http3_directives() {
         "http3-max-streams: 200\n",
         "http3-idle-timeout: 60000\n",
         "http3-graceful-shutdown-timeout: 1000\n",
+        "http3-retry: ON\n",
+        "http3-amp-limit: 2\n",
+        "http3-handshake-timeout-rtt-multiplier: 600\n",
+        "http3-max-initial-handshake-packets: 2500\n",
+        "http3-max-concurrent-handshakes: 128\n",
+        "http3-retry-token-lifetime: 30000\n",
         "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"
     );
     let res = standalone::parse_config("/site/silly.conf", yaml, cfg);
@@ -115,6 +127,12 @@ fn check_http3_directives() {
     assert(cfg.http3.max_streams == 200);
     assert(cfg.http3.idle_timeout_ms == 60000);
     assert(cfg.http3.graceful_shutdown_timeout_ms == 1000);
+    assert(cfg.http3.retry);
+    assert(cfg.http3.amp_limit == 2);
+    assert(cfg.http3.handshake_timeout_rtt_multiplier == 600);
+    assert(cfg.http3.max_initial_handshake_packets == 2500);
+    assert(cfg.http3.max_concurrent_handshakes == 128);
+    assert(cfg.http3.retry_token_lifetime_ms == 30000);
 
     var bad = standalone::Config {
     };
@@ -122,6 +140,26 @@ fn check_http3_directives() {
         "listen: 8080\nhttp3-max-streams: 0\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n",
         bad);
     assert(!res_bad.ok);
+
+    let invalid_cases = [
+        "http3-amp-limit: 4",
+        "http3-amp-limit: 0",
+        "http3-retry: MAYBE",
+        "http3-retry: INVALID",
+        "http3-handshake-timeout-rtt-multiplier: 0",
+        "http3-max-initial-handshake-packets: 0",
+        "http3-max-concurrent-handshakes: 0",
+        "http3-retry-token-lifetime: 500",
+        "http3-retry-token-lifetime: 999",
+    ];
+    for case_line in invalid_cases {
+        var bad_case = standalone::Config {
+        };
+        let bad_yaml = str("listen: 8080\n", case_line,
+            "\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n");
+        let res_case = standalone::parse_config("/site/silly.conf", bad_yaml, bad_case);
+        assert(!res_case.ok);
+    }
 }
 
 fn::main() {

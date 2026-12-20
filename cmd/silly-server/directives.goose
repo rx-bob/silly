@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[61] = [
+const DIRECTIVES: DirectiveEntry[67] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -115,7 +115,17 @@ const DIRECTIVES: DirectiveEntry[61] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "http3-amp-limit",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "http3-graceful-shutdown-timeout",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-handshake-timeout-rtt-multiplier",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },
@@ -125,12 +135,32 @@ const DIRECTIVES: DirectiveEntry[61] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "http3-max-concurrent-handshakes",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "http3-max-field-section-size",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "http3-max-initial-handshake-packets",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "http3-max-streams",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-retry",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-retry-token-lifetime",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

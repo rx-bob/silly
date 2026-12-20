@@ -85,6 +85,24 @@ struct Http3Settings {
     graceful_shutdown_timeout_ms: i64 = 5000,
     graceful_shutdown_timeout_mark: ConfigMark = ConfigMark {
     },
+    retry: bool = false,
+    retry_mark: ConfigMark = ConfigMark {
+    },
+    amp_limit: i64 = 3,
+    amp_limit_mark: ConfigMark = ConfigMark {
+    },
+    handshake_timeout_rtt_multiplier: i64 = 400,
+    handshake_timeout_rtt_multiplier_mark: ConfigMark = ConfigMark {
+    },
+    max_initial_handshake_packets: i64 = 1000,
+    max_initial_handshake_packets_mark: ConfigMark = ConfigMark {
+    },
+    max_concurrent_handshakes: i64 = 64,
+    max_concurrent_handshakes_mark: ConfigMark = ConfigMark {
+    },
+    retry_token_lifetime_ms: i64 = 10000,
+    retry_token_lifetime_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct HostConfig {

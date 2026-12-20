@@ -7,15 +7,15 @@ import configuration.members;
 import configuration.types;
 import yaml.reader;
 
-fn read_http3_flag(doc: YamlDocument&, name: const u8[:], out: bool&, explicit: bool&,
-    mark: ConfigMark&, result: ConfigResult&) -> bool {
+fn read_http3_flag(doc: YamlDocument&, name: const u8[:], err_msg: const u8[:], out: bool&,
+    explicit: bool&, mark: ConfigMark&, result: ConfigResult&) -> bool {
         let node = member(doc, doc.root, name);
         if node < 0 {
             return true;
         }
         mark = config_mark(doc, node);
         if !is_string(doc, node) {
-            return compile_error(result, doc, node, "http3-alt-svc requires ON or OFF");
+            return compile_error(result, doc, node, err_msg);
         }
         let value = yaml_text(doc, node);
         if silly::header_name_equal(value, "ON") {
@@ -28,7 +28,7 @@ fn read_http3_flag(doc: YamlDocument&, name: const u8[:], out: bool&, explicit: 
             explicit = true;
             return true;
         }
-        return compile_error(result, doc, node, "http3-alt-svc requires ON or OFF");
+        return compile_error(result, doc, node, err_msg);
     }
 
 struct Http3BoundedSpec {
@@ -54,9 +54,10 @@ fn read_http3_bounded(doc: YamlDocument&, spec: Http3BoundedSpec, out: i64&, mar
     }
 
 fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: ConfigResult&) -> bool {
-    if !read_http3_flag(doc, "http3-alt-svc", http3.alt_svc, http3.alt_svc_explicit, http3.alt_svc_mark, result) {
-        return false;
-    }
+    if !read_http3_flag(doc, "http3-alt-svc", "http3-alt-svc requires ON or OFF", http3.alt_svc,
+        http3.alt_svc_explicit, http3.alt_svc_mark, result) {
+            return false;
+        }
     let max_field_spec = Http3BoundedSpec {
         name: "http3-max-field-section-size",
         min_val: 1,
@@ -91,6 +92,60 @@ fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: Config
         max_val: 300000,
         msg: "http3-graceful-shutdown-timeout requires an integer from 0 through 300000",
     };
-    return read_http3_bounded(doc, shutdown_spec, http3.graceful_shutdown_timeout_ms,
-        http3.graceful_shutdown_timeout_mark, result);
+    if !read_http3_bounded(doc, shutdown_spec, http3.graceful_shutdown_timeout_ms,
+        http3.graceful_shutdown_timeout_mark, result) {
+            return false;
+        }
+    var retry_explicit = false;
+    if !read_http3_flag(doc, "http3-retry", "http3-retry requires ON or OFF", http3.retry,
+        retry_explicit, http3.retry_mark, result) {
+            return false;
+        }
+    let amp_limit_spec = Http3BoundedSpec {
+        name: "http3-amp-limit",
+        min_val: 1,
+        max_val: 3,
+        msg: "http3-amp-limit requires an integer from 1 through 3",
+    };
+    if !read_http3_bounded(doc, amp_limit_spec, http3.amp_limit, http3.amp_limit_mark, result) {
+        return false;
+    }
+    let rtt_mult_spec = Http3BoundedSpec {
+        name: "http3-handshake-timeout-rtt-multiplier",
+        min_val: 1,
+        max_val: 10000,
+        msg: "http3-handshake-timeout-rtt-multiplier requires an integer from 1 through 10000",
+    };
+    if !read_http3_bounded(doc, rtt_mult_spec, http3.handshake_timeout_rtt_multiplier,
+        http3.handshake_timeout_rtt_multiplier_mark, result) {
+            return false;
+        }
+    let max_initial_spec = Http3BoundedSpec {
+        name: "http3-max-initial-handshake-packets",
+        min_val: 1,
+        max_val: 100000,
+        msg: "http3-max-initial-handshake-packets requires an integer from 1 through 100000",
+    };
+    if !read_http3_bounded(doc, max_initial_spec, http3.max_initial_handshake_packets,
+        http3.max_initial_handshake_packets_mark, result) {
+            return false;
+        }
+    let max_concurrent_spec = Http3BoundedSpec {
+        name: "http3-max-concurrent-handshakes",
+        min_val: 1,
+        max_val: 10000,
+        msg: "http3-max-concurrent-handshakes requires an integer from 1 through 10000",
+    };
+    if !read_http3_bounded(doc, max_concurrent_spec, http3.max_concurrent_handshakes,
+        http3.max_concurrent_handshakes_mark, result) {
+            return false;
+        }
+    let retry_lifetime_spec = Http3BoundedSpec {
+        name: "http3-retry-token-lifetime",
+        min_val: 1000,
+        max_val: 600000,
+        msg: "http3-retry-token-lifetime requires an integer from 1000 through 600000",
+    };
+    return read_http3_bounded(doc, retry_lifetime_spec, http3.retry_token_lifetime_ms,
+        http3.retry_token_lifetime_mark, result);
 }
