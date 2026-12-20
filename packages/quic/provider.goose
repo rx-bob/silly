@@ -32,6 +32,26 @@ fn provider_recv(v: QuicEngineVtable, pkt: const u8[:], peer: const u8[:], local
     return silly_quic::engine_recv(v.handle, pkt, peer, local);
 }
 
+fn provider_recv_existing(v: QuicEngineVtable, pkt: const u8[:], peer: const u8[:],
+                        local: const u8[:]) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_recv_existing(v.handle, pkt, peer, local);
+}
+
+fn provider_accept_conn(v: QuicEngineVtable, pkt: const u8[:], peer: const u8[:],
+                      local: const u8[:], odcid: const u8[:],
+                      retry_scid: const u8[:], retry_verified: i64,
+                      params_i64: i64[:]) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_accept_conn(v.handle, pkt, peer, local, odcid,
+                                          retry_scid, retry_verified,
+                                          params_i64);
+}
+
 fn provider_write_pkt(v: QuicEngineVtable, conn_id: i64, out_pkt: u8[:]) -> i64 {
     if v.handle == 0 {
         return -22;
@@ -87,4 +107,11 @@ fn provider_conn_count(v: QuicEngineVtable) -> i64 {
         return 0;
     }
     return silly_quic::engine_conn_count(v.handle);
+}
+
+fn provider_handshake_count(v: QuicEngineVtable) -> i64 {
+    if v.handle == 0 {
+        return 0;
+    }
+    return silly_quic::engine_handshake_count(v.handle);
 }

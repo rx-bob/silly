@@ -4,6 +4,9 @@ const ADDR_BUF_SIZE: i64 = 20;
 const MAX_UDP_PAYLOAD: i64 = 1452;
 const ERR_WOULDBLOCK: i64 = -11;
 const OK: i64 = 0;
+const QUIC_RECV_NEW_INITIAL: i64 = -30;
+const QUIC_RECV_DROPPED: i64 = -31;
+const QUIC_ERR_HANDSHAKE_TIMEOUT: i64 = -236;
 
 const QUIC_EV_CONN_OPEN: i64 = 1;
 const QUIC_EV_STREAM_DATA: i64 = 2;
@@ -28,12 +31,18 @@ extern fn c_engine_free(handle: i64) = "silly_quic_engine_free";
 
 extern fn c_engine_recv(handle: i64, pkt: const u8[:], peer: const u8[:],
     local: const u8[:]) -> i64 = "silly_quic_engine_recv";
+extern fn c_engine_recv_existing(handle: i64, pkt: const u8[:], peer: const u8[:],
+    local: const u8[:]) -> i64 = "silly_quic_engine_recv_existing";
+extern fn c_engine_accept_conn(handle: i64, pkt: const u8[:], peer: const u8[:],
+    local: const u8[:], odcid: const u8[:], retry_scid: const u8[:],
+    retry_verified: i64, params_i64: i64[:]) -> i64 = "silly_quic_engine_accept_conn";
 
 extern fn c_engine_write_pkt(handle: i64, conn_id: i64, out_pkt: u8[:]) -> i64 = "silly_quic_engine_write_pkt";
 
 extern fn c_engine_handle_expiry(handle: i64) -> i64 = "silly_quic_engine_handle_expiry";
 
 extern fn c_engine_conn_count(handle: i64) -> i64 = "silly_quic_engine_conn_count";
+extern fn c_engine_handshake_count(handle: i64) -> i64 = "silly_quic_engine_handshake_count";
 
 extern fn c_engine_open_uni_stream(handle: i64, conn_id: i64) -> i64 = "silly_quic_engine_open_uni_stream";
 
@@ -80,6 +89,19 @@ fn engine_recv(handle: i64, pkt: const u8[:], peer: const u8[:], local: const u8
     return c_engine_recv(handle, pkt, peer, local);
 }
 
+fn engine_recv_existing(handle: i64, pkt: const u8[:], peer: const u8[:],
+                        local: const u8[:]) -> i64 {
+    return c_engine_recv_existing(handle, pkt, peer, local);
+}
+
+fn engine_accept_conn(handle: i64, pkt: const u8[:], peer: const u8[:],
+                      local: const u8[:], odcid: const u8[:],
+                      retry_scid: const u8[:], retry_verified: i64,
+                      params_i64: i64[:]) -> i64 {
+    return c_engine_accept_conn(handle, pkt, peer, local, odcid, retry_scid,
+                                retry_verified, params_i64);
+}
+
 fn engine_write_pkt(handle: i64, conn_id: i64, out_pkt: u8[:]) -> i64 {
     return c_engine_write_pkt(handle, conn_id, out_pkt);
 }
@@ -90,6 +112,10 @@ fn engine_handle_expiry(handle: i64) -> i64 {
 
 fn engine_conn_count(handle: i64) -> i64 {
     return c_engine_conn_count(handle);
+}
+
+fn engine_handshake_count(handle: i64) -> i64 {
+    return c_engine_handshake_count(handle);
 }
 
 fn engine_open_uni_stream(handle: i64, conn_id: i64) -> i64 {
