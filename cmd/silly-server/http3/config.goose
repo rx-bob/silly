@@ -92,6 +92,9 @@ fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: Config
     if !read_http3_bounded(doc, max_streams_spec, http3.max_streams, http3.max_streams_mark, result) {
         return false;
     }
+    if http3.max_streams > http3::H3_MAX_STREAMS {
+        http3.max_streams = http3::H3_MAX_STREAMS;
+    }
     let idle_spec = Http3BoundedSpec {
         name: "http3-idle-timeout",
         min_val: 1,
@@ -111,8 +114,53 @@ fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: Config
         http3.graceful_shutdown_timeout_mark, result) {
             return false;
         }
+    if !read_http3_flow_control_settings(doc, http3, result) {
+        return false;
+    }
     return read_http3_handshake_settings(doc, http3, result);
 }
+
+fn read_http3_flow_control_settings(doc: YamlDocument&, http3: Http3Settings&,
+    result: ConfigResult&) -> bool {
+        let input_win_spec = Http3BoundedSpec {
+            name: "http3-input-window-size",
+            min_val: 16384,
+            max_val: 16777216,
+            msg: "http3-input-window-size requires an integer from 16384 through 16777216",
+        };
+        if !read_http3_bounded(doc, input_win_spec, http3.input_window_size,
+            http3.input_window_size_mark, result) {
+                return false;
+            }
+        let max_stream_req_spec = Http3BoundedSpec {
+            name: "http3-max-concurrent-streaming-requests-per-connection",
+            min_val: 1,
+            max_val: 100,
+            msg: "http3-max-concurrent-streaming-requests-per-connection requires an integer from 1 through 100",
+        };
+        if !read_http3_bounded(doc, max_stream_req_spec, http3.max_concurrent_streaming_requests,
+            http3.max_concurrent_streaming_requests_mark, result) {
+                return false;
+            }
+        let max_quic_conns_spec = Http3BoundedSpec {
+            name: "max-quic-connections",
+            min_val: 1,
+            max_val: 128,
+            msg: "max-quic-connections requires an integer from 1 through 128",
+        };
+        if !read_http3_bounded(doc, max_quic_conns_spec, http3.max_quic_connections,
+            http3.max_quic_connections_mark, result) {
+                return false;
+            }
+        let num_threads_spec = Http3BoundedSpec {
+            name: "num-quic-threads",
+            min_val: 1,
+            max_val: 16,
+            msg: "num-quic-threads requires an integer from 1 through 16",
+        };
+        return read_http3_bounded(doc, num_threads_spec, http3.num_quic_threads,
+            http3.num_quic_threads_mark, result);
+    }
 
 fn read_http3_handshake_settings(doc: YamlDocument&, http3: Http3Settings&,
     result: ConfigResult&) -> bool {

@@ -124,7 +124,7 @@ fn check_http3_directives() {
     assert(res.ok);
     assert(!cfg.http3.alt_svc);
     assert(cfg.http3.max_field_section_size == 32768);
-    assert(cfg.http3.max_streams == 200);
+    assert(cfg.http3.max_streams == 100);
     assert(cfg.http3.idle_timeout_ms == 60000);
     assert(cfg.http3.graceful_shutdown_timeout_ms == 1000);
     assert(cfg.http3.retry);
@@ -162,9 +162,67 @@ fn check_http3_directives() {
     }
 }
 
+fn check_rank43_directives() {
+    var min_cfg = standalone::Config {
+    };
+    let min_yaml = str(
+        "listen: 8080\n",
+        "http3-input-window-size: 16384\n",
+        "http3-max-concurrent-streaming-requests-per-connection: 1\n",
+        "max-quic-connections: 1\n",
+        "num-quic-threads: 1\n",
+        "http3-max-streams: 1000\n",
+        "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"
+    );
+    assert(standalone::parse_config("/site/silly.conf", min_yaml, min_cfg).ok);
+    assert(min_cfg.http3.input_window_size == 16384);
+    assert(min_cfg.http3.max_concurrent_streaming_requests == 1);
+    assert(min_cfg.http3.max_quic_connections == 1);
+    assert(min_cfg.http3.num_quic_threads == 1);
+    assert(min_cfg.http3.max_streams == 100);
+
+    var max_cfg = standalone::Config {
+    };
+    let max_yaml = str(
+        "listen: 8080\n",
+        "http3-input-window-size: 16777216\n",
+        "http3-max-concurrent-streaming-requests-per-connection: 100\n",
+        "max-quic-connections: 128\n",
+        "num-quic-threads: 16\n",
+        "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"
+    );
+    assert(standalone::parse_config("/site/silly.conf", max_yaml, max_cfg).ok);
+    assert(max_cfg.http3.input_window_size == 16777216);
+    assert(max_cfg.http3.max_concurrent_streaming_requests == 100);
+    assert(max_cfg.http3.max_quic_connections == 128);
+    assert(max_cfg.http3.num_quic_threads == 16);
+
+    let bad_rank43 = [
+        "http3-input-window-size: 16383",
+        "http3-input-window-size: 16777217",
+        "http3-max-concurrent-streaming-requests-per-connection: 0",
+        "http3-max-concurrent-streaming-requests-per-connection: 101",
+        "max-quic-connections: 0",
+        "max-quic-connections: 129",
+        "num-quic-threads: 0",
+        "num-quic-threads: 17",
+    ];
+    for case_line in bad_rank43 {
+        var bad_cfg = standalone::Config {
+        };
+        let bad_yaml = str("listen: 8080\n", case_line,
+            "\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n");
+        let res = standalone::parse_config("/site/silly.conf", bad_yaml, bad_cfg);
+        assert(!res.ok);
+        assert(res.line == 2);
+        assert(res.column > 0);
+    }
+}
+
 fn::main() {
     check_paired_tcp_quic();
     check_quic_only();
     check_quic_errors();
     check_http3_directives();
+    check_rank43_directives();
 }

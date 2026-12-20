@@ -36,6 +36,10 @@ fn budget_tests() {
     assert(standalone::listener_budget(false, false, "") == 2);
     assert(standalone::listener_budget(false, true, "localhost") == 4);
     assert(standalone::listener_budget(true, false, "") == 1);
+    let base_budget = standalone::descriptor_budget(1, 8, 1, false, executor, 0, 0).additional;
+    assert(base_budget == 32);
+    assert(standalone::descriptor_budget(1, 8, 1, false, executor, 0, 3).additional == base_budget + 3);
+    assert(standalone::descriptor_budget(1, 8, 1, false, executor, 0, 5).additional == base_budget + 5);
 }
 
 struct DecisionCase {

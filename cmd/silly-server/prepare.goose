@@ -219,7 +219,13 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     inherited: i64 = 0) -> PrepareResult {
         let unix = config.listen_kind == ListenKind.Unix;
         let listeners = listener_budget(unix, config.has_address, config.address);
-        let quic_listeners: i64 = if config.quic_enabled { 1 } else { 0 };
+        let effective_udp_readers: i64 = 1;
+        let effective_quic_threads: i64 = config.http3.num_quic_threads;
+        let quic_listeners: i64 = if config.quic_enabled {
+            effective_udp_readers + 2 * effective_quic_threads
+        } else {
+            0
+        };
         let roots = config.actions.len - config.proxy_actions;
         let site_opts = static_site_options(prepared, config);
         var budget = configured_descriptor_budget(site_opts, roots,
