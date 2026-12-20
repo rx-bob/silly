@@ -14,5 +14,6 @@ import src.http3.session.options;
 import src.http3.session.streams;
 import src.http3.wire.control;
 import src.http3.wire.frames;
+import src.http3.wire.priority;
 import src.http3.wire.settings;
 import src.http3.wire.varints;
