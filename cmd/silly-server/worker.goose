@@ -318,7 +318,13 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         quic_thread_active = true;
     }
     let quic_thread = if quic_thread_active {
-        thread_spawn(quic_runtime_loop, quic_rt.udp_fd, quic_rt.provider.handle, quic_stop_reader.fd)
+        let retry_flag = if prepared.http3.retry { 1 } else { 0 };
+        let max_handshakes = min(prepared.http3.max_concurrent_handshakes, prepared.max_connections);
+        thread_spawn(quic_runtime_loop, quic_rt.udp_fd, quic_rt.provider.handle, quic_stop_reader.fd,
+            retry_flag, prepared.http3.amp_limit, prepared.http3.handshake_timeout_rtt_multiplier,
+            prepared.http3.max_initial_handshake_packets, max_handshakes,
+            prepared.http3.retry_token_lifetime_ms, prepared.http3.idle_timeout_ms,
+            prepared.max_connections)
     } else {
         0
     };

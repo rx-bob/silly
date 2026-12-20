@@ -96,6 +96,11 @@ fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: Config
         http3.graceful_shutdown_timeout_mark, result) {
             return false;
         }
+    return read_http3_handshake_settings(doc, http3, result);
+}
+
+fn read_http3_handshake_settings(doc: YamlDocument&, http3: Http3Settings&,
+    result: ConfigResult&) -> bool {
     var retry_explicit = false;
     if !read_http3_flag(doc, "http3-retry", "http3-retry requires ON or OFF", http3.retry,
         retry_explicit, http3.retry_mark, result) {
