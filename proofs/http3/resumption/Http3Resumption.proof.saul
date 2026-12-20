@@ -1,0 +1,77 @@
+require "LAWS"
+
+implement Http3Resumption
+  def init() : StepResult(Http3Resumption)
+    StepResult.accepted(Http3Resumption.new(
+      resumption_enabled: true,
+      allow_early_data: false,
+      ticket_valid: false,
+      key_epoch: 1,
+      prev_key_valid: false,
+      tp_compat: true,
+      resumed_1rtt: false,
+      early_data_accepted: false,
+      ticket_renewed: false,
+      full_handshake: false,
+      http_status: 0,
+      last_action_ok: true
+    ))
+  end
+
+  on set_policy(resumption_enabled: Bool, allow_early_data: Bool) do
+    self.with(resumption_enabled: resumption_enabled, allow_early_data: allow_early_data, last_action_ok: true)
+  end
+
+  on evaluate_resumption(key_is_current: Bool, key_is_prev: Bool, key_expired: Bool, scope_ok: Bool, within_ttl: Bool, tp_compat: Bool) do
+    if not self.resumption_enabled or not scope_ok or not within_ttl or key_expired or (not key_is_current and not key_is_prev)
+      self.with(
+        resumed_1rtt: false,
+        early_data_accepted: false,
+        ticket_renewed: false,
+        full_handshake: true,
+        tp_compat: tp_compat,
+        last_action_ok: true
+      )
+    else
+      if self.allow_early_data and tp_compat
+        self.with(
+          resumed_1rtt: true,
+          early_data_accepted: true,
+          ticket_renewed: key_is_prev,
+          full_handshake: false,
+          tp_compat: tp_compat,
+          last_action_ok: true
+        )
+      else
+        self.with(
+          resumed_1rtt: true,
+          early_data_accepted: false,
+          ticket_renewed: key_is_prev,
+          full_handshake: false,
+          tp_compat: tp_compat,
+          last_action_ok: true
+        )
+      end
+    end
+  end
+
+  on classify_early_data(is_0rtt: Bool, is_safe_method: Bool) do
+    if not is_0rtt
+      self.with(http_status: 200, last_action_ok: true)
+    else
+      if self.resumption_enabled and self.allow_early_data and is_safe_method
+        self.with(http_status: 200, last_action_ok: true)
+      else
+        self.with(http_status: 425, last_action_ok: false)
+      end
+    end
+  end
+end
+
+proof :resumption_off_rejects_ticket_and_early_data do qed end
+proof :rotated_prev_key_resumes_and_renews do qed end
+proof :expired_prev_key_forces_full_handshake do qed end
+proof :decreased_transport_params_reject_0rtt_keep_1rtt do qed end
+proof :early_data_off_rejects_0rtt_keeps_1rtt do qed end
+proof :safe_method_allowed_in_0rtt do qed end
+proof :unsafe_method_in_0rtt_returns_425 do qed end

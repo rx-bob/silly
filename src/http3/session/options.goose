@@ -1,5 +1,8 @@
 namespace http3;
 
+import src.http3.resumption.key_update;
+import src.http3.resumption.migration;
+import src.http3.resumption.ticket;
 import src.http3.session.handshake;
 
 struct Http3ListenerConfig {
@@ -21,6 +24,12 @@ struct Http3ListenerConfig {
     qpack_decoder_table_capacity: i64 = 4096,
     qpack_blocked_streams: i64 = 16,
     handshake: Http3HandshakePolicy = Http3HandshakePolicy {
+    },
+    resumption: Http3ResumptionPolicy = Http3ResumptionPolicy {
+    },
+    migration: Http3MigrationPolicy = Http3MigrationPolicy {
+    },
+    key_update: Http3KeyUpdatePolicy = Http3KeyUpdatePolicy {
     },
 }
 

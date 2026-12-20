@@ -112,6 +112,15 @@ struct Http3Settings {
     retry_token_lifetime_ms: i64 = 10000,
     retry_token_lifetime_mark: ConfigMark = ConfigMark {
     },
+    allow_early_data: bool = false,
+    allow_early_data_mark: ConfigMark = ConfigMark {
+    },
+    active_migration: bool = true,
+    active_migration_mark: ConfigMark = ConfigMark {
+    },
+    key_update_packets: i64 = 0,
+    key_update_packets_mark: ConfigMark = ConfigMark {
+    },
     input_window_size: i64 = 262144,
     input_window_size_mark: ConfigMark = ConfigMark {
     },

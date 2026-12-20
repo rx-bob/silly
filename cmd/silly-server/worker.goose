@@ -14,6 +14,7 @@ import backends.transfer;
 import client.proxy_step;
 import client.proxy_types;
 import crash_report;
+import http3.resumption_runtime;
 import http3.runtime;
 import managed.supervisor;
 import ocsp.updater;
@@ -316,59 +317,69 @@ fn start_quic_worker(path: const u8[:], prepared: PreparedSite&, use_reuseport: 
         return true;
     }
 
-fn spawn_quic_runtime_thread(slot: QuicWorkerSlot, worker_idx: i64,
-    prepared: PreparedSite&) -> i64 {
-        let retry_flag = if prepared.http3.retry {
-            1
-        } else {
-            0
-        };
-        let max_handshakes = min(prepared.http3.max_concurrent_handshakes, slot.quota);
-        let policy = quic_build_handshake_policy(
-            retry_flag,
-            prepared.http3.amp_limit,
-            prepared.http3.handshake_timeout_rtt_multiplier,
-            prepared.http3.max_initial_handshake_packets,
-            max_handshakes,
-            prepared.http3.retry_token_lifetime_ms,
-        );
-        let max_streams = if prepared.http3.max_streams < http3::H3_MAX_STREAMS {
-            prepared.http3.max_streams
-        } else {
-            http3::H3_MAX_STREAMS
-        };
-        let flow = http3::H3FlowLimits {
-            max_streams_bidi: max_streams,
-            input_window_size: prepared.http3.input_window_size,
-            conn_window_size: http3::h3_derive_conn_window_size(max_streams, prepared.http3.input_window_size),
-            max_concurrent_streaming_requests: prepared.http3.max_concurrent_streaming_requests,
-            max_quic_connections: prepared.http3.max_quic_connections,
-            num_quic_threads: prepared.http3.num_quic_threads,
-        };
-        let docroot_fd: i64 = if prepared.app.mounts.len > 0 {
-            prepared.app.mounts[0].root.fd
-        } else {
-            -1
-        };
-        let cfg = QuicLoopConfig {
-            udp_fd: slot.rt.udp_fd,
-            provider_handle: slot.rt.provider.handle,
-            stop_fd: slot.stop_reader.fd,
-            policy: policy,
-            idle_timeout_ms: prepared.http3.idle_timeout_ms,
-            max_conns: slot.quota,
-            flow: flow,
-            conn_quota: slot.quota,
-            graceful_shutdown_timeout_ms: prepared.http3.graceful_shutdown_timeout_ms,
-            worker_idx: worker_idx,
-            qpack_encoder_table_capacity: prepared.http3.qpack_encoder_table_capacity,
-            qpack_decoder_table_capacity: prepared.http3.qpack_decoder_table_capacity,
-            qpack_blocked_streams: prepared.http3.qpack_blocked_streams,
-            docroot_fd: docroot_fd,
-            docroot_path: prepared.docroot_path,
-        };
-        return thread_spawn(quic_runtime_loop, cfg);
-    }
+fn spawn_quic_runtime_thread(
+    slot: QuicWorkerSlot,
+    worker_idx: i64,
+    prepared: PreparedSite&,
+    seed: H3SharedTicketSeed,
+) -> i64 {
+    let retry_flag = if prepared.http3.retry {
+        1
+    } else {
+        0
+    };
+    let max_handshakes = min(prepared.http3.max_concurrent_handshakes, slot.quota);
+    let policy = quic_build_handshake_policy(
+        retry_flag,
+        prepared.http3.amp_limit,
+        prepared.http3.handshake_timeout_rtt_multiplier,
+        prepared.http3.max_initial_handshake_packets,
+        max_handshakes,
+        prepared.http3.retry_token_lifetime_ms,
+    );
+    let max_streams = min(prepared.http3.max_streams, http3::H3_MAX_STREAMS);
+    let flow = http3::H3FlowLimits {
+        max_streams_bidi: max_streams,
+        input_window_size: prepared.http3.input_window_size,
+        conn_window_size: http3::h3_derive_conn_window_size(max_streams, prepared.http3.input_window_size),
+        max_concurrent_streaming_requests: prepared.http3.max_concurrent_streaming_requests,
+        max_quic_connections: prepared.http3.max_quic_connections,
+        num_quic_threads: prepared.http3.num_quic_threads,
+    };
+    let docroot_fd: i64 = if prepared.app.mounts.len > 0 {
+        prepared.app.mounts[0].root.fd
+    } else {
+        -1
+    };
+    let cfg = QuicLoopConfig {
+        udp_fd: slot.rt.udp_fd,
+        provider_handle: slot.rt.provider.handle,
+        stop_fd: slot.stop_reader.fd,
+        policy: policy,
+        idle_timeout_ms: prepared.http3.idle_timeout_ms,
+        max_conns: slot.quota,
+        flow: flow,
+        conn_quota: slot.quota,
+        graceful_shutdown_timeout_ms: prepared.http3.graceful_shutdown_timeout_ms,
+        worker_idx: worker_idx,
+        qpack_encoder_table_capacity: prepared.http3.qpack_encoder_table_capacity,
+        qpack_decoder_table_capacity: prepared.http3.qpack_decoder_table_capacity,
+        qpack_blocked_streams: prepared.http3.qpack_blocked_streams,
+        docroot_fd: docroot_fd,
+        docroot_path: prepared.docroot_path,
+        ticket_enabled: prepared.ticket_enabled,
+        allow_early_data: prepared.http3.allow_early_data,
+        max_tickets: prepared.max_tickets,
+        ticket_lifetime_s: prepared.tickets.lifetime_seconds,
+        ticket_seed: seed,
+        store_file: prepared.tickets.store_file,
+        ticket_path: prepared.tickets.file_path,
+        service_uid: prepared.tickets.service_uid,
+        active_migration: prepared.http3.active_migration,
+        key_update_packets: prepared.http3.key_update_packets,
+    };
+    return thread_spawn(quic_runtime_loop, cfg);
+}
 
 fn stop_quic_workers(workers: QuicWorkerSlot[:]) {
     for i in workers.len {
@@ -400,6 +411,21 @@ fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
             silly_quic::reuseport_lb_supported() != 0,
         );
         let use_reuseport = res.effective_workers > 1;
+        var seed = h3_resumption_worker_seed(H3ResumptionSeedSpec {
+            address: prepared.address,
+            port: prepared.port,
+            cert_path: prepared.tls_chain_path,
+            key_path: prepared.tls_key_path,
+            policy: http3::Http3ResumptionPolicy {
+                enabled: prepared.ticket_enabled,
+                allow_early_data: prepared.http3.allow_early_data,
+                max_tickets: prepared.max_tickets,
+                ticket_lifetime_s: prepared.tickets.lifetime_seconds,
+            },
+            store_file: prepared.tickets.store_file,
+            ticket_path: prepared.tickets.file_path,
+            service_uid: prepared.tickets.service_uid,
+        });
         for i in res.effective_workers {
             let quota = http3::h3_worker_conn_quota(i, res.effective_workers, res.quic_conn_cap);
             var slot = QuicWorkerSlot {
@@ -408,9 +434,10 @@ fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
                 stop_quic_workers(workers);
                 return false;
             }
-            slot.thread = spawn_quic_runtime_thread(slot, i, prepared);
+            slot.thread = spawn_quic_runtime_thread(slot, i, prepared, seed);
             workers.push(slot);
         }
+        h3_resumption_zero_seed(seed);
         if workers.len > 0 {
             quic_port = workers[0].rt.port;
         }

@@ -6,6 +6,7 @@ const ERR_WOULDBLOCK: i64 = -11;
 const OK: i64 = 0;
 const QUIC_RECV_NEW_INITIAL: i64 = -30;
 const QUIC_RECV_DROPPED: i64 = -31;
+const QUIC_ERR_KEY_UPDATE_BUSY: i64 = -32;
 const QUIC_ERR_HANDSHAKE_TIMEOUT: i64 = -236;
 
 const QUIC_EV_CONN_OPEN: i64 = 1;
@@ -15,6 +16,10 @@ const QUIC_EV_STREAM_RESET: i64 = 4;
 const QUIC_EV_STOP_SENDING: i64 = 5;
 const QUIC_EV_CONN_CLOSE: i64 = 6;
 const QUIC_EV_ERR_OVERFLOW: i64 = 7;
+const QUIC_EV_EARLY_CONN_OPEN: i64 = 8;
+const QUIC_EV_PATH_VALIDATED: i64 = 9;
+const QUIC_EV_PATH_FAILED: i64 = 10;
+const QUIC_EV_KEY_UPDATED: i64 = 11;
 
 struct QuicAcceptArgs {
     pkt: const u8[:],

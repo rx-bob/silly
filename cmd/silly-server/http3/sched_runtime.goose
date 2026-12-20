@@ -140,6 +140,32 @@ fn h3_sched_key_stream(sched_key: i64) -> i64 {
     return sched_key & 0xffffffffff;
 }
 
+fn h3_fill_response_buf(
+    table: H3ConnTable&,
+    req: H3StageReq,
+    qpack_section: const u8[:],
+    body_buf: const u8[:],
+    has_file_body: bool,
+    is_head: bool,
+) {
+    let idx = h3_alloc_response_buf(table);
+    table.resp_bufs[idx].active = true;
+    table.resp_bufs[idx].conn_id = table.slots[req.slot_idx].conn_id;
+    table.resp_bufs[idx].stream_id = req.stream_id;
+    table.resp_bufs[idx].key = req.key;
+    table.resp_bufs[idx].offset = 0;
+    table.resp_bufs[idx].len = 0;
+    h3_append_frame(table.resp_bufs[idx], http3_wire::FRAME_HEADERS, qpack_section);
+    if !is_head {
+        if has_file_body {
+            h3_append_frame(table.resp_bufs[idx], http3_wire::FRAME_DATA, body_buf);
+        } else {
+            var body: u8[1024] = ['x'; 1024];
+            h3_append_frame(table.resp_bufs[idx], http3_wire::FRAME_DATA, body[..]);
+        }
+    }
+}
+
 fn h3_stage_response(
     table: H3ConnTable&,
     target: H3DispatchTarget,
@@ -151,14 +177,15 @@ fn h3_stage_response(
     let prov = target.provider;
     let ufd = target.udp_fd;
     let conn_id = table.slots[req.slot_idx].conn_id;
-    let is_head = table.stream_slots[req.key.slot].is_head;
+    let is_425 = table.stream_slots[req.key.slot].early_rejected_425;
+    let is_head = table.stream_slots[req.key.slot].is_head || is_425;
     var pbuf: u8[256] = [0; 256];
     let plen = min(table.stream_slots[req.key.slot].req_path.len, 256);
     for pi in plen {
         pbuf[pi] = table.stream_slots[req.key.slot].req_path[pi];
     }
     var body_buf: u8[>..] = [];
-    let has_file_body = h3_read_docroot_file(is_head, table.docroot_path[..], pbuf[0..plen], body_buf);
+    let has_file_body = !is_425 && h3_read_docroot_file(is_head, table.docroot_path[..], pbuf[0..plen], body_buf);
     let body_len: i64 = if is_head {
         0
     } else if has_file_body {
@@ -176,7 +203,11 @@ fn h3_stage_response(
     var qpack_section: u8[>..] = [];
     let meta = http3_qpack::QpackResponseMeta {
         stream_id: req.stream_id,
-        status: 200,
+        status: if is_425 {
+            425
+        } else {
+            200
+        },
     };
     let _ = http3_qpack::qpack_encoder_encode_response(
         qenc, qenc_t, meta, hdrs, enc_instr, qpack_section);
@@ -191,22 +222,7 @@ fn h3_stage_response(
         };
         h3_flush_uni_stream(ct, conn_id, table.slots[req.slot_idx].qpack_enc_stream_id, enc_instr);
     }
-    let idx = h3_alloc_response_buf(table);
-    table.resp_bufs[idx].active = true;
-    table.resp_bufs[idx].conn_id = conn_id;
-    table.resp_bufs[idx].stream_id = req.stream_id;
-    table.resp_bufs[idx].key = req.key;
-    table.resp_bufs[idx].offset = 0;
-    table.resp_bufs[idx].len = 0;
-    h3_append_frame(table.resp_bufs[idx], http3_wire::FRAME_HEADERS, qpack_section[..]);
-    if !is_head {
-        if has_file_body {
-            h3_append_frame(table.resp_bufs[idx], http3_wire::FRAME_DATA, body_buf[..]);
-        } else {
-            var body: u8[1024] = ['x'; 1024];
-            h3_append_frame(table.resp_bufs[idx], http3_wire::FRAME_DATA, body[..]);
-        }
-    }
+    h3_fill_response_buf(table, req, qpack_section[..], body_buf[..], has_file_body, is_head);
     http3::h3_sched_enqueue(sched, h3_sched_key(req.slot_idx, req.stream_id), req.header_pri);
 }
 
@@ -235,6 +251,41 @@ fn h3_finish_staged_stream(
     table.resp_bufs[buf_idx].active = false;
     table.resp_bufs[buf_idx].len = 0;
     table.resp_bufs[buf_idx].offset = 0;
+}
+
+fn h3_sched_send_chunk(
+    table: H3ConnTable&,
+    target: H3DispatchTarget,
+    slot_idx: i64,
+    buf_idx: i64,
+    out_meta: i64[:],
+) -> i64 {
+    let rem = table.resp_bufs[buf_idx].len - table.resp_bufs[buf_idx].offset;
+    let end_off = table.resp_bufs[buf_idx].offset + min(rem, H3_SCHED_QUANTUM);
+    let fin = if end_off == table.resp_bufs[buf_idx].len {
+        1
+    } else {
+        0
+    };
+    out_meta[0] = fin;
+    out_meta[1] = 0;
+    var out_path: u8[40] = [0; 40];
+    let st = silly_quic::QuicStreamTarget {
+        conn_id: table.slots[slot_idx].conn_id,
+        stream_id: table.resp_bufs[buf_idx].stream_id,
+        fin: fin == 1,
+    };
+    let n = silly_quic_provider::provider_write_stream_chunk_path(
+        target.provider, st,
+        table.resp_bufs[buf_idx].data[table.resp_bufs[buf_idx].offset..end_off],
+        target.out_pkt, out_meta, out_path);
+    if n > 0 {
+        let _ = silly_quic::udp_send(
+            target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
+        h3_tick_key_update_on_send(
+            target.provider, table.slots[slot_idx], table.key_update_policy);
+    }
+    return n;
 }
 
 fn h3_sched_pump(
@@ -267,23 +318,12 @@ fn h3_sched_pump(
             h3_dispatch_pending(table, slot_idx, target);
             continue;
         }
-        let chunk_len = min(rem, H3_SCHED_QUANTUM);
-        let end_off = table.resp_bufs[buf_idx].offset + chunk_len;
-        let fin = if end_off == table.resp_bufs[buf_idx].len {
+        let n = h3_sched_send_chunk(table, target, slot_idx, buf_idx, out_meta);
+        let fin = if table.resp_bufs[buf_idx].offset + min(rem, H3_SCHED_QUANTUM) == table.resp_bufs[buf_idx].len {
             1
         } else {
             0
         };
-        out_meta[0] = fin;
-        out_meta[1] = 0;
-        let n = silly_quic_provider::provider_write_stream_chunk(
-            target.provider, conn_id, stream_id,
-            table.resp_bufs[buf_idx].data[table.resp_bufs[buf_idx].offset..end_off], target.out_pkt, out_meta);
-        if n > 0 {
-            let _ = silly_quic::udp_send(
-                target.udp_fd, target.out_pkt[..n],
-                table.slots[slot_idx].peer, table.slots[slot_idx].local);
-        }
         let datalen = out_meta[0];
         if datalen > 0 {
             table.resp_bufs[buf_idx].offset = table.resp_bufs[buf_idx].offset + datalen;

@@ -51,6 +51,10 @@ static QuicConn *find_conn_by_dcid(QuicEngine *eng, const uint8_t *dcid, size_t 
         if (qc->scid.datalen == dcidlen && memcmp(qc->scid.data, dcid, dcidlen) == 0) {
             return qc;
         }
+        if (!qc->handshake_completed && qc->odcid.datalen == dcidlen &&
+            memcmp(qc->odcid.data, dcid, dcidlen) == 0) {
+            return qc;
+        }
         if (qc->conn) {
             size_t n = ngtcp2_conn_get_scid(qc->conn, NULL);
             if (n > 16) {
@@ -93,6 +97,7 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc, const ngtcp2_pkt_hd *hd
     ngtcp2_tstamp now = silly_quic_timestamp();
     qc->created_ns = now;
     qc->handshake_deadline_ns = now + (uint64_t)policy[4] * NGTCP2_MILLISECONDS;
+    qc->odcid = hd->dcid;
     qc->scid.datalen = NGTCP2_MAX_CIDLEN;
     if (RAND_bytes(qc->scid.data, (int)qc->scid.datalen) != 1) {
         return -1;
@@ -104,6 +109,7 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc, const ngtcp2_pkt_hd *hd
     if (ngtcp2_crypto_ossl_configure_server_session(qc->ssl) != 0) {
         return -1;
     }
+    silly_quic_setup_conn_resumption(eng, qc);
     SSL_set_accept_state(qc->ssl);
     qc->conn_ref.get_conn = get_conn_ref_cb;
     qc->conn_ref.user_data = qc;
@@ -146,7 +152,8 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc, const ngtcp2_pkt_hd *hd
     return 0;
 }
 
-static int64_t read_conn_pkt(QuicEngine *eng, QuicConn *qc, QuicConstBytes pkt, int is_initial) {
+static int64_t read_conn_pkt(QuicEngine *eng, QuicConn *qc, QuicConstBytes pkt, int is_initial,
+    const QuicSockAddr *peer_sa, const QuicSockAddr *local_sa) {
     if (!qc->handshake_completed && is_initial) {
         qc->initial_pkts_recv++;
         if (qc->initial_pkts_recv + qc->initial_pkts_sent > qc->max_initial_pkts) {
@@ -154,9 +161,24 @@ static int64_t read_conn_pkt(QuicEngine *eng, QuicConn *qc, QuicConstBytes pkt, 
             return QUIC_RECV_DROPPED;
         }
     }
+    if (!silly_quic_sockaddr_eq(
+            (const struct sockaddr *)&peer_sa->ss, (const struct sockaddr *)&qc->peer_addr.ss)) {
+        if (!qc->handshake_completed || eng->disable_active_migration) {
+            return QUIC_RECV_DROPPED;
+        }
+        if (!qc->probing_active ||
+            !silly_quic_sockaddr_eq((const struct sockaddr *)&peer_sa->ss,
+                (const struct sockaddr *)&qc->probing_peer_addr.ss)) {
+            qc->probing_peer_addr = *peer_sa;
+            qc->probing_active = 1;
+            qc->probing_bytes_recv = 0;
+            qc->probing_bytes_sent = 0;
+        }
+        qc->probing_bytes_recv += (uint64_t)pkt.len;
+    }
     ngtcp2_path path = {
-        { (struct sockaddr *)&qc->local_addr.ss, qc->local_addr.len },
-        { (struct sockaddr *)&qc->peer_addr.ss, qc->peer_addr.len },
+        { (struct sockaddr *)&local_sa->ss, local_sa->len },
+        { (struct sockaddr *)&peer_sa->ss, peer_sa->len },
         NULL,
     };
     ngtcp2_pkt_info pi = { 0 };
@@ -214,7 +236,7 @@ int64_t silly_quic_engine_recv_existing(
             is_initial = 1;
         }
     }
-    return read_conn_pkt(eng, qc, pkt, is_initial);
+    return read_conn_pkt(eng, qc, pkt, is_initial, &peer_sa, &local_sa);
 }
 
 static const ngtcp2_cid *to_cid(QuicConstBytes b, ngtcp2_cid *cid) {
@@ -261,7 +283,7 @@ int64_t silly_quic_engine_accept_conn(int64_t handle, QuicConstBytes pkt, QuicCo
         silly_quic_conn_cleanup(qc);
         return QUIC_ERR_SYS;
     }
-    int64_t rv = read_conn_pkt(eng, qc, pkt, 1);
+    int64_t rv = read_conn_pkt(eng, qc, pkt, 1, &peer_sa, &local_sa);
     if (rv < 0 && qc->in_use) {
         silly_quic_conn_cleanup(qc);
     }

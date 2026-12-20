@@ -64,7 +64,14 @@ static int handshake_completed_cb(ngtcp2_conn *conn, void *user_data) {
         if (qc->engine && qc->engine->active_handshakes > 0) {
             qc->engine->active_handshakes--;
         }
-        silly_quic_push_event(qc->engine, QUIC_EV_CONN_OPEN, qc->conn_id, -1, 0, NULL, 0);
+        qc->resumed = (qc->ssl && SSL_session_reused(qc->ssl)) ? 1 : 0;
+        qc->early_data_accepted =
+            (qc->ssl && SSL_get_early_data_status(qc->ssl) == SSL_EARLY_DATA_ACCEPTED) ? 1 : 0;
+        if (qc->resumed && qc->ssl) {
+            SSL_set_num_tickets(qc->ssl, 1);
+        }
+        uint64_t flags = (qc->resumed ? 1ULL : 0ULL) | (qc->early_data_accepted ? 2ULL : 0ULL);
+        silly_quic_push_event(qc->engine, QUIC_EV_CONN_OPEN, qc->conn_id, -1, flags, NULL, 0);
     }
     return 0;
 }
@@ -88,6 +95,11 @@ static int recv_stream_data_cb(ngtcp2_conn *conn, uint32_t flags, int64_t stream
     (void)offset;
     (void)stream_user_data;
     QuicConn *qc = (QuicConn *)user_data;
+    uint64_t is_0rtt = (flags & NGTCP2_STREAM_DATA_FLAG_0RTT) ? 1ULL : 0ULL;
+    if (is_0rtt && !qc->early_opened && !qc->handshake_completed) {
+        qc->early_opened = 1;
+        silly_quic_push_event(qc->engine, QUIC_EV_EARLY_CONN_OPEN, qc->conn_id, -1, 0, NULL, 0);
+    }
     size_t off = 0;
     while (off < datalen) {
         if (qc->engine->ev_count >= QUIC_EVENT_RING_CAP) {
@@ -99,7 +111,7 @@ static int recv_stream_data_cb(ngtcp2_conn *conn, uint32_t flags, int64_t stream
             chunk = sizeof(qc->engine->events[0].data);
         }
         silly_quic_push_event(
-            qc->engine, QUIC_EV_STREAM_DATA, qc->conn_id, stream_id, 0, data + off, chunk);
+            qc->engine, QUIC_EV_STREAM_DATA, qc->conn_id, stream_id, is_0rtt, data + off, chunk);
         off += chunk;
     }
     if (flags & NGTCP2_STREAM_DATA_FLAG_FIN) {
@@ -107,7 +119,8 @@ static int recv_stream_data_cb(ngtcp2_conn *conn, uint32_t flags, int64_t stream
             qc->engine->ev_overflow = 1;
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
-        silly_quic_push_event(qc->engine, QUIC_EV_STREAM_FIN, qc->conn_id, stream_id, 0, NULL, 0);
+        silly_quic_push_event(
+            qc->engine, QUIC_EV_STREAM_FIN, qc->conn_id, stream_id, is_0rtt, NULL, 0);
     }
     return 0;
 }
@@ -165,7 +178,10 @@ void silly_quic_fill_callbacks(ngtcp2_callbacks *cb) {
     cb->handshake_completed = handshake_completed_cb;
     cb->rand = rand_cb;
     cb->get_new_connection_id = get_new_connection_id_cb;
-    cb->update_key = ngtcp2_crypto_update_key_cb;
+    cb->remove_connection_id = silly_quic_remove_connection_id_cb;
+    cb->begin_path_validation = silly_quic_begin_path_validation_cb;
+    cb->path_validation = silly_quic_path_validation_cb;
+    cb->update_key = silly_quic_update_key_cb;
     cb->delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb;
     cb->delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb;
     cb->get_path_challenge_data = ngtcp2_crypto_get_path_challenge_data_cb;
@@ -238,6 +254,7 @@ void silly_quic_engine_free(int64_t handle) {
     if (eng->ssl_ctx) {
         SSL_CTX_free(eng->ssl_ctx);
     }
+    OPENSSL_cleanse(eng->ticket_keys, sizeof(eng->ticket_keys));
     free(eng);
 }
 
