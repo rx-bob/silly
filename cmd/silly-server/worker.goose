@@ -332,9 +332,18 @@ fn spawn_quic_runtime_thread(slot: QuicWorkerSlot, worker_idx: i64,
         max_handshakes,
         prepared.http3.retry_token_lifetime_ms,
     );
+    let max_streams = if prepared.http3.max_streams < http3::H3_MAX_STREAMS {
+        prepared.http3.max_streams
+    } else {
+        http3::H3_MAX_STREAMS
+    };
     let flow = http3::H3FlowLimits {
-        max_streams_bidi: prepared.http3.max_streams,
+        max_streams_bidi: max_streams,
         input_window_size: prepared.http3.input_window_size,
+        conn_window_size: http3::h3_derive_conn_window_size(max_streams, prepared.http3.input_window_size),
+        max_concurrent_streaming_requests: prepared.http3.max_concurrent_streaming_requests,
+        max_quic_connections: prepared.http3.max_quic_connections,
+        num_quic_threads: prepared.http3.num_quic_threads,
     };
     let cfg = QuicLoopConfig {
         udp_fd: slot.rt.udp_fd,

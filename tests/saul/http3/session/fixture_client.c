@@ -77,10 +77,35 @@ static int h3_recv_data_cb(nghttp3_conn *h3, int64_t sid, const uint8_t *data,
     return 0;
 }
 
-static int h3_stream_close_cb(nghttp3_conn *h3, int64_t sid, uint64_t err, void *ud, void *sud) {
-    (void)h3; (void)err; (void)sud;
+static int on_stream_reset(ngtcp2_conn *conn, int64_t sid, uint64_t final_size,
+                           uint64_t app_err, void *ud, void *sud) {
+    (void)conn; (void)final_size; (void)sud;
+    h3_cli_t *c = (h3_cli_t *)ud;
+    c->reset_sid = sid;
+    c->reset_err = app_err;
     h3_stream_res_t *s = find_stream(ud, sid);
-    if (s) s->done = 1;
+    if (s) { s->done = 1; s->app_err = app_err; }
+    return 0;
+}
+
+static int on_stream_stop_sending(ngtcp2_conn *conn, int64_t sid, uint64_t app_err,
+                                  void *ud, void *sud) {
+    (void)conn; (void)sud;
+    h3_cli_t *c = (h3_cli_t *)ud;
+    c->reset_sid = sid;
+    c->reset_err = app_err;
+    h3_stream_res_t *s = find_stream(ud, sid);
+    if (s) { s->done = 1; s->app_err = app_err; }
+    return 0;
+}
+
+static int h3_stream_close_cb(nghttp3_conn *h3, int64_t sid, uint64_t err, void *ud, void *sud) {
+    (void)h3; (void)sud;
+    h3_stream_res_t *s = find_stream(ud, sid);
+    if (s) {
+        s->done = 1;
+        s->app_err = err;
+    }
     return 0;
 }
 
@@ -145,6 +170,7 @@ int cli_connect(h3_cli_t *c, const char *host, const char *port) {
         .delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb,
         .get_path_challenge_data = ngtcp2_crypto_get_path_challenge_data_cb,
         .recv_retry = ngtcp2_crypto_recv_retry_cb, .rand = rand_cb,
+        .stream_reset = on_stream_reset, .stream_stop_sending = on_stream_stop_sending,
     };
     ngtcp2_settings set; ngtcp2_settings_default(&set); set.initial_ts = now_ns();
     ngtcp2_transport_params params; ngtcp2_transport_params_default(&params);

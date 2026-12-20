@@ -15,6 +15,7 @@ typedef struct {
     int status;
     size_t body_len;
     int done;
+    uint64_t app_err;
 } h3_stream_res_t;
 
 typedef struct {
@@ -30,6 +31,8 @@ typedef struct {
     int closed;
     uint64_t app_err;
     int got_goaway;
+    int64_t reset_sid;
+    uint64_t reset_err;
     h3_stream_res_t streams[MAX_STREAMS];
     size_t nstreams;
     const char *post_body;

@@ -455,7 +455,12 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var last_conn_id: i64 = 0;
     var conn_table = H3ConnTable {};
     h3_conn_table_init(conn_table, quota);
-    let h3_cfg = http3::default_http3_listener_config();
+    var h3_cfg = http3::default_http3_listener_config();
+    h3_cfg.max_streams = cfg.flow.max_streams_bidi;
+    h3_cfg.input_window_size = cfg.flow.input_window_size;
+    h3_cfg.max_concurrent_streaming_requests = cfg.flow.max_concurrent_streaming_requests;
+    h3_cfg.idle_timeout_ms = cfg.idle_timeout_ms;
+    h3_cfg.graceful_shutdown_timeout_ms = cfg.graceful_shutdown_timeout_ms;
     var draining = false;
     var drain_deadline_ms: i64 = 0;
     let has_drain_timeout = cfg.graceful_shutdown_timeout_ms > 0;
