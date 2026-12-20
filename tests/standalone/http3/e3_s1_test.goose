@@ -102,8 +102,11 @@ fn test_continuation_chunks() {
         out_pkt: out_pkt,
     };
 
+    let hdr_chunk: u8[4] = [0x01, 0x02, 0x00, 0x00];
     let chunk1: u8[3] = [0x00, 0x04, 't'];
     let chunk2: u8[3] = ['e', 's', 't'];
+    standalone::h3_dispatch_stream_event(
+        table, 11, target, silly_quic::QUIC_EV_STREAM_DATA, 0, hdr_chunk, 105);
     standalone::h3_dispatch_stream_event(
         table, 11, target, silly_quic::QUIC_EV_STREAM_DATA, 0, chunk1, 110);
     let key = standalone::h3_conn_lookup_stream(table, s, 0);
