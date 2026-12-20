@@ -1,0 +1,151 @@
+# HTTP/3 Flow Control, Concurrency Admission, and Graceful Drain Contract.
+#
+# Explicit Trust Assumptions:
+# 1. `libngtcp2` enforces peer compliance with advertised `initial_max_streams_bidi`,
+#    `initial_max_stream_data_bidi_remote`, `initial_max_data`, and `MAX_STREAM_DATA`/`MAX_DATA` frames.
+# 2. Each QUIC worker thread owns its `QuicEngine` and `H3ConnTable` without cross-thread sharing.
+# 3. `CLOCK_MONOTONIC` is non-decreasing.
+# 4. `poll([stop_fd, udp_fd])` is fair so credit grants and drain deadlines make forward progress.
+
+machine Http3Admission
+  field running: Nat
+  field streaming: Nat
+  field lease0: Bool
+  field lease1: Bool
+  field accepted: Bool
+  field pending_stream: Bool
+  field pending_regular: Bool
+  field selected: Nat
+  field stream_credit: Nat
+  field conn_credit: Nat
+  field stream_retained: Nat
+  field conn_retained: Nat
+  field stream_window: Nat
+  field tcp_capacity: Nat
+  field quic_conns: Nat
+
+  init()
+  action acquire(slot: Nat, streamed: Bool)
+  action release(slot: Nat)
+  action select_next()
+  action recv_pending(bytes: Nat)
+  action consume_bytes(bytes: Nat)
+  action reset_stream()
+  action saturate_quic(conns: Nat)
+
+  law :duplicate_acquire_preserves_permits do
+    case Http3Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true, pending_stream: false, pending_regular: false, selected: 0, stream_credit: 0, conn_credit: 0, stream_retained: 0, conn_retained: 0, stream_window: 8, tcp_capacity: 64, quic_conns: 1).acquire(0, true)
+    when StepResult.accepted(n) then n.running == 1 and n.streaming == 1 and not n.accepted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :duplicate_release_is_idempotent do
+    case Http3Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true, pending_stream: false, pending_regular: false, selected: 0, stream_credit: 0, conn_credit: 0, stream_retained: 0, conn_retained: 0, stream_window: 8, tcp_capacity: 64, quic_conns: 1).release(1)
+    when StepResult.accepted(n) then n.running == 1 and n.streaming == 1 and not n.lease1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :regular_bypasses_blocked_streaming_wait do
+    case Http3Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true, pending_stream: true, pending_regular: true, selected: 0, stream_credit: 0, conn_credit: 0, stream_retained: 0, conn_retained: 0, stream_window: 8, tcp_capacity: 64, quic_conns: 1).select_next()
+    when StepResult.accepted(n) then n.selected == 2 and n.pending_stream and not n.pending_regular
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unconsumed_pending_stream_receives_no_credit do
+    case Http3Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true, pending_stream: true, pending_regular: false, selected: 0, stream_credit: 0, conn_credit: 0, stream_retained: 0, conn_retained: 0, stream_window: 8, tcp_capacity: 64, quic_conns: 1).recv_pending(4)
+    when StepResult.accepted(n) then n.stream_retained == 4 and n.conn_retained == 4 and n.stream_credit == 0 and n.conn_credit == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :consume_grants_bounded_window_credit do
+    case Http3Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true, pending_stream: false, pending_regular: false, selected: 0, stream_credit: 0, conn_credit: 0, stream_retained: 4, conn_retained: 4, stream_window: 8, tcp_capacity: 64, quic_conns: 1).consume_bytes(4)
+    when StepResult.accepted(n) then n.stream_retained == 0 and n.conn_retained == 0 and n.stream_credit == 4 and n.conn_credit == 4 and n.stream_credit <= n.stream_window
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :reset_refunds_conn_credit_without_dead_stream_credit do
+    case Http3Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true, pending_stream: false, pending_regular: false, selected: 0, stream_credit: 0, conn_credit: 0, stream_retained: 4, conn_retained: 4, stream_window: 8, tcp_capacity: 64, quic_conns: 1).reset_stream()
+    when StepResult.accepted(n) then n.stream_retained == 0 and n.conn_retained == 0 and n.stream_credit == 0 and n.conn_credit == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :quic_saturation_preserves_tcp_capacity do
+    case Http3Admission.new(running: 1, streaming: 1, lease0: true, lease1: false, accepted: true, pending_stream: false, pending_regular: false, selected: 0, stream_credit: 0, conn_credit: 0, stream_retained: 0, conn_retained: 0, stream_window: 8, tcp_capacity: 64, quic_conns: 128).saturate_quic(128)
+    when StepResult.accepted(n) then n.tcp_capacity == 64 and n.quic_conns == 128
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine Http3GracefulDrain
+  field draining: Bool
+  field goaway_sent: Bool
+  field goaway_cutoff: Nat
+  field active_streams: Nat
+  field graceful_timeout_ms: Nat
+  field elapsed_ms: Nat
+  field closed: Bool
+  field last_admitted: Bool
+
+  init()
+  action send_goaway(cutoff: Nat)
+  action admit_stream(stream_id: Nat)
+  action complete_stream()
+  action tick(elapsed: Nat)
+  action close_terminal()
+
+  law :goaway_cutoff_is_monotone_non_increasing do
+    case Http3GracefulDrain.new(draining: true, goaway_sent: true, goaway_cutoff: 8, active_streams: 1, graceful_timeout_ms: 5000, elapsed_ms: 0, closed: false, last_admitted: true).send_goaway(4)
+    when StepResult.accepted(n) then n.goaway_cutoff <= 8 and n.goaway_cutoff == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_cutoff_stream_rejected do
+    case Http3GracefulDrain.new(draining: true, goaway_sent: true, goaway_cutoff: 8, active_streams: 1, graceful_timeout_ms: 5000, elapsed_ms: 0, closed: false, last_admitted: true).admit_stream(8)
+    when StepResult.accepted(n) then not n.last_admitted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :in_flight_stream_completes_during_drain do
+    case Http3GracefulDrain.new(draining: true, goaway_sent: true, goaway_cutoff: 8, active_streams: 1, graceful_timeout_ms: 5000, elapsed_ms: 0, closed: false, last_admitted: true).complete_stream()
+    when StepResult.accepted(n) then n.active_streams == 0 and not n.closed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :idle_drain_closes_immediately do
+    case Http3GracefulDrain.new(draining: true, goaway_sent: true, goaway_cutoff: 8, active_streams: 0, graceful_timeout_ms: 5000, elapsed_ms: 0, closed: false, last_admitted: true).tick(0)
+    when StepResult.accepted(n) then n.closed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :zero_timeout_never_forces_expiry do
+    case Http3GracefulDrain.new(draining: true, goaway_sent: true, goaway_cutoff: 8, active_streams: 1, graceful_timeout_ms: 0, elapsed_ms: 0, closed: false, last_admitted: true).tick(10000)
+    when StepResult.accepted(n) then not n.closed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :nonzero_timeout_forces_close_on_expiry do
+    case Http3GracefulDrain.new(draining: true, goaway_sent: true, goaway_cutoff: 8, active_streams: 1, graceful_timeout_ms: 5000, elapsed_ms: 0, closed: false, last_admitted: true).tick(5000)
+    when StepResult.accepted(n) then n.closed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :terminal_close_is_idempotent do
+    case Http3GracefulDrain.new(draining: true, goaway_sent: true, goaway_cutoff: 8, active_streams: 0, graceful_timeout_ms: 5000, elapsed_ms: 0, closed: true, last_admitted: false).close_terminal()
+    when StepResult.accepted(n) then n.closed
+    when StepResult.rejected(_) then false
+    end
+  end
+end

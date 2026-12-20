@@ -1,0 +1,179 @@
+require "LAWS"
+
+implement Http3Admission
+  def init() : StepResult(Http3Admission)
+    StepResult.accepted(Http3Admission.new(
+      running: 0,
+      streaming: 0,
+      lease0: false,
+      lease1: false,
+      accepted: true,
+      pending_stream: false,
+      pending_regular: false,
+      selected: 0,
+      stream_credit: 0,
+      conn_credit: 0,
+      stream_retained: 0,
+      conn_retained: 0,
+      stream_window: 8,
+      tcp_capacity: 64,
+      quic_conns: 0
+    ))
+  end
+
+  on acquire(slot: Nat, streamed: Bool) do
+    if slot == 0 and self.lease0
+      self.with(accepted: false)
+    else
+      if slot == 1 and self.lease1
+        self.with(accepted: false)
+      else
+        if slot == 0
+          self.with(
+            lease0: true,
+            running: self.running + 1,
+            streaming: if streamed then self.streaming + 1 else self.streaming end,
+            accepted: true
+          )
+        else
+          self.with(
+            lease1: true,
+            running: self.running + 1,
+            streaming: if streamed then self.streaming + 1 else self.streaming end,
+            accepted: true
+          )
+        end
+      end
+    end
+  end
+
+  on release(slot: Nat) do
+    if slot == 0 and self.lease0
+      self.with(lease0: false, running: self.running - 1, streaming: if self.streaming > 0 then self.streaming - 1 else 0 end)
+    else
+      if slot == 1 and self.lease1
+        self.with(lease1: false, running: self.running - 1)
+      else
+        self
+      end
+    end
+  end
+
+  on select_next() do
+    if self.pending_regular
+      self.with(selected: 2, pending_regular: false)
+    else
+      if self.pending_stream and self.streaming == 0
+        self.with(selected: 1, pending_stream: false)
+      else
+        self.with(selected: 0)
+      end
+    end
+  end
+
+  on recv_pending(bytes: Nat) do
+    self.with(
+      stream_retained: self.stream_retained + bytes,
+      conn_retained: self.conn_retained + bytes,
+      stream_credit: 0,
+      conn_credit: 0
+    )
+  end
+
+  on consume_bytes(bytes: Nat) do
+    self.with(
+      stream_retained: self.stream_retained - (if bytes <= self.stream_retained then bytes else self.stream_retained end),
+      conn_retained: self.conn_retained - (if bytes <= self.conn_retained then bytes else self.conn_retained end),
+      stream_credit: self.stream_credit + (if (if bytes <= self.stream_retained then bytes else self.stream_retained end) <= self.stream_window then (if bytes <= self.stream_retained then bytes else self.stream_retained end) else self.stream_window end),
+      conn_credit: self.conn_credit + (if bytes <= self.conn_retained then bytes else self.conn_retained end)
+    )
+  end
+
+  on reset_stream() do
+    self.with(
+      stream_retained: 0,
+      conn_retained: self.conn_retained - (if self.stream_retained <= self.conn_retained then self.stream_retained else self.conn_retained end),
+      stream_credit: 0,
+      conn_credit: self.conn_credit + (if self.stream_retained <= self.conn_retained then self.stream_retained else self.conn_retained end)
+    )
+  end
+
+  on saturate_quic(conns: Nat) do
+    self.with(quic_conns: conns)
+  end
+end
+
+proof :duplicate_acquire_preserves_permits do qed end
+proof :duplicate_release_is_idempotent do qed end
+proof :regular_bypasses_blocked_streaming_wait do qed end
+proof :unconsumed_pending_stream_receives_no_credit do qed end
+proof :consume_grants_bounded_window_credit do qed end
+proof :reset_refunds_conn_credit_without_dead_stream_credit do qed end
+proof :quic_saturation_preserves_tcp_capacity do qed end
+
+implement Http3GracefulDrain
+  def init() : StepResult(Http3GracefulDrain)
+    StepResult.accepted(Http3GracefulDrain.new(
+      draining: false,
+      goaway_sent: false,
+      goaway_cutoff: 100,
+      active_streams: 0,
+      graceful_timeout_ms: 5000,
+      elapsed_ms: 0,
+      closed: false,
+      last_admitted: true
+    ))
+  end
+
+  on send_goaway(cutoff: Nat) do
+    if not self.goaway_sent
+      self.with(draining: true, goaway_sent: true, goaway_cutoff: cutoff)
+    else
+      if cutoff <= self.goaway_cutoff
+        self.with(goaway_cutoff: cutoff)
+      else
+        self
+      end
+    end
+  end
+
+  on admit_stream(stream_id: Nat) do
+    if self.goaway_sent and stream_id >= self.goaway_cutoff
+      self.with(last_admitted: false)
+    else
+      self.with(last_admitted: true, active_streams: self.active_streams + 1)
+    end
+  end
+
+  on complete_stream() do
+    if self.active_streams > 0
+      self.with(active_streams: self.active_streams - 1)
+    else
+      self
+    end
+  end
+
+  on tick(elapsed: Nat) do
+    if not self.draining or self.closed
+      self
+    else
+      if self.active_streams == 0 or (self.graceful_timeout_ms > 0 and (self.elapsed_ms + elapsed) >= self.graceful_timeout_ms)
+        self.with(elapsed_ms: self.elapsed_ms + elapsed, closed: true)
+      else
+        self.with(elapsed_ms: self.elapsed_ms + elapsed)
+      end
+    end
+  end
+
+  on close_terminal() do
+    self.with(closed: true)
+  end
+end
+
+proof :goaway_cutoff_is_monotone_non_increasing do qed end
+proof :post_cutoff_stream_rejected do qed end
+proof :in_flight_stream_completes_during_drain do qed end
+proof :idle_drain_closes_immediately do qed end
+proof :zero_timeout_never_forces_expiry do qed end
+proof :nonzero_timeout_forces_close_on_expiry do qed end
+proof :terminal_close_is_idempotent do qed end
