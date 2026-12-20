@@ -28,11 +28,15 @@ static void copy_ngtcp2_addr(const ngtcp2_addr *src, QuicSockAddr *dst) {
     }
 }
 
-static int encode_path_addrs(const ngtcp2_path *path, QuicBytes out_peer, QuicBytes out_local) {
-    if (silly_quic_encode_addr(path->remote.addr, out_peer.data, out_peer.len) != QUIC_OK) {
+static int encode_path_addrs(const ngtcp2_path *path, QuicBytes out_path) {
+    if (!out_path.data || out_path.len < QUIC_ADDR_BUF_SIZE * 2) {
+        return QUIC_ERR_INVAL;
+    }
+    if (silly_quic_encode_addr(path->remote.addr, out_path.data, QUIC_ADDR_BUF_SIZE) != QUIC_OK) {
         return QUIC_ERR_SYS;
     }
-    return silly_quic_encode_addr(path->local.addr, out_local.data, out_local.len);
+    return silly_quic_encode_addr(
+        path->local.addr, out_path.data + QUIC_ADDR_BUF_SIZE, QUIC_ADDR_BUF_SIZE);
 }
 
 static void account_sent_bytes(QuicConn *qc, const struct sockaddr *dest_peer, size_t n) {
@@ -74,12 +78,11 @@ size_t silly_quic_path_amp_clamp(
     return silly_quic_amp_clamp(qc, len);
 }
 
-int64_t silly_quic_engine_write_pkt_path(int64_t handle, int64_t conn_id, QuicBytes out_pkt,
-    QuicBytes out_peer, QuicBytes out_local) {
+int64_t silly_quic_engine_write_pkt_path(
+    int64_t handle, int64_t conn_id, QuicBytes out_pkt, QuicBytes out_path) {
     QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng || !out_pkt.data || out_pkt.len <= 0 || !out_peer.data ||
-        out_peer.len < QUIC_ADDR_BUF_SIZE || !out_local.data ||
-        out_local.len < QUIC_ADDR_BUF_SIZE) {
+    if (!eng || !out_pkt.data || out_pkt.len <= 0 || !out_path.data ||
+        out_path.len < QUIC_ADDR_BUF_SIZE * 2) {
         return QUIC_ERR_INVAL;
     }
     QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
@@ -97,23 +100,23 @@ int64_t silly_quic_engine_write_pkt_path(int64_t handle, int64_t conn_id, QuicBy
     if (silly_quic_path_amp_clamp(qc, ps.path.remote.addr, (size_t)n) < (size_t)n) {
         return 0;
     }
-    if (encode_path_addrs(&ps.path, out_peer, out_local) != QUIC_OK) {
+    if (encode_path_addrs(&ps.path, out_path) != QUIC_OK) {
         return QUIC_ERR_SYS;
     }
     account_sent_bytes(qc, ps.path.remote.addr, (size_t)n);
     return (int64_t)n;
 }
 
-int64_t silly_quic_engine_write_stream_chunk_path(int64_t handle, int64_t conn_id,
-    int64_t stream_id, QuicConstBytes data, QuicBytes out_pkt, QuicI64Slice out_meta,
-    QuicBytes out_peer, QuicBytes out_local) {
+int64_t silly_quic_engine_write_stream_chunk_path(int64_t handle, QuicI64Slice meta,
+    QuicConstBytes data, QuicBytes out_pkt, QuicBytes out_path) {
     QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng || !out_pkt.data || out_pkt.len <= 0 || !out_meta.data || out_meta.len < 2 ||
-        !out_peer.data || out_peer.len < QUIC_ADDR_BUF_SIZE || !out_local.data ||
-        out_local.len < QUIC_ADDR_BUF_SIZE) {
+    if (!eng || !meta.data || meta.len < 4 || !out_pkt.data || out_pkt.len <= 0 ||
+        !out_path.data || out_path.len < QUIC_ADDR_BUF_SIZE * 2) {
         return QUIC_ERR_INVAL;
     }
-    int64_t fin = out_meta.data[0];
+    int64_t conn_id = meta.data[0];
+    int64_t stream_id = meta.data[1];
+    int64_t fin = meta.data[2];
     QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
     if (!qc || !qc->conn) {
         return QUIC_ERR_INVAL;
@@ -129,14 +132,14 @@ int64_t silly_quic_engine_write_stream_chunk_path(int64_t handle, int64_t conn_i
         (size_t)out_pkt.len, &datalen, flags, stream_id, &vec, vec.len > 0 ? 1 : 0,
         silly_quic_timestamp());
     if (n > 0 && silly_quic_path_amp_clamp(qc, ps.path.remote.addr, (size_t)n) < (size_t)n) {
-        out_meta.data[0] = 0;
-        out_meta.data[1] = 0;
+        meta.data[2] = 0;
+        meta.data[3] = 0;
         return 0;
     }
-    out_meta.data[0] = (int64_t)datalen;
-    out_meta.data[1] = (n == NGTCP2_ERR_WRITE_MORE) ? 1 : 0;
+    meta.data[2] = (int64_t)datalen;
+    meta.data[3] = (n == NGTCP2_ERR_WRITE_MORE) ? 1 : 0;
     if (n > 0) {
-        if (encode_path_addrs(&ps.path, out_peer, out_local) != QUIC_OK) {
+        if (encode_path_addrs(&ps.path, out_path) != QUIC_OK) {
             return QUIC_ERR_SYS;
         }
         account_sent_bytes(qc, ps.path.remote.addr, (size_t)n);
@@ -147,14 +150,16 @@ int64_t silly_quic_engine_write_stream_chunk_path(int64_t handle, int64_t conn_i
     return n < 0 ? QUIC_ERR_SYS : (int64_t)n;
 }
 
-int64_t silly_quic_engine_write_stream_path(int64_t handle, int64_t conn_id, int64_t stream_id,
-    QuicConstBytes data, int64_t fin, QuicBytes out_pkt, QuicBytes out_peer, QuicBytes out_local) {
+int64_t silly_quic_engine_write_stream_path(int64_t handle, QuicI64Slice meta,
+    QuicConstBytes data, QuicBytes out_pkt, QuicBytes out_path) {
     QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
-    if (!eng || !out_pkt.data || out_pkt.len <= 0 || !out_peer.data ||
-        out_peer.len < QUIC_ADDR_BUF_SIZE || !out_local.data ||
-        out_local.len < QUIC_ADDR_BUF_SIZE) {
+    if (!eng || !meta.data || meta.len < 3 || !out_pkt.data || out_pkt.len <= 0 ||
+        !out_path.data || out_path.len < QUIC_ADDR_BUF_SIZE * 2) {
         return QUIC_ERR_INVAL;
     }
+    int64_t conn_id = meta.data[0];
+    int64_t stream_id = meta.data[1];
+    int64_t fin = meta.data[2];
     QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
     if (!qc || !qc->conn) {
         return QUIC_ERR_INVAL;
@@ -172,7 +177,7 @@ int64_t silly_quic_engine_write_stream_path(int64_t handle, int64_t conn_id, int
         if (silly_quic_path_amp_clamp(qc, ps.path.remote.addr, (size_t)n) < (size_t)n) {
             return 0;
         }
-        if (encode_path_addrs(&ps.path, out_peer, out_local) != QUIC_OK) {
+        if (encode_path_addrs(&ps.path, out_path) != QUIC_OK) {
             return QUIC_ERR_SYS;
         }
         account_sent_bytes(qc, ps.path.remote.addr, (size_t)n);
@@ -209,9 +214,8 @@ int silly_quic_path_validation_cb(ngtcp2_conn *conn, uint32_t flags, const ngtcp
         qc->probing_bytes_recv = 0;
         qc->probing_bytes_sent = 0;
         uint8_t payload[QUIC_ADDR_BUF_SIZE * 2];
-        QuicBytes p_buf = { payload, QUIC_ADDR_BUF_SIZE };
-        QuicBytes l_buf = { payload + QUIC_ADDR_BUF_SIZE, QUIC_ADDR_BUF_SIZE };
-        if (encode_path_addrs(path, p_buf, l_buf) == QUIC_OK) {
+        QuicBytes p_buf = { payload, sizeof(payload) };
+        if (encode_path_addrs(path, p_buf) == QUIC_OK) {
             silly_quic_push_event(
                 qc->engine, QUIC_EV_PATH_VALIDATED, qc->conn_id, -1, 0, payload, sizeof(payload));
         }

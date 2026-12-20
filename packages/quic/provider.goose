@@ -1,6 +1,7 @@
 namespace silly_quic_provider;
 
 import quic;
+import resumption;
 
 struct QuicEngineVtable {
     handle: i64,
@@ -175,4 +176,110 @@ fn provider_reuseport_lb_supported() -> i64 {
 /// Open a non-blocking UDP socket with kernel reuseport load balancing if supported.
 fn provider_udp_open_reuseport(addr: const u8[:]) -> i64 {
     return silly_quic::udp_open_reuseport(addr);
+}
+
+/// Configure TLS session resumption and 0-RTT early-data policy on the provider engine.
+fn provider_set_resumption_policy(
+    v: QuicEngineVtable,
+    enabled: i64,
+    allow_early_data: i64,
+    max_tickets: i64,
+    lifetime_s: i64,
+) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_set_resumption_policy(
+        v.handle,
+        enabled,
+        allow_early_data,
+        max_tickets,
+        lifetime_s,
+    );
+}
+
+/// Install session ticket encryption/decryption keys and scope digest on the provider engine.
+fn provider_set_ticket_keys(
+    v: QuicEngineVtable,
+    keys_bytes: const u8[:],
+    key_count: i64,
+    scope_digest: const u8[:],
+) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_set_ticket_keys(v.handle, keys_bytes, key_count, scope_digest);
+}
+
+/// Configure active connection migration and active_connection_id_limit on the provider engine.
+fn provider_set_migration_policy(
+    v: QuicEngineVtable,
+    active_migration_enabled: i64,
+    active_cid_limit: i64,
+) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_set_migration_policy(
+        v.handle,
+        active_migration_enabled,
+        active_cid_limit,
+    );
+}
+
+/// Initiate a QUIC 1-RTT key phase update on an established connection.
+fn provider_initiate_key_update(v: QuicEngineVtable, conn_id: i64) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_initiate_key_update(v.handle, conn_id);
+}
+
+/// Write a QUIC packet and encode the 40-byte [peer20 | local20] path addresses.
+fn provider_write_pkt_path(
+    v: QuicEngineVtable,
+    conn_id: i64,
+    out_pkt: u8[:],
+    out_path: u8[:],
+) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_write_pkt_path(v.handle, conn_id, out_pkt, out_path);
+}
+
+/// Write a QUIC stream packet and encode the 40-byte [peer20 | local20] path addresses.
+fn provider_write_stream_path(
+    v: QuicEngineVtable,
+    target: silly_quic::QuicStreamTarget,
+    data: const u8[:],
+    out_pkt: u8[:],
+    out_path: u8[:],
+) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_write_stream_path(v.handle, target, data, out_pkt, out_path);
+}
+
+/// Write a QUIC stream chunk and encode the 40-byte [peer20 | local20] path addresses.
+fn provider_write_stream_chunk_path(
+    v: QuicEngineVtable,
+    target: silly_quic::QuicStreamTarget,
+    data: const u8[:],
+    out_pkt: u8[:],
+    out_meta: i64[:],
+    out_path: u8[:],
+) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::engine_write_stream_chunk_path(
+        v.handle,
+        target,
+        data,
+        out_pkt,
+        out_meta,
+        out_path,
+    );
 }
