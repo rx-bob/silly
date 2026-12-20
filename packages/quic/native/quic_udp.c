@@ -90,14 +90,11 @@ static int quic_configure_udp_fd(int fd, int family) {
 static int quic_enable_reuseport_lb(int fd) {
 #if defined(SO_REUSEPORT_LB)
     int on = 1;
-    return setsockopt(fd, SOL_SOCKET, SO_REUSEPORT_LB, &on, sizeof(on)) < 0
-               ? QUIC_ERR_SYS
-               : QUIC_OK;
+    return setsockopt(fd, SOL_SOCKET, SO_REUSEPORT_LB, &on, sizeof(on)) < 0 ? QUIC_ERR_SYS
+                                                                            : QUIC_OK;
 #elif defined(__linux__) && defined(SO_REUSEPORT)
     int on = 1;
-    return setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) < 0
-               ? QUIC_ERR_SYS
-               : QUIC_OK;
+    return setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) < 0 ? QUIC_ERR_SYS : QUIC_OK;
 #else
     (void)fd;
     return QUIC_ERR_SYS;
@@ -204,8 +201,8 @@ int64_t silly_quic_udp_recv(int64_t fd, QuicBytes buf, QuicBytes peer_buf, QuicB
     return (int64_t)n;
 }
 
-int64_t silly_quic_udp_send(int64_t fd, QuicConstBytes buf, QuicConstBytes peer_buf,
-    QuicConstBytes local_buf) {
+int64_t silly_quic_udp_send(
+    int64_t fd, QuicConstBytes buf, QuicConstBytes peer_buf, QuicConstBytes local_buf) {
     if (fd < 0 || !buf.data || buf.len < 0) {
         return QUIC_ERR_INVAL;
     }

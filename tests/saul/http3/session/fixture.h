@@ -47,7 +47,7 @@ int step_io(h3_cli_t *c, int timeout_ms);
 int wait_handshake(h3_cli_t *c);
 int send_raw_stream(h3_cli_t *c, int64_t sid, const uint8_t *data, size_t len, int fin);
 void cli_free(h3_cli_t *c);
-int submit_req(h3_cli_t *c, const char *method, const char *path,
-               const char *body, int64_t *out_sid);
+int submit_req(
+    h3_cli_t *c, const char *method, const char *path, const char *body, int64_t *out_sid);
 
 #endif

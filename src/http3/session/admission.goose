@@ -202,7 +202,7 @@ fn h3_next_pending(adm: H3AdmissionState&) -> H3StreamKey {
             if p.pending {
                 if !p.pending_streaming
                     || adm.streaming_requests < adm.limits.max_concurrent_streaming_requests {
-                    return k;
+                        return k;
                 }
             }
         }
@@ -251,8 +251,8 @@ fn h3_credit_take_grant(adm: H3AdmissionState&, key: H3StreamKey, force: bool) -
     let conn_threshold = adm.limits.conn_window_size / 2;
     if adm.conn_credit_owed > 0
         && (force || adm.conn_credit_owed >= conn_threshold || grant.stream_delta > 0) {
-        grant.conn_delta = min(adm.conn_credit_owed, adm.limits.conn_window_size);
-        adm.conn_credit_owed -= grant.conn_delta;
+            grant.conn_delta = min(adm.conn_credit_owed, adm.limits.conn_window_size);
+            adm.conn_credit_owed -= grant.conn_delta;
     }
     return grant;
 }
@@ -276,19 +276,19 @@ fn h3_admission_release(adm: H3AdmissionState&, key: H3StreamKey) {
 /// Compute QUIC worker reservation without reducing TCP max_connections.
 fn h3_compute_worker_reservation(tcp_max_conns: i64, max_quic_conns: i64, num_quic_threads: i64,
     reuseport_lb_supported: bool) -> H3WorkerReservation {
-    let quic_conn_cap = max(1, min(max_quic_conns, H3_MAX_QUIC_CONNS));
-    let threads = max(1, num_quic_threads);
-    let effective_workers = if reuseport_lb_supported {
-        min(threads, quic_conn_cap)
-    } else {
-        1
-    };
-    return H3WorkerReservation {
-        tcp_max_conns: tcp_max_conns,
-        quic_conn_cap: quic_conn_cap,
-        effective_workers: effective_workers,
-    };
-}
+        let quic_conn_cap = max(1, min(max_quic_conns, H3_MAX_QUIC_CONNS));
+        let threads = max(1, num_quic_threads);
+        let effective_workers = if reuseport_lb_supported {
+            min(threads, quic_conn_cap)
+        } else {
+            1
+        };
+        return H3WorkerReservation {
+            tcp_max_conns: tcp_max_conns,
+            quic_conn_cap: quic_conn_cap,
+            effective_workers: effective_workers,
+        };
+    }
 
 /// Partition quic_conn_cap evenly across effective_workers so sum(quotas) == quic_conn_cap.
 fn h3_worker_conn_quota(worker_idx: i64, effective_workers: i64, quic_conn_cap: i64) -> i64 {

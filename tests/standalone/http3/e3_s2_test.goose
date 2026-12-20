@@ -18,9 +18,9 @@ fn test_idle_drain_timing() {
     let dummy_udp = silly_transport::wake_pair();
     assert(dummy_udp.status == silly_transport::IoStatus.Ready);
     let cfg = standalone::QuicLoopConfig {
-        udp_fd: dummy_udp.reader.fd as i64,
+        udp_fd: dummy_udp.reader.fd,
         provider_handle: 0,
-        stop_fd: wake.reader.fd as i64,
+        stop_fd: wake.reader.fd,
         policy: http3::Http3HandshakePolicy {
         },
         idle_timeout_ms: 5000,

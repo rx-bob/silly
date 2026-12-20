@@ -14,12 +14,12 @@
 #define QUIC_ADDR_BUF_SIZE 20
 
 #define QUIC_OK 0
-#define QUIC_ERR_SYS -1
-#define QUIC_ERR_WOULDBLOCK -11
-#define QUIC_ERR_INVAL -22
-#define QUIC_RECV_NEW_INITIAL -30
-#define QUIC_RECV_DROPPED -31
-#define QUIC_ERR_HANDSHAKE_TIMEOUT -236
+#define QUIC_ERR_SYS (-1)
+#define QUIC_ERR_WOULDBLOCK (-11)
+#define QUIC_ERR_INVAL (-22)
+#define QUIC_RECV_NEW_INITIAL (-30)
+#define QUIC_RECV_DROPPED (-31)
+#define QUIC_ERR_HANDSHAKE_TIMEOUT (-236)
 
 #define QUIC_EV_CONN_OPEN 1
 #define QUIC_EV_STREAM_DATA 2
@@ -104,16 +104,14 @@ struct QuicEngine {
 };
 
 ngtcp2_tstamp silly_quic_timestamp(void);
-void silly_quic_push_event(QuicEngine *eng, int64_t type, int64_t conn_id,
-                           int64_t stream_id, uint64_t error_code,
-                           const uint8_t *data, size_t len);
+void silly_quic_push_event(QuicEngine *eng, int64_t type, int64_t conn_id, int64_t stream_id,
+    uint64_t error_code, const uint8_t *data, size_t len);
 void silly_quic_conn_cleanup(QuicConn *qc);
 QuicConn *silly_quic_find_conn_by_id(QuicEngine *eng, int64_t conn_id);
 void silly_quic_fill_callbacks(ngtcp2_callbacks *cb);
 int silly_quic_decode_addr(QuicConstBytes addr, QuicSockAddr *out);
 int silly_quic_encode_addr(const struct sockaddr *sa, uint8_t *out, int64_t len);
-void silly_quic_apply_transport_params(const QuicEngine *eng,
-                                       ngtcp2_transport_params *params);
+void silly_quic_apply_transport_params(const QuicEngine *eng, ngtcp2_transport_params *params);
 
 static inline size_t silly_quic_amp_clamp(const QuicConn *qc, size_t len) {
     if (qc->addr_validated) {

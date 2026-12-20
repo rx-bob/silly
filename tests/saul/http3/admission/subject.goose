@@ -89,8 +89,16 @@ fn trace_permits_and_bypass(
     adm: http3::H3AdmissionState&,
     p: AdmissionProjection&,
 ) {
-    let k0 = http3::H3StreamKey { stream_id: 0, slot: 0, slot_generation: 0 };
-    let k1 = http3::H3StreamKey { stream_id: 4, slot: 1, slot_generation: 0 };
+    let k0 = http3::H3StreamKey {
+        stream_id: 0,
+        slot: 0,
+        slot_generation: 0
+    };
+    let k1 = http3::H3StreamKey {
+        stream_id: 4,
+        slot: 1,
+        slot_generation: 0
+    };
     let ok0 = http3::h3_acquire_permits(adm, k0, true);
     assert(ok0);
     p.lease0 = true;
@@ -101,7 +109,8 @@ fn trace_permits_and_bypass(
 
     let dup0 = http3::h3_acquire_permits(adm, k0, true);
     assert(dup0);
-    assert(adm.running_requests == 1 && adm.streaming_requests == 1);
+    assert(adm.running_requests == 1);
+    assert(adm.streaming_requests == 1);
     p.running = adm.running_requests;
     p.streaming = adm.streaming_requests;
     p.accepted = false;
@@ -111,7 +120,11 @@ fn trace_permits_and_bypass(
     format(output, "acquire\t{\"name\":\"acquire\",\"args\":[0,true]}\t", snapshot_admission(p), "\n");
 
     http3::h3_enqueue_pending(adm, k1, true);
-    let k2 = http3::H3StreamKey { stream_id: 8, slot: 2, slot_generation: 0 };
+    let k2 = http3::H3StreamKey {
+        stream_id: 8,
+        slot: 2,
+        slot_generation: 0
+    };
     http3::h3_enqueue_pending(adm, k2, false);
     p.pending_stream = false;
     p.pending_regular = false;
@@ -135,10 +148,15 @@ fn trace_credits_and_isolation(
     adm: http3::H3AdmissionState&,
     p: AdmissionProjection&,
 ) {
-    let k_flow = http3::H3StreamKey { stream_id: 12, slot: 3, slot_generation: 0 };
+    let k_flow = http3::H3StreamKey {
+        stream_id: 12,
+        slot: 3,
+        slot_generation: 0
+    };
     http3::h3_credit_on_recv(adm, k_flow, 4);
     let pending_grant = http3::h3_credit_take_grant(adm, k_flow, false);
-    assert(pending_grant.stream_delta == 0 && pending_grant.conn_delta == 0);
+    assert(pending_grant.stream_delta == 0);
+    assert(pending_grant.conn_delta == 0);
     p.stream_retained = 4;
     p.conn_retained = 4;
     p.stream_credit = pending_grant.stream_delta;
@@ -150,18 +168,24 @@ fn trace_credits_and_isolation(
 
     http3::h3_credit_on_consume(adm, k_flow, 4);
     let consumed_grant = http3::h3_credit_take_grant(adm, k_flow, true);
-    assert(consumed_grant.stream_delta == 4 && consumed_grant.conn_delta == 4);
+    assert(consumed_grant.stream_delta == 4);
+    assert(consumed_grant.conn_delta == 4);
     p.stream_retained = 0;
     p.conn_retained = 0;
     p.stream_credit = consumed_grant.stream_delta;
     p.conn_credit = consumed_grant.conn_delta;
     format(output, "consume_bytes\t{\"name\":\"consume_bytes\",\"args\":[4]}\t", snapshot_admission(p), "\n");
 
-    let k_reset = http3::H3StreamKey { stream_id: 16, slot: 4, slot_generation: 0 };
+    let k_reset = http3::H3StreamKey {
+        stream_id: 16,
+        slot: 4,
+        slot_generation: 0
+    };
     http3::h3_credit_on_recv(adm, k_reset, 4);
     http3::h3_admission_release(adm, k_reset);
     let reset_grant = http3::h3_credit_take_grant(adm, k_reset, true);
-    assert(reset_grant.stream_delta == 0 && reset_grant.conn_delta == 4);
+    assert(reset_grant.stream_delta == 0);
+    assert(reset_grant.conn_delta == 4);
     p.stream_retained = 0;
     p.conn_retained = 0;
     p.stream_credit = reset_grant.stream_delta;
@@ -176,7 +200,8 @@ fn trace_credits_and_isolation(
 
     let res = http3::h3_compute_worker_reservation(64, 128, 2, false);
     let q0 = http3::h3_worker_conn_quota(0, res.effective_workers, res.quic_conn_cap);
-    assert(res.tcp_max_conns == 64 && q0 == 128);
+    assert(res.tcp_max_conns == 64);
+    assert(q0 == 128);
     p.tcp_capacity = res.tcp_max_conns;
     p.quic_conns = q0;
     if fault_is("quic_reduces_tcp_capacity") {
@@ -187,7 +212,8 @@ fn trace_credits_and_isolation(
 
 fn trace_admission() -> u8[>..] {
     var output: u8[>..] = [];
-    var adm = http3::H3AdmissionState {};
+    var adm = http3::H3AdmissionState {
+    };
     http3::h3_admission_init(adm, make_limits());
     var p = AdmissionProjection {
         running: 0,
@@ -214,10 +240,12 @@ fn trace_admission() -> u8[>..] {
 
 fn trace_drain() -> u8[>..] {
     var output: u8[>..] = [];
-    var session = http3::H3ConnectionSession {};
+    var session = http3::H3ConnectionSession {
+    };
     session.conn.highest_bidi_id = 4;
     session.streams.active = 1;
-    var drain = http3::H3DrainState {};
+    var drain = http3::H3DrainState {
+    };
     http3::h3_drain_begin(drain, session, 1000, 5000);
     var goaway_buf: u8[>..] = [];
     http3::h3_drain_encode_goaway(drain.goaway_cutoff_id, goaway_buf);

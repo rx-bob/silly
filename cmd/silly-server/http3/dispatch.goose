@@ -360,26 +360,38 @@ fn h3_dispatch_bidi_stream(table: H3ConnTable&, slot_idx: i64, target: H3Dispatc
         }
     }
 
+struct H3StreamEvent {
+    ev_type: i64,
+    stream_id: i64,
+    data: const u8[:],
+    now_ms: i64,
+}
+
 /// Route a QUIC stream event to the matching connection slot in H3ConnTable.
-fn h3_dispatch_stream_event(table: H3ConnTable&, conn_id: i64, target: H3DispatchTarget,
-    ev_type: i64, stream_id: i64, data: const u8[:], now_ms: i64) {
-        let slot_idx = h3_conn_table_find(table, conn_id);
-        if slot_idx < 0 {
-            return;
-        }
-        table.slots[slot_idx].last_activity_ms = now_ms;
-        if ev_type == silly_quic::QUIC_EV_STREAM_RESET || ev_type == silly_quic::QUIC_EV_STOP_SENDING {
-            h3_handle_stream_reset(table, slot_idx, target, stream_id);
-            return;
-        }
-        if http3::h3_is_client_unidi_stream(stream_id) {
-            h3_dispatch_unidi_stream(table, slot_idx, target, stream_id, data);
-            return;
-        }
-        if http3::h3_is_client_bidi_stream(stream_id) {
-            h3_dispatch_bidi_stream(table, slot_idx, target, ev_type, stream_id, data);
-        }
+fn h3_dispatch_stream_event(
+    table: H3ConnTable&,
+    conn_id: i64,
+    target: H3DispatchTarget,
+    event: H3StreamEvent,
+) {
+    let slot_idx = h3_conn_table_find(table, conn_id);
+    if slot_idx < 0 {
+        return;
     }
+    table.slots[slot_idx].last_activity_ms = event.now_ms;
+    if event.ev_type == silly_quic::QUIC_EV_STREAM_RESET
+        || event.ev_type == silly_quic::QUIC_EV_STOP_SENDING {
+            h3_handle_stream_reset(table, slot_idx, target, event.stream_id);
+            return;
+    }
+    if http3::h3_is_client_unidi_stream(event.stream_id) {
+        h3_dispatch_unidi_stream(table, slot_idx, target, event.stream_id, event.data);
+        return;
+    }
+    if http3::h3_is_client_bidi_stream(event.stream_id) {
+        h3_dispatch_bidi_stream(table, slot_idx, target, event.ev_type, event.stream_id, event.data);
+    }
+}
 
 /// Begin graceful drain on a connection slot and send a varint-encoded FRAME_GOAWAY.
 fn h3_dispatch_goaway(slot: H3ConnSlot&, target: H3DispatchTarget,
