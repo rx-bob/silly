@@ -9,6 +9,7 @@ import std;
 import http3.conns;
 import http3.dispatch;
 import http3.handshake;
+import http3.migration_runtime;
 import http3.resumption_runtime;
 import http3.sched_runtime;
 import prepare;
@@ -130,15 +131,6 @@ fn quic_runtime_stop(rt: QuicRuntime&) {
     rt.active = false;
 }
 
-fn quic_runtime_flush_conn(udp_fd: i64, provider: silly_quic_provider::QuicEngineVtable,
-    conn_id: i64, peer: const u8[:], local: const u8[:], out_pkt: u8[:]) {
-        var written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
-        while written > 0 {
-            let _ = silly_quic::udp_send(udp_fd, out_pkt[..written], peer, local);
-            written = silly_quic_provider::provider_write_pkt(provider, conn_id, out_pkt);
-        }
-    }
-
 struct QuicLoopConfig {
     udp_fd: i64,
     provider_handle: i64,
@@ -165,6 +157,8 @@ struct QuicLoopConfig {
     store_file: bool = false,
     ticket_path: u8[..256] = [],
     service_uid: i64 = 0,
+    active_migration: bool = true,
+    key_update_packets: i64 = 0,
 }
 
 /// Advance two-phase graceful drain; returns true when all connections are closed.
@@ -288,6 +282,15 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     };
     h3_conn_table_init(conn_table, quota);
     conn_table.resumption_policy = res_state.policy;
+    conn_table.key_update_policy = http3::Http3KeyUpdatePolicy {
+        packet_threshold: cfg.key_update_packets,
+    };
+    let _ = silly_quic_provider::provider_set_migration_policy(
+        provider, if cfg.active_migration {
+            1
+        } else {
+            0
+        }, 8);
     for di in cfg.docroot_path.len {
         conn_table.docroot_path.push(cfg.docroot_path[di]);
     }
@@ -347,18 +350,12 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
                     var opened: i64 = -1;
                     if existing >= 0 {
                         if !is_early {
-                            conn_table.slots[existing].early_data_phase = false;
-                            conn_table.slots[existing].resumed = (ev_meta[3] & 1) != 0;
-                            conn_table.slots[existing].early_data_accepted = (ev_meta[3] & 2) != 0;
+                            h3_conn_open_mark_established(conn_table.slots[existing], false, ev_meta[3]);
                         }
                     } else {
                         opened = quic_open_conn_slot(conn_table, recv_state, target);
                         if opened >= 0 {
-                            conn_table.slots[opened].early_data_phase = is_early;
-                            if !is_early {
-                                conn_table.slots[opened].resumed = (ev_meta[3] & 1) != 0;
-                                conn_table.slots[opened].early_data_accepted = (ev_meta[3] & 2) != 0;
-                            }
+                            h3_conn_open_mark_established(conn_table.slots[opened], is_early, ev_meta[3]);
                         }
                     }
                     if opened >= 0 {
@@ -473,19 +470,22 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
                         }
                     }
                 }
+                if ev == silly_quic::QUIC_EV_PATH_VALIDATED
+                    || ev == silly_quic::QUIC_EV_PATH_FAILED
+                    || ev == silly_quic::QUIC_EV_KEY_UPDATED {
+                        h3_handle_migration_event(conn_table, ev, ev_meta, ev_data);
+                }
                 ev = silly_quic_provider::provider_poll_event(provider, ev_data, ev_meta);
             }
             if recv_state.last_conn_id > 0 {
-                h3_flush_conn_pkts(target, recv_state.last_conn_id);
+                h3_flush_conn_pkts_path(target, conn_table, recv_state.last_conn_id);
             }
         }
         last_conn_id = recv_state.last_conn_id;
         let _ = silly_quic_provider::provider_handle_expiry(provider);
         h3_resumption_tick(res_state, provider, silly_transport::monotonic_ms().count);
         let has_pending_sched = h3_sched_pump(sched, conn_table, target);
-        if conn_table.active_count > 0 && last_conn_id > 0 {
-            h3_flush_conn_pkts(target, last_conn_id);
-        }
+        h3_flush_all_active_conns(target, conn_table);
         if draining && quic_drain_step(conn_table, sched, target,
             silly_transport::monotonic_ms().count, drain_deadline_ms, has_drain_timeout) {
                 break;

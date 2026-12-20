@@ -7,6 +7,8 @@ import quic.provider;
 import silly.src.http3.qpack.decoder;
 import silly.src.http3.qpack.encoder;
 import silly.src.http3.qpack.table;
+import silly.src.http3.resumption.key_update;
+import silly.src.http3.resumption.migration;
 import silly.src.http3.session.admission;
 import silly.src.http3.session.connection;
 import silly.src.http3.session.drain;
@@ -100,6 +102,10 @@ struct H3ConnSlot {
     early_data_phase: bool = false,
     resumed: bool = false,
     early_data_accepted: bool = false,
+    migration: http3::H3MigrationState = http3::H3MigrationState {
+    },
+    key_update: http3::H3KeyUpdateState = http3::H3KeyUpdateState {
+    },
 }
 
 /// Bounded per-worker table of active HTTP/3 connections and lazy stream pools.
@@ -114,6 +120,8 @@ root struct H3ConnTable {
     docroot_path: u8[..256] = [],
     resp_bufs: H3ResponseBuf[>..] = [],
     resumption_policy: http3::Http3ResumptionPolicy = http3::Http3ResumptionPolicy {
+    },
+    key_update_policy: http3::Http3KeyUpdatePolicy = http3::Http3KeyUpdatePolicy {
     },
 }
 

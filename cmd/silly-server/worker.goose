@@ -337,11 +337,7 @@ fn spawn_quic_runtime_thread(
         max_handshakes,
         prepared.http3.retry_token_lifetime_ms,
     );
-    let max_streams = if prepared.http3.max_streams < http3::H3_MAX_STREAMS {
-        prepared.http3.max_streams
-    } else {
-        http3::H3_MAX_STREAMS
-    };
+    let max_streams = min(prepared.http3.max_streams, http3::H3_MAX_STREAMS);
     let flow = http3::H3FlowLimits {
         max_streams_bidi: max_streams,
         input_window_size: prepared.http3.input_window_size,
@@ -379,6 +375,8 @@ fn spawn_quic_runtime_thread(
         store_file: prepared.tickets.store_file,
         ticket_path: prepared.tickets.file_path,
         service_uid: prepared.tickets.service_uid,
+        active_migration: prepared.http3.active_migration,
+        key_update_packets: prepared.http3.key_update_packets,
     };
     return thread_spawn(quic_runtime_loop, cfg);
 }

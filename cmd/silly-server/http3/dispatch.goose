@@ -33,10 +33,14 @@ struct H3DispatchTarget {
 }
 
 fn h3_flush_conn_pkts(target: H3DispatchTarget, conn_id: i64) {
-    var written = silly_quic_provider::provider_write_pkt(target.provider, conn_id, target.out_pkt);
+    var out_path: u8[40] = [0; 40];
+    var written = silly_quic_provider::provider_write_pkt_path(
+        target.provider, conn_id, target.out_pkt, out_path);
     while written > 0 {
-        let _ = silly_quic::udp_send(target.udp_fd, target.out_pkt[..written], target.peer, target.local);
-        written = silly_quic_provider::provider_write_pkt(target.provider, conn_id, target.out_pkt);
+        let _ = silly_quic::udp_send(
+            target.udp_fd, target.out_pkt[..written], out_path[0..20], out_path[20..40]);
+        written = silly_quic_provider::provider_write_pkt_path(
+            target.provider, conn_id, target.out_pkt, out_path);
     }
 }
 
@@ -471,10 +475,17 @@ fn h3_dispatch_goaway(slot: H3ConnSlot&, target: H3DispatchTarget,
             slot.drain, slot.conn, now_ms, graceful_timeout_ms);
         var goaway_buf: u8[>..] = [];
         http3::h3_drain_encode_goaway(cutoff, goaway_buf);
-        let n = silly_quic_provider::provider_write_stream(
-            target.provider, slot.conn_id, slot.control_stream_id, goaway_buf, 0, target.out_pkt);
+        var out_path: u8[40] = [0; 40];
+        let st = silly_quic::QuicStreamTarget {
+            conn_id: slot.conn_id,
+            stream_id: slot.control_stream_id,
+            fin: false,
+        };
+        let n = silly_quic_provider::provider_write_stream_path(
+            target.provider, st, goaway_buf, target.out_pkt, out_path);
         if n > 0 {
-            let _ = silly_quic::udp_send(target.udp_fd, target.out_pkt[..n], slot.peer, slot.local);
+            let _ = silly_quic::udp_send(
+                target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
         }
         let conn_target = H3DispatchTarget {
             provider: target.provider,

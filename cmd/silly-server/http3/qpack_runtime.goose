@@ -23,11 +23,17 @@ fn h3_flush_uni_stream(target: H3DispatchTarget, conn_id: i64,
         if uni_stream_id < 0 || bytes.len == 0 {
             return;
         }
-        let n = silly_quic_provider::provider_write_stream(
-            target.provider, conn_id, uni_stream_id, bytes, 0, target.out_pkt);
+        var out_path: u8[40] = [0; 40];
+        let st = silly_quic::QuicStreamTarget {
+            conn_id: conn_id,
+            stream_id: uni_stream_id,
+            fin: false,
+        };
+        let n = silly_quic_provider::provider_write_stream_path(
+            target.provider, st, bytes, target.out_pkt, out_path);
         if n > 0 {
             let _ = silly_quic::udp_send(
-                target.udp_fd, target.out_pkt[..n], target.peer, target.local);
+                target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
         }
         h3_flush_conn_pkts(target, conn_id);
     }

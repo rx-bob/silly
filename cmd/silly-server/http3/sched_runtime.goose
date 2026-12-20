@@ -253,6 +253,41 @@ fn h3_finish_staged_stream(
     table.resp_bufs[buf_idx].offset = 0;
 }
 
+fn h3_sched_send_chunk(
+    table: H3ConnTable&,
+    target: H3DispatchTarget,
+    slot_idx: i64,
+    buf_idx: i64,
+    out_meta: i64[:],
+) -> i64 {
+    let rem = table.resp_bufs[buf_idx].len - table.resp_bufs[buf_idx].offset;
+    let end_off = table.resp_bufs[buf_idx].offset + min(rem, H3_SCHED_QUANTUM);
+    let fin = if end_off == table.resp_bufs[buf_idx].len {
+        1
+    } else {
+        0
+    };
+    out_meta[0] = fin;
+    out_meta[1] = 0;
+    var out_path: u8[40] = [0; 40];
+    let st = silly_quic::QuicStreamTarget {
+        conn_id: table.slots[slot_idx].conn_id,
+        stream_id: table.resp_bufs[buf_idx].stream_id,
+        fin: fin == 1,
+    };
+    let n = silly_quic_provider::provider_write_stream_chunk_path(
+        target.provider, st,
+        table.resp_bufs[buf_idx].data[table.resp_bufs[buf_idx].offset..end_off],
+        target.out_pkt, out_meta, out_path);
+    if n > 0 {
+        let _ = silly_quic::udp_send(
+            target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
+        h3_tick_key_update_on_send(
+            target.provider, table.slots[slot_idx], table.key_update_policy);
+    }
+    return n;
+}
+
 fn h3_sched_pump(
     sched: http3::H3PriorityScheduler&,
     table: H3ConnTable&,
@@ -283,23 +318,12 @@ fn h3_sched_pump(
             h3_dispatch_pending(table, slot_idx, target);
             continue;
         }
-        let chunk_len = min(rem, H3_SCHED_QUANTUM);
-        let end_off = table.resp_bufs[buf_idx].offset + chunk_len;
-        let fin = if end_off == table.resp_bufs[buf_idx].len {
+        let n = h3_sched_send_chunk(table, target, slot_idx, buf_idx, out_meta);
+        let fin = if table.resp_bufs[buf_idx].offset + min(rem, H3_SCHED_QUANTUM) == table.resp_bufs[buf_idx].len {
             1
         } else {
             0
         };
-        out_meta[0] = fin;
-        out_meta[1] = 0;
-        let n = silly_quic_provider::provider_write_stream_chunk(
-            target.provider, conn_id, stream_id,
-            table.resp_bufs[buf_idx].data[table.resp_bufs[buf_idx].offset..end_off], target.out_pkt, out_meta);
-        if n > 0 {
-            let _ = silly_quic::udp_send(
-                target.udp_fd, target.out_pkt[..n],
-                table.slots[slot_idx].peer, table.slots[slot_idx].local);
-        }
         let datalen = out_meta[0];
         if datalen > 0 {
             table.resp_bufs[buf_idx].offset = table.resp_bufs[buf_idx].offset + datalen;
