@@ -1,0 +1,93 @@
+# HTTP/3 Extensible Priorities (RFC 9218) & Scheduler Contract.
+#
+# Explicit Trust Assumptions:
+# 1. `PRIORITY_UPDATE (0x0f0700)` arrives ordered on the single client control stream (`0x00`)
+#    while request streams arrive independently.
+# 2. `libngtcp2` reports exact consumed `datalen` per `ngtcp2_conn_writev_stream` call so
+#    stream offsets advance monotonically.
+# 3. `H3PriorityScheduler` is owned single-threaded by the QUIC worker.
+
+machine Http3Priority
+  field s0_active: Bool
+  field s0_urgency: Nat
+  field s0_inc: Bool
+  field s4_active: Bool
+  field s4_urgency: Nat
+  field s4_inc: Bool
+  field staged_s8_set: Bool
+  field staged_s8_urgency: Nat
+  field staged_s8_inc: Bool
+  field s8_active: Bool
+  field s8_urgency: Nat
+  field s8_inc: Bool
+  field picked: Nat
+  field last_urgency: Nat
+  field last_inc: Bool
+  field last_error: Nat
+  field rr_turn: Nat
+
+  init()
+  action parse_priority(is_empty: Bool, urgency: Nat, inc: Bool)
+  action enqueue_pair(u0: Nat, inc0: Bool, u4: Nat, inc4: Bool)
+  action enqueue_s8(urgency: Nat, inc: Bool)
+  action pick_next()
+  action on_written(stream_id: Nat, quantum_done: Bool)
+  action update_priority(stream_id: Nat, urgency: Nat, inc: Bool)
+  action decode_priority_update(stream_id: Nat)
+
+  law :default_priority_is_u3_non_incremental do
+    case Http3Priority.new(s0_active: false, s0_urgency: 3, s0_inc: false, s4_active: false, s4_urgency: 3, s4_inc: false, staged_s8_set: false, staged_s8_urgency: 3, staged_s8_inc: false, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 999, last_urgency: 0, last_inc: true, last_error: 0, rr_turn: 0).parse_priority(true, 3, false)
+    when StepResult.accepted(n) then n.last_urgency == 3 and not n.last_inc
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :higher_urgency_strictly_preempts_lower do
+    case Http3Priority.new(s0_active: true, s0_urgency: 5, s0_inc: false, s4_active: true, s4_urgency: 1, s4_inc: false, staged_s8_set: false, staged_s8_urgency: 3, staged_s8_inc: false, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 999, last_urgency: 3, last_inc: false, last_error: 0, rr_turn: 0).pick_next()
+    when StepResult.accepted(n) then n.picked == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_incremental_same_urgency_is_fifo do
+    case Http3Priority.new(s0_active: true, s0_urgency: 3, s0_inc: false, s4_active: true, s4_urgency: 3, s4_inc: false, staged_s8_set: false, staged_s8_urgency: 3, staged_s8_inc: false, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 0, last_urgency: 3, last_inc: false, last_error: 0, rr_turn: 0).on_written(0, true)
+    when StepResult.accepted(n) then n.picked == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :incremental_same_urgency_round_robins do
+    case Http3Priority.new(s0_active: true, s0_urgency: 3, s0_inc: true, s4_active: true, s4_urgency: 3, s4_inc: true, staged_s8_set: false, staged_s8_urgency: 3, staged_s8_inc: false, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 0, last_urgency: 3, last_inc: false, last_error: 0, rr_turn: 0).on_written(0, true)
+    when StepResult.accepted(n) then n.picked == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_incremental_precedes_incremental_same_urgency do
+    case Http3Priority.new(s0_active: true, s0_urgency: 3, s0_inc: true, s4_active: true, s4_urgency: 3, s4_inc: false, staged_s8_set: false, staged_s8_urgency: 3, staged_s8_inc: false, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 999, last_urgency: 3, last_inc: false, last_error: 0, rr_turn: 0).pick_next()
+    when StepResult.accepted(n) then n.picked == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :priority_update_reorders_active_stream do
+    case Http3Priority.new(s0_active: true, s0_urgency: 5, s0_inc: false, s4_active: true, s4_urgency: 3, s4_inc: false, staged_s8_set: false, staged_s8_urgency: 3, staged_s8_inc: false, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 4, last_urgency: 3, last_inc: false, last_error: 0, rr_turn: 0).update_priority(0, 1, false)
+    when StepResult.accepted(n) then n.s0_urgency == 1 and n.picked == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :pre_headers_priority_update_retained do
+    case Http3Priority.new(s0_active: false, s0_urgency: 3, s0_inc: false, s4_active: false, s4_urgency: 3, s4_inc: false, staged_s8_set: true, staged_s8_urgency: 1, staged_s8_inc: true, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 999, last_urgency: 3, last_inc: false, last_error: 0, rr_turn: 0).enqueue_s8(3, false)
+    when StepResult.accepted(n) then n.s8_active and n.s8_urgency == 1 and n.s8_inc and not n.staged_s8_set
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_priority_update_stream_id_rejected do
+    case Http3Priority.new(s0_active: false, s0_urgency: 3, s0_inc: false, s4_active: false, s4_urgency: 3, s4_inc: false, staged_s8_set: false, staged_s8_urgency: 3, staged_s8_inc: false, s8_active: false, s8_urgency: 3, s8_inc: false, picked: 999, last_urgency: 3, last_inc: false, last_error: 0, rr_turn: 0).decode_priority_update(1)
+    when StepResult.accepted(n) then n.last_error == 264
+    when StepResult.rejected(_) then false
+    end
+  end
+end

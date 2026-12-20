@@ -81,3 +81,40 @@ int64_t silly_quic_engine_conn_addrs(
     return silly_quic_encode_addr(
         (const struct sockaddr *)&qc->local_addr.ss, out_local.data, out_local.len);
 }
+
+int64_t silly_quic_engine_write_stream_chunk(int64_t handle, int64_t conn_id, int64_t stream_id,
+    QuicConstBytes data, QuicBytes out_pkt, QuicI64Slice out_meta) {
+    QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
+    if (!eng || !out_pkt.data || out_pkt.len <= 0 || !out_meta.data || out_meta.len < 2) {
+        return QUIC_ERR_INVAL;
+    }
+    int64_t fin = out_meta.data[0];
+    QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
+    if (!qc || !qc->conn) {
+        return QUIC_ERR_INVAL;
+    }
+    size_t destlen = silly_quic_amp_clamp(qc, (size_t)out_pkt.len);
+    if (destlen == 0) {
+        out_meta.data[0] = 0;
+        out_meta.data[1] = 0;
+        return 0;
+    }
+    ngtcp2_path_storage ps;
+    ngtcp2_path_storage_zero(&ps);
+    ngtcp2_pkt_info pi = { 0 };
+    ngtcp2_vec vec = { (uint8_t *)(uintptr_t)data.data,
+        data.data && data.len > 0 ? (size_t)data.len : 0 };
+    uint32_t flags = fin ? NGTCP2_WRITE_STREAM_FLAG_FIN : 0;
+    ngtcp2_ssize datalen = -1;
+    ngtcp2_ssize n = ngtcp2_conn_writev_stream(qc->conn, &ps.path, &pi, out_pkt.data, destlen,
+        &datalen, flags, stream_id, &vec, vec.len > 0 ? 1 : 0, silly_quic_timestamp());
+    out_meta.data[0] = (int64_t)datalen;
+    out_meta.data[1] = (n == NGTCP2_ERR_WRITE_MORE) ? 1 : 0;
+    if (n > 0) {
+        qc->bytes_sent += (uint64_t)n;
+    }
+    if (n == NGTCP2_ERR_WRITE_MORE) {
+        return 0;
+    }
+    return n < 0 ? QUIC_ERR_SYS : (int64_t)n;
+}

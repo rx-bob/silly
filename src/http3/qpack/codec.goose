@@ -4,6 +4,8 @@ import .static_table;
 import src.http2.hpack.huffman;
 
 let QPACK_DECOMPRESSION_FAILED: u64 = 0x0200;
+let QPACK_ENCODER_STREAM_ERROR: u64 = 0x0201;
+let QPACK_DECODER_STREAM_ERROR: u64 = 0x0202;
 let DEFAULT_MAX_FIELD_SECTION_SIZE: i64 = 16384;
 
 enum QpackStatus {
@@ -11,6 +13,9 @@ enum QpackStatus {
     DecompressionFailed,
     FieldSectionTooLarge,
     OutputLimit,
+    Blocked,
+    EncoderStreamError,
+    DecoderStreamError,
 }
 
 struct QpackFieldSpan {

@@ -42,6 +42,27 @@ fn test_invalid_guards() {
 
     var small: u8[4] = [0; 4];
     assert_true(silly_quic::engine_conn_addrs(0, 1, small, local) == -22, "small buf conn_addrs");
+
+    var out_pkt: u8[1452] = [0; 1452];
+    var out_meta: i64[2] = [0; 2];
+    var empty_pkt: u8[0] = [];
+    var small_meta: i64[1] = [0; 1];
+    assert_true(
+        silly_quic_provider::provider_write_stream_chunk(v, 1, 0, small, out_pkt, out_meta) == -22,
+        "null provider_write_stream_chunk"
+    );
+    assert_true(
+        silly_quic::engine_write_stream_chunk(0, 1, 0, small, out_pkt, out_meta) == -22,
+        "null engine_write_stream_chunk"
+    );
+    assert_true(
+        silly_quic::engine_write_stream_chunk(0, 1, 0, small, empty_pkt, out_meta) == -22,
+        "empty out_pkt engine_write_stream_chunk"
+    );
+    assert_true(
+        silly_quic::engine_write_stream_chunk(0, 1, 0, small, out_pkt, small_meta) == -22,
+        "small out_meta engine_write_stream_chunk"
+    );
 }
 
 fn flush_write_pkts(
@@ -85,6 +106,13 @@ fn verify_conn_open(v: silly_quic_provider::QuicEngineVtable, conn_id: i64) {
         silly_quic_provider::provider_extend_stream_credit(v, 9999, 0, 4096, 4096) == -22,
         "extend unknown conn_id"
     );
+    var out_pkt: u8[1452] = [0; 1452];
+    var out_meta: i64[2] = [0; 2];
+    var dummy: u8[4] = [0; 4];
+    assert_true(
+        silly_quic_provider::provider_write_stream_chunk(v, 9999, 0, dummy, out_pkt, out_meta) == -22,
+        "write_stream_chunk unknown conn_id"
+    );
 }
 
 fn verify_stream_data_chunk(ev_buf: u8[:], dlen: i64) {
@@ -103,7 +131,6 @@ fn test_live_flow_control_and_chunking() {
     assert_true(fd >= 0, "udp_open should succeed");
     let port = silly_quic::udp_port(fd);
     assert_true(port > 0, "udp_port should be > 0");
-
     var v = silly_quic_provider::provider_create("/tmp/silly_quic_fc_cert.pem", "/tmp/silly_quic_fc_key.pem", 4);
     assert_true(silly_quic_provider::provider_is_valid(v), "valid cert should succeed");
     assert_true(
@@ -113,15 +140,13 @@ fn test_live_flow_control_and_chunking() {
 
     print("PORT=");
     print(port);
-    print("\n");
-
     var pkt: u8[2048] = [0; 2048];
     var peer: u8[20] = [0; 20];
     var local: u8[20] = [0; 20];
     var ev_buf: u8[2048] = [0; 2048];
     var ev_meta: i64[4] = [0; 4];
-
     var conn_id: i64 = 0;
+    var req_stream_id: i64 = -1;
     var got_open = false;
     var stream_events: i64 = 0;
     var total_bytes: i64 = 0;
@@ -144,6 +169,7 @@ fn test_live_flow_control_and_chunking() {
                 got_open = true;
                 verify_conn_open(v, conn_id);
             } else if ev_t == silly_quic::QUIC_EV_STREAM_DATA {
+                req_stream_id = ev_meta[1];
                 let dlen = ev_meta[2];
                 verify_stream_data_chunk(ev_buf, dlen);
                 stream_events = stream_events + 1;
@@ -160,10 +186,58 @@ fn test_live_flow_control_and_chunking() {
     assert_true(got_open, "expected QUIC_EV_CONN_OPEN");
     assert_true(total_bytes >= 5000, "expected >= 5000 bytes");
     assert_true(stream_events >= 3, "expected >= 3 chunked events");
+    assert_true(req_stream_id >= 0, "expected valid req_stream_id");
+
+    verify_chunked_stream_write(v, fd, conn_id, req_stream_id, peer, local);
 
     let _ = silly_quic_provider::provider_destroy(v);
     let _ = silly_quic::udp_close(fd);
     print("flow_control_test: PASS\n");
+}
+
+fn verify_chunked_stream_write(
+    v: silly_quic_provider::QuicEngineVtable,
+    fd: i64,
+    conn_id: i64,
+    req_stream_id: i64,
+    peer: u8[:],
+    local: u8[:],
+) {
+    var pkt: u8[2048] = [0; 2048];
+    var payload: u8[32768] = [66; 32768];
+    var out_pkt: u8[1452] = [0; 1452];
+    var chunk_meta: i64[2] = [0; 2];
+    var sent: i64 = 0;
+    var sum_datalen: i64 = 0;
+    var pkt_count: i64 = 0;
+    var spin: i64 = 0;
+    while sent < 32768 && spin < 2000 {
+        chunk_meta[0] = 1;
+        chunk_meta[1] = 0;
+        let wn = silly_quic_provider::provider_write_stream_chunk(
+            v, conn_id, req_stream_id, payload[sent..32768], out_pkt, chunk_meta
+        );
+        if wn > 0 {
+            let _ = silly_quic::udp_send(fd, out_pkt[0..wn], peer, local);
+            pkt_count = pkt_count + 1;
+        }
+        if chunk_meta[0] > 0 {
+            sent = sent + chunk_meta[0];
+            sum_datalen = sum_datalen + chunk_meta[0];
+        } else {
+            let n2 = silly_quic::udp_recv(fd, pkt, peer, local);
+            if n2 > 0 {
+                let _ = silly_quic_provider::provider_recv(v, pkt[0..n2], peer, local);
+                flush_write_pkts(v, fd, conn_id, peer, local);
+            } else {
+                let _ = c_usleep(500);
+            }
+        }
+        spin = spin + 1;
+    }
+    flush_write_pkts(v, fd, conn_id, peer, local);
+    assert_true(sum_datalen == 32768, "expected sum(datalen) == 32768");
+    assert_true(pkt_count > 1, "expected multi-packet write");
 }
 
 fn main() {

@@ -61,6 +61,7 @@ root struct PreparedSite {
     acme_candidate_version: i64 = -1,
     listen_kind: ListenKind = ListenKind.Tcp,
     quic_enabled: bool = false,
+    docroot_path: u8[..256] = [],
     http3: Http3Settings = Http3Settings {
     },
     proxy_protocol: bool = false,
@@ -279,6 +280,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
             directory_policy: action.directory_policy,
         };
         prepared.app.mounts.push(mount);
+        h3_capture_docroot(prepared.docroot_path, action.root_path);
         prepared.owns_roots = true;
         if !silly::valid_file_mount(mount) {
             return prepare_failure_at(config, action.mark, "invalid static file mount settings");

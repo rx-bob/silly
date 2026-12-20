@@ -141,7 +141,7 @@ def main():
         docroot = os.path.join(tmpdir, "www")
         os.makedirs(docroot)
         with open(os.path.join(docroot, "index.html"), "w") as f:
-            f.write("ok\n")
+            f.write("x" * 1024)
         cert, key = gen_cert(tmpdir)
         fixture = build_fixture(tmpdir)
 

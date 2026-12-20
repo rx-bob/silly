@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[71] = [
+const DIRECTIVES: DirectiveEntry[74] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -161,6 +161,21 @@ const DIRECTIVES: DirectiveEntry[71] = [
     },
     DirectiveEntry {
         name: "http3-max-streams",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-qpack-blocked-streams",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-qpack-decoder-table-capacity",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-qpack-encoder-table-capacity",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

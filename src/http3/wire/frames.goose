@@ -12,6 +12,8 @@ let FRAME_SETTINGS: u64 = 0x04;
 let FRAME_PUSH_PROMISE: u64 = 0x05;
 let FRAME_GOAWAY: u64 = 0x07;
 let FRAME_MAX_PUSH_ID: u64 = 0x0d;
+let FRAME_PRIORITY_UPDATE_REQUEST: u64 = 0x0f0700;
+let FRAME_PRIORITY_UPDATE_PUSH: u64 = 0x0f0701;
 
 let H3_NO_ERROR: u64 = 0x0100;
 let H3_GENERAL_PROTOCOL_ERROR: u64 = 0x0101;
@@ -84,7 +86,9 @@ fn is_known_frame_type(kind: u64) -> bool {
         || kind == FRAME_SETTINGS
         || kind == FRAME_PUSH_PROMISE
         || kind == FRAME_GOAWAY
-        || kind == FRAME_MAX_PUSH_ID;
+        || kind == FRAME_MAX_PUSH_ID
+        || kind == FRAME_PRIORITY_UPDATE_REQUEST
+        || kind == FRAME_PRIORITY_UPDATE_PUSH;
 }
 
 fn frame_decoder_new(max_payload_bytes: i64) -> FrameDecoder {

@@ -1,0 +1,85 @@
+# HTTP/3 QPACK Dynamic Table, Blocked Streams, and Encoder/Decoder Stream Contract.
+#
+# Explicit Trust Assumptions:
+# 1. QUIC delivers bytes in order within each unidirectional (0x02, 0x03) and
+#    bidirectional stream while allowing arbitrary cross-stream reordering.
+# 2. `hpack::decode_huffman` preserves RFC 7541 Huffman validity and EOS padding rules.
+# 3. Per-connection `QpackDecoder` and `QpackEncoder` run single-threaded on the owning QUIC worker.
+
+machine Http3Qpack
+  field max_capacity: Nat
+  field capacity: Nat
+  field used_bytes: Nat
+  field entry_count: Nat
+  field insert_count: Nat
+  field known_received_count: Nat
+  field max_blocked_streams: Nat
+  field blocked_streams: Nat
+  field unacked_entries: Nat
+  field last_decoded: Bool
+  field last_evicted: Bool
+  field last_error: Nat
+
+  init()
+  action set_capacity(new_cap: Nat)
+  action insert_entry(size: Nat)
+  action decode_section(req_insert_count: Nat)
+  action ack_section(req_insert_count: Nat)
+  action cancel_stream()
+
+  law :capacity_update_within_max_evicts_fifo do
+    case Http3Qpack.new(max_capacity: 128, capacity: 128, used_bytes: 96, entry_count: 2, insert_count: 2, known_received_count: 2, max_blocked_streams: 2, blocked_streams: 0, unacked_entries: 0, last_decoded: false, last_evicted: false, last_error: 0).set_capacity(64)
+    when StepResult.accepted(n) then n.capacity == 64 and n.used_bytes <= 64 and n.last_evicted and n.last_error == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :capacity_exceeding_max_fails_encoder_stream do
+    case Http3Qpack.new(max_capacity: 128, capacity: 64, used_bytes: 0, entry_count: 0, insert_count: 0, known_received_count: 0, max_blocked_streams: 2, blocked_streams: 0, unacked_entries: 0, last_decoded: false, last_evicted: false, last_error: 0).set_capacity(256)
+    when StepResult.accepted(n) then n.last_error == 513 and n.capacity == 64
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :insert_evicts_fifo_and_advances_insert_count do
+    case Http3Qpack.new(max_capacity: 128, capacity: 64, used_bytes: 48, entry_count: 1, insert_count: 1, known_received_count: 1, max_blocked_streams: 2, blocked_streams: 0, unacked_entries: 0, last_decoded: false, last_evicted: false, last_error: 0).insert_entry(32)
+    when StepResult.accepted(n) then n.insert_count == 2 and n.used_bytes <= n.capacity and n.last_evicted and n.last_error == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :blocked_stream_waits_and_unblocks_on_insert do
+    case Http3Qpack.new(max_capacity: 128, capacity: 64, used_bytes: 0, entry_count: 0, insert_count: 0, known_received_count: 0, max_blocked_streams: 2, blocked_streams: 0, unacked_entries: 0, last_decoded: false, last_evicted: false, last_error: 0).decode_section(1)
+    when StepResult.accepted(n) then not n.last_decoded and n.blocked_streams == 1 and n.last_error == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :blocked_stream_overflow_fails_decompression do
+    case Http3Qpack.new(max_capacity: 128, capacity: 64, used_bytes: 0, entry_count: 0, insert_count: 0, known_received_count: 0, max_blocked_streams: 1, blocked_streams: 1, unacked_entries: 0, last_decoded: false, last_evicted: false, last_error: 0).decode_section(1)
+    when StepResult.accepted(n) then n.last_error == 512 and not n.last_decoded
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :eviction_never_drops_unacknowledged_encoder_entry do
+    case Http3Qpack.new(max_capacity: 128, capacity: 64, used_bytes: 48, entry_count: 1, insert_count: 1, known_received_count: 0, max_blocked_streams: 2, blocked_streams: 0, unacked_entries: 1, last_decoded: false, last_evicted: false, last_error: 0).insert_entry(32)
+    when StepResult.accepted(n) then n.unacked_entries == 1 and n.insert_count == 1 and not n.last_evicted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_decoder_ack_fails_decoder_stream do
+    case Http3Qpack.new(max_capacity: 128, capacity: 64, used_bytes: 32, entry_count: 1, insert_count: 1, known_received_count: 0, max_blocked_streams: 2, blocked_streams: 0, unacked_entries: 1, last_decoded: false, last_evicted: false, last_error: 0).ack_section(5)
+    when StepResult.accepted(n) then n.last_error == 514 and n.known_received_count == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :stream_cancel_releases_blocked_slot do
+    case Http3Qpack.new(max_capacity: 128, capacity: 64, used_bytes: 0, entry_count: 0, insert_count: 0, known_received_count: 0, max_blocked_streams: 1, blocked_streams: 1, unacked_entries: 0, last_decoded: false, last_evicted: false, last_error: 0).cancel_stream()
+    when StepResult.accepted(n) then n.blocked_streams == 0 and n.last_error == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end

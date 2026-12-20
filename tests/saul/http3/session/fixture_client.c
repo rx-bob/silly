@@ -198,6 +198,8 @@ static int flush_write(h3_cli_t *c) {
     ngtcp2_path_storage ps;
     ngtcp2_path_storage_zero(&ps);
     ngtcp2_pkt_info pi;
+    int64_t blocked_sids[16];
+    size_t nblocked = 0;
     for (;;) {
         ngtcp2_ssize n = -1;
         if (c->h3) {
@@ -219,6 +221,9 @@ static int flush_write(h3_cli_t *c) {
                 }
                 if (n == 0 && datalen < 0) {
                     nghttp3_conn_block_stream(c->h3, sid);
+                    if (nblocked < 16) {
+                        blocked_sids[nblocked++] = sid;
+                    }
                 }
             }
         }
@@ -235,6 +240,9 @@ static int flush_write(h3_cli_t *c) {
             break;
         }
         send(c->fd, buf, (size_t)n, 0);
+    }
+    for (size_t i = 0; i < nblocked; i++) {
+        nghttp3_conn_unblock_stream(c->h3, blocked_sids[i]);
     }
     return 0;
 }
@@ -274,7 +282,7 @@ int step_io(h3_cli_t *c, int timeout_ms) {
             return -1;
         }
     }
-    return 0;
+    return flush_write(c);
 }
 
 int wait_handshake(h3_cli_t *c) {

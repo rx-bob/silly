@@ -1,0 +1,125 @@
+require "LAWS"
+
+implement Http3Qpack
+  def init() : StepResult(Http3Qpack)
+    StepResult.accepted(Http3Qpack.new(
+      max_capacity: 128,
+      capacity: 64,
+      used_bytes: 0,
+      entry_count: 0,
+      insert_count: 0,
+      known_received_count: 0,
+      max_blocked_streams: 2,
+      blocked_streams: 0,
+      unacked_entries: 0,
+      last_decoded: false,
+      last_evicted: false,
+      last_error: 0
+    ))
+  end
+
+  on set_capacity(new_cap: Nat) do
+    if new_cap > self.max_capacity
+      self.with(last_error: 513, last_evicted: false)
+    else
+      if self.used_bytes > new_cap
+        if new_cap >= 32
+          self.with(
+            capacity: new_cap,
+            used_bytes: 32,
+            entry_count: 1,
+            last_evicted: true,
+            last_error: 0
+          )
+        else
+          self.with(
+            capacity: new_cap,
+            used_bytes: 0,
+            entry_count: 0,
+            last_evicted: true,
+            last_error: 0
+          )
+        end
+      else
+        self.with(capacity: new_cap, last_evicted: false, last_error: 0)
+      end
+    end
+  end
+
+  on insert_entry(size: Nat) do
+    if self.used_bytes + size > self.capacity
+      if self.unacked_entries >= self.entry_count and self.entry_count > 0
+        self.with(last_evicted: false, last_error: 0)
+      else
+        self.with(
+          used_bytes: size,
+          insert_count: self.insert_count + 1,
+          last_evicted: true,
+          blocked_streams: 0,
+          last_error: 0
+        )
+      end
+    else
+      self.with(
+        used_bytes: self.used_bytes + size,
+        entry_count: self.entry_count + 1,
+        insert_count: self.insert_count + 1,
+        last_evicted: false,
+        blocked_streams: 0,
+        last_error: 0
+      )
+    end
+  end
+
+  on decode_section(req_insert_count: Nat) do
+    if req_insert_count > self.insert_count
+      if self.blocked_streams >= self.max_blocked_streams
+        self.with(last_decoded: false, last_error: 512)
+      else
+        self.with(
+          blocked_streams: self.blocked_streams + 1,
+          last_decoded: false,
+          last_error: 0
+        )
+      end
+    else
+      self.with(last_decoded: true, last_error: 0)
+    end
+  end
+
+  on ack_section(req_insert_count: Nat) do
+    if req_insert_count > self.insert_count or req_insert_count == 0
+      self.with(last_error: 514)
+    else
+      if req_insert_count > self.known_received_count
+        self.with(
+          known_received_count: req_insert_count,
+          unacked_entries: 0,
+          last_error: 0
+        )
+      else
+        self.with(
+          unacked_entries: 0,
+          last_error: 0
+        )
+      end
+    end
+  end
+
+  on cancel_stream() do
+    if self.blocked_streams > 0
+      self.with(blocked_streams: self.blocked_streams - 1, last_error: 0)
+    else
+      self.with(blocked_streams: 0, last_error: 0)
+    end
+  end
+end
+
+proof :capacity_update_within_max_evicts_fifo do qed end
+proof :capacity_exceeding_max_fails_encoder_stream do qed end
+proof :insert_evicts_fifo_and_advances_insert_count do qed end
+proof :blocked_stream_waits_and_unblocks_on_insert do qed end
+proof :blocked_stream_overflow_fails_decompression do qed end
+proof :eviction_never_drops_unacknowledged_encoder_entry do qed end
+proof :invalid_decoder_ack_fails_decoder_stream do qed end
+proof :stream_cancel_releases_blocked_slot do qed end

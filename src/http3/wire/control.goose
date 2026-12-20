@@ -17,6 +17,10 @@ struct Http3ControlState {
 struct ControlStepResult {
     ok: bool = true,
     error_code: u64 = H3_NO_ERROR,
+    has_priority_update: bool = false,
+    priority_stream_id: u64 = 0,
+    priority: H3Priority = H3Priority {
+    },
 }
 
 fn control_ok() -> ControlStepResult {
@@ -127,6 +131,24 @@ fn control_on_frame(
 
     if kind == FRAME_GOAWAY {
         return control_handle_goaway(state, payload);
+    }
+
+    if kind == FRAME_PRIORITY_UPDATE_REQUEST {
+        let res = h3_decode_priority_update(payload);
+        if !res.ok {
+            return control_err(res.error_code);
+        }
+        return ControlStepResult {
+            ok: true,
+            error_code: H3_NO_ERROR,
+            has_priority_update: true,
+            priority_stream_id: res.stream_id,
+            priority: res.priority,
+        };
+    }
+
+    if kind == FRAME_PRIORITY_UPDATE_PUSH {
+        return control_err(H3_ID_ERROR);
     }
 
     return control_ok();
