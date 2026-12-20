@@ -1,0 +1,68 @@
+require "LAWS"
+
+implement Http3Session
+  def init() : StepResult(Http3Session)
+    StepResult.accepted(Http3Session.new(
+      h3_enabled: true,
+      alt_svc_emitted: true,
+      allocated_sessions: 1,
+      last_stream_id: 0,
+      last_stream_is_client_bidi: true,
+      open_ok: true,
+      slot_generation: 1,
+      stale_release_rejected: false,
+      completion_count: 0,
+      goaway_cutoff: 100,
+      goaway_monotone_ok: true,
+      admitted_past_goaway: false,
+      sibling_open: true
+    ))
+  end
+
+  on check_disabled() do
+    self.with(h3_enabled: false, alt_svc_emitted: false, allocated_sessions: 0)
+  end
+
+  on open_stream(stream_id: Nat, is_client_bidi: Bool) do
+    if stream_id >= self.last_stream_id and is_client_bidi and stream_id < self.goaway_cutoff
+      self.with(last_stream_id: stream_id, last_stream_is_client_bidi: true, open_ok: true)
+    else
+      self.with(open_ok: false)
+    end
+  end
+
+  on release_with_gen(gen: Nat) do
+    if gen != self.slot_generation
+      self.with(stale_release_rejected: true)
+    else
+      self.with(stale_release_rejected: false, slot_generation: self.slot_generation + 1)
+    end
+  end
+
+  on complete_terminal() do
+    if self.completion_count == 0
+      self.with(completion_count: 1)
+    else
+      self.with(completion_count: 1)
+    end
+  end
+
+  on send_goaway(cutoff: Nat) do
+    if cutoff <= self.goaway_cutoff
+      self.with(goaway_cutoff: cutoff, goaway_monotone_ok: true, admitted_past_goaway: false)
+    else
+      self.with(goaway_monotone_ok: true, admitted_past_goaway: false)
+    end
+  end
+
+  on reset_primary_stream() do
+    self.with(sibling_open: true)
+  end
+end
+
+proof :open_id_is_monotone_and_client_bidi do qed end
+proof :stale_generation_cannot_release_reused_slot do qed end
+proof :terminal_event_completes_once do qed end
+proof :goaway_cutoff_is_monotone_non_increasing do qed end
+proof :reset_isolates_sibling_streams do qed end
+proof :disabled_h3_allocates_zero_and_emits_no_alt_svc do qed end

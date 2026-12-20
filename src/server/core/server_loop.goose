@@ -24,6 +24,7 @@ import src.tunnel.tunnel;
 import src.tunnel.tunnel_io;
 import src.tunnel.tunnel_slots;
 import src.tunnel.tunnel_types;
+import src.http3.session.driver;
 
 struct ServerStorage {
     connections: Connection[:],
@@ -53,12 +54,15 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
     var draining = false;
     var active_listener = listener;
     var active_wake = wake;
+    var h3_owner = http3::H3OwnerStorage {
+    };
     while !draining || direct_h2_remaining(storage.connections) {
         if storage.hooks.failure != HookResult.Ok {
             return hook_server_result(storage.hooks);
         }
         prepare_poll(storage, active_listener, active_wake);
-        let timeout = server_poll_timeout(storage, options);
+        register_http3_poll_fd(storage, h3_owner.udp_fd);
+        let timeout = server_poll_timeout_with_h3(storage, options, h3_owner);
         let ready = silly_transport::poll(storage.fds, storage.interests, storage.events, timeout);
         if ready.status == silly_transport::IoStatus.Interrupted {
             continue;
@@ -87,6 +91,9 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
             begin_direct_drain(storage, driver, clock.count, O);
             status_tick(storage, options, clock.count, true);
             continue;
+        }
+        if options.http3_config != 0 {
+            http3::h3_driver_loop_tick(h3_owner, options.http3_config, draining, clock.count);
         }
         if !draining && (storage.events[0] & (silly_transport::CLOSED | silly_transport::ERROR)) != 0 {
             return ServerResult {

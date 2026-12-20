@@ -1,0 +1,147 @@
+namespace silly_quic;
+
+const ADDR_BUF_SIZE: i64 = 20;
+const MAX_UDP_PAYLOAD: i64 = 1452;
+const ERR_WOULDBLOCK: i64 = -11;
+const OK: i64 = 0;
+
+const QUIC_EV_CONN_OPEN: i64 = 1;
+const QUIC_EV_STREAM_DATA: i64 = 2;
+const QUIC_EV_STREAM_FIN: i64 = 3;
+const QUIC_EV_STREAM_RESET: i64 = 4;
+const QUIC_EV_STOP_SENDING: i64 = 5;
+const QUIC_EV_CONN_CLOSE: i64 = 6;
+
+extern fn c_udp_open(addr: const u8[:]) -> i64 = "silly_quic_udp_open";
+
+extern fn c_udp_port(fd: i64) -> i64 = "silly_quic_udp_port";
+
+extern fn c_udp_recv(fd: i64, buf: u8[:], peer: u8[:], local: u8[:]) -> i64 = "silly_quic_udp_recv";
+
+extern fn c_udp_send(fd: i64, buf: const u8[:], peer: const u8[:], local: const u8[:]) -> i64 = "silly_quic_udp_send";
+
+extern fn c_udp_close(fd: i64) -> i64 = "silly_quic_udp_close";
+
+extern fn c_engine_new(cert_path: const u8[:], key_path: const u8[:], max_conns: i64) -> i64 = "silly_quic_engine_new";
+
+extern fn c_engine_free(handle: i64) = "silly_quic_engine_free";
+
+extern fn c_engine_recv(handle: i64, pkt: const u8[:], peer: const u8[:],
+    local: const u8[:]) -> i64 = "silly_quic_engine_recv";
+
+extern fn c_engine_write_pkt(handle: i64, conn_id: i64, out_pkt: u8[:]) -> i64 = "silly_quic_engine_write_pkt";
+
+extern fn c_engine_handle_expiry(handle: i64) -> i64 = "silly_quic_engine_handle_expiry";
+
+extern fn c_engine_conn_count(handle: i64) -> i64 = "silly_quic_engine_conn_count";
+
+extern fn c_engine_open_uni_stream(handle: i64, conn_id: i64) -> i64 = "silly_quic_engine_open_uni_stream";
+
+extern fn c_engine_write_stream(handle: i64, conn_id: i64, stream_id: i64, data: const u8[:],
+    fin: i64, out_pkt: u8[:]) -> i64 = "silly_quic_engine_write_stream";
+
+extern fn c_engine_shutdown_stream(handle: i64, conn_id: i64, stream_id: i64,
+    app_error_code: i64) -> i64 = "silly_quic_engine_shutdown_stream";
+
+extern fn c_engine_close_conn(handle: i64, conn_id: i64, app_error_code: i64,
+    out_pkt: u8[:]) -> i64 = "silly_quic_engine_close_conn";
+
+extern fn c_engine_poll_event(handle: i64, out_data: u8[:], out_meta: i64[:]) -> i64 = "silly_quic_engine_poll_event";
+
+fn udp_open(addr: const u8[:]) -> i64 {
+    return c_udp_open(addr);
+}
+
+fn udp_port(fd: i64) -> i64 {
+    return c_udp_port(fd);
+}
+
+fn udp_recv(fd: i64, buf: u8[:], peer: u8[:], local: u8[:]) -> i64 {
+    return c_udp_recv(fd, buf, peer, local);
+}
+
+fn udp_send(fd: i64, buf: const u8[:], peer: const u8[:], local: const u8[:]) -> i64 {
+    return c_udp_send(fd, buf, peer, local);
+}
+
+fn udp_close(fd: i64) -> i64 {
+    return c_udp_close(fd);
+}
+
+fn engine_new(cert_path: const u8[:], key_path: const u8[:], max_conns: i64) -> i64 {
+    return c_engine_new(cert_path, key_path, max_conns);
+}
+
+fn engine_free(handle: i64) {
+    c_engine_free(handle);
+}
+
+fn engine_recv(handle: i64, pkt: const u8[:], peer: const u8[:], local: const u8[:]) -> i64 {
+    return c_engine_recv(handle, pkt, peer, local);
+}
+
+fn engine_write_pkt(handle: i64, conn_id: i64, out_pkt: u8[:]) -> i64 {
+    return c_engine_write_pkt(handle, conn_id, out_pkt);
+}
+
+fn engine_handle_expiry(handle: i64) -> i64 {
+    return c_engine_handle_expiry(handle);
+}
+
+fn engine_conn_count(handle: i64) -> i64 {
+    return c_engine_conn_count(handle);
+}
+
+fn engine_open_uni_stream(handle: i64, conn_id: i64) -> i64 {
+    return c_engine_open_uni_stream(handle, conn_id);
+}
+
+fn engine_write_stream(handle: i64, conn_id: i64, stream_id: i64, data: const u8[:], fin: i64, out_pkt: u8[:]) -> i64 {
+    return c_engine_write_stream(handle, conn_id, stream_id, data, fin, out_pkt);
+}
+
+fn engine_shutdown_stream(handle: i64, conn_id: i64, stream_id: i64, app_error_code: i64) -> i64 {
+    return c_engine_shutdown_stream(handle, conn_id, stream_id, app_error_code);
+}
+
+fn engine_close_conn(handle: i64, conn_id: i64, app_error_code: i64, out_pkt: u8[:]) -> i64 {
+    return c_engine_close_conn(handle, conn_id, app_error_code, out_pkt);
+}
+
+fn engine_poll_event(handle: i64, out_data: u8[:], out_meta: i64[:]) -> i64 {
+    return c_engine_poll_event(handle, out_data, out_meta);
+}
+
+fn fill_loopback_v4(buf: u8[:], port: u16) {
+    var i = 0;
+    while i < 20 {
+        buf[i] = 0;
+        i = i + 1;
+    }
+    buf[0] = 4;
+    buf[1] = (port >> 8) as u8;
+    buf[2] = (port & 0xff) as u8;
+    buf[4] = 127;
+    buf[5] = 0;
+    buf[6] = 0;
+    buf[7] = 1;
+}
+
+fn fill_loopback_v6(buf: u8[:], port: u16) {
+    var i = 0;
+    while i < 20 {
+        buf[i] = 0;
+        i = i + 1;
+    }
+    buf[0] = 6;
+    buf[1] = (port >> 8) as u8;
+    buf[2] = (port & 0xff) as u8;
+    buf[19] = 1;
+}
+
+fn addr_port(addr: const u8[:]) -> u16 {
+    if addr.len < 3 {
+        return 0;
+    }
+    return ((addr[1] as u16) << 8) | addr[2];
+}

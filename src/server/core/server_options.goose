@@ -310,6 +310,7 @@ struct ServerOptions {
     },
     tunnel: TunnelOptions = TunnelOptions {
     },
+    http3_config: i64 = 0,
 }
 
 struct ListenerConfig {

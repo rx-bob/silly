@@ -67,6 +67,15 @@ root struct Config {
     ocsp_updaters: i64 = 10,
     ocsp: OcspSettings = OcspSettings {
     },
+    http3: Http3Settings = Http3Settings {
+    },
+    quic_enabled: bool = false,
+    quic_address: u8[..ADDRESS_BYTES_MAX] = [],
+    quic_port: i32 = 0,
+    quic_tls_chain_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
+    quic_tls_key_path: u8[..CONFIG_PATH_BYTES_MAX] = [],
+    quic_mark: ConfigMark = ConfigMark {
+    },
     max_tickets: i64 = 4,
     tls_mark: ConfigMark = ConfigMark {
     },

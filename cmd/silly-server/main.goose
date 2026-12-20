@@ -2,6 +2,7 @@ namespace standalone;
 
 import client from "../../packages/client";
 import quill from "../../vendors/quill";
+import quic from "../../packages/quic";
 import silly from "../..";
 import tls from "../../packages/tls";
 

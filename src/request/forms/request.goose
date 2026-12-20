@@ -15,6 +15,7 @@ enum HttpVersion {
     Http10,
     Http11,
     Http2,
+    Http3,
 }
 
 enum BodyError {

@@ -2,33 +2,35 @@ namespace silly;
 
 import std;
 
+import src.http3.session.options;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_driver;
 import src.streaming.metadata.stream_metadata;
 
 fn stage_application_reply(driver: NoState&, connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap);
+    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
+    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
 }
 
 fn stage_application_reply<R>(driver: RoutePlan<R>&, connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap);
+    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
+    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
 }
 
 fn stage_application_reply<R, A>(driver: RouteDriver<R, A> & , connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap);
+    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
+    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
 }
 
 fn stage_application_reply<R, A>(driver: LifecycleDriver<R, A> & , connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap);
+    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
+    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
 }
 
 fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Connection&,
-    buffers: ConnectionBuffers, response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
+    buffers: ConnectionBuffers, response: Response&, wire_options: ResponseWireOptions, cap: i64,
+    http3_config: i64 = 0) -> ResponseError {
     let slot .= driver.slots[driver.current];
     if response.mode == ResponseBodyMode.Stream && !slot.start.selected {
         return ResponseError.InvalidState;
@@ -38,7 +40,7 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
         if connection.streamed_input && connection.reader.status != BodyStatus.Complete {
             buffered_wire.close = true;
         }
-        return stage_reply(connection, buffers, response, buffered_wire, cap);
+        return stage_reply(connection, buffers, response, buffered_wire, cap, -1, http3_config);
     }
     if !completion_metadata_fits(response) {
         return ResponseError.HeaderBytesLimit;
@@ -54,6 +56,12 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
         close: stream_wire.close,
         ..
     };
+    if http3_config != 0 && connection.tls_session != 0 {
+        var alt_val: u8[>..] = [];
+        if http3::http3_alt_svc_header_value(http3::http3_config_from_handle(http3_config), alt_val) {
+            let _ = add_header(response, "Alt-Svc", alt_val);
+        }
+    }
     slot.deferred = slot.start.defer_headers;
     if slot.deferred {
         plan.error = retain_stream_head(slot, response, stream_wire, min(cap, buffers.head.len));
@@ -62,6 +70,9 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
     }
     if plan.error != ResponseError.None {
         return plan.error;
+    }
+    if !slot.deferred && http3_config != 0 {
+        let _ = append_h1_alt_svc_if_enabled(wire, http3::http3_config_from_handle(http3_config), connection.tls_session != 0);
     }
     copy_server_bytes(buffers.head, wire);
     initialize_stream_slot(slot, connection);

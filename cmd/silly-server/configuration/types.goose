@@ -21,6 +21,7 @@ const PERMISSION_BITS_MAX = 511;
 enum ListenKind {
     Tcp,
     Unix,
+    Quic,
 }
 
 struct ConfigSource {
@@ -64,6 +65,25 @@ struct OcspSettings {
     max_failures: i64 = 3,
     command: u8[..4096] = [],
     mark: ConfigMark = ConfigMark {
+    },
+}
+
+struct Http3Settings {
+    alt_svc: bool = false,
+    alt_svc_explicit: bool = false,
+    alt_svc_mark: ConfigMark = ConfigMark {
+    },
+    max_field_section_size: i64 = 16384,
+    max_field_section_size_mark: ConfigMark = ConfigMark {
+    },
+    max_streams: i64 = 100,
+    max_streams_mark: ConfigMark = ConfigMark {
+    },
+    idle_timeout_ms: i64 = 30000,
+    idle_timeout_mark: ConfigMark = ConfigMark {
+    },
+    graceful_shutdown_timeout_ms: i64 = 5000,
+    graceful_shutdown_timeout_mark: ConfigMark = ConfigMark {
     },
 }
 

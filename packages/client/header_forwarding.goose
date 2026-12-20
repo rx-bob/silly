@@ -108,6 +108,7 @@ fn append_via_entry(buf: u8[..4096]&, request: const silly::Request&) -> bool {
         Http10 => "1.0 ",
         Http11 => "1.1 ",
         Http2 => "2 ",
+        Http3 => "3 ",
     };
     let host_header = silly::header(request, "Host");
     let host = if host_header.present && host_header.value.len > 0 {

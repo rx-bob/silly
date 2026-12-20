@@ -6,6 +6,7 @@ import os;
 import std;
 
 import prepare;
+import http3.runtime;
 
 struct SiteActivation {
     ready: bool = false,
@@ -79,6 +80,11 @@ fn activate_site(path: const u8[:], prepared: PreparedSite&, check_only: bool) -
         let ip = activate_ip_site(path, prepared, check_only);
         result.ready = ip.error == silly_transport::ActivationError.None;
         result.listeners = ip.listeners;
+        if result.ready && check_only && prepared.quic_enabled {
+            if !quic_runtime_check(path, prepared) {
+                result.ready = false;
+            }
+        }
     }
     return result;
 }

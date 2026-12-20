@@ -1,5 +1,6 @@
 import cli from "../../../cmd/silly-server";
 import client from "../../../packages/client";
+import quic from "../../../packages/quic";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 import tls from "../../../packages/tls";
@@ -50,12 +51,12 @@ fn::main() {
         },
     ];
     let context, issue = silly_tls::prepare_certificates(silly_tls::Certificates {
-            credentials: credentials,
-            bindings: bindings,
-            default: 0,
-        }, silly_tls::Policy {
-            tickets: silly_tls::Tickets.Off
-        });
+        credentials: credentials,
+        bindings: bindings,
+        default: 0,
+    }, silly_tls::Policy {
+        tickets: silly_tls::Tickets.Off
+    });
     assert(context.handle != 0);
     let count = silly_tls::silly_tls_ocsp_context_prepare_policies(context.handle, [2, 2, 2]);
     assert(count == 3);
