@@ -17,7 +17,7 @@ ngtcp2_tstamp silly_quic_timestamp(void) {
 void silly_quic_push_event(QuicEngine *eng, int64_t type, int64_t conn_id,
                            int64_t stream_id, uint64_t error_code,
                            const uint8_t *data, size_t len) {
-    if (eng->ev_count >= QUIC_EVENT_RING_CAP) {
+    if (!eng || eng->ev_count >= QUIC_EVENT_RING_CAP) {
         return;
     }
     QuicEvent *ev = &eng->events[eng->ev_tail];

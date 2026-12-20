@@ -1,8 +1,8 @@
 namespace http3_handshake_subject;
 
 import observations from "../../observations";
-import silly from "../../../../";
 import quic from "../../../../packages/quic";
+import silly from "../../../../";
 
 import os;
 import std;
@@ -83,7 +83,15 @@ fn build_synthetic_initial(dcid: const u8[:], scid: const u8[:]) -> u8[>..] {
 fn trace_retry_off(output: u8[>..]&, p: HandshakeProjection&) {
     var policy = http3::default_http3_handshake_policy();
     policy.retry_enabled = false;
-    let action = http3::h3_handshake_classify_initial(policy, 1000, 0, 0, 16, true, 1200, 0);
+    let probe = http3::H3InitialProbe {
+        active_handshakes: 0,
+        active_conns: 0,
+        max_conns: 16,
+        is_initial: true,
+        pkt_len: 1200,
+        token_len: 0,
+    };
+    let action = http3::h3_handshake_classify_initial(policy, probe);
     assert(action == http3::H3InitialAction.AcceptDirect);
     p.addr_validated = false;
     p.conn_slot_allocated = false;
@@ -92,7 +100,12 @@ fn trace_retry_off(output: u8[>..]&, p: HandshakeProjection&) {
     if fault_is("retry_off_sends_retry") {
         p.retry_sent = true;
     }
-    format(output, "recv_initial_retry_off\t{\"name\":\"recv_initial_retry_off\",\"args\":[1200]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "recv_initial_retry_off\t{\"name\":\"recv_initial_retry_off\",\"args\":[1200]}\t",
+        snapshot(p),
+        "\n",
+    );
 }
 
 fn trace_retry_no_token(output: u8[>..]&, p: HandshakeProjection&) {
@@ -108,7 +121,15 @@ fn trace_retry_no_token(output: u8[>..]&, p: HandshakeProjection&) {
     let dlen = silly_quic::decode_initial_hd(pkt, meta, out_dcid, out_scid, out_tok);
     assert(dlen >= 0);
 
-    let action = http3::h3_handshake_classify_initial(policy, 1000, 0, 0, 16, true, pkt.len, 0);
+    let probe = http3::H3InitialProbe {
+        active_handshakes: 0,
+        active_conns: 0,
+        max_conns: 16,
+        is_initial: true,
+        pkt_len: pkt.len,
+        token_len: 0,
+    };
+    let action = http3::h3_handshake_classify_initial(policy, probe);
     assert(action == http3::H3InitialAction.SendRetry);
 
     var secret: u8[32] = [0; 32];
@@ -116,11 +137,20 @@ fn trace_retry_no_token(output: u8[>..]&, p: HandshakeProjection&) {
     var tok: u8[256] = [0; 256];
     let peer: u8[20] = [4, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x51];
     let rscid: u8[8] = [21, 22, 23, 24, 25, 26, 27, 28];
-    let tlen = silly_quic::generate_retry_token(secret, meta[0], peer, rscid, dcid, 1000000000, tok);
+    let gen_args = silly_quic::QuicRetryGenArgs {
+        secret: secret,
+        version: meta[0],
+        peer: peer,
+        retry_scid: rscid,
+        odcid: dcid,
+        now_ns: 1000000000,
+    };
+    let tlen = silly_quic::generate_retry_token(gen_args, tok);
     assert(tlen > 0);
     var retry_pkt: u8[256] = [0; 256];
     let rlen = silly_quic::write_retry(meta[0], scid, rscid, dcid, tok[..tlen], retry_pkt);
-    assert(rlen > 0 && rlen <= 3 * pkt.len);
+    assert(rlen > 0);
+    assert(rlen <= 3 * pkt.len);
     assert(silly_quic::engine_conn_count(0) == 0);
     assert(silly_quic::engine_handshake_count(0) == 0);
 
@@ -136,22 +166,38 @@ fn trace_retry_no_token(output: u8[>..]&, p: HandshakeProjection&) {
     if fault_is("retry_allocates_slot") {
         p.conn_slot_allocated = true;
     }
-    format(output, "recv_initial_no_token\t{\"name\":\"recv_initial_no_token\",\"args\":[", pkt.len, ",", rlen, "]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "recv_initial_no_token\t{\"name\":\"recv_initial_no_token\",\"args\":[",
+        pkt.len,
+        ",",
+        rlen,
+        "]}\t",
+        snapshot(p),
+        "\n",
+    );
 }
 
-fn trace_token_checks(output: u8[>..]&, p: HandshakeProjection&) {
-    var secret: u8[32] = [0; 32];
-    assert(silly_quic::rand_bytes(secret) == 0);
-    let dcid: u8[8] = [1, 2, 3, 4, 5, 6, 7, 8];
-    let rscid: u8[8] = [21, 22, 23, 24, 25, 26, 27, 28];
-    let peer: u8[20] = [4, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x51];
+fn trace_token_rejects(
+    output: u8[>..]&,
+    p: HandshakeProjection&,
+    secret: const u8[:],
+    peer: const u8[:],
+    rscid: const u8[:],
+    tok: const u8[:],
+) {
     let wrong_peer: u8[20] = [4, 0, 0, 0, 127, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x51];
-    var tok: u8[256] = [0; 256];
-    let tlen = silly_quic::generate_retry_token(secret, 1, peer, rscid, dcid, 1000000000, tok);
-    assert(tlen > 0);
-
     var odcid: u8[20] = [0; 20];
-    let bad_ip = silly_quic::verify_retry_token(secret, 1, wrong_peer, rscid, tok[..tlen], 10000000000, 2000000000, odcid);
+    let bad_ip_args = silly_quic::QuicRetryVerifyArgs {
+        secret: secret,
+        version: 1,
+        peer: wrong_peer,
+        dcid: rscid,
+        token: tok,
+        timeout_ns: 10000000000,
+        now_ns: 2000000000,
+    };
+    let bad_ip = silly_quic::verify_retry_token(bad_ip_args, odcid);
     assert(bad_ip < 0);
     p.token_accepted = false;
     p.token_rejected = true;
@@ -162,17 +208,57 @@ fn trace_token_checks(output: u8[>..]&, p: HandshakeProjection&) {
         p.token_accepted = true;
         p.token_rejected = false;
     }
-    format(output, "verify_retry_token\t{\"name\":\"verify_retry_token\",\"args\":[true,false,true,true,true,true]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "verify_retry_token\t{\"name\":\"verify_retry_token\",\"args\":[true,false,true,true,true,true]}\t",
+        snapshot(p),
+        "\n",
+    );
 
-    let expired = silly_quic::verify_retry_token(secret, 1, peer, rscid, tok[..tlen], 1000000000, 5000000000, odcid);
+    let expired_args = silly_quic::QuicRetryVerifyArgs {
+        secret: secret,
+        version: 1,
+        peer: peer,
+        dcid: rscid,
+        token: tok,
+        timeout_ns: 1000000000,
+        now_ns: 5000000000,
+    };
+    let expired = silly_quic::verify_retry_token(expired_args, odcid);
     assert(expired < 0);
     if fault_is("accept_expired_token") {
         p.token_accepted = true;
         p.token_rejected = false;
     }
-    format(output, "verify_retry_token\t{\"name\":\"verify_retry_token\",\"args\":[true,true,true,true,false,true]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "verify_retry_token\t{\"name\":\"verify_retry_token\",\"args\":[true,true,true,true,false,true]}\t",
+        snapshot(p),
+        "\n",
+    );
+}
 
-    var ring = http3::Http3RetryKeyRing {};
+fn trace_token_checks(output: u8[>..]&, p: HandshakeProjection&) {
+    var secret: u8[32] = [0; 32];
+    assert(silly_quic::rand_bytes(secret) == 0);
+    let dcid: u8[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let rscid: u8[8] = [21, 22, 23, 24, 25, 26, 27, 28];
+    let peer: u8[20] = [4, 0, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x51];
+    var tok: u8[256] = [0; 256];
+    let gen_args = silly_quic::QuicRetryGenArgs {
+        secret: secret,
+        version: 1,
+        peer: peer,
+        retry_scid: rscid,
+        odcid: dcid,
+        now_ns: 1000000000,
+    };
+    let tlen = silly_quic::generate_retry_token(gen_args, tok);
+    assert(tlen > 0);
+    trace_token_rejects(output, p, secret, peer, rscid, tok[..tlen]);
+
+    var ring = http3::Http3RetryKeyRing {
+    };
     var next_secret: u8[32] = [0; 32];
     assert(silly_quic::rand_bytes(next_secret) == 0);
     http3::h3_retry_key_rotate(ring, secret, 1000);
@@ -180,15 +266,35 @@ fn trace_token_checks(output: u8[>..]&, p: HandshakeProjection&) {
     assert(http3::h3_retry_key_prev_valid(ring, 2500));
     p.key_epoch += 1;
     p.last_action_ok = true;
-    format(output, "rotate_retry_key\t{\"name\":\"rotate_retry_key\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "rotate_retry_key\t{\"name\":\"rotate_retry_key\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
 
-    let ok = silly_quic::verify_retry_token(secret, 1, peer, rscid, tok[..tlen], 10000000000, 2000000000, odcid);
+    var odcid: u8[20] = [0; 20];
+    let ok_args = silly_quic::QuicRetryVerifyArgs {
+        secret: secret,
+        version: 1,
+        peer: peer,
+        dcid: rscid,
+        token: tok[..tlen],
+        timeout_ns: 10000000000,
+        now_ns: 2000000000,
+    };
+    let ok = silly_quic::verify_retry_token(ok_args, odcid);
     assert(ok >= 0);
     p.token_accepted = true;
     p.token_rejected = false;
     p.addr_validated = true;
     p.last_action_ok = true;
-    format(output, "verify_retry_token\t{\"name\":\"verify_retry_token\",\"args\":[true,true,true,true,true,true]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "verify_retry_token\t{\"name\":\"verify_retry_token\",\"args\":[true,true,true,true,true,true]}\t",
+        snapshot(p),
+        "\n",
+    );
 }
 
 fn trace_amp_blocked(output: u8[>..]&, p: HandshakeProjection&) {
@@ -199,33 +305,61 @@ fn trace_amp_blocked(output: u8[>..]&, p: HandshakeProjection&) {
     if fault_is("exceed_amplification_limit") {
         p.amp_blocked = false;
     }
-    format(output, "send_unvalidated_bytes\t{\"name\":\"send_unvalidated_bytes\",\"args\":[4000]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "send_unvalidated_bytes\t{\"name\":\"send_unvalidated_bytes\",\"args\":[4000]}\t",
+        snapshot(p),
+        "\n",
+    );
 }
 
 fn trace_amp_and_bounds(output: u8[>..]&, p: HandshakeProjection&) {
     p.addr_validated = true;
     p.amp_blocked = false;
     p.last_action_ok = true;
-    format(output, "mark_addr_validated\t{\"name\":\"mark_addr_validated\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "mark_addr_validated\t{\"name\":\"mark_addr_validated\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
 
     for _ in 8 {
         assert(http3::h3_handshake_initial_pkt_allowed(p.initial_pkts, p.max_initial_pkts));
         p.initial_pkts += 1;
         p.last_action_ok = true;
-        format(output, "recv_handshake_initial_pkt\t{\"name\":\"recv_handshake_initial_pkt\",\"args\":[]}\t", snapshot(p), "\n");
+        format(
+            output,
+            "recv_handshake_initial_pkt\t{\"name\":\"recv_handshake_initial_pkt\",\"args\":[]}\t",
+            snapshot(p),
+            "\n",
+        );
     }
     assert(!http3::h3_handshake_initial_pkt_allowed(p.initial_pkts, p.max_initial_pkts));
     p.last_action_ok = false;
     if fault_is("ignore_initial_packet_cap") {
         p.last_action_ok = true;
     }
-    format(output, "recv_handshake_initial_pkt\t{\"name\":\"recv_handshake_initial_pkt\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "recv_handshake_initial_pkt\t{\"name\":\"recv_handshake_initial_pkt\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
+    trace_handshake_deadline_and_slots(output, p);
+}
 
+fn trace_handshake_deadline_and_slots(output: u8[>..]&, p: HandshakeProjection&) {
     assert(http3::h3_handshake_slot_available(p.active_handshakes, p.max_handshakes, 0, 16));
     p.active_handshakes += 1;
     p.conn_slot_allocated = true;
     p.last_action_ok = true;
-    format(output, "admit_handshake_slot\t{\"name\":\"admit_handshake_slot\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "admit_handshake_slot\t{\"name\":\"admit_handshake_slot\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
 
     let policy = http3::default_http3_handshake_policy();
     let deadline = http3::h3_handshake_effective_timeout_ms(policy, 30000, 100);
@@ -236,21 +370,40 @@ fn trace_amp_and_bounds(output: u8[>..]&, p: HandshakeProjection&) {
     if fault_is("ignore_handshake_timeout") {
         p.handshake_expired = false;
     }
-    format(output, "check_handshake_deadline\t{\"name\":\"check_handshake_deadline\",\"args\":[", deadline, ",", deadline, "]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "check_handshake_deadline\t{\"name\":\"check_handshake_deadline\",\"args\":[",
+        deadline,
+        ",",
+        deadline,
+        "]}\t",
+        snapshot(p),
+        "\n",
+    );
 
     for _ in 4 {
         assert(http3::h3_handshake_slot_available(p.active_handshakes, p.max_handshakes, 0, 16));
         p.active_handshakes += 1;
         p.conn_slot_allocated = true;
         p.last_action_ok = true;
-        format(output, "admit_handshake_slot\t{\"name\":\"admit_handshake_slot\",\"args\":[]}\t", snapshot(p), "\n");
+        format(
+            output,
+            "admit_handshake_slot\t{\"name\":\"admit_handshake_slot\",\"args\":[]}\t",
+            snapshot(p),
+            "\n",
+        );
     }
     assert(!http3::h3_handshake_slot_available(p.active_handshakes, p.max_handshakes, 4, 16));
     p.last_action_ok = false;
     if fault_is("exceed_handshake_slot_budget") {
         p.last_action_ok = true;
     }
-    format(output, "admit_handshake_slot\t{\"name\":\"admit_handshake_slot\",\"args\":[]}\t", snapshot(p), "\n");
+    format(
+        output,
+        "admit_handshake_slot\t{\"name\":\"admit_handshake_slot\",\"args\":[]}\t",
+        snapshot(p),
+        "\n",
+    );
 }
 
 fn trace() -> u8[>..] {

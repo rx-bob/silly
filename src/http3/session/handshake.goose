@@ -41,8 +41,18 @@ struct H3HandshakeState {
     completed: bool = false,
 }
 
+struct H3InitialProbe {
+    active_handshakes: i64,
+    active_conns: i64,
+    max_conns: i64,
+    is_initial: bool,
+    pkt_len: i64,
+    token_len: i64,
+}
+
 fn default_http3_handshake_policy() -> Http3HandshakePolicy {
-    return Http3HandshakePolicy {};
+    return Http3HandshakePolicy {
+    };
 }
 
 fn h3_handshake_policy_valid(p: Http3HandshakePolicy) -> bool {
@@ -79,32 +89,22 @@ fn h3_handshake_slot_available(
     return active_handshakes < max_handshakes && active_conns < max_conns;
 }
 
-fn h3_handshake_classify_initial(
-    policy: Http3HandshakePolicy,
-    now_ms: i64,
-    active_handshakes: i64,
-    active_conns: i64,
-    max_conns: i64,
-    is_initial: bool,
-    pkt_len: i64,
-    token_len: i64,
-) -> H3InitialAction {
-    let _ = now_ms;
-    if !is_initial || pkt_len < H3_MIN_INITIAL_PACKET_BYTES {
+fn h3_handshake_classify_initial(policy: Http3HandshakePolicy, probe: H3InitialProbe) -> H3InitialAction {
+    if !probe.is_initial || probe.pkt_len < H3_MIN_INITIAL_PACKET_BYTES {
         return H3InitialAction.DropInvalid;
     }
     if !h3_handshake_slot_available(
-        active_handshakes,
+        probe.active_handshakes,
         policy.max_concurrent_handshakes,
-        active_conns,
-        max_conns,
+        probe.active_conns,
+        probe.max_conns,
     ) {
         return H3InitialAction.DropBudget;
     }
     if !policy.retry_enabled {
         return H3InitialAction.AcceptDirect;
     }
-    if token_len <= 0 {
+    if probe.token_len <= 0 {
         return H3InitialAction.SendRetry;
     }
     return H3InitialAction.VerifyToken;

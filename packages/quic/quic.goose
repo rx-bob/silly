@@ -15,6 +15,35 @@ const QUIC_EV_STREAM_RESET: i64 = 4;
 const QUIC_EV_STOP_SENDING: i64 = 5;
 const QUIC_EV_CONN_CLOSE: i64 = 6;
 
+struct QuicAcceptArgs {
+    pkt: const u8[:],
+    peer: const u8[:],
+    local: const u8[:],
+    odcid: const u8[:],
+    retry_scid: const u8[:],
+    retry_verified: i64,
+    params_i64: i64[:],
+}
+
+struct QuicRetryGenArgs {
+    secret: const u8[:],
+    version: i64,
+    peer: const u8[:],
+    retry_scid: const u8[:],
+    odcid: const u8[:],
+    now_ns: i64,
+}
+
+struct QuicRetryVerifyArgs {
+    secret: const u8[:],
+    version: i64,
+    peer: const u8[:],
+    dcid: const u8[:],
+    token: const u8[:],
+    timeout_ns: i64,
+    now_ns: i64,
+}
+
 extern fn c_udp_open(addr: const u8[:]) -> i64 = "silly_quic_udp_open";
 
 extern fn c_udp_port(fd: i64) -> i64 = "silly_quic_udp_port";
@@ -31,17 +60,25 @@ extern fn c_engine_free(handle: i64) = "silly_quic_engine_free";
 
 extern fn c_engine_recv(handle: i64, pkt: const u8[:], peer: const u8[:],
     local: const u8[:]) -> i64 = "silly_quic_engine_recv";
+
 extern fn c_engine_recv_existing(handle: i64, pkt: const u8[:], peer: const u8[:],
     local: const u8[:]) -> i64 = "silly_quic_engine_recv_existing";
-extern fn c_engine_accept_conn(handle: i64, pkt: const u8[:], peer: const u8[:],
-    local: const u8[:], odcid: const u8[:], retry_scid: const u8[:],
-    retry_verified: i64, params_i64: i64[:]) -> i64 = "silly_quic_engine_accept_conn";
+
+extern fn c_engine_accept_conn(
+    handle: i64,
+    pkt: const u8[:],
+    peer: const u8[:],
+    local: const u8[:],
+    cids: const u8[:],
+    meta_i64: i64[:],
+) -> i64 = "silly_quic_engine_accept_conn";
 
 extern fn c_engine_write_pkt(handle: i64, conn_id: i64, out_pkt: u8[:]) -> i64 = "silly_quic_engine_write_pkt";
 
 extern fn c_engine_handle_expiry(handle: i64) -> i64 = "silly_quic_engine_handle_expiry";
 
 extern fn c_engine_conn_count(handle: i64) -> i64 = "silly_quic_engine_conn_count";
+
 extern fn c_engine_handshake_count(handle: i64) -> i64 = "silly_quic_engine_handshake_count";
 
 extern fn c_engine_open_uni_stream(handle: i64, conn_id: i64) -> i64 = "silly_quic_engine_open_uni_stream";
@@ -90,16 +127,38 @@ fn engine_recv(handle: i64, pkt: const u8[:], peer: const u8[:], local: const u8
 }
 
 fn engine_recv_existing(handle: i64, pkt: const u8[:], peer: const u8[:],
-                        local: const u8[:]) -> i64 {
-    return c_engine_recv_existing(handle, pkt, peer, local);
-}
+    local: const u8[:]) -> i64 {
+        return c_engine_recv_existing(handle, pkt, peer, local);
+    }
 
-fn engine_accept_conn(handle: i64, pkt: const u8[:], peer: const u8[:],
-                      local: const u8[:], odcid: const u8[:],
-                      retry_scid: const u8[:], retry_verified: i64,
-                      params_i64: i64[:]) -> i64 {
-    return c_engine_accept_conn(handle, pkt, peer, local, odcid, retry_scid,
-                                retry_verified, params_i64);
+fn engine_accept_conn(handle: i64, args: QuicAcceptArgs) -> i64 {
+    var cids: u8[40] = [0; 40];
+    let odcid_len = args.odcid.len;
+    let rscid_len = args.retry_scid.len;
+    if odcid_len + rscid_len > 40 {
+        return -22;
+    }
+    for i in odcid_len {
+        cids[i] = args.odcid[i];
+    }
+    for i in rscid_len {
+        cids[odcid_len + i] = args.retry_scid[i];
+    }
+    var meta_i64: i64[8] = [0; 8];
+    for i in 5 {
+        meta_i64[i] = args.params_i64[i];
+    }
+    meta_i64[5] = args.retry_verified;
+    meta_i64[6] = odcid_len;
+    meta_i64[7] = rscid_len;
+    return c_engine_accept_conn(
+        handle,
+        args.pkt,
+        args.peer,
+        args.local,
+        cids[..odcid_len + rscid_len],
+        meta_i64,
+    );
 }
 
 fn engine_write_pkt(handle: i64, conn_id: i64, out_pkt: u8[:]) -> i64 {
@@ -179,13 +238,23 @@ extern fn c_rand_bytes(out: u8[:]) -> i64 = "silly_quic_rand_bytes";
 extern fn c_decode_initial_hd(pkt: const u8[:], out_meta: i64[:], out_dcid: u8[:],
     out_scid: u8[:], out_token: u8[:]) -> i64 = "silly_quic_decode_initial_hd";
 
-extern fn c_generate_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
-    retry_scid: const u8[:], odcid: const u8[:], now_ns: i64,
-    out_token: u8[:]) -> i64 = "silly_quic_generate_retry_token";
+extern fn c_generate_retry_token(
+    secret: const u8[:],
+    peer: const u8[:],
+    retry_scid: const u8[:],
+    odcid: const u8[:],
+    meta_i64: i64[:],
+    out_token: u8[:],
+) -> i64 = "silly_quic_generate_retry_token";
 
-extern fn c_verify_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
-    dcid: const u8[:], token: const u8[:], timeout_ns: i64, now_ns: i64,
-    out_odcid: u8[:]) -> i64 = "silly_quic_verify_retry_token";
+extern fn c_verify_retry_token(
+    secret: const u8[:],
+    peer: const u8[:],
+    dcid: const u8[:],
+    token: const u8[:],
+    meta_i64: i64[:],
+    out_odcid: u8[:],
+) -> i64 = "silly_quic_verify_retry_token";
 
 extern fn c_write_retry(version: i64, dcid: const u8[:], scid: const u8[:],
     odcid: const u8[:], token: const u8[:], out_pkt: u8[:]) -> i64 = "silly_quic_write_retry";
@@ -200,20 +269,34 @@ fn rand_bytes(out: u8[:]) -> i64 {
 
 fn decode_initial_hd(pkt: const u8[:], out_meta: i64[:], out_dcid: u8[:],
     out_scid: u8[:], out_token: u8[:]) -> i64 {
-    return c_decode_initial_hd(pkt, out_meta, out_dcid, out_scid, out_token);
+        return c_decode_initial_hd(pkt, out_meta, out_dcid, out_scid, out_token);
+    }
+
+fn generate_retry_token(args: QuicRetryGenArgs, out_token: u8[:]) -> i64 {
+    var meta_i64: i64[2] = [args.version, args.now_ns];
+    return c_generate_retry_token(
+        args.secret,
+        args.peer,
+        args.retry_scid,
+        args.odcid,
+        meta_i64,
+        out_token,
+    );
 }
 
-fn generate_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
-    retry_scid: const u8[:], odcid: const u8[:], now_ns: i64, out_token: u8[:]) -> i64 {
-    return c_generate_retry_token(secret, version, peer, retry_scid, odcid, now_ns, out_token);
-}
-
-fn verify_retry_token(secret: const u8[:], version: i64, peer: const u8[:],
-    dcid: const u8[:], token: const u8[:], timeout_ns: i64, now_ns: i64, out_odcid: u8[:]) -> i64 {
-    return c_verify_retry_token(secret, version, peer, dcid, token, timeout_ns, now_ns, out_odcid);
+fn verify_retry_token(args: QuicRetryVerifyArgs, out_odcid: u8[:]) -> i64 {
+    var meta_i64: i64[3] = [args.version, args.timeout_ns, args.now_ns];
+    return c_verify_retry_token(
+        args.secret,
+        args.peer,
+        args.dcid,
+        args.token,
+        meta_i64,
+        out_odcid,
+    );
 }
 
 fn write_retry(version: i64, dcid: const u8[:], scid: const u8[:],
     odcid: const u8[:], token: const u8[:], out_pkt: u8[:]) -> i64 {
-    return c_write_retry(version, dcid, scid, odcid, token, out_pkt);
-}
+        return c_write_retry(version, dcid, scid, odcid, token, out_pkt);
+    }

@@ -1,8 +1,8 @@
 import observations from "../../observations";
+import quic from "../../../../packages/quic";
 import quill from "../../../../vendors/quill";
 import saul from "../../../../../saul.goose";
 import silly from "../../../../";
-import quic from "../../../../packages/quic";
 
 import std;
 

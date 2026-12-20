@@ -91,51 +91,58 @@ int64_t silly_quic_decode_initial_hd(QuicConstBytes pkt, QuicI64Slice out_meta,
     return QUIC_OK;
 }
 
-int64_t silly_quic_generate_retry_token(QuicConstBytes secret, int64_t version,
+int64_t silly_quic_generate_retry_token(QuicConstBytes secret,
                                         QuicConstBytes peer,
                                         QuicConstBytes retry_scid,
-                                        QuicConstBytes odcid, int64_t now_ns,
+                                        QuicConstBytes odcid,
+                                        QuicI64Slice meta_i64,
                                         QuicBytes out_token) {
-    if (!secret.data || secret.len <= 0 || !out_token.data ||
+    if (!secret.data || secret.len <= 0 || !meta_i64.data ||
+        meta_i64.len < 2 || !out_token.data ||
         out_token.len < (int64_t)NGTCP2_CRYPTO_MAX_RETRY_TOKENLEN2) {
         return QUIC_ERR_INVAL;
     }
     QuicSockAddr peer_sa;
-    ngtcp2_cid r_scid, o_cid;
+    ngtcp2_cid r_scid;
+    ngtcp2_cid o_cid;
     if (silly_quic_decode_addr(peer, &peer_sa) != 0 ||
         to_ngtcp2_cid(retry_scid, &r_scid) != 0 ||
         to_ngtcp2_cid(odcid, &o_cid) != 0) {
         return QUIC_ERR_INVAL;
     }
     ngtcp2_ssize n = ngtcp2_crypto_generate_retry_token2(
-        out_token.data, secret.data, (size_t)secret.len, (uint32_t)version,
-        (const ngtcp2_sockaddr *)&peer_sa.ss, (ngtcp2_socklen)peer_sa.len,
-        &r_scid, &o_cid, (ngtcp2_tstamp)now_ns);
+        out_token.data, secret.data, (size_t)secret.len,
+        (uint32_t)meta_i64.data[0], (const ngtcp2_sockaddr *)&peer_sa.ss,
+        (ngtcp2_socklen)peer_sa.len, &r_scid, &o_cid,
+        (ngtcp2_tstamp)meta_i64.data[1]);
     if (n < 0) {
         return QUIC_ERR_SYS;
     }
     return (int64_t)n;
 }
 
-int64_t silly_quic_verify_retry_token(QuicConstBytes secret, int64_t version,
+int64_t silly_quic_verify_retry_token(QuicConstBytes secret,
                                       QuicConstBytes peer, QuicConstBytes dcid,
-                                      QuicConstBytes token, int64_t timeout_ns,
-                                      int64_t now_ns, QuicBytes out_odcid) {
+                                      QuicConstBytes token,
+                                      QuicI64Slice meta_i64,
+                                      QuicBytes out_odcid) {
     if (!secret.data || secret.len <= 0 || !token.data || token.len <= 0 ||
-        !out_odcid.data || out_odcid.len < NGTCP2_MAX_CIDLEN) {
+        !meta_i64.data || meta_i64.len < 3 || !out_odcid.data ||
+        out_odcid.len < NGTCP2_MAX_CIDLEN) {
         return QUIC_ERR_INVAL;
     }
     QuicSockAddr peer_sa;
-    ngtcp2_cid d_cid, o_cid;
+    ngtcp2_cid d_cid;
+    ngtcp2_cid o_cid;
     if (silly_quic_decode_addr(peer, &peer_sa) != 0 ||
         to_ngtcp2_cid(dcid, &d_cid) != 0) {
         return QUIC_ERR_INVAL;
     }
     int rv = ngtcp2_crypto_verify_retry_token2(
         &o_cid, token.data, (size_t)token.len, secret.data, (size_t)secret.len,
-        (uint32_t)version, (const ngtcp2_sockaddr *)&peer_sa.ss,
-        (ngtcp2_socklen)peer_sa.len, &d_cid, (ngtcp2_duration)timeout_ns,
-        (ngtcp2_tstamp)now_ns);
+        (uint32_t)meta_i64.data[0], (const ngtcp2_sockaddr *)&peer_sa.ss,
+        (ngtcp2_socklen)peer_sa.len, &d_cid, (ngtcp2_duration)meta_i64.data[1],
+        (ngtcp2_tstamp)meta_i64.data[2]);
     if (rv != 0) {
         return (int64_t)rv;
     }
@@ -152,7 +159,9 @@ int64_t silly_quic_write_retry(int64_t version, QuicConstBytes dcid,
     if (!token.data || token.len <= 0 || !out_pkt.data || out_pkt.len <= 0) {
         return QUIC_ERR_INVAL;
     }
-    ngtcp2_cid d_cid, s_cid, o_cid;
+    ngtcp2_cid d_cid;
+    ngtcp2_cid s_cid;
+    ngtcp2_cid o_cid;
     if (to_ngtcp2_cid(dcid, &d_cid) != 0 ||
         to_ngtcp2_cid(scid, &s_cid) != 0 ||
         to_ngtcp2_cid(odcid, &o_cid) != 0) {

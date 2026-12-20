@@ -13,7 +13,8 @@ struct Http3ListenerConfig {
     idle_timeout_ms: i64 = 30000,
     graceful_shutdown_timeout_ms: i64 = 5000,
     advertise_alt_svc: bool = false,
-    handshake: Http3HandshakePolicy = Http3HandshakePolicy {},
+    handshake: Http3HandshakePolicy = Http3HandshakePolicy {
+    },
 }
 
 fn default_http3_listener_config() -> Http3ListenerConfig {
