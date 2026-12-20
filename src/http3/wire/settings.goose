@@ -38,14 +38,18 @@ fn push_varint(out: u8[..64]&, value: u64) {
     }
 }
 
-fn encode_local_settings(max_field_section_size: u64) -> u8[..64] {
+fn encode_local_settings_full(
+    max_field_section_size: u64,
+    qpack_max_table_capacity: u64,
+    qpack_blocked_streams: u64
+) -> u8[..64] {
     var payload: u8[..64] = [];
     push_varint(payload, SETTING_QPACK_MAX_TABLE_CAPACITY);
-    push_varint(payload, 0);
+    push_varint(payload, qpack_max_table_capacity);
     push_varint(payload, SETTING_MAX_FIELD_SECTION_SIZE);
     push_varint(payload, max_field_section_size);
     push_varint(payload, SETTING_QPACK_BLOCKED_STREAMS);
-    push_varint(payload, 0);
+    push_varint(payload, qpack_blocked_streams);
 
     var frame: u8[..64] = [];
     push_varint(frame, FRAME_SETTINGS);
@@ -54,6 +58,10 @@ fn encode_local_settings(max_field_section_size: u64) -> u8[..64] {
         frame.push(payload[i]);
     }
     return frame;
+}
+
+fn encode_local_settings(max_field_section_size: u64) -> u8[..64] {
+    return encode_local_settings_full(max_field_section_size, 0, 0);
 }
 
 fn settings_error(error_code: u64) -> SettingsDecodeResult {
