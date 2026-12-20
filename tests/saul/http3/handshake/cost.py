@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Baseline (0e48932) vs candidate (-O2) TCP, H3 GET, Retry flood RSS, idle CPU, and drain gates."""
 
+from __future__ import annotations
+
 import json
 import os
 import shutil
