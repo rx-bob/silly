@@ -158,3 +158,13 @@ fn provider_conn_addrs(v: QuicEngineVtable, conn_id: i64, out_peer: u8[:], out_l
     }
     return silly_quic::engine_conn_addrs(v.handle, conn_id, out_peer, out_local);
 }
+
+/// Return 1 when kernel reuseport load balancing is supported, 0 otherwise.
+fn provider_reuseport_lb_supported() -> i64 {
+    return silly_quic::reuseport_lb_supported();
+}
+
+/// Open a non-blocking UDP socket with kernel reuseport load balancing if supported.
+fn provider_udp_open_reuseport(addr: const u8[:]) -> i64 {
+    return silly_quic::udp_open_reuseport(addr);
+}

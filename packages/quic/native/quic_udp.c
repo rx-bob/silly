@@ -87,7 +87,24 @@ static int quic_configure_udp_fd(int fd, int family) {
     return QUIC_OK;
 }
 
-int64_t silly_quic_udp_open(QuicConstBytes addr_buf) {
+static int quic_enable_reuseport_lb(int fd) {
+#if defined(SO_REUSEPORT_LB)
+    int on = 1;
+    return setsockopt(fd, SOL_SOCKET, SO_REUSEPORT_LB, &on, sizeof(on)) < 0
+               ? QUIC_ERR_SYS
+               : QUIC_OK;
+#elif defined(__linux__) && defined(SO_REUSEPORT)
+    int on = 1;
+    return setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on)) < 0
+               ? QUIC_ERR_SYS
+               : QUIC_OK;
+#else
+    (void)fd;
+    return QUIC_ERR_SYS;
+#endif
+}
+
+static int64_t quic_udp_open_impl(QuicConstBytes addr_buf, int reuseport) {
     QuicSockAddr sa;
     if (quic_decode_addr(addr_buf.data, addr_buf.len, &sa) != QUIC_OK) {
         return QUIC_ERR_INVAL;
@@ -97,11 +114,28 @@ int64_t silly_quic_udp_open(QuicConstBytes addr_buf) {
         return QUIC_ERR_SYS;
     }
     if (quic_configure_udp_fd(fd, sa.ss.ss_family) != QUIC_OK ||
+        (reuseport && quic_enable_reuseport_lb(fd) != QUIC_OK) ||
         bind(fd, (struct sockaddr *)&sa.ss, sa.len) < 0) {
         close(fd);
         return QUIC_ERR_SYS;
     }
     return (int64_t)fd;
+}
+
+int64_t silly_quic_reuseport_lb_supported(void) {
+#if defined(__linux__) || defined(SO_REUSEPORT_LB)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+int64_t silly_quic_udp_open(QuicConstBytes addr_buf) {
+    return quic_udp_open_impl(addr_buf, 0);
+}
+
+int64_t silly_quic_udp_open_reuseport(QuicConstBytes addr_buf) {
+    return quic_udp_open_impl(addr_buf, 1);
 }
 
 int64_t silly_quic_udp_port(int64_t fd) {

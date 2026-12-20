@@ -124,8 +124,31 @@ fn test_concurrent_tcp_and_udp_same_port() {
     silly_transport::close(tcp.descriptor);
 }
 
+fn test_reuseport_lb_support_and_open() {
+    let supported = silly_quic::reuseport_lb_supported();
+    assert(supported == 0 || supported == 1);
+    var addr: u8[20] = [0; 20];
+    silly_quic::fill_loopback_v4(addr, 0);
+    if supported == 0 {
+        let fd = silly_quic::udp_open_reuseport(addr);
+        assert(fd == -1);
+        return;
+    }
+    let fd1 = silly_quic::udp_open_reuseport(addr);
+    assert(fd1 >= 0);
+    let port = silly_quic::udp_port(fd1);
+    assert(port > 0);
+    var addr2: u8[20] = [0; 20];
+    silly_quic::fill_loopback_v4(addr2, port as u16);
+    let fd2 = silly_quic::udp_open_reuseport(addr2);
+    assert(fd2 >= 0);
+    assert(silly_quic::udp_close(fd2) == silly_quic::OK);
+    assert(silly_quic::udp_close(fd1) == silly_quic::OK);
+}
+
 fn::main() {
     udp_shim_test::test_ipv4_roundtrip_and_wouldblock();
     udp_shim_test::test_ipv6_roundtrip_and_wouldblock();
     udp_shim_test::test_concurrent_tcp_and_udp_same_port();
+    udp_shim_test::test_reuseport_lb_support_and_open();
 }

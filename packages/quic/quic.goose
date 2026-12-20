@@ -47,6 +47,10 @@ struct QuicRetryVerifyArgs {
 
 extern fn c_udp_open(addr: const u8[:]) -> i64 = "silly_quic_udp_open";
 
+extern fn c_udp_open_reuseport(addr: const u8[:]) -> i64 = "silly_quic_udp_open_reuseport";
+
+extern fn c_reuseport_lb_supported() -> i64 = "silly_quic_reuseport_lb_supported";
+
 extern fn c_udp_port(fd: i64) -> i64 = "silly_quic_udp_port";
 
 extern fn c_udp_recv(fd: i64, buf: u8[:], peer: u8[:], local: u8[:]) -> i64 = "silly_quic_udp_recv";
@@ -120,6 +124,16 @@ extern fn c_engine_conn_addrs(
 
 fn udp_open(addr: const u8[:]) -> i64 {
     return c_udp_open(addr);
+}
+
+/// Open a non-blocking UDP socket with kernel reuseport load balancing if supported.
+fn udp_open_reuseport(addr: const u8[:]) -> i64 {
+    return c_udp_open_reuseport(addr);
+}
+
+/// Return 1 when kernel reuseport load balancing is supported, 0 otherwise.
+fn reuseport_lb_supported() -> i64 {
+    return c_reuseport_lb_supported();
 }
 
 fn udp_port(fd: i64) -> i64 {
