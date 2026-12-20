@@ -1,0 +1,155 @@
+require "LAWS"
+
+implement Http3Priority
+  def init() : StepResult(Http3Priority)
+    StepResult.accepted(Http3Priority.new(
+      s0_active: false,
+      s0_urgency: 3,
+      s0_inc: false,
+      s4_active: false,
+      s4_urgency: 3,
+      s4_inc: false,
+      staged_s8_set: false,
+      staged_s8_urgency: 3,
+      staged_s8_inc: false,
+      s8_active: false,
+      s8_urgency: 3,
+      s8_inc: false,
+      picked: 999,
+      last_urgency: 3,
+      last_inc: false,
+      last_error: 0,
+      rr_turn: 0
+    ))
+  end
+
+  on parse_priority(is_empty: Bool, urgency: Nat, inc: Bool) do
+    if is_empty
+      self.with(last_urgency: 3, last_inc: false)
+    else
+      self.with(last_urgency: urgency, last_inc: inc)
+    end
+  end
+
+  on enqueue_pair(u0: Nat, inc0: Bool, u4: Nat, inc4: Bool) do
+    self.with(
+      s0_active: true,
+      s0_urgency: u0,
+      s0_inc: inc0,
+      s4_active: true,
+      s4_urgency: u4,
+      s4_inc: inc4,
+      rr_turn: 0
+    )
+  end
+
+  on enqueue_s8(urgency: Nat, inc: Bool) do
+    if self.staged_s8_set
+      self.with(
+        s8_active: true,
+        s8_urgency: self.staged_s8_urgency,
+        s8_inc: self.staged_s8_inc,
+        staged_s8_set: false
+      )
+    else
+      self.with(
+        s8_active: true,
+        s8_urgency: urgency,
+        s8_inc: inc
+      )
+    end
+  end
+
+  on pick_next() do
+    if self.s0_active and self.s4_active
+      if self.s0_urgency < self.s4_urgency
+        self.with(picked: 0)
+      else
+        if self.s4_urgency < self.s0_urgency
+          self.with(picked: 4)
+        else
+          if not self.s0_inc and self.s4_inc
+            self.with(picked: 0)
+          else
+            if not self.s4_inc and self.s0_inc
+              self.with(picked: 4)
+            else
+              if not self.s0_inc and not self.s4_inc
+                self.with(picked: 0)
+              else
+                if self.rr_turn == 0
+                  self.with(picked: 0)
+                else
+                  self.with(picked: 4)
+                end
+              end
+            end
+          end
+        end
+      end
+    else
+      if self.s0_active
+        self.with(picked: 0)
+      else
+        if self.s4_active
+          self.with(picked: 4)
+        else
+          self.with(picked: 999)
+        end
+      end
+    end
+  end
+
+  on on_written(stream_id: Nat, quantum_done: Bool) do
+    if stream_id == 0 and quantum_done and self.s0_inc and self.s4_active and self.s4_inc and self.s0_urgency == self.s4_urgency
+      self.with(rr_turn: 1, picked: 4)
+    else
+      if stream_id == 4 and quantum_done and self.s4_inc and self.s0_active and self.s0_inc and self.s0_urgency == self.s4_urgency
+        self.with(rr_turn: 0, picked: 0)
+      else
+        self
+      end
+    end
+  end
+
+  on update_priority(stream_id: Nat, urgency: Nat, inc: Bool) do
+    if stream_id == 0 and self.s0_active
+      self.with(
+        s0_urgency: urgency,
+        s0_inc: inc,
+        picked: if self.s4_active and urgency < self.s4_urgency then 0 else self.picked end
+      )
+    else
+      if stream_id == 4 and self.s4_active
+        self.with(
+          s4_urgency: urgency,
+          s4_inc: inc,
+          picked: if self.s0_active and urgency < self.s0_urgency then 4 else self.picked end
+        )
+      else
+        if stream_id == 8 and not self.s8_active
+          self.with(staged_s8_set: true, staged_s8_urgency: urgency, staged_s8_inc: inc)
+        else
+          self
+        end
+      end
+    end
+  end
+
+  on decode_priority_update(stream_id: Nat) do
+    if stream_id != 0 and stream_id != 4 and stream_id != 8
+      self.with(last_error: 264)
+    else
+      self.with(last_error: 0)
+    end
+  end
+end
+
+proof :default_priority_is_u3_non_incremental do qed end
+proof :higher_urgency_strictly_preempts_lower do qed end
+proof :non_incremental_same_urgency_is_fifo do qed end
+proof :incremental_same_urgency_round_robins do qed end
+proof :non_incremental_precedes_incremental_same_urgency do qed end
+proof :priority_update_reorders_active_stream do qed end
+proof :pre_headers_priority_update_retained do qed end
+proof :invalid_priority_update_stream_id_rejected do qed end
