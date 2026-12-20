@@ -1,0 +1,136 @@
+# HTTP/3 Connection Migration, Anti-Amplification, and Key Update Contract.
+# Trust assumptions:
+# - QUIC 1-RTT packet protection and path validation (PATH_CHALLENGE/PATH_RESPONSE) are enforced by ngtcp2.
+# - Peer and local endpoint addresses are represented as abstract Nat path IDs (1 = initial/active, 2 = candidate).
+# - Anti-amplification limit amp_limit (3x) is enforced on unvalidated candidate paths before validation completes.
+machine Http3Migration
+  field handshake_completed: Bool
+  field active_migration: Bool
+  field active_path: Nat
+  field probing_active: Bool
+  field candidate_path: Nat
+  field probe_bytes_recv: Nat
+  field probe_bytes_sent: Nat
+  field amp_limit: Nat
+  field last_action: Nat
+  field key_phase: Nat
+  field packets_in_phase: Nat
+  field key_update_threshold: Nat
+  field update_pending: Bool
+  field updates_completed: Nat
+  field migrations_completed: Nat
+  field failed_validations: Nat
+
+  init()
+  action on_handshake_complete()
+  action set_active_migration(enabled: Bool)
+  action on_recv_path(path_id: Nat, pkt_len: Nat)
+  action on_probe_sent(desired_len: Nat)
+  action on_validation_result(success: Bool, validated_path: Nat)
+  action on_1rtt_sent()
+  action on_phase_flipped(new_phase: Nat)
+
+  law :no_migration_before_handshake_complete do
+    case Http3Migration.new(
+      handshake_completed: false, active_migration: true, active_path: 1,
+      probing_active: false, candidate_path: 0, probe_bytes_recv: 0,
+      probe_bytes_sent: 0, amp_limit: 3, last_action: 0, key_phase: 0,
+      packets_in_phase: 0, key_update_threshold: 12, update_pending: false,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_recv_path(2, 1200)
+    when StepResult.accepted(n) then n.active_path == 1 and not n.probing_active and n.last_action == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :disabled_migration_keeps_active_path do
+    case Http3Migration.new(
+      handshake_completed: true, active_migration: false, active_path: 1,
+      probing_active: false, candidate_path: 0, probe_bytes_recv: 0,
+      probe_bytes_sent: 0, amp_limit: 3, last_action: 0, key_phase: 0,
+      packets_in_phase: 0, key_update_threshold: 12, update_pending: false,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_recv_path(2, 1200)
+    when StepResult.accepted(n) then n.active_path == 1 and not n.probing_active and n.last_action == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :new_path_triggers_validation_without_premature_switch do
+    case Http3Migration.new(
+      handshake_completed: true, active_migration: true, active_path: 1,
+      probing_active: false, candidate_path: 0, probe_bytes_recv: 0,
+      probe_bytes_sent: 0, amp_limit: 3, last_action: 0, key_phase: 0,
+      packets_in_phase: 0, key_update_threshold: 12, update_pending: false,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_recv_path(2, 1200)
+    when StepResult.accepted(n) then n.active_path == 1 and n.probing_active and n.candidate_path == 2 and n.last_action == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unvalidated_path_anti_amplification_capped do
+    case Http3Migration.new(
+      handshake_completed: true, active_migration: true, active_path: 1,
+      probing_active: true, candidate_path: 2, probe_bytes_recv: 100,
+      probe_bytes_sent: 0, amp_limit: 3, last_action: 1, key_phase: 0,
+      packets_in_phase: 0, key_update_threshold: 12, update_pending: false,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_probe_sent(1000)
+    when StepResult.accepted(n) then n.probe_bytes_sent <= n.amp_limit * n.probe_bytes_recv
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :path_validation_success_commits_new_path do
+    case Http3Migration.new(
+      handshake_completed: true, active_migration: true, active_path: 1,
+      probing_active: true, candidate_path: 2, probe_bytes_recv: 1200,
+      probe_bytes_sent: 128, amp_limit: 3, last_action: 1, key_phase: 0,
+      packets_in_phase: 0, key_update_threshold: 12, update_pending: false,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_validation_result(true, 2)
+    when StepResult.accepted(n) then n.active_path == 2 and not n.probing_active and n.migrations_completed == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :path_validation_failure_preserves_fallback_path do
+    case Http3Migration.new(
+      handshake_completed: true, active_migration: true, active_path: 1,
+      probing_active: true, candidate_path: 2, probe_bytes_recv: 1200,
+      probe_bytes_sent: 3600, amp_limit: 3, last_action: 1, key_phase: 0,
+      packets_in_phase: 0, key_update_threshold: 12, update_pending: false,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_validation_result(false, 2)
+    when StepResult.accepted(n) then n.active_path == 1 and not n.probing_active and n.failed_validations == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :key_update_threshold_triggers_once_until_confirmed do
+    case Http3Migration.new(
+      handshake_completed: true, active_migration: true, active_path: 1,
+      probing_active: false, candidate_path: 0, probe_bytes_recv: 0,
+      probe_bytes_sent: 0, amp_limit: 3, last_action: 0, key_phase: 0,
+      packets_in_phase: 11, key_update_threshold: 12, update_pending: false,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_1rtt_sent()
+    when StepResult.accepted(n) then n.update_pending and n.packets_in_phase == 12
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :peer_key_update_flips_phase_cleanly do
+    case Http3Migration.new(
+      handshake_completed: true, active_migration: true, active_path: 1,
+      probing_active: false, candidate_path: 0, probe_bytes_recv: 0,
+      probe_bytes_sent: 0, amp_limit: 3, last_action: 0, key_phase: 0,
+      packets_in_phase: 12, key_update_threshold: 12, update_pending: true,
+      updates_completed: 0, migrations_completed: 0, failed_validations: 0
+    ).on_phase_flipped(1)
+    when StepResult.accepted(n) then n.key_phase == 1 and not n.update_pending and n.packets_in_phase == 0 and n.updates_completed == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+end

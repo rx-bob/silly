@@ -1,0 +1,125 @@
+require "LAWS"
+
+# Proof for Http3Migration contract.
+implement Http3Migration
+  def init() : StepResult(Http3Migration)
+    StepResult.accepted(Http3Migration.new(
+      handshake_completed: false,
+      active_migration: true,
+      active_path: 1,
+      probing_active: false,
+      candidate_path: 0,
+      probe_bytes_recv: 0,
+      probe_bytes_sent: 0,
+      amp_limit: 3,
+      last_action: 0,
+      key_phase: 0,
+      packets_in_phase: 0,
+      key_update_threshold: 2,
+      update_pending: false,
+      updates_completed: 0,
+      migrations_completed: 0,
+      failed_validations: 0
+    ))
+  end
+
+  on on_handshake_complete() do
+    self.with(handshake_completed: true)
+  end
+
+  on set_active_migration(enabled: Bool) do
+    self.with(active_migration: enabled)
+  end
+
+  on on_recv_path(path_id: Nat, pkt_len: Nat) do
+    if path_id == self.active_path
+      self.with(last_action: 0)
+    elsif not self.handshake_completed
+      self.with(last_action: 2)
+    elsif not self.active_migration
+      self.with(last_action: 3)
+    elsif self.probing_active and self.candidate_path == path_id
+      self.with(last_action: 1, probe_bytes_recv: self.probe_bytes_recv + pkt_len)
+    else
+      self.with(
+        last_action: 1,
+        probing_active: true,
+        candidate_path: path_id,
+        probe_bytes_recv: pkt_len,
+        probe_bytes_sent: 0
+      )
+    end
+  end
+
+  on on_probe_sent(desired_len: Nat) do
+    if not self.probing_active
+      self
+    else
+      if self.probe_bytes_sent >= self.amp_limit * self.probe_bytes_recv
+        self
+      else
+        if desired_len > (self.amp_limit * self.probe_bytes_recv - self.probe_bytes_sent)
+          self.with(probe_bytes_sent: self.amp_limit * self.probe_bytes_recv)
+        else
+          self.with(probe_bytes_sent: self.probe_bytes_sent + desired_len)
+        end
+      end
+    end
+  end
+
+  on on_validation_result(success: Bool, validated_path: Nat) do
+    if success
+      self.with(
+        probing_active: false,
+        candidate_path: 0,
+        probe_bytes_recv: 0,
+        probe_bytes_sent: 0,
+        active_path: validated_path,
+        migrations_completed: self.migrations_completed + 1
+      )
+    else
+      self.with(
+        probing_active: false,
+        candidate_path: 0,
+        probe_bytes_recv: 0,
+        probe_bytes_sent: 0,
+        failed_validations: self.failed_validations + 1
+      )
+    end
+  end
+
+  on on_1rtt_sent() do
+    if self.handshake_completed and self.key_update_threshold > 0 and not self.update_pending and (self.packets_in_phase + 1) >= self.key_update_threshold
+      self.with(packets_in_phase: self.packets_in_phase + 1, update_pending: true)
+    else
+      self.with(packets_in_phase: self.packets_in_phase + 1)
+    end
+  end
+
+  on on_phase_flipped(new_phase: Nat) do
+    if new_phase == 0
+      self.with(
+        key_phase: 0,
+        packets_in_phase: 0,
+        update_pending: false,
+        updates_completed: self.updates_completed + 1
+      )
+    else
+      self.with(
+        key_phase: 1,
+        packets_in_phase: 0,
+        update_pending: false,
+        updates_completed: self.updates_completed + 1
+      )
+    end
+  end
+end
+
+proof :no_migration_before_handshake_complete do qed end
+proof :disabled_migration_keeps_active_path do qed end
+proof :new_path_triggers_validation_without_premature_switch do qed end
+proof :unvalidated_path_anti_amplification_capped do qed end
+proof :path_validation_success_commits_new_path do qed end
+proof :path_validation_failure_preserves_fallback_path do qed end
+proof :key_update_threshold_triggers_once_until_confirmed do qed end
+proof :peer_key_update_flips_phase_cleanly do qed end
