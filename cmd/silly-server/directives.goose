@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[74] = [
+const DIRECTIVES: DirectiveEntry[77] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -110,6 +110,16 @@ const DIRECTIVES: DirectiveEntry[74] = [
         shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
+        name: "http3-active-migration",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-allow-early-data",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
         name: "http3-alt-svc",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
@@ -136,6 +146,11 @@ const DIRECTIVES: DirectiveEntry[74] = [
     },
     DirectiveEntry {
         name: "http3-input-window-size",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "http3-key-update-packets",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

@@ -151,7 +151,10 @@ fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: Config
     if !read_http3_qpack_settings(doc, http3, result) {
         return false;
     }
-    return read_http3_handshake_settings(doc, http3, result);
+    if !read_http3_handshake_settings(doc, http3, result) {
+        return false;
+    }
+    return read_http3_resumption_migration_settings(doc, http3, result);
 }
 
 fn read_http3_flow_control_settings(doc: YamlDocument&, http3: Http3Settings&,
@@ -253,6 +256,35 @@ fn read_http3_handshake_settings(doc: YamlDocument&, http3: Http3Settings&,
         };
         return read_http3_bounded(doc, retry_lifetime_spec, http3.retry_token_lifetime_ms,
             http3.retry_token_lifetime_mark, result);
+    }
+
+fn read_http3_resumption_migration_settings(doc: YamlDocument&, http3: Http3Settings&,
+    result: ConfigResult&) -> bool {
+        let unused_explicit: bool = false;
+        let early_data_spec = Http3FlagSpec {
+            name: "http3-allow-early-data",
+            msg: "http3-allow-early-data requires ON or OFF",
+        };
+        if !read_http3_flag(doc, early_data_spec, http3.allow_early_data, unused_explicit,
+            http3.allow_early_data_mark, result) {
+                return false;
+            }
+        let migration_spec = Http3FlagSpec {
+            name: "http3-active-migration",
+            msg: "http3-active-migration requires ON or OFF",
+        };
+        if !read_http3_flag(doc, migration_spec, http3.active_migration, unused_explicit,
+            http3.active_migration_mark, result) {
+                return false;
+            }
+        let key_update_spec = Http3BoundedSpec {
+            name: "http3-key-update-packets",
+            min_val: 0,
+            max_val: 100000000,
+            msg: "http3-key-update-packets requires an integer from 0 through 100000000",
+        };
+        return read_http3_bounded(doc, key_update_spec, http3.key_update_packets,
+            http3.key_update_packets_mark, result);
     }
 
 fn h3_capture_docroot(dst: u8[..256]&, src: const u8[:]) {
