@@ -69,6 +69,14 @@ fn provider_write_stream(v: QuicEngineVtable, conn_id: i64, stream_id: i64, data
         return silly_quic::engine_write_stream(v.handle, conn_id, stream_id, data, fin, out_pkt);
     }
 
+fn provider_write_stream_chunk(v: QuicEngineVtable, conn_id: i64, stream_id: i64, data: const u8[:],
+    fin: i64, out_pkt: u8[:], out_meta: i64[:]) -> i64 {
+        if v.handle == 0 {
+            return -22;
+        }
+        return silly_quic::engine_write_stream_chunk(v.handle, conn_id, stream_id, data, fin, out_pkt, out_meta);
+    }
+
 fn provider_shutdown_stream(v: QuicEngineVtable, conn_id: i64, stream_id: i64, app_error_code: i64) -> i64 {
     if v.handle == 0 {
         return -22;
