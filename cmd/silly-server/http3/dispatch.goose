@@ -194,11 +194,13 @@ fn h3_dispatch_pending(table: H3ConnTable&, slot_idx: i64, target: H3DispatchTar
 /// Send an HTTP/3 response for a completed stream using h3_encode_response_frames.
 /// Handle QUIC_EV_STREAM_RESET or QUIC_EV_STOP_SENDING for an existing stream.
 fn h3_handle_stream_reset(table: H3ConnTable&, slot_idx: i64,
-    target: H3DispatchTarget, stream_id: i64, qdec: http3_qpack::QpackDecoder&) {
+    target: H3DispatchTarget, stream_id: i64, qdec: http3_qpack::QpackDecoder&,
+    sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&) {
         let key = h3_conn_lookup_stream(table, slot_idx, stream_id);
         if key.slot < 0 {
             return;
         }
+        h3_sched_clear_stream(sched_rt, sched, table.slots[slot_idx].conn_id, stream_id);
         var dec_instr: u8[>..] = [];
         http3_qpack::qpack_decoder_cancel_stream(qdec, stream_id, dec_instr);
         if dec_instr.len > 0 {
@@ -302,7 +304,9 @@ fn h3_consume_and_grant_bidi(table: H3ConnTable&, slot_idx: i64, key: http3::H3S
 /// Decode bidirectional stream frames, enforce admission/credit, and send response on FIN.
 fn h3_dispatch_bidi_stream(table: H3ConnTable&, slot_idx: i64, target: H3DispatchTarget,
     ev_type: i64, stream_id: i64, data: const u8[:],
-    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&) {
+    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, docroot_fd: i64, docroot_path: const u8[:]) {
         var key = h3_conn_lookup_stream(table, slot_idx, stream_id);
         if key.slot < 0 {
             if http3::h3_drain_should_reject(table.slots[slot_idx].drain, stream_id) {
@@ -357,10 +361,10 @@ fn h3_dispatch_bidi_stream(table: H3ConnTable&, slot_idx: i64, target: H3Dispatc
         if ev_type == silly_quic::QUIC_EV_STREAM_FIN && table.slots[slot_idx].active {
             table.stream_slots[key.slot].fin_received = true;
             if !table.stream_slots[key.slot].qpack_blocked {
-                h3_send_slot_response(table, slot_idx, key, target, stream_id);
-                h3_slot_release_permits(table, slot_idx, key);
-                h3_conn_close_stream(table, key);
-                h3_dispatch_pending(table, slot_idx, target);
+                h3_stage_response(
+                    sched_rt, sched, table, slot_idx, key, target.provider, target.udp_fd, stream_id,
+                    docroot_fd, docroot_path, "", qenc, qenc_t, http3_wire::H3Priority {
+                    });
             }
         }
     }
@@ -382,6 +386,10 @@ fn h3_dispatch_stream_event(
     qdec_t: http3_qpack::QpackDynamicTable&,
     qenc: http3_qpack::QpackEncoder&,
     qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
+    docroot_fd: i64,
+    docroot_path: const u8[:],
 ) {
     let slot_idx = h3_conn_table_find(table, conn_id);
     if slot_idx < 0 {
@@ -391,17 +399,19 @@ fn h3_dispatch_stream_event(
     if http3::h3_is_client_unidi_stream(event.stream_id) {
         h3_dispatch_unidi_event(
             table, slot_idx, target.provider, target.udp_fd,
-            event.ev_type, event.stream_id, event.data, qdec, qdec_t, qenc, qenc_t);
+            event.ev_type, event.stream_id, event.data, qdec, qdec_t, qenc, qenc_t,
+            sched_rt, sched, docroot_fd, docroot_path);
         return;
     }
     if event.ev_type == silly_quic::QUIC_EV_STREAM_RESET
         || event.ev_type == silly_quic::QUIC_EV_STOP_SENDING {
-            h3_handle_stream_reset(table, slot_idx, target, event.stream_id, qdec);
+            h3_handle_stream_reset(table, slot_idx, target, event.stream_id, qdec, sched_rt, sched);
             return;
     }
     if http3::h3_is_client_bidi_stream(event.stream_id) {
         h3_dispatch_bidi_stream(
-            table, slot_idx, target, event.ev_type, event.stream_id, event.data, qdec, qdec_t);
+            table, slot_idx, target, event.ev_type, event.stream_id, event.data,
+            qdec, qdec_t, qenc, qenc_t, sched_rt, sched, docroot_fd, docroot_path);
     }
 }
 

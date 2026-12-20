@@ -87,7 +87,9 @@ fn h3_clear_blocked_headers(table: H3ConnTable&, stream_slot: i64) {
 /// Re-decode any QPACK-blocked streams whose required insert count is now satisfied.
 fn h3_try_unblock_qpack_streams(table: H3ConnTable&, slot_idx: i64,
     provider: silly_quic_provider::QuicEngineVtable, udp_fd: i64,
-    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&) {
+    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, docroot_fd: i64, docroot_path: const u8[:]) {
     var pkt_buf: u8[2048] = [0; 2048];
     let conn_id = table.slots[slot_idx].conn_id;
     let max_size = table.slots[slot_idx].field_section_max as i64;
@@ -137,10 +139,10 @@ fn h3_try_unblock_qpack_streams(table: H3ConnTable&, slot_idx: i64,
             h3_flush_uni_stream(ct, conn_id, table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
         }
         if table.stream_slots[i].fin_received && table.slots[slot_idx].active {
-            h3_send_slot_response(table, slot_idx, key, ct, st.stream_id);
-            h3_slot_release_permits(table, slot_idx, key);
-            h3_conn_close_stream(table, key);
-            h3_dispatch_pending(table, slot_idx, ct);
+            h3_stage_response(
+                sched_rt, sched, table, slot_idx, key, provider, udp_fd, st.stream_id,
+                docroot_fd, docroot_path, "", qenc, qenc_t, http3_wire::H3Priority {
+                });
         }
     }
 }
@@ -149,7 +151,8 @@ fn h3_try_unblock_qpack_streams(table: H3ConnTable&, slot_idx: i64,
 fn h3_process_control_chunk(table: H3ConnTable&, slot_idx: i64,
     provider: silly_quic_provider::QuicEngineVtable, udp_fd: i64,
     chunk: const u8[:],
-    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&) {
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    sched: http3::H3PriorityScheduler&) {
         var pkt_buf: u8[2048] = [0; 2048];
         let ct = H3DispatchTarget {
             provider: provider,
@@ -174,6 +177,10 @@ fn h3_process_control_chunk(table: H3ConnTable&, slot_idx: i64,
                 if !cres.ok {
                     h3_close_with_err(table, slot_idx, ct, cres.error_code);
                     return;
+                }
+                if cres.has_priority_update {
+                    http3::h3_sched_update_priority(
+                        sched, cres.priority_stream_id as i64, cres.priority);
                 }
                 if st.header.kind == http3_wire::FRAME_SETTINGS {
                     let p_cap = table.slots[slot_idx].control.peer_settings.qpack_max_table_capacity as i64;
@@ -232,7 +239,9 @@ fn h3_resolve_peer_uni_type(table: H3ConnTable&, slot_idx: i64, target: H3Dispat
 fn h3_feed_qpack_enc_stream(table: H3ConnTable&, slot_idx: i64,
     provider: silly_quic_provider::QuicEngineVtable, udp_fd: i64,
     stream_id: i64, chunk: const u8[:],
-    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&) {
+    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, docroot_fd: i64, docroot_path: const u8[:]) {
         var pkt_buf: u8[2048] = [0; 2048];
         let conn_id = table.slots[slot_idx].conn_id;
         var dec_instr: u8[>..] = [];
@@ -253,7 +262,9 @@ fn h3_feed_qpack_enc_stream(table: H3ConnTable&, slot_idx: i64,
         }
         let _ = silly_quic_provider::provider_extend_stream_credit(
             provider, conn_id, stream_id, chunk.len, chunk.len);
-        h3_try_unblock_qpack_streams(table, slot_idx, provider, udp_fd, qdec, qdec_t);
+        h3_try_unblock_qpack_streams(
+            table, slot_idx, provider, udp_fd, qdec, qdec_t,
+            qenc, qenc_t, sched_rt, sched, docroot_fd, docroot_path);
     }
 
 /// Dispatch incoming unidirectional stream events (control, QPACK encoder, QPACK decoder).
@@ -261,7 +272,8 @@ fn h3_dispatch_unidi_event(table: H3ConnTable&, slot_idx: i64,
     provider: silly_quic_provider::QuicEngineVtable, udp_fd: i64,
     ev_type: i64, stream_id: i64, data: const u8[:],
     qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
-    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&) {
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, docroot_fd: i64, docroot_path: const u8[:]) {
         var stype: u64 = 0;
         var off: i64 = 0;
         var pkt_buf: u8[2048] = [0; 2048];
@@ -288,10 +300,11 @@ fn h3_dispatch_unidi_event(table: H3ConnTable&, slot_idx: i64,
         }
         let conn_id = table.slots[slot_idx].conn_id;
         if stype == 0x00 {
-            h3_process_control_chunk(table, slot_idx, provider, udp_fd, chunk, qenc, qenc_t);
+            h3_process_control_chunk(table, slot_idx, provider, udp_fd, chunk, qenc, qenc_t, sched);
         } else if stype == 0x02 {
             h3_feed_qpack_enc_stream(
-                table, slot_idx, provider, udp_fd, stream_id, chunk, qdec, qdec_t);
+                table, slot_idx, provider, udp_fd, stream_id, chunk, qdec, qdec_t,
+                qenc, qenc_t, sched_rt, sched, docroot_fd, docroot_path);
         } else if stype == 0x03 {
             let status = http3_qpack::qpack_encoder_feed_decoder_stream(qenc, qenc_t, chunk);
             if status != http3_qpack::QpackStatus.Ok {

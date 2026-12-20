@@ -1,0 +1,281 @@
+namespace standalone;
+
+let H3_MAX_BODY_BYTES: i64 = 65536;
+let H3_DEFAULT_BODY_BYTES: i64 = 1024;
+let H3_PUMP_MAX_PKTS: i64 = 16;
+let H3_SCHED_QUANTUM: i64 = 4096;
+
+struct H3ResponseBuf {
+    active: bool = false,
+    conn_id: i64 = 0,
+    stream_id: i64 = 0,
+    key: http3::H3StreamKey = http3::H3StreamKey {
+        slot: -1,
+        slot_generation: 0,
+    },
+    offset: i64 = 0,
+    len: i64 = 0,
+    data: u8[65792] = [0; 65792],
+}
+
+root struct H3SchedRuntime {
+    bufs: H3ResponseBuf[>..] = [],
+}
+
+fn h3_path_has_dotdot(path: const u8[:]) -> bool {
+    var i: i64 = 0;
+    while i < path.len {
+        if path[i] == '.' && i + 1 < path.len && path[i + 1] == '.' {
+            let prev_ok = i == 0 || path[i - 1] == '/';
+            let next_ok = i + 2 == path.len || path[i + 2] == '/';
+            if prev_ok && next_ok {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn h3_find_response_buf(rt: H3SchedRuntime&, conn_id: i64, stream_id: i64) -> i64 {
+    for i in rt.bufs.len {
+        if rt.bufs[i].active && rt.bufs[i].conn_id == conn_id && rt.bufs[i].stream_id == stream_id {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn h3_alloc_response_buf(rt: H3SchedRuntime&) -> i64 {
+    for i in rt.bufs.len {
+        if !rt.bufs[i].active {
+            return i;
+        }
+    }
+    rt.bufs.push(H3ResponseBuf {
+    });
+    return rt.bufs.len - 1;
+}
+
+fn h3_append_frame(buf: H3ResponseBuf&, kind: u64, payload: const u8[:]) {
+    let kbytes = http3_wire::encode_varint_bytes(kind);
+    let lbytes = http3_wire::encode_varint_bytes(payload.len as u64);
+    for i in kbytes.len {
+        if buf.len < buf.data.len {
+            buf.data[buf.len] = kbytes[i];
+            buf.len = buf.len + 1;
+        }
+    }
+    for i in lbytes.len {
+        if buf.len < buf.data.len {
+            buf.data[buf.len] = lbytes[i];
+            buf.len = buf.len + 1;
+        }
+    }
+    for i in payload.len {
+        if buf.len < buf.data.len {
+            buf.data[buf.len] = payload[i];
+            buf.len = buf.len + 1;
+        }
+    }
+}
+
+fn h3_qpack_add_field(sec: http3_qpack::QpackFieldSection&, name: const u8[:], value: const u8[:]) {
+    let noff = sec.buf.len;
+    for i in name.len {
+        sec.buf.push(name[i]);
+    }
+    let voff = sec.buf.len;
+    for i in value.len {
+        sec.buf.push(value[i]);
+    }
+    sec.fields.push(http3_qpack::QpackFieldSpan {
+        name_off: noff,
+        name_len: name.len,
+        value_off: voff,
+        value_len: value.len,
+    });
+}
+
+fn h3_format_i64(val: i64, out: u8[>..]&) {
+    if val == 0 {
+        out.push('0');
+        return;
+    }
+    var tmp: u8[>..] = [];
+    var n = val;
+    while n > 0 {
+        tmp.push(('0' + (n % 10)) as u8);
+        n = n / 10;
+    }
+    var i = tmp.len - 1;
+    while i >= 0 {
+        out.push(tmp[i]);
+        i = i - 1;
+    }
+}
+
+fn h3_stage_response(
+    rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
+    table: H3ConnTable&,
+    slot_idx: i64,
+    key: http3::H3StreamKey,
+    provider: silly_quic_provider::QuicEngineVtable,
+    udp_fd: i64,
+    stream_id: i64,
+    docroot_fd: i64,
+    docroot_path: const u8[:],
+    req_path: const u8[:],
+    qenc: http3_qpack::QpackEncoder&,
+    qenc_t: http3_qpack::QpackDynamicTable&,
+    header_pri: http3_wire::H3Priority,
+) {
+    let conn_id = table.slots[slot_idx].conn_id;
+    let is_head = table.stream_slots[key.slot].is_head;
+    var body_buf: u8[>..] = [];
+    var has_file_body = false;
+    if !is_head && docroot_path.len > 0 && req_path.len > 1 && req_path[0] == '/' && !h3_path_has_dotdot(req_path) {
+        var full_path: u8[>..] = [];
+        for i in docroot_path.len {
+            full_path.push(docroot_path[i]);
+        }
+        for i in req_path.len {
+            full_path.push(req_path[i]);
+        }
+        let count = read_file(full_path, 0, H3_MAX_BODY_BYTES, body_buf);
+        if count >= 0 {
+            has_file_body = true;
+        }
+    }
+    let _ = docroot_fd;
+    let body_len: i64 = if is_head {
+        0
+    } else if has_file_body {
+        body_buf.len
+    } else {
+        H3_DEFAULT_BODY_BYTES
+    };
+    var hdrs = http3_qpack::qpack_field_section_init(16384);
+    h3_qpack_add_field(hdrs, "server", "silly");
+    h3_qpack_add_field(hdrs, "content-type", "application/octet-stream");
+    var cl_buf: u8[>..] = [];
+    h3_format_i64(body_len, cl_buf);
+    h3_qpack_add_field(hdrs, "content-length", cl_buf[..]);
+    var enc_instr: u8[>..] = [];
+    var qpack_section: u8[>..] = [];
+    let _ = http3_qpack::qpack_encoder_encode_response(
+        qenc, qenc_t, stream_id, 200, hdrs, enc_instr, qpack_section);
+    if enc_instr.len > 0 {
+        var pkt_buf: u8[2048] = [0; 2048];
+        let ct = H3DispatchTarget {
+            provider: provider,
+            udp_fd: udp_fd,
+            peer: table.slots[slot_idx].peer,
+            local: table.slots[slot_idx].local,
+            out_pkt: pkt_buf,
+        };
+        h3_flush_uni_stream(ct, conn_id, table.slots[slot_idx].qpack_enc_stream_id, enc_instr);
+    }
+    let idx = h3_alloc_response_buf(rt);
+    rt.bufs[idx].active = true;
+    rt.bufs[idx].conn_id = conn_id;
+    rt.bufs[idx].stream_id = stream_id;
+    rt.bufs[idx].key = key;
+    rt.bufs[idx].offset = 0;
+    rt.bufs[idx].len = 0;
+    h3_append_frame(rt.bufs[idx], http3_wire::FRAME_HEADERS, qpack_section[..]);
+    if !is_head {
+        if has_file_body {
+            h3_append_frame(rt.bufs[idx], http3_wire::FRAME_DATA, body_buf[..]);
+        } else {
+            var body: u8[1024] = ['x'; 1024];
+            h3_append_frame(rt.bufs[idx], http3_wire::FRAME_DATA, body[..]);
+        }
+    }
+    http3::h3_sched_enqueue(sched, stream_id, header_pri);
+}
+
+fn h3_sched_clear_stream(rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, conn_id: i64, stream_id: i64) {
+    http3::h3_sched_remove(sched, stream_id);
+    let idx = h3_find_response_buf(rt, conn_id, stream_id);
+    if idx >= 0 {
+        rt.bufs[idx].active = false;
+        rt.bufs[idx].len = 0;
+        rt.bufs[idx].offset = 0;
+    }
+}
+
+fn h3_finish_staged_stream(
+    rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
+    table: H3ConnTable&,
+    slot_idx: i64,
+    buf_idx: i64,
+    stream_id: i64,
+) {
+    let key = rt.bufs[buf_idx].key;
+    h3_slot_release_permits(table, slot_idx, key);
+    h3_conn_close_stream(table, key);
+    http3::h3_sched_remove(sched, stream_id);
+    rt.bufs[buf_idx].active = false;
+    rt.bufs[buf_idx].len = 0;
+    rt.bufs[buf_idx].offset = 0;
+}
+
+fn h3_sched_pump_conn(
+    rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
+    table: H3ConnTable&,
+    slot_idx: i64,
+    target: H3DispatchTarget,
+) -> bool {
+    let conn_id = table.slots[slot_idx].conn_id;
+    var pkts: i64 = 0;
+    var out_meta: i64[2] = [0; 2];
+    while pkts < H3_PUMP_MAX_PKTS {
+        let stream_id = http3::h3_sched_pick_next(sched);
+        if stream_id < 0 {
+            break;
+        }
+        let buf_idx = h3_find_response_buf(rt, conn_id, stream_id);
+        if buf_idx < 0 {
+            http3::h3_sched_remove(sched, stream_id);
+            continue;
+        }
+        let rem = rt.bufs[buf_idx].len - rt.bufs[buf_idx].offset;
+        if rem <= 0 {
+            h3_finish_staged_stream(rt, sched, table, slot_idx, buf_idx, stream_id);
+            h3_dispatch_pending(table, slot_idx, target);
+            continue;
+        }
+        let chunk_len = min(rem, H3_SCHED_QUANTUM);
+        let end_off = rt.bufs[buf_idx].offset + chunk_len;
+        let fin = if end_off == rt.bufs[buf_idx].len { 1 } else { 0 };
+        out_meta[0] = 0;
+        out_meta[1] = 0;
+        let n = silly_quic_provider::provider_write_stream_chunk(
+            target.provider, conn_id, stream_id,
+            rt.bufs[buf_idx].data[rt.bufs[buf_idx].offset..end_off], fin, target.out_pkt, out_meta);
+        if n > 0 {
+            let _ = silly_quic::udp_send(
+                target.udp_fd, target.out_pkt[..n],
+                table.slots[slot_idx].peer, table.slots[slot_idx].local);
+        }
+        let datalen = out_meta[0];
+        if datalen > 0 {
+            rt.bufs[buf_idx].offset = rt.bufs[buf_idx].offset + datalen;
+            let finished = rt.bufs[buf_idx].offset >= rt.bufs[buf_idx].len && fin == 1;
+            http3::h3_sched_on_written(sched, stream_id, datalen, finished);
+            if finished {
+                h3_finish_staged_stream(rt, sched, table, slot_idx, buf_idx, stream_id);
+                h3_dispatch_pending(table, slot_idx, target);
+            }
+        }
+        if n <= 0 || datalen <= 0 {
+            return false;
+        }
+        pkts = pkts + 1;
+    }
+    return sched.active_count > 0;
+}

@@ -8,6 +8,7 @@ import std;
 
 import http3.conns;
 import http3.dispatch;
+import http3.sched_runtime;
 import http3.handshake;
 import prepare;
 import quic.provider;
@@ -149,6 +150,11 @@ struct QuicLoopConfig {
     conn_quota: i64 = 0,
     graceful_shutdown_timeout_ms: i64 = 0,
     worker_idx: i64 = 0,
+    qpack_encoder_table_capacity: i64 = 0,
+    qpack_decoder_table_capacity: i64 = 0,
+    qpack_blocked_streams: i64 = 0,
+    docroot_fd: i64 = -1,
+    docroot_path: u8[..256] = [],
 }
 
 fn quic_dispatch_polled_event(
@@ -162,6 +168,10 @@ fn quic_dispatch_polled_event(
     qdec_t: http3_qpack::QpackDynamicTable&,
     qenc: http3_qpack::QpackEncoder&,
     qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
+    docroot_fd: i64,
+    docroot_path: const u8[:],
 ) {
     let conn_id = ev_meta[0];
     if ev == silly_quic::QUIC_EV_CONN_CLOSE {
@@ -177,30 +187,31 @@ fn quic_dispatch_polled_event(
         stream_id: ev_meta[1],
         data: ev_data[..ev_len],
         now_ms: now_ms,
-    }, qdec, qdec_t, qenc, qenc_t);
+    }, qdec, qdec_t, qenc, qenc_t, sched_rt, sched, docroot_fd, docroot_path);
 }
 
 /// Advance two-phase graceful drain; returns true when all connections are closed.
-fn quic_drain_step(conn_table: H3ConnTable&, target: H3DispatchTarget,
+fn quic_drain_step(conn_table: H3ConnTable&, sched: http3::H3PriorityScheduler&, target: H3DispatchTarget,
     now_ms: i64, drain_deadline_ms: i64, has_timeout: bool) -> bool {
         let expired = has_timeout && now_ms >= drain_deadline_ms;
         for i in conn_table.slots.len {
             if conn_table.slots[i].active {
                 let idle = conn_table.slots[i].conn.active == 0
                     && conn_table.slots[i].running_requests == 0
-                    && conn_table.slots[i].streaming_requests == 0;
+                    && conn_table.slots[i].streaming_requests == 0
+                    && sched.active_count == 0;
                 if idle || expired {
                     h3_close_with_err(conn_table, i, target, http3_wire::H3_NO_ERROR);
                 }
             }
         }
-        return conn_table.active_count == 0 || expired;
+        return (conn_table.active_count == 0 && sched.active_count == 0) || expired;
     }
 
 /// Wait on stop_fd (until draining) and udp_fd using poll with clamped timeout.
 fn quic_poll_wait(stop_fd: i64, udp_fd: i64, draining: bool,
-    drain_deadline_ms: i64, has_timeout: bool) {
-        var timeout_ms: i64 = 50;
+    drain_deadline_ms: i64, has_timeout: bool, has_pending_sched: bool) {
+        var timeout_ms: i64 = if has_pending_sched { 0 } else { 50 };
         if draining && has_timeout {
             let rem = drain_deadline_ms - silly_transport::monotonic_ms().count;
             timeout_ms = if rem < 0 {
@@ -252,6 +263,8 @@ fn quic_recv_and_dispatch(
     qdec_t3: http3_qpack::QpackDynamicTable&,
     qenc3: http3_qpack::QpackEncoder&,
     qenc_t3: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
 ) {
     var pkt: u8[2048] = [0; 2048];
     var out_pkt: u8[2048] = [0; 2048];
@@ -322,16 +335,20 @@ fn quic_recv_and_dispatch(
                 let now_ms = silly_transport::monotonic_ms().count;
                 if s == 0 {
                     quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec, qdec_t, qenc, qenc_t);
+                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec, qdec_t, qenc, qenc_t,
+                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
                 } else if s == 1 {
                     quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec1, qdec_t1, qenc1, qenc_t1);
+                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec1, qdec_t1, qenc1, qenc_t1,
+                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
                 } else if s == 2 {
                     quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec2, qdec_t2, qenc2, qenc_t2);
+                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec2, qdec_t2, qenc2, qenc_t2,
+                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
                 } else {
                     quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec3, qdec_t3, qenc3, qenc_t3);
+                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec3, qdec_t3, qenc3, qenc_t3,
+                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
                 }
             }
             ev = silly_quic_provider::provider_poll_event(state.provider, ev_data, ev_meta);
@@ -363,6 +380,10 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var last_conn_id: i64 = 0;
     var conn_table = H3ConnTable {
     };
+    var sched_rt = H3SchedRuntime {
+    };
+    var sched = http3::H3PriorityScheduler {
+    };
     var qdec = http3_qpack::QpackDecoder {
     };
     var qdec_t = http3_qpack::QpackDynamicTable {
@@ -389,6 +410,9 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     h3_cfg.max_concurrent_streaming_requests = cfg.flow.max_concurrent_streaming_requests;
     h3_cfg.idle_timeout_ms = cfg.idle_timeout_ms;
     h3_cfg.graceful_shutdown_timeout_ms = cfg.graceful_shutdown_timeout_ms;
+    h3_cfg.qpack_encoder_table_capacity = cfg.qpack_encoder_table_capacity;
+    h3_cfg.qpack_decoder_table_capacity = cfg.qpack_decoder_table_capacity;
+    h3_cfg.qpack_blocked_streams = cfg.qpack_blocked_streams;
     var draining = false;
     var drain_deadline_ms: i64 = 0;
     let has_drain_timeout = cfg.graceful_shutdown_timeout_ms > 0;
@@ -429,17 +453,26 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
             qdec, qdec_t, qenc, qenc_t,
             qdec1, qdec_t1, qenc1, qenc_t1,
             qdec2, qdec_t2, qenc2, qenc_t2,
-            qdec3, qdec_t3, qenc3, qenc_t3);
+            qdec3, qdec_t3, qenc3, qenc_t3, sched_rt, sched);
         last_conn_id = recv_state.last_conn_id;
         let _ = silly_quic_provider::provider_handle_expiry(provider);
+        var has_pending_sched = false;
+        for i in conn_table.slots.len {
+            if conn_table.slots[i].active {
+                if h3_sched_pump_conn(sched_rt, sched, conn_table, i, target) {
+                    has_pending_sched = true;
+                }
+            }
+        }
         if conn_table.active_count > 0 && last_conn_id > 0 {
             h3_flush_conn_pkts(target, last_conn_id);
         }
-        if draining && quic_drain_step(conn_table, target,
+        if draining && quic_drain_step(conn_table, sched, target,
             silly_transport::monotonic_ms().count, drain_deadline_ms, has_drain_timeout) {
                 break;
             }
-        quic_poll_wait(cfg.stop_fd, cfg.udp_fd, draining, drain_deadline_ms, has_drain_timeout);
+        quic_poll_wait(cfg.stop_fd, cfg.udp_fd, draining, drain_deadline_ms, has_drain_timeout,
+            has_pending_sched);
     }
     quic_zero_retry_ring(ring);
 }
