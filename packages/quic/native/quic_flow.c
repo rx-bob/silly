@@ -15,6 +15,9 @@ void silly_quic_apply_transport_params(const QuicEngine *eng, ngtcp2_transport_p
     params->initial_max_streams_bidi = eng->initial_max_streams_bidi;
     params->initial_max_streams_uni = 3;
     params->max_idle_timeout = eng->max_idle_timeout_ns;
+    params->disable_active_migration = (uint8_t)(eng->disable_active_migration ? 1 : 0);
+    params->active_connection_id_limit =
+        eng->active_connection_id_limit > 0 ? eng->active_connection_id_limit : 8;
 }
 
 /**

@@ -96,6 +96,12 @@ typedef struct {
     uint64_t idle_cap_ns;
     ngtcp2_tstamp created_ns;
     ngtcp2_tstamp handshake_deadline_ns;
+    int probing_active;
+    QuicSockAddr probing_peer_addr;
+    uint64_t probing_bytes_recv;
+    uint64_t probing_bytes_sent;
+    int key_phase;
+    uint64_t key_updates;
 } QuicConn;
 
 typedef struct {
@@ -147,6 +153,20 @@ int64_t silly_quic_engine_set_resumption_policy(int64_t handle, int64_t enabled,
     int64_t allow_early_data, int64_t max_tickets, int64_t lifetime_s);
 int64_t silly_quic_engine_set_ticket_keys(int64_t handle, QuicConstBytes keys_bytes,
     int64_t key_count, QuicConstBytes scope_digest);
+int silly_quic_sockaddr_eq(const struct sockaddr *a, const struct sockaddr *b);
+size_t silly_quic_path_amp_clamp(
+    const QuicConn *qc, const struct sockaddr *dest_peer, size_t len);
+int silly_quic_begin_path_validation_cb(ngtcp2_conn *conn, uint32_t flags,
+    const ngtcp2_path *path, const ngtcp2_path *fallback_path, void *user_data);
+int silly_quic_path_validation_cb(ngtcp2_conn *conn, uint32_t flags, const ngtcp2_path *path,
+    const ngtcp2_path *old_path, ngtcp2_path_validation_result res, void *user_data);
+int silly_quic_remove_connection_id_cb(
+    ngtcp2_conn *conn, const ngtcp2_cid *cid, void *user_data);
+int silly_quic_update_key_cb(ngtcp2_conn *conn, uint8_t *rx_secret, uint8_t *tx_secret,
+    ngtcp2_crypto_aead_ctx *rx_aead_ctx, uint8_t *rx_iv,
+    ngtcp2_crypto_aead_ctx *tx_aead_ctx, uint8_t *tx_iv,
+    const uint8_t *current_rx_secret, const uint8_t *current_tx_secret,
+    size_t secretlen, void *user_data);
 
 static inline size_t silly_quic_amp_clamp(const QuicConn *qc, size_t len) {
     if (qc->addr_validated) {

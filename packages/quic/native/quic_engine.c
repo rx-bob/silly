@@ -178,7 +178,10 @@ void silly_quic_fill_callbacks(ngtcp2_callbacks *cb) {
     cb->handshake_completed = handshake_completed_cb;
     cb->rand = rand_cb;
     cb->get_new_connection_id = get_new_connection_id_cb;
-    cb->update_key = ngtcp2_crypto_update_key_cb;
+    cb->remove_connection_id = silly_quic_remove_connection_id_cb;
+    cb->begin_path_validation = silly_quic_begin_path_validation_cb;
+    cb->path_validation = silly_quic_path_validation_cb;
+    cb->update_key = silly_quic_update_key_cb;
     cb->delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb;
     cb->delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb;
     cb->get_path_challenge_data = ngtcp2_crypto_get_path_challenge_data_cb;
