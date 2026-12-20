@@ -1,5 +1,6 @@
 import cli from "../../../cmd/silly-server";
 import client from "../../../packages/client";
+import quic from "../../../packages/quic";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 import tls from "../../../packages/tls";
@@ -28,7 +29,7 @@ fn::main() {
         };
         assert(standalone::load_config(argv[1], config).ok);
         assert(standalone::acme_loader_service(config, argv[2], silly_transport::Descriptor {
-                fd: 0
-            }));
+            fd: 0
+        }));
     }
 }

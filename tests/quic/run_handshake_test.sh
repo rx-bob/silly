@@ -7,7 +7,7 @@ KEY="/tmp/silly_quic_e2s2_key.pem"
 
 "$OPENSSL_BIN" req -x509 -newkey rsa:2048 -keyout "$KEY" -out "$CERT" -days 1 -nodes -subj "/CN=localhost" 2>/dev/null
 
-goose build -o /tmp/handshake_test tests/quic/handshake_test.goose
+goose build -o /tmp/handshake_test tests/quic/handshake_fixture.goose
 
 /tmp/handshake_test > /tmp/handshake_srv.log 2>&1 &
 SRV_PID=$!

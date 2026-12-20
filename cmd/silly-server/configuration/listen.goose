@@ -31,7 +31,7 @@ fn read_tcp_listener(doc: YamlDocument&, id: i64, config: Config&) -> bool {
         config.has_address = true;
         if !is_string(doc, address) || !copy_bounded(config.address, yaml_text(doc, address), ADDRESS_BYTES_MAX)
             || !valid_listen_host(config.address) {
-            return false;
+                return false;
         }
     }
     config.port = read_port(doc, member(doc, id, "port"));
@@ -102,8 +102,8 @@ fn read_listener(doc: YamlDocument&, id: i64, config: Config&, result: ConfigRes
     config.tls_mark = config_mark(doc, tls);
     if !allowed_members(doc, tls, ["certificate-file", "key-file", "max-tickets",
         "ocsp-update-interval", "ocsp-max-failures", "ocsp-update-cmd"]) {
-        return compile_error(result, doc, tls, "listen.ssl requires a supported TLS mapping");
-    }
+            return compile_error(result, doc, tls, "listen.ssl requires a supported TLS mapping");
+        }
     if !read_ocsp_settings(doc, tls, config.ocsp, result) {
         return false;
     }
@@ -194,7 +194,7 @@ fn apply_listener(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig
             apply_quic_fields(doc, id, config, candidate);
         }
         return true;
-}
+    }
 
 fn merge_listener_sequence(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig&,
     result: ConfigResult&) -> bool {
@@ -206,11 +206,14 @@ fn merge_listener_sequence(doc: YamlDocument&, id: i64, config: Config&, host: H
         var has_quic = false;
         var tcp_item = -1;
         var quic_item = -1;
-        var tcp_cand = Config {};
-        var quic_cand = Config {};
+        var tcp_cand = Config {
+        };
+        var quic_cand = Config {
+        };
         while edge >= 0 {
             let item = doc.edges[edge].value;
-            var cand = Config {};
+            var cand = Config {
+            };
             if !read_listener(doc, item, cand, result) {
                 return false;
             }
@@ -259,7 +262,7 @@ fn merge_listener_sequence(doc: YamlDocument&, id: i64, config: Config&, host: H
             apply_quic_fields(doc, quic_item, config, quic_cand);
         }
         return true;
-}
+    }
 
 fn merge_listener(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig&, result: ConfigResult&) -> bool {
     if is_sequence(doc, id) {
