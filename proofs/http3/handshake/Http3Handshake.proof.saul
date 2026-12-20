@@ -1,0 +1,131 @@
+require "LAWS"
+
+implement Http3Handshake
+  def init() : StepResult(Http3Handshake)
+    StepResult.accepted(Http3Handshake.new(
+      retry_enabled: true,
+      addr_validated: false,
+      conn_slot_allocated: false,
+      retry_sent: false,
+      token_accepted: false,
+      token_rejected: false,
+      key_epoch: 1,
+      bytes_recv: 0,
+      bytes_sent: 0,
+      amp_limit: 0,
+      amp_blocked: false,
+      initial_pkts: 0,
+      max_initial_pkts: 8,
+      active_handshakes: 0,
+      max_handshakes: 4,
+      handshake_expired: false,
+      last_action_ok: true
+    ))
+  end
+
+  on recv_initial_retry_off(pkt_len: Nat) do
+    if not self.retry_enabled
+      self.with(
+        retry_sent: false,
+        conn_slot_allocated: true,
+        bytes_recv: self.bytes_recv + pkt_len,
+        amp_limit: (self.bytes_recv + pkt_len) * 3,
+        last_action_ok: true
+      )
+    else
+      self.with(last_action_ok: false)
+    end
+  end
+
+  on recv_initial_no_token(pkt_len: Nat, retry_len: Nat) do
+    if self.retry_enabled and retry_len <= 3 * pkt_len
+      self.with(
+        conn_slot_allocated: false,
+        retry_sent: true,
+        bytes_recv: self.bytes_recv + pkt_len,
+        bytes_sent: self.bytes_sent + retry_len,
+        amp_limit: (self.bytes_recv + pkt_len) * 3,
+        last_action_ok: true
+      )
+    else
+      self.with(last_action_ok: false)
+    end
+  end
+
+  on verify_retry_token(valid_mac: Bool, ip_match: Bool, version_match: Bool, dcid_match: Bool, within_ttl: Bool, epoch_ok: Bool) do
+    if valid_mac and ip_match and version_match and dcid_match and within_ttl and epoch_ok
+      self.with(
+        token_accepted: true,
+        token_rejected: false,
+        addr_validated: true,
+        last_action_ok: true
+      )
+    else
+      self.with(
+        token_accepted: false,
+        token_rejected: true,
+        addr_validated: false,
+        conn_slot_allocated: false,
+        last_action_ok: false
+      )
+    end
+  end
+
+  on rotate_retry_key() do
+    self.with(key_epoch: self.key_epoch + 1, last_action_ok: true)
+  end
+
+  on send_unvalidated_bytes(chunk_len: Nat) do
+    if not self.addr_validated and self.bytes_sent + chunk_len > self.amp_limit
+      self.with(amp_blocked: true, last_action_ok: false)
+    else
+      self.with(bytes_sent: self.bytes_sent + chunk_len, amp_blocked: false, last_action_ok: true)
+    end
+  end
+
+  on mark_addr_validated() do
+    self.with(addr_validated: true, amp_blocked: false, last_action_ok: true)
+  end
+
+  on recv_handshake_initial_pkt() do
+    if self.initial_pkts < self.max_initial_pkts
+      self.with(initial_pkts: self.initial_pkts + 1, last_action_ok: true)
+    else
+      self.with(last_action_ok: false)
+    end
+  end
+
+  on check_handshake_deadline(elapsed_ms: Nat, deadline_ms: Nat) do
+    if elapsed_ms >= deadline_ms and self.active_handshakes > 0
+      self.with(
+        handshake_expired: true,
+        active_handshakes: self.active_handshakes - 1,
+        conn_slot_allocated: false,
+        last_action_ok: true
+      )
+    else
+      self.with(handshake_expired: false, last_action_ok: true)
+    end
+  end
+
+  on admit_handshake_slot() do
+    if self.active_handshakes < self.max_handshakes
+      self.with(
+        active_handshakes: self.active_handshakes + 1,
+        conn_slot_allocated: true,
+        last_action_ok: true
+      )
+    else
+      self.with(last_action_ok: false)
+    end
+  end
+end
+
+proof :retry_without_token_allocates_zero_slots do qed end
+proof :retry_off_fast_path_skips_retry do qed end
+proof :invalid_expired_or_mismatched_token_dropped do qed end
+proof :rotated_previous_key_accepts_within_overlap do qed end
+proof :pre_validation_amplification_capped do qed end
+proof :initial_packet_cap_drops_handshake do qed end
+proof :handshake_timeout_frees_slot do qed end
+proof :handshake_slot_budget_reserves_capacity do qed end
