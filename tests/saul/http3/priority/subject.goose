@@ -123,6 +123,11 @@ fn run_trace(out: u8[>..]&) {
     step = step + 1;
 
     // 4. Incremental same urgency round-robins after quantum
+    run_trace_part2(&out, &p, step);
+}
+
+fn run_trace_part2(out: u8[>..]&, p: PriorityProjection&, step_in: i64) {
+    var step = step_in;
     var sched3 = http3::H3PriorityScheduler {};
     http3::h3_sched_enqueue(&sched3, 0, http3_wire::H3Priority { urgency: 3, incremental: true });
     http3::h3_sched_enqueue(&sched3, 4, http3_wire::H3Priority { urgency: 3, incremental: true });

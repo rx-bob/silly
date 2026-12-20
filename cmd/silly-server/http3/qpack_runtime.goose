@@ -139,10 +139,17 @@ fn h3_try_unblock_qpack_streams(table: H3ConnTable&, slot_idx: i64,
             h3_flush_uni_stream(ct, conn_id, table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
         }
         if table.stream_slots[i].fin_received && table.slots[slot_idx].active {
+            let pri = table.stream_slots[i].req_priority;
+            let plen = table.stream_slots[i].req_path.len;
+            var pbuf: u8[256] = [0; 256];
+            var pi: i64 = 0;
+            while pi < plen && pi < 256 {
+                pbuf[pi] = table.stream_slots[i].req_path[pi];
+                pi = pi + 1;
+            }
             h3_stage_response(
                 sched_rt, sched, table, slot_idx, key, provider, udp_fd, st.stream_id,
-                docroot_fd, docroot_path, "", qenc, qenc_t, http3_wire::H3Priority {
-                });
+                docroot_fd, docroot_path, pbuf[0..pi], qenc, qenc_t, pri);
         }
     }
 }
@@ -180,7 +187,7 @@ fn h3_process_control_chunk(table: H3ConnTable&, slot_idx: i64,
                 }
                 if cres.has_priority_update {
                     http3::h3_sched_update_priority(
-                        sched, cres.priority_stream_id as i64, cres.priority);
+                        sched, h3_sched_key(slot_idx, cres.priority_stream_id as i64), cres.priority);
                 }
                 if st.header.kind == http3_wire::FRAME_SETTINGS {
                     let p_cap = table.slots[slot_idx].control.peer_settings.qpack_max_table_capacity as i64;
@@ -322,3 +329,124 @@ fn h3_dispatch_unidi_event(table: H3ConnTable&, slot_idx: i64,
                 provider, conn_id, stream_id, chunk.len, chunk.len);
         }
     }
+
+fn quic_init_qpack_slot(
+    bcap: i64,
+    dec_cap: i64,
+    enc_cap: i64,
+    qdec: http3_qpack::QpackDecoder&,
+    qdec_t: http3_qpack::QpackDynamicTable&,
+    qenc: http3_qpack::QpackEncoder&,
+    qenc_t: http3_qpack::QpackDynamicTable&,
+) {
+    http3_qpack::qpack_table_init(qdec_t, dec_cap);
+    http3_qpack::qpack_decoder_init(qdec, bcap);
+    http3_qpack::qpack_encoder_init(qenc, qenc_t, enc_cap);
+}
+
+fn quic_dispatch_event_slot(
+    target: H3DispatchTarget,
+    conn_table: H3ConnTable&,
+    ev: i64,
+    ev_meta: i64[:],
+    ev_data: u8[:],
+    docroot_fd: i64,
+    docroot_path: u8[:],
+    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    qdec1: http3_qpack::QpackDecoder&, qdec_t1: http3_qpack::QpackDynamicTable&,
+    qenc1: http3_qpack::QpackEncoder&, qenc_t1: http3_qpack::QpackDynamicTable&,
+    qdec2: http3_qpack::QpackDecoder&, qdec_t2: http3_qpack::QpackDynamicTable&,
+    qenc2: http3_qpack::QpackEncoder&, qenc_t2: http3_qpack::QpackDynamicTable&,
+    qdec3: http3_qpack::QpackDecoder&, qdec_t3: http3_qpack::QpackDynamicTable&,
+    qenc3: http3_qpack::QpackEncoder&, qenc_t3: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
+) {
+    let sidx = h3_conn_table_find(conn_table, ev_meta[0]);
+    let s = if sidx >= 0 { sidx % 4 } else { 0 };
+    let now_ms = silly_transport::monotonic_ms().count;
+    if s == 0 {
+        quic_dispatch_polled_event(
+            target, conn_table, ev, ev_meta, ev_data, now_ms, qdec, qdec_t, qenc, qenc_t,
+            sched_rt, sched, docroot_fd, docroot_path);
+    } else if s == 1 {
+        quic_dispatch_polled_event(
+            target, conn_table, ev, ev_meta, ev_data, now_ms, qdec1, qdec_t1, qenc1, qenc_t1,
+            sched_rt, sched, docroot_fd, docroot_path);
+    } else if s == 2 {
+        quic_dispatch_polled_event(
+            target, conn_table, ev, ev_meta, ev_data, now_ms, qdec2, qdec_t2, qenc2, qenc_t2,
+            sched_rt, sched, docroot_fd, docroot_path);
+    } else {
+        quic_dispatch_polled_event(
+            target, conn_table, ev, ev_meta, ev_data, now_ms, qdec3, qdec_t3, qenc3, qenc_t3,
+            sched_rt, sched, docroot_fd, docroot_path);
+    }
+}
+
+fn quic_poll_events(
+    udp_fd: i64,
+    peer: u8[:],
+    local: u8[:],
+    conn_table: H3ConnTable&,
+    state: QuicRecvState&,
+    out_pkt: u8[:],
+    docroot_fd: i64,
+    docroot_path: u8[:],
+    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    qdec1: http3_qpack::QpackDecoder&, qdec_t1: http3_qpack::QpackDynamicTable&,
+    qenc1: http3_qpack::QpackEncoder&, qenc_t1: http3_qpack::QpackDynamicTable&,
+    qdec2: http3_qpack::QpackDecoder&, qdec_t2: http3_qpack::QpackDynamicTable&,
+    qenc2: http3_qpack::QpackEncoder&, qenc_t2: http3_qpack::QpackDynamicTable&,
+    qdec3: http3_qpack::QpackDecoder&, qdec_t3: http3_qpack::QpackDynamicTable&,
+    qenc3: http3_qpack::QpackEncoder&, qenc_t3: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&,
+    sched: http3::H3PriorityScheduler&,
+) {
+    var ev_data: u8[4096] = [0; 4096];
+    var ev_meta: i64[8] = [0; 8];
+    var ev = silly_quic_provider::provider_poll_event(state.provider, ev_data, ev_meta);
+    while ev > 0 {
+        state.last_conn_id = ev_meta[0];
+        if ev == silly_quic::QUIC_EV_CONN_OPEN {
+            let io = H3IoTarget {
+                provider: state.provider,
+                udp_fd: udp_fd,
+                conn_id: state.last_conn_id,
+            };
+            let opened = h3_conn_table_open(
+                conn_table, io, state.h3_cfg, silly_transport::monotonic_ms().count, out_pkt);
+            if opened >= 0 {
+                let bcap = min(state.h3_cfg.qpack_blocked_streams, state.h3_cfg.max_streams);
+                let dec_cap = state.h3_cfg.qpack_decoder_table_capacity;
+                let enc_cap = state.h3_cfg.qpack_encoder_table_capacity;
+                let s = opened % 4;
+                if s == 0 {
+                    quic_init_qpack_slot(bcap, dec_cap, enc_cap, qdec, qdec_t, qenc, qenc_t);
+                } else if s == 1 {
+                    quic_init_qpack_slot(bcap, dec_cap, enc_cap, qdec1, qdec_t1, qenc1, qenc_t1);
+                } else if s == 2 {
+                    quic_init_qpack_slot(bcap, dec_cap, enc_cap, qdec2, qdec_t2, qenc2, qenc_t2);
+                } else {
+                    quic_init_qpack_slot(bcap, dec_cap, enc_cap, qdec3, qdec_t3, qenc3, qenc_t3);
+                }
+            }
+        } else {
+            let ev_target = H3DispatchTarget {
+                provider: state.provider,
+                udp_fd: udp_fd,
+                peer: peer,
+                local: local,
+                out_pkt: out_pkt,
+            };
+            quic_dispatch_event_slot(
+                ev_target, conn_table, ev, ev_meta, ev_data, docroot_fd, docroot_path,
+                qdec, qdec_t, qenc, qenc_t, qdec1, qdec_t1, qenc1, qenc_t1,
+                qdec2, qdec_t2, qenc2, qenc_t2, qdec3, qdec_t3, qenc3, qenc_t3,
+                sched_rt, sched);
+        }
+        ev = silly_quic_provider::provider_poll_event(state.provider, ev_data, ev_meta);
+    }
+}

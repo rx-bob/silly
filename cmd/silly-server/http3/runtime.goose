@@ -268,8 +268,6 @@ fn quic_recv_and_dispatch(
 ) {
     var pkt: u8[2048] = [0; 2048];
     var out_pkt: u8[2048] = [0; 2048];
-    var ev_data: u8[4096] = [0; 4096];
-    var ev_meta: i64[8] = [0; 8];
     let target = H3DispatchTarget {
         provider: state.provider,
         udp_fd: cfg.udp_fd,
@@ -293,66 +291,11 @@ fn quic_recv_and_dispatch(
             state.last_conn_id = cid;
             h3_flush_conn_pkts(target, cid);
         }
-        var ev = silly_quic_provider::provider_poll_event(state.provider, ev_data, ev_meta);
-        while ev > 0 {
-            state.last_conn_id = ev_meta[0];
-            if ev == silly_quic::QUIC_EV_CONN_OPEN {
-                let io = H3IoTarget {
-                    provider: state.provider,
-                    udp_fd: cfg.udp_fd,
-                    conn_id: state.last_conn_id,
-                };
-                let opened = h3_conn_table_open(
-                    conn_table, io, state.h3_cfg, silly_transport::monotonic_ms().count, out_pkt);
-                if opened >= 0 {
-                    let bcap = min(state.h3_cfg.qpack_blocked_streams, state.h3_cfg.max_streams);
-                    let s = opened % 4;
-                    if s == 0 {
-                        http3_qpack::qpack_table_init(qdec_t, state.h3_cfg.qpack_decoder_table_capacity);
-                        http3_qpack::qpack_decoder_init(qdec, bcap);
-                        http3_qpack::qpack_encoder_init(
-                            qenc, qenc_t, state.h3_cfg.qpack_encoder_table_capacity);
-                    } else if s == 1 {
-                        http3_qpack::qpack_table_init(qdec_t1, state.h3_cfg.qpack_decoder_table_capacity);
-                        http3_qpack::qpack_decoder_init(qdec1, bcap);
-                        http3_qpack::qpack_encoder_init(
-                            qenc1, qenc_t1, state.h3_cfg.qpack_encoder_table_capacity);
-                    } else if s == 2 {
-                        http3_qpack::qpack_table_init(qdec_t2, state.h3_cfg.qpack_decoder_table_capacity);
-                        http3_qpack::qpack_decoder_init(qdec2, bcap);
-                        http3_qpack::qpack_encoder_init(
-                            qenc2, qenc_t2, state.h3_cfg.qpack_encoder_table_capacity);
-                    } else {
-                        http3_qpack::qpack_table_init(qdec_t3, state.h3_cfg.qpack_decoder_table_capacity);
-                        http3_qpack::qpack_decoder_init(qdec3, bcap);
-                        http3_qpack::qpack_encoder_init(
-                            qenc3, qenc_t3, state.h3_cfg.qpack_encoder_table_capacity);
-                    }
-                }
-            } else {
-                let sidx = h3_conn_table_find(conn_table, ev_meta[0]);
-                let s = if sidx >= 0 { sidx % 4 } else { 0 };
-                let now_ms = silly_transport::monotonic_ms().count;
-                if s == 0 {
-                    quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec, qdec_t, qenc, qenc_t,
-                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
-                } else if s == 1 {
-                    quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec1, qdec_t1, qenc1, qenc_t1,
-                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
-                } else if s == 2 {
-                    quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec2, qdec_t2, qenc2, qenc_t2,
-                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
-                } else {
-                    quic_dispatch_polled_event(
-                        target, conn_table, ev, ev_meta, ev_data, now_ms, qdec3, qdec_t3, qenc3, qenc_t3,
-                        sched_rt, sched, cfg.docroot_fd, cfg.docroot_path);
-                }
-            }
-            ev = silly_quic_provider::provider_poll_event(state.provider, ev_data, ev_meta);
-        }
+        quic_poll_events(
+            cfg.udp_fd, peer, local, conn_table, state, out_pkt, cfg.docroot_fd, cfg.docroot_path,
+            qdec, qdec_t, qenc, qenc_t, qdec1, qdec_t1, qenc1, qenc_t1,
+            qdec2, qdec_t2, qenc2, qenc_t2, qdec3, qdec_t3, qenc3, qenc_t3,
+            sched_rt, sched);
         if state.last_conn_id > 0 {
             h3_flush_conn_pkts(target, state.last_conn_id);
         }
@@ -456,14 +399,7 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
             qdec3, qdec_t3, qenc3, qenc_t3, sched_rt, sched);
         last_conn_id = recv_state.last_conn_id;
         let _ = silly_quic_provider::provider_handle_expiry(provider);
-        var has_pending_sched = false;
-        for i in conn_table.slots.len {
-            if conn_table.slots[i].active {
-                if h3_sched_pump_conn(sched_rt, sched, conn_table, i, target) {
-                    has_pending_sched = true;
-                }
-            }
-        }
+        let has_pending_sched = h3_sched_pump(sched_rt, sched, conn_table, target);
         if conn_table.active_count > 0 && last_conn_id > 0 {
             h3_flush_conn_pkts(target, last_conn_id);
         }

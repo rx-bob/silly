@@ -365,6 +365,7 @@ fn spawn_quic_runtime_thread(slot: QuicWorkerSlot, worker_idx: i64,
             qpack_decoder_table_capacity: prepared.http3.qpack_decoder_table_capacity,
             qpack_blocked_streams: prepared.http3.qpack_blocked_streams,
             docroot_fd: docroot_fd,
+            docroot_path: prepared.docroot_path,
         };
         return thread_spawn(quic_runtime_loop, cfg);
     }

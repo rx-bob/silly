@@ -37,6 +37,7 @@ struct H3ConnStreamEntry {
     },
     blocked_headers_off: i64 = 0,
     blocked_headers_len: i64 = 0,
+    pending_data: u8[..4096] = [],
 }
 
 /// Per-connection metadata slot in H3ConnTable (non-resizable).

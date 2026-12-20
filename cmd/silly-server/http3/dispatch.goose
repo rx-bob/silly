@@ -66,28 +66,41 @@ fn h3_close_with_err(table: H3ConnTable&, slot_idx: i64, target: H3DispatchTarge
 /// Acquire running and (if streaming) streaming permits for a stream entry.
 fn h3_slot_acquire_permits(table: H3ConnTable&, slot_idx: i64,
     key: http3::H3StreamKey, streaming: bool) -> bool {
-        if !table.stream_slots[key.slot].permit.running_permit {
-            if table.slots[slot_idx].running_requests >= table.slots[slot_idx].limits.max_running_requests {
+        let need_run = !table.stream_slots[key.slot].permit.running_permit;
+        let need_stream = streaming && !table.stream_slots[key.slot].permit.streaming_permit;
+        if need_run && table.slots[slot_idx].running_requests >= table.slots[slot_idx].limits.max_running_requests {
+            table.stream_slots[key.slot].permit.pending = true;
+            table.stream_slots[key.slot].permit.pending_streaming = streaming;
+            return false;
+        }
+        if need_stream && table.slots[slot_idx].streaming_requests
+            >= table.slots[slot_idx].limits.max_concurrent_streaming_requests {
                 table.stream_slots[key.slot].permit.pending = true;
-                table.stream_slots[key.slot].permit.pending_streaming = streaming;
+                table.stream_slots[key.slot].permit.pending_streaming = true;
                 return false;
-            }
+        }
+        if need_run {
             table.stream_slots[key.slot].permit.running_permit = true;
             table.slots[slot_idx].running_requests = table.slots[slot_idx].running_requests + 1;
         }
-        if streaming && !table.stream_slots[key.slot].permit.streaming_permit {
-            if table.slots[slot_idx].streaming_requests
-                >= table.slots[slot_idx].limits.max_concurrent_streaming_requests {
-                    table.stream_slots[key.slot].permit.pending = true;
-                    table.stream_slots[key.slot].permit.pending_streaming = true;
-                    return false;
-            }
+        if need_stream {
             table.stream_slots[key.slot].permit.streaming_permit = true;
             table.slots[slot_idx].streaming_requests = table.slots[slot_idx].streaming_requests + 1;
         }
         table.stream_slots[key.slot].permit.pending = false;
+        table.stream_slots[key.slot].permit.pending_streaming = false;
         return true;
     }
+
+/// Release only the streaming permit for a stream entry when FIN is received.
+fn h3_slot_release_streaming_permit(table: H3ConnTable&, slot_idx: i64, key: http3::H3StreamKey) {
+    if table.stream_slots[key.slot].permit.streaming_permit {
+        table.stream_slots[key.slot].permit.streaming_permit = false;
+        if table.slots[slot_idx].streaming_requests > 0 {
+            table.slots[slot_idx].streaming_requests = table.slots[slot_idx].streaming_requests - 1;
+        }
+    }
+}
 
 /// Release permits and refund unconsumed retained bytes into conn_credit_owed.
 fn h3_slot_release_permits(table: H3ConnTable&, slot_idx: i64, key: http3::H3StreamKey) {
@@ -139,37 +152,6 @@ fn h3_slot_take_credit_grant(table: H3ConnTable&, slot_idx: i64,
         return grant;
     }
 
-/// Handle QUIC_EV_STREAM_RESET or QUIC_EV_STOP_SENDING for an existing stream.
-fn h3_send_slot_response(table: H3ConnTable&, slot_idx: i64, key: http3::H3StreamKey,
-    target: H3DispatchTarget, stream_id: i64) {
-        var resp_wire: u8[>..] = [];
-        let empty_hdrs: silly::HeaderView[0] = [];
-        let empty_trailers: silly::HeaderView[0] = [];
-        if table.stream_slots[key.slot].is_head {
-            let empty_body: u8[0] = [];
-            http3::h3_encode_response_frames(200, empty_hdrs, empty_body, empty_trailers, resp_wire);
-        } else {
-            var body_buf: u8[1024] = ['x'; 1024];
-            http3::h3_encode_response_frames(200, empty_hdrs, body_buf, empty_trailers, resp_wire);
-        }
-        let conn_id = table.slots[slot_idx].conn_id;
-        let n = silly_quic_provider::provider_write_stream(
-            target.provider, conn_id, stream_id, resp_wire, 1, target.out_pkt);
-        if n > 0 {
-            let _ = silly_quic::udp_send(
-                target.udp_fd, target.out_pkt[..n],
-                table.slots[slot_idx].peer, table.slots[slot_idx].local);
-        }
-        let conn_target = H3DispatchTarget {
-            provider: target.provider,
-            udp_fd: target.udp_fd,
-            peer: table.slots[slot_idx].peer,
-            local: table.slots[slot_idx].local,
-            out_pkt: target.out_pkt,
-        };
-        h3_flush_conn_pkts(conn_target, conn_id);
-    }
-
 /// Drain pending admitted requests on slot_idx when permits become available.
 fn h3_dispatch_pending(table: H3ConnTable&, slot_idx: i64, target: H3DispatchTarget) {
     for i in table.stream_slots.len {
@@ -191,7 +173,6 @@ fn h3_dispatch_pending(table: H3ConnTable&, slot_idx: i64, target: H3DispatchTar
     }
 }
 
-/// Send an HTTP/3 response for a completed stream using h3_encode_response_frames.
 /// Handle QUIC_EV_STREAM_RESET or QUIC_EV_STOP_SENDING for an existing stream.
 fn h3_handle_stream_reset(table: H3ConnTable&, slot_idx: i64,
     target: H3DispatchTarget, stream_id: i64, qdec: http3_qpack::QpackDecoder&,
@@ -200,7 +181,7 @@ fn h3_handle_stream_reset(table: H3ConnTable&, slot_idx: i64,
         if key.slot < 0 {
             return;
         }
-        h3_sched_clear_stream(sched_rt, sched, table.slots[slot_idx].conn_id, stream_id);
+        h3_sched_clear_stream(sched_rt, sched, slot_idx, table.slots[slot_idx].conn_id, stream_id);
         var dec_instr: u8[>..] = [];
         http3_qpack::qpack_decoder_cancel_stream(qdec, stream_id, dec_instr);
         if dec_instr.len > 0 {
@@ -301,7 +282,83 @@ fn h3_consume_and_grant_bidi(table: H3ConnTable&, slot_idx: i64, key: http3::H3S
         }
     }
 
-/// Decode bidirectional stream frames, enforce admission/credit, and send response on FIN.
+/// Decode buffered/incoming bytes on a permitted stream and grant flow-control credit.
+fn h3_process_bidi_data(table: H3ConnTable&, slot_idx: i64, key: http3::H3StreamKey,
+    target: H3DispatchTarget, stream_id: i64, data: const u8[:],
+    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&) -> bool {
+        var off: i64 = 0;
+        while off < data.len && table.slots[slot_idx].active {
+            let st = http3_wire::frame_decoder_step(table.stream_slots[key.slot].dec, data[off..]);
+            off = off + st.consumed;
+            if st.status == http3_wire::FrameDecodeStatus.FrameTooLarge
+                || st.status == http3_wire::FrameDecodeStatus.InvalidState {
+                    h3_close_with_err(table, slot_idx, target, http3_wire::H3_FRAME_ERROR);
+                    return false;
+            }
+            if st.status == http3_wire::FrameDecodeStatus.Frame {
+                let err = h3_apply_bidi_frame(
+                    table, slot_idx, key, target, st.header.kind, st.payload, qdec, qdec_t);
+                if err != 0 {
+                    h3_close_with_err(table, slot_idx, target, err);
+                    return false;
+                }
+            }
+            if st.consumed == 0 { break; }
+        }
+        if data.len > 0 && table.slots[slot_idx].active {
+            h3_consume_and_grant_bidi(table, slot_idx, key, target, stream_id, data.len);
+        }
+        return table.slots[slot_idx].active;
+    }
+
+/// Stage response for a completed, unblocked bidirectional stream.
+fn h3_stage_stream_fin(table: H3ConnTable&, slot_idx: i64, key: http3::H3StreamKey,
+    provider: silly_quic_provider::QuicEngineVtable, udp_fd: i64, stream_id: i64,
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, docroot_fd: i64, docroot_path: const u8[:]) {
+        let pri = table.stream_slots[key.slot].req_priority;
+        let plen = table.stream_slots[key.slot].req_path.len;
+        var pbuf: u8[256] = [0; 256];
+        var pi: i64 = 0;
+        while pi < plen && pi < 256 {
+            pbuf[pi] = table.stream_slots[key.slot].req_path[pi];
+            pi = pi + 1;
+        }
+        h3_stage_response(sched_rt, sched, table, slot_idx, key, provider, udp_fd,
+            stream_id, docroot_fd, docroot_path, pbuf[0..pi], qenc, qenc_t, pri);
+    }
+
+/// Replay any pending bidirectional streams whose permits are now available.
+fn h3_replay_pending_bidi(table: H3ConnTable&, slot_idx: i64,
+    provider: silly_quic_provider::QuicEngineVtable, udp_fd: i64,
+    qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
+    qenc: http3_qpack::QpackEncoder&, qenc_t: http3_qpack::QpackDynamicTable&,
+    sched_rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, docroot_fd: i64, docroot_path: const u8[:]) {
+        var pkt_buf: u8[2048] = [0; 2048];
+        for i in table.stream_slots.len {
+            let st = table.stream_slots[i];
+            if !st.occupied || st.conn_slot != slot_idx || !st.permit.pending { continue; }
+            let key = http3::H3StreamKey { slot: i, slot_generation: st.generation };
+            if !h3_slot_acquire_permits(table, slot_idx, key, st.permit.pending_streaming) { continue; }
+            if st.pending_data.len > 0 {
+                table.stream_slots[i].pending_data.clear();
+                let ct = H3DispatchTarget {
+                    provider: provider, udp_fd: udp_fd,
+                    peer: table.slots[slot_idx].peer, local: table.slots[slot_idx].local,
+                    out_pkt: pkt_buf,
+                };
+                if !h3_process_bidi_data(table, slot_idx, key, ct, st.stream_id, st.pending_data[..], qdec, qdec_t) {
+                    return;
+                }
+            }
+            if table.stream_slots[i].fin_received && !table.stream_slots[i].qpack_blocked {
+                h3_stage_stream_fin(table, slot_idx, key, provider, udp_fd, st.stream_id,
+                    qenc, qenc_t, sched_rt, sched, docroot_fd, docroot_path);
+            }
+        }
+    }
+
+/// Decode bidirectional stream frames, enforce admission/credit, and stage response on FIN.
 fn h3_dispatch_bidi_stream(table: H3ConnTable&, slot_idx: i64, target: H3DispatchTarget,
     ev_type: i64, stream_id: i64, data: const u8[:],
     qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&,
@@ -316,56 +373,50 @@ fn h3_dispatch_bidi_stream(table: H3ConnTable&, slot_idx: i64, target: H3Dispatc
                 return;
             }
             key = h3_conn_open_stream(table, slot_idx, stream_id);
-            if key.slot < 0 {
-                return;
-            }
+            if key.slot < 0 { return; }
             if stream_id > table.slots[slot_idx].conn.highest_bidi_id {
                 table.slots[slot_idx].conn.highest_bidi_id = stream_id;
             }
         }
         if data.len > 0 {
-            table.stream_slots[key.slot].permit.retained_bytes =
-                table.stream_slots[key.slot].permit.retained_bytes + data.len;
-            table.slots[slot_idx].conn_retained_bytes =
-                table.slots[slot_idx].conn_retained_bytes + data.len;
+            table.stream_slots[key.slot].permit.retained_bytes += data.len;
+            table.slots[slot_idx].conn_retained_bytes += data.len;
         }
-        let streaming = ev_type != silly_quic::QUIC_EV_STREAM_FIN;
-        if !h3_slot_acquire_permits(table, slot_idx, key, streaming) {
-            return;
-        }
-        var off: i64 = 0;
-        while off < data.len && table.slots[slot_idx].active {
-            let st = http3_wire::frame_decoder_step(
-                table.stream_slots[key.slot].dec, data[off..]);
-            off = off + st.consumed;
-            if st.status == http3_wire::FrameDecodeStatus.FrameTooLarge
-                || st.status == http3_wire::FrameDecodeStatus.InvalidState {
-                    h3_close_with_err(table, slot_idx, target, http3_wire::H3_FRAME_ERROR);
-                    return;
-            }
-            if st.status == http3_wire::FrameDecodeStatus.Frame {
-                let err = h3_apply_bidi_frame(
-                    table, slot_idx, key, target, st.header.kind, st.payload, qdec, qdec_t);
-                if err != 0 {
-                    h3_close_with_err(table, slot_idx, target, err);
-                    return;
+        let is_fin = ev_type == silly_quic::QUIC_EV_STREAM_FIN;
+        if !h3_slot_acquire_permits(table, slot_idx, key, !is_fin) {
+            for b in data {
+                if table.stream_slots[key.slot].pending_data.len < 4096 {
+                    table.stream_slots[key.slot].pending_data.push(b);
                 }
             }
-            if st.consumed == 0 {
-                break;
-            }
+            if is_fin { table.stream_slots[key.slot].fin_received = true; }
+            return;
         }
-        if data.len > 0 {
-            h3_consume_and_grant_bidi(table, slot_idx, key, target, stream_id, data.len);
-        }
-        if ev_type == silly_quic::QUIC_EV_STREAM_FIN && table.slots[slot_idx].active {
+        if is_fin {
             table.stream_slots[key.slot].fin_received = true;
-            if !table.stream_slots[key.slot].qpack_blocked {
-                h3_stage_response(
-                    sched_rt, sched, table, slot_idx, key, target.provider, target.udp_fd, stream_id,
-                    docroot_fd, docroot_path, "", qenc, qenc_t, http3_wire::H3Priority {
-                    });
+            h3_slot_release_streaming_permit(table, slot_idx, key);
+        }
+        if table.stream_slots[key.slot].pending_data.len > 0 {
+            var pbuf: u8[..4096] = [];
+            for b in table.stream_slots[key.slot].pending_data { pbuf.push(b); }
+            table.stream_slots[key.slot].pending_data.clear();
+            if !h3_process_bidi_data(table, slot_idx, key, target, stream_id, pbuf[..], qdec, qdec_t) {
+                return;
             }
+        }
+        if data.len > 0 && !h3_process_bidi_data(table, slot_idx, key, target, stream_id, data, qdec, qdec_t) {
+            return;
+        }
+        let prov = target.provider;
+        let ufd = target.udp_fd;
+        if table.stream_slots[key.slot].fin_received && table.slots[slot_idx].active
+            && !table.stream_slots[key.slot].qpack_blocked {
+                h3_stage_stream_fin(table, slot_idx, key, prov, ufd, stream_id,
+                    qenc, qenc_t, sched_rt, sched, docroot_fd, docroot_path);
+        }
+        if is_fin && table.slots[slot_idx].active {
+            h3_replay_pending_bidi(table, slot_idx, prov, ufd, qdec, qdec_t, qenc, qenc_t,
+                sched_rt, sched, docroot_fd, docroot_path);
         }
     }
 

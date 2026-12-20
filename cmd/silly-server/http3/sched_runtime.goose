@@ -115,6 +115,40 @@ fn h3_format_i64(val: i64, out: u8[>..]&) {
     }
 }
 
+fn h3_read_docroot_file(
+    is_head: bool,
+    docroot_path: const u8[:],
+    req_path: const u8[:],
+    body_buf: u8[>..]& ,
+) -> bool {
+    if !is_head && docroot_path.len > 0 && req_path.len > 1 && req_path[0] == '/' && !h3_path_has_dotdot(req_path) {
+        var full_path: u8[>..] = [];
+        for i in docroot_path.len {
+            full_path.push(docroot_path[i]);
+        }
+        for i in req_path.len {
+            full_path.push(req_path[i]);
+        }
+        let count = read_file(full_path, 0, H3_MAX_BODY_BYTES, body_buf);
+        if count >= 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn h3_sched_key(slot_idx: i64, stream_id: i64) -> i64 {
+    return (slot_idx << 40) | stream_id;
+}
+
+fn h3_sched_key_slot(sched_key: i64) -> i64 {
+    return sched_key >> 40;
+}
+
+fn h3_sched_key_stream(sched_key: i64) -> i64 {
+    return sched_key & 0xffffffffff;
+}
+
 fn h3_stage_response(
     rt: H3SchedRuntime&,
     sched: http3::H3PriorityScheduler&,
@@ -134,20 +168,7 @@ fn h3_stage_response(
     let conn_id = table.slots[slot_idx].conn_id;
     let is_head = table.stream_slots[key.slot].is_head;
     var body_buf: u8[>..] = [];
-    var has_file_body = false;
-    if !is_head && docroot_path.len > 0 && req_path.len > 1 && req_path[0] == '/' && !h3_path_has_dotdot(req_path) {
-        var full_path: u8[>..] = [];
-        for i in docroot_path.len {
-            full_path.push(docroot_path[i]);
-        }
-        for i in req_path.len {
-            full_path.push(req_path[i]);
-        }
-        let count = read_file(full_path, 0, H3_MAX_BODY_BYTES, body_buf);
-        if count >= 0 {
-            has_file_body = true;
-        }
-    }
+    let has_file_body = h3_read_docroot_file(is_head, docroot_path, req_path, body_buf);
     let _ = docroot_fd;
     let body_len: i64 = if is_head {
         0
@@ -193,11 +214,12 @@ fn h3_stage_response(
             h3_append_frame(rt.bufs[idx], http3_wire::FRAME_DATA, body[..]);
         }
     }
-    http3::h3_sched_enqueue(sched, stream_id, header_pri);
+    http3::h3_sched_enqueue(sched, h3_sched_key(slot_idx, stream_id), header_pri);
 }
 
-fn h3_sched_clear_stream(rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&, conn_id: i64, stream_id: i64) {
-    http3::h3_sched_remove(sched, stream_id);
+fn h3_sched_clear_stream(rt: H3SchedRuntime&, sched: http3::H3PriorityScheduler&,
+    slot_idx: i64, conn_id: i64, stream_id: i64) {
+    http3::h3_sched_remove(sched, h3_sched_key(slot_idx, stream_id));
     let idx = h3_find_response_buf(rt, conn_id, stream_id);
     if idx >= 0 {
         rt.bufs[idx].active = false;
@@ -212,40 +234,45 @@ fn h3_finish_staged_stream(
     table: H3ConnTable&,
     slot_idx: i64,
     buf_idx: i64,
-    stream_id: i64,
+    sched_key: i64,
 ) {
     let key = rt.bufs[buf_idx].key;
     h3_slot_release_permits(table, slot_idx, key);
     h3_conn_close_stream(table, key);
-    http3::h3_sched_remove(sched, stream_id);
+    http3::h3_sched_remove(sched, sched_key);
     rt.bufs[buf_idx].active = false;
     rt.bufs[buf_idx].len = 0;
     rt.bufs[buf_idx].offset = 0;
 }
 
-fn h3_sched_pump_conn(
+fn h3_sched_pump(
     rt: H3SchedRuntime&,
     sched: http3::H3PriorityScheduler&,
     table: H3ConnTable&,
-    slot_idx: i64,
     target: H3DispatchTarget,
 ) -> bool {
-    let conn_id = table.slots[slot_idx].conn_id;
     var pkts: i64 = 0;
     var out_meta: i64[2] = [0; 2];
     while pkts < H3_PUMP_MAX_PKTS {
-        let stream_id = http3::h3_sched_pick_next(sched);
-        if stream_id < 0 {
+        let sched_key = http3::h3_sched_pick_next(sched);
+        if sched_key < 0 {
             break;
         }
+        let slot_idx = h3_sched_key_slot(sched_key);
+        let stream_id = h3_sched_key_stream(sched_key);
+        if slot_idx < 0 || slot_idx >= table.slots.len || !table.slots[slot_idx].active {
+            http3::h3_sched_remove(sched, sched_key);
+            continue;
+        }
+        let conn_id = table.slots[slot_idx].conn_id;
         let buf_idx = h3_find_response_buf(rt, conn_id, stream_id);
         if buf_idx < 0 {
-            http3::h3_sched_remove(sched, stream_id);
+            http3::h3_sched_remove(sched, sched_key);
             continue;
         }
         let rem = rt.bufs[buf_idx].len - rt.bufs[buf_idx].offset;
         if rem <= 0 {
-            h3_finish_staged_stream(rt, sched, table, slot_idx, buf_idx, stream_id);
+            h3_finish_staged_stream(rt, sched, table, slot_idx, buf_idx, sched_key);
             h3_dispatch_pending(table, slot_idx, target);
             continue;
         }
@@ -266,16 +293,19 @@ fn h3_sched_pump_conn(
         if datalen > 0 {
             rt.bufs[buf_idx].offset = rt.bufs[buf_idx].offset + datalen;
             let finished = rt.bufs[buf_idx].offset >= rt.bufs[buf_idx].len && fin == 1;
-            http3::h3_sched_on_written(sched, stream_id, datalen, finished);
+            http3::h3_sched_on_written(sched, sched_key, datalen, finished);
             if finished {
-                h3_finish_staged_stream(rt, sched, table, slot_idx, buf_idx, stream_id);
+                h3_finish_staged_stream(rt, sched, table, slot_idx, buf_idx, sched_key);
                 h3_dispatch_pending(table, slot_idx, target);
             }
+        }
+        pkts = pkts + 1;
+        if out_meta[1] == 1 {
+            continue;
         }
         if n <= 0 || datalen <= 0 {
             return false;
         }
-        pkts = pkts + 1;
     }
     return sched.active_count > 0;
 }
