@@ -394,7 +394,7 @@ fn prepare_settings(prepared: PreparedSite&, config: Config&) {
     }
     prepared.ocsp_origin = prepare_failure_at(config, config.ocsp.mark, "");
     prepared.max_tickets = config.max_tickets;
-    prepared.ticket_enabled = config.tls_enabled && config.tickets.enabled;
+    prepared.ticket_enabled = (config.tls_enabled || config.quic_enabled) && config.tickets.enabled;
     prepared.acme = config.acme;
     for host in config.hosts {
         if host.acme_name.len > 0 {

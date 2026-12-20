@@ -51,6 +51,10 @@ static QuicConn *find_conn_by_dcid(QuicEngine *eng, const uint8_t *dcid, size_t 
         if (qc->scid.datalen == dcidlen && memcmp(qc->scid.data, dcid, dcidlen) == 0) {
             return qc;
         }
+        if (!qc->handshake_completed && qc->odcid.datalen == dcidlen &&
+            memcmp(qc->odcid.data, dcid, dcidlen) == 0) {
+            return qc;
+        }
         if (qc->conn) {
             size_t n = ngtcp2_conn_get_scid(qc->conn, NULL);
             if (n > 16) {
@@ -93,6 +97,7 @@ static int setup_new_conn(QuicEngine *eng, QuicConn *qc, const ngtcp2_pkt_hd *hd
     ngtcp2_tstamp now = silly_quic_timestamp();
     qc->created_ns = now;
     qc->handshake_deadline_ns = now + (uint64_t)policy[4] * NGTCP2_MILLISECONDS;
+    qc->odcid = hd->dcid;
     qc->scid.datalen = NGTCP2_MAX_CIDLEN;
     if (RAND_bytes(qc->scid.data, (int)qc->scid.datalen) != 1) {
         return -1;

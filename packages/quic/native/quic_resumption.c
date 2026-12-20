@@ -13,7 +13,7 @@
 
 static uint64_t now_ms(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
 }
 
@@ -37,7 +37,7 @@ static void engine_tp_values(const QuicEngine *eng, uint64_t out[QUIC_TP_COUNT])
     out[2] = (uint64_t)16 * 1024;
     out[3] = eng->initial_max_data;
     out[4] = eng->initial_max_streams_bidi;
-    out[5] = 3;
+    out[5] = 16;
     out[6] = eng->max_idle_timeout_ns;
     out[7] = (uint64_t)(eng->disable_active_migration ? 1 : 0);
     out[8] = eng->active_connection_id_limit ? eng->active_connection_id_limit : 2;
@@ -185,6 +185,9 @@ int64_t silly_quic_engine_set_resumption_policy(int64_t handle, int64_t enabled,
         return QUIC_OK;
     }
     SSL_CTX_clear_options(eng->ssl_ctx, SSL_OP_NO_TICKET);
+    SSL_CTX_set_options(eng->ssl_ctx, SSL_OP_NO_ANTI_REPLAY);
+    SSL_CTX_set_session_cache_mode(
+        eng->ssl_ctx, SSL_SESS_CACHE_SERVER | SSL_SESS_CACHE_NO_INTERNAL);
     SSL_CTX_set_timeout(eng->ssl_ctx, (long)lifetime_s);
     SSL_CTX_set_num_tickets(eng->ssl_ctx, (size_t)eng->max_tickets);
     SSL_CTX_set_max_early_data(eng->ssl_ctx, eng->allow_early_data ? 0xffffffffU : 0U);

@@ -78,6 +78,7 @@ typedef struct {
     ngtcp2_crypto_ossl_ctx *ossl_ctx;
     ngtcp2_crypto_conn_ref conn_ref;
     ngtcp2_cid scid;
+    ngtcp2_cid odcid;
     QuicSockAddr peer_addr;
     QuicSockAddr local_addr;
     int handshake_completed;

@@ -1,0 +1,75 @@
+# HTTP/3 Session Resumption, Ticket Key Rotation, and 0-RTT Early Data Contract.
+#
+# Explicit trust assumptions:
+# - `openssl@3` TLS 1.3 PSK/ticket AEAD encryption, MAC verification, and `RAND_bytes` key generation are sound.
+# - `libngtcp2` QUIC transport parameter encoding/decoding and 0-RTT anti-replay boundaries are sound.
+# - Monotonic clock source is non-decreasing for ticket lifetime, rotation overlap, and TTL checks.
+# - Ticket key ring mutations and lookups are serialized per worker or protected by the shared key ring lock.
+machine Http3Resumption
+  field resumption_enabled: Bool
+  field allow_early_data: Bool
+  field ticket_valid: Bool
+  field key_epoch: Nat
+  field prev_key_valid: Bool
+  field tp_compat: Bool
+  field resumed_1rtt: Bool
+  field early_data_accepted: Bool
+  field ticket_renewed: Bool
+  field full_handshake: Bool
+  field http_status: Nat
+  field last_action_ok: Bool
+
+  init()
+  action set_policy(resumption_enabled: Bool, allow_early_data: Bool)
+  action evaluate_resumption(key_is_current: Bool, key_is_prev: Bool, key_expired: Bool, scope_ok: Bool, within_ttl: Bool, tp_compat: Bool)
+  action classify_early_data(is_0rtt: Bool, is_safe_method: Bool)
+
+  law :resumption_off_rejects_ticket_and_early_data do
+    case Http3Resumption.new(resumption_enabled: false, allow_early_data: true, ticket_valid: true, key_epoch: 1, prev_key_valid: false, tp_compat: true, resumed_1rtt: false, early_data_accepted: false, ticket_renewed: false, full_handshake: false, http_status: 0, last_action_ok: true).evaluate_resumption(true, false, false, true, true, true)
+    when StepResult.accepted(n) then n.full_handshake and not n.resumed_1rtt and not n.early_data_accepted and not n.ticket_renewed and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :rotated_prev_key_resumes_and_renews do
+    case Http3Resumption.new(resumption_enabled: true, allow_early_data: false, ticket_valid: true, key_epoch: 2, prev_key_valid: true, tp_compat: true, resumed_1rtt: false, early_data_accepted: false, ticket_renewed: false, full_handshake: false, http_status: 0, last_action_ok: true).evaluate_resumption(false, true, false, true, true, true)
+    when StepResult.accepted(n) then n.resumed_1rtt and n.ticket_renewed and not n.full_handshake and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :expired_prev_key_forces_full_handshake do
+    case Http3Resumption.new(resumption_enabled: true, allow_early_data: true, ticket_valid: true, key_epoch: 2, prev_key_valid: false, tp_compat: true, resumed_1rtt: false, early_data_accepted: false, ticket_renewed: false, full_handshake: false, http_status: 0, last_action_ok: true).evaluate_resumption(false, true, true, true, true, true)
+    when StepResult.accepted(n) then n.full_handshake and not n.resumed_1rtt and not n.early_data_accepted and not n.ticket_renewed and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :decreased_transport_params_reject_0rtt_keep_1rtt do
+    case Http3Resumption.new(resumption_enabled: true, allow_early_data: true, ticket_valid: true, key_epoch: 1, prev_key_valid: false, tp_compat: false, resumed_1rtt: false, early_data_accepted: false, ticket_renewed: false, full_handshake: false, http_status: 0, last_action_ok: true).evaluate_resumption(true, false, false, true, true, false)
+    when StepResult.accepted(n) then n.resumed_1rtt and not n.early_data_accepted and not n.full_handshake and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :early_data_off_rejects_0rtt_keeps_1rtt do
+    case Http3Resumption.new(resumption_enabled: true, allow_early_data: false, ticket_valid: true, key_epoch: 1, prev_key_valid: false, tp_compat: true, resumed_1rtt: false, early_data_accepted: false, ticket_renewed: false, full_handshake: false, http_status: 0, last_action_ok: true).evaluate_resumption(true, false, false, true, true, true)
+    when StepResult.accepted(n) then n.resumed_1rtt and not n.early_data_accepted and not n.full_handshake and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :safe_method_allowed_in_0rtt do
+    case Http3Resumption.new(resumption_enabled: true, allow_early_data: true, ticket_valid: true, key_epoch: 1, prev_key_valid: false, tp_compat: true, resumed_1rtt: true, early_data_accepted: true, ticket_renewed: false, full_handshake: false, http_status: 0, last_action_ok: true).classify_early_data(true, true)
+    when StepResult.accepted(n) then n.http_status == 200 and n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unsafe_method_in_0rtt_returns_425 do
+    case Http3Resumption.new(resumption_enabled: true, allow_early_data: true, ticket_valid: true, key_epoch: 1, prev_key_valid: false, tp_compat: true, resumed_1rtt: true, early_data_accepted: true, ticket_renewed: false, full_handshake: false, http_status: 0, last_action_ok: true).classify_early_data(true, false)
+    when StepResult.accepted(n) then n.http_status == 425 and not n.last_action_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+end

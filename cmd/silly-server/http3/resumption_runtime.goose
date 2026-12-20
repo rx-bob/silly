@@ -28,7 +28,7 @@ fn h3_load_ticket_file(
     if path.len == 0 {
         return false;
     }
-    var buf: u8[16384] = [0; 16384];
+    var buf: u8[16385] = [0; 16385];
     let n = silly_ticket_file_read(path, buf, service_uid);
     if n <= 0 {
         silly_ticket_file_cleanse(buf);
@@ -145,7 +145,7 @@ fn h3_compute_scope_digest(
     h3_mix_digest_bytes(out_digest, pbuf, 5);
     h3_mix_digest_bytes(out_digest, cert_path, 9);
     h3_mix_digest_bytes(out_digest, key_path, 13);
-    var fbuf: u8[8] = [0; 8];
+    var fbuf: u8[16] = [0; 16];
     fbuf[0] = if policy.enabled {
         1
     } else {
@@ -165,9 +165,9 @@ fn h3_rotate_ring_random(ring: http3::Http3TicketKeyRing&, now_ms: i64) -> bool 
     var name: u8[16] = [0; 16];
     var cipher: u8[32] = [0; 32];
     var mac: u8[32] = [0; 32];
-    let ok = silly_quic::c_rand_bytes(name) == 1
-        && silly_quic::c_rand_bytes(cipher) == 1
-        && silly_quic::c_rand_bytes(mac) == 1;
+    let ok = silly_quic::c_rand_bytes(name) == 0
+        && silly_quic::c_rand_bytes(cipher) == 0
+        && silly_quic::c_rand_bytes(mac) == 0;
     let rotated = if ok {
         http3::h3_ticket_ring_rotate(ring, name, cipher, mac, now_ms)
     } else {
