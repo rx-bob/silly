@@ -172,19 +172,29 @@ fn can_reference_abs(enc: QpackEncoder&, abs_idx: u64, already_blocked: bool) ->
     return enc.blocked_streams_used < enc.peer_max_blocked_streams;
 }
 
+root struct QpackEncodeOut {
+    base: u64 = 0,
+    enc_instr: u8[>..] = [],
+    lines: u8[>..] = [],
+}
+
+struct QpackResponseMeta {
+    stream_id: i64 = 0,
+    status: i64 = 200,
+}
+
 fn encode_one_header(
     enc: QpackEncoder&,
     table: QpackDynamicTable&,
-    base: u64,
     name: u8[:],
     value: u8[:],
     sref: QpackEncoderStreamRef&,
-    enc_instr_out: u8[>..]&,
-    lines_out: u8[>..]&
+    out: QpackEncodeOut&,
 ) {
+    let base = out.base;
     let st_exact = find_static_exact(name, value);
     if st_exact >= 0 {
-        enc_prefix_int(st_exact as u64, 6, 0xc0, lines_out);
+        enc_prefix_int(st_exact as u64, 6, 0xc0, out.lines);
         return;
     }
     let already_blk = sref.ric > enc.known_received_count;
@@ -194,9 +204,9 @@ fn encode_one_header(
         if can_reference_abs(enc, abs_idx, already_blk) && sref.ref_len < 16 {
             record_ref(table, sref, dyn_idx, abs_idx);
             if abs_idx < base {
-                enc_prefix_int(base - 1 - abs_idx, 6, 0x80, lines_out);
+                enc_prefix_int(base - 1 - abs_idx, 6, 0x80, out.lines);
             } else {
-                enc_prefix_int(abs_idx - base, 4, 0x10, lines_out);
+                enc_prefix_int(abs_idx - base, 4, 0x10, out.lines);
             }
             return;
         }
@@ -207,22 +217,22 @@ fn encode_one_header(
             let new_idx = table.entries.len - 1;
             let abs_idx = table.entries[new_idx].abs_index;
             if st_name >= 0 {
-                enc_prefix_int(st_name as u64, 6, 0xc0, enc_instr_out);
+                enc_prefix_int(st_name as u64, 6, 0xc0, out.enc_instr);
             } else {
-                enc_string_lit(name, 5, 0x40, enc_instr_out);
+                enc_string_lit(name, 5, 0x40, out.enc_instr);
             }
-            enc_string_lit(value, 7, 0x00, enc_instr_out);
+            enc_string_lit(value, 7, 0x00, out.enc_instr);
             record_ref(table, sref, new_idx, abs_idx);
-            enc_prefix_int(abs_idx - base, 4, 0x10, lines_out);
+            enc_prefix_int(abs_idx - base, 4, 0x10, out.lines);
             return;
         }
     }
     if st_name >= 0 {
-        enc_prefix_int(st_name as u64, 4, 0x50, lines_out);
-        enc_string_lit(value, 7, 0x00, lines_out);
+        enc_prefix_int(st_name as u64, 4, 0x50, out.lines);
+        enc_string_lit(value, 7, 0x00, out.lines);
     } else {
-        enc_string_lit(name, 3, 0x20, lines_out);
-        enc_string_lit(value, 7, 0x00, lines_out);
+        enc_string_lit(name, 3, 0x20, out.lines);
+        enc_string_lit(value, 7, 0x00, out.lines);
     }
 }
 
@@ -253,33 +263,38 @@ fn format_status_bytes(status: i64, out: u8[>..]&) {
 fn qpack_encoder_encode_response(
     enc: QpackEncoder&,
     table: QpackDynamicTable&,
-    stream_id: i64,
-    status: i64,
+    meta: QpackResponseMeta,
     headers: QpackFieldSection&,
     enc_instr_out: u8[>..]&,
     section_out: u8[>..]&
 ) -> QpackStatus {
     let base = table.insert_count;
     var sref = QpackEncoderStreamRef {
-        stream_id: stream_id,
+        stream_id: meta.stream_id,
         active: true,
         ..
     };
-    var lines: u8[>..] = [];
+    var out = QpackEncodeOut {
+        base: base,
+        ..
+    };
     var status_buf: u8[>..] = [];
-    format_status_bytes(status, status_buf);
-    encode_one_header(enc, table, base, ":status", status_buf[0..status_buf.len], sref, enc_instr_out, lines);
+    format_status_bytes(meta.status, status_buf);
+    encode_one_header(enc, table, ":status", status_buf[0..status_buf.len], sref, out);
 
     for i in headers.fields.len {
         let f = headers.fields[i];
         let n = headers.buf[f.name_off..f.name_off + f.name_len];
         let v = headers.buf[f.value_off..f.value_off + f.value_len];
-        encode_one_header(enc, table, base, n, v, sref, enc_instr_out, lines);
+        encode_one_header(enc, table, n, v, sref, out);
     }
 
+    for b in out.enc_instr {
+        enc_instr_out.push(b);
+    }
     encode_section_prefix(table, sref.ric, base, section_out);
-    for i in lines.len {
-        section_out.push(lines[i]);
+    for b in out.lines {
+        section_out.push(b);
     }
     if sref.ric > 0 {
         if sref.ric > enc.known_received_count {

@@ -11,7 +11,8 @@ fn test_fifo_evict_and_capacity_shrink() {
     assert(t.entries.len == 0);
     assert(t.bytes.len == 0);
     assert(!http3_qpack::qpack_table_insert(t, "a", "1", false));
-    assert(t.entries.len == 0 && t.bytes.len == 0);
+    assert(t.entries.len == 0);
+    assert(t.bytes.len == 0);
 
     assert(!http3_qpack::qpack_table_set_capacity(t, 129, false));
     assert(t.capacity == 0);
@@ -58,8 +59,10 @@ fn test_duplicate_under_eviction_and_invalid_rel() {
         ..
     };
     assert(http3_qpack::qpack_table_get_abs(t, 2, entry));
-    assert(entry.name_len == 2 && entry.val_len == 2);
-    assert(t.bytes[entry.name_off] == 'k' && t.bytes[entry.name_off + 1] == '1');
+    assert(entry.name_len == 2);
+    assert(entry.val_len == 2);
+    assert(t.bytes[entry.name_off] == 'k');
+    assert(t.bytes[entry.name_off + 1] == '1');
     assert(!http3_qpack::qpack_table_duplicate(t, 2, false));
 }
 

@@ -179,7 +179,8 @@ fn h3_encode_priority_update(stream_id: u64, pri: H3Priority, out: u8[>..]&) -> 
         out.push(b);
     }
     var has_u = false;
-    if pri.urgency >= H3_PRIORITY_MIN_URGENCY && pri.urgency <= H3_PRIORITY_MAX_URGENCY && pri.urgency != H3_PRIORITY_DEFAULT_URGENCY {
+    let in_range = pri.urgency >= H3_PRIORITY_MIN_URGENCY && pri.urgency <= H3_PRIORITY_MAX_URGENCY;
+    if in_range && pri.urgency != H3_PRIORITY_DEFAULT_URGENCY {
         out.push('u');
         out.push('=');
         out.push(('0' + pri.urgency) as u8);

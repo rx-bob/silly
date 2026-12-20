@@ -48,19 +48,19 @@ fn test_invalid_guards() {
     var empty_pkt: u8[0] = [];
     var small_meta: i64[1] = [0; 1];
     assert_true(
-        silly_quic_provider::provider_write_stream_chunk(v, 1, 0, small, 0, out_pkt, out_meta) == -22,
+        silly_quic_provider::provider_write_stream_chunk(v, 1, 0, small, out_pkt, out_meta) == -22,
         "null provider_write_stream_chunk"
     );
     assert_true(
-        silly_quic::engine_write_stream_chunk(0, 1, 0, small, 0, out_pkt, out_meta) == -22,
+        silly_quic::engine_write_stream_chunk(0, 1, 0, small, out_pkt, out_meta) == -22,
         "null engine_write_stream_chunk"
     );
     assert_true(
-        silly_quic::engine_write_stream_chunk(0, 1, 0, small, 0, empty_pkt, out_meta) == -22,
+        silly_quic::engine_write_stream_chunk(0, 1, 0, small, empty_pkt, out_meta) == -22,
         "empty out_pkt engine_write_stream_chunk"
     );
     assert_true(
-        silly_quic::engine_write_stream_chunk(0, 1, 0, small, 0, out_pkt, small_meta) == -22,
+        silly_quic::engine_write_stream_chunk(0, 1, 0, small, out_pkt, small_meta) == -22,
         "small out_meta engine_write_stream_chunk"
     );
 }
@@ -110,7 +110,7 @@ fn verify_conn_open(v: silly_quic_provider::QuicEngineVtable, conn_id: i64) {
     var out_meta: i64[2] = [0; 2];
     var dummy: u8[4] = [0; 4];
     assert_true(
-        silly_quic_provider::provider_write_stream_chunk(v, 9999, 0, dummy, 0, out_pkt, out_meta) == -22,
+        silly_quic_provider::provider_write_stream_chunk(v, 9999, 0, dummy, out_pkt, out_meta) == -22,
         "write_stream_chunk unknown conn_id"
     );
 }
@@ -131,7 +131,6 @@ fn test_live_flow_control_and_chunking() {
     assert_true(fd >= 0, "udp_open should succeed");
     let port = silly_quic::udp_port(fd);
     assert_true(port > 0, "udp_port should be > 0");
-
     var v = silly_quic_provider::provider_create("/tmp/silly_quic_fc_cert.pem", "/tmp/silly_quic_fc_key.pem", 4);
     assert_true(silly_quic_provider::provider_is_valid(v), "valid cert should succeed");
     assert_true(
@@ -141,14 +140,11 @@ fn test_live_flow_control_and_chunking() {
 
     print("PORT=");
     print(port);
-    print("\n");
-
     var pkt: u8[2048] = [0; 2048];
     var peer: u8[20] = [0; 20];
     var local: u8[20] = [0; 20];
     var ev_buf: u8[2048] = [0; 2048];
     var ev_meta: i64[4] = [0; 4];
-
     var conn_id: i64 = 0;
     var req_stream_id: i64 = -1;
     var got_open = false;
@@ -192,7 +188,22 @@ fn test_live_flow_control_and_chunking() {
     assert_true(stream_events >= 3, "expected >= 3 chunked events");
     assert_true(req_stream_id >= 0, "expected valid req_stream_id");
 
-    // 32 KiB multi-packet stream write via provider_write_stream_chunk with FIN
+    verify_chunked_stream_write(v, fd, conn_id, req_stream_id, peer, local);
+
+    let _ = silly_quic_provider::provider_destroy(v);
+    let _ = silly_quic::udp_close(fd);
+    print("flow_control_test: PASS\n");
+}
+
+fn verify_chunked_stream_write(
+    v: silly_quic_provider::QuicEngineVtable,
+    fd: i64,
+    conn_id: i64,
+    req_stream_id: i64,
+    peer: u8[:],
+    local: u8[:],
+) {
+    var pkt: u8[2048] = [0; 2048];
     var payload: u8[32768] = [66; 32768];
     var out_pkt: u8[1452] = [0; 1452];
     var chunk_meta: i64[2] = [0; 2];
@@ -201,8 +212,10 @@ fn test_live_flow_control_and_chunking() {
     var pkt_count: i64 = 0;
     var spin: i64 = 0;
     while sent < 32768 && spin < 2000 {
+        chunk_meta[0] = 1;
+        chunk_meta[1] = 0;
         let wn = silly_quic_provider::provider_write_stream_chunk(
-            v, conn_id, req_stream_id, payload[sent..32768], 1, out_pkt, chunk_meta
+            v, conn_id, req_stream_id, payload[sent..32768], out_pkt, chunk_meta
         );
         if wn > 0 {
             let _ = silly_quic::udp_send(fd, out_pkt[0..wn], peer, local);
@@ -225,10 +238,6 @@ fn test_live_flow_control_and_chunking() {
     flush_write_pkts(v, fd, conn_id, peer, local);
     assert_true(sum_datalen == 32768, "expected sum(datalen) == 32768");
     assert_true(pkt_count > 1, "expected multi-packet write");
-
-    let _ = silly_quic_provider::provider_destroy(v);
-    let _ = silly_quic::udp_close(fd);
-    print("flow_control_test: PASS\n");
 }
 
 fn main() {

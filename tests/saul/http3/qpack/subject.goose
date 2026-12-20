@@ -112,31 +112,39 @@ fn build_observations() -> u8[>..] {
     p.last_error = 0;
     emit_obs(output, "insert_entry", "{\"name\":\"insert_entry\",\"args\":[36]}", p);
 
-    // 4. Blocked stream waits (ric > insert_count)
+    build_observations_part2(output, dec, table, enc, enc_table, p);
+    return output;
+}
+
+fn build_observations_part2(
+    output: u8[>..]&,
+    dec: http3_qpack::QpackDecoder&,
+    table: http3_qpack::QpackDynamicTable&,
+    enc: http3_qpack::QpackEncoder&,
+    enc_table: http3_qpack::QpackDynamicTable&,
+    p: QpackProjection&,
+) {
     var headers_out = http3_qpack::qpack_field_section_init(16384);
     var dec_ack: u8[>..] = [];
-    // Minimal section with Encoded Insert Count = 5 -> RIC = 4 (blocked since insert_count = 3)
     let blocked_sec: u8[2] = [0x05, 0x00];
     let st_block = http3_qpack::qpack_decoder_decode_section(
-        dec, table, 4, blocked_sec, 16384, headers_out, dec_ack,
+        dec, table, 4, blocked_sec, headers_out, dec_ack,
     );
     p.blocked_streams = dec.blocked.len;
     p.last_decoded = st_block == http3_qpack::QpackStatus.Ok;
     p.last_error = 0;
     emit_obs(output, "decode_section_blocked", "{\"name\":\"decode_section\",\"args\":[99]}", p);
 
-    // 5. Second blocked stream (hits max_blocked_streams = 2)
     let _ = http3_qpack::qpack_decoder_decode_section(
-        dec, table, 8, blocked_sec, 16384, headers_out, dec_ack,
+        dec, table, 8, blocked_sec, headers_out, dec_ack,
     );
     p.blocked_streams = dec.blocked.len;
     p.last_decoded = false;
     p.last_error = 0;
     emit_obs(output, "decode_section_blocked_2", "{\"name\":\"decode_section\",\"args\":[99]}", p);
 
-    // 6. Blocked stream overflow fails decompression (512 = 0x0200)
     let st_over = http3_qpack::qpack_decoder_decode_section(
-        dec, table, 12, blocked_sec, 16384, headers_out, dec_ack,
+        dec, table, 12, blocked_sec, headers_out, dec_ack,
     );
     p.last_decoded = false;
     p.last_error = if st_over == http3_qpack::QpackStatus.DecompressionFailed {
@@ -146,14 +154,12 @@ fn build_observations() -> u8[>..] {
     };
     emit_obs(output, "decode_section_overflow", "{\"name\":\"decode_section\",\"args\":[99]}", p);
 
-    // 7. Stream cancel releases blocked slot
     http3_qpack::qpack_decoder_cancel_stream(dec, 4, dec_ack);
     p.blocked_streams = 1;
     p.last_error = 0;
     emit_obs(output, "cancel_stream", "{\"name\":\"cancel_stream\",\"args\":[]}", p);
 
-    // 7. Invalid decoder ack fails decoder stream (514 = 0x0202)
-    let bad_ack: u8[1] = [0x00]; // Insert Count Increment = 0 -> DecoderStreamError
+    let bad_ack: u8[1] = [0x00];
     let st_ack = http3_qpack::qpack_encoder_feed_decoder_stream(enc, enc_table, bad_ack);
     p.last_error = if st_ack == http3_qpack::QpackStatus.DecoderStreamError {
         514
@@ -161,6 +167,4 @@ fn build_observations() -> u8[>..] {
         0
     };
     emit_obs(output, "ack_section_invalid", "{\"name\":\"ack_section\",\"args\":[0]}", p);
-
-    return output;
 }

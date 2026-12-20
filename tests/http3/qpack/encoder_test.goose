@@ -27,6 +27,14 @@ fn assert_field(sec: http3_qpack::QpackFieldSection&, idx: i64, name: u8[:], val
     assert(sec.buf[f.value_off..f.value_off + f.value_len] == val);
 }
 
+fn make_roundtrip_headers() -> http3_qpack::QpackFieldSection {
+    var hdrs = http3_qpack::qpack_field_section_init(16384);
+    add_hdr(hdrs, "x-silly-server", "h3-qpack-v1");
+    add_hdr(hdrs, "content-type", "application/json");
+    add_hdr(hdrs, "cache-control", "max-age=3600");
+    return hdrs;
+}
+
 fn test_encoder_decoder_roundtrip_10_responses() {
     var enc = http3_qpack::QpackEncoder {
         ..
@@ -35,7 +43,6 @@ fn test_encoder_decoder_roundtrip_10_responses() {
         ..
     };
     http3_qpack::qpack_encoder_init(enc, enc_tbl, 4096);
-
     var dec = http3_qpack::QpackDecoder {
         ..
     };
@@ -44,21 +51,19 @@ fn test_encoder_decoder_roundtrip_10_responses() {
     };
     http3_qpack::qpack_decoder_init(dec, 16);
     http3_qpack::qpack_table_init(dec_tbl, 4096);
-
     var enc_instr: u8[>..] = [];
     http3_qpack::qpack_encoder_apply_peer_settings(enc, enc_tbl, 4096, 16, enc_instr);
     assert(enc_instr.len > 0);
-
-    var hdrs = http3_qpack::qpack_field_section_init(16384);
-    add_hdr(hdrs, "x-silly-server", "h3-qpack-v1");
-    add_hdr(hdrs, "content-type", "application/json");
-    add_hdr(hdrs, "cache-control", "max-age=3600");
+    var hdrs = make_roundtrip_headers();
 
     var first_len: i64 = 0;
     for r in 10 {
         var sec_bytes: u8[>..] = [];
         let st = http3_qpack::qpack_encoder_encode_response(
-            enc, enc_tbl, r * 4, 200, hdrs, enc_instr, sec_bytes
+            enc, enc_tbl, http3_qpack::QpackResponseMeta {
+                stream_id: r * 4,
+                status: 200
+            }, hdrs, enc_instr, sec_bytes
         );
         assert(st == http3_qpack::QpackStatus.Ok);
         if r == 0 {
@@ -78,7 +83,7 @@ fn test_encoder_decoder_roundtrip_10_responses() {
 
         var out_sec = http3_qpack::qpack_field_section_init(16384);
         let st2 = http3_qpack::qpack_decoder_decode_section(
-            dec, dec_tbl, r * 4, sec_bytes[0..sec_bytes.len], 16384, out_sec, dec_ack
+            dec, dec_tbl, r * 4, sec_bytes[0..sec_bytes.len], out_sec, dec_ack
         );
         assert(st2 == http3_qpack::QpackStatus.Ok);
         assert_field(out_sec, 0, ":status", "200");
@@ -111,27 +116,39 @@ fn test_eviction_protection_and_ack() {
     var h0 = http3_qpack::qpack_field_section_init(4096);
     add_hdr(h0, "x-k1", "val12345678901234567890");
     var sec0: u8[>..] = [];
-    assert(http3_qpack::qpack_encoder_encode_response(enc, tbl, 0, 200, h0, enc_instr, sec0) == http3_qpack::QpackStatus.Ok);
+    let m0 = http3_qpack::QpackResponseMeta {
+        stream_id: 0,
+        status: 200,
+    };
+    let st0 = http3_qpack::qpack_encoder_encode_response(enc, tbl, m0, h0, enc_instr, sec0);
+    assert(st0 == http3_qpack::QpackStatus.Ok);
     assert(tbl.insert_count == 1);
     assert(tbl.entries[0].ref_count == 1);
 
-    // Stream 4 tries to insert another entry that would require evicting stream 0's entry.
-    // Must fall back to literal without evicting stream 0's entry.
     var h1 = http3_qpack::qpack_field_section_init(4096);
     add_hdr(h1, "x-k2", "val12345678901234567890");
     var sec1: u8[>..] = [];
-    assert(http3_qpack::qpack_encoder_encode_response(enc, tbl, 4, 200, h1, enc_instr, sec1) == http3_qpack::QpackStatus.Ok);
+    let m1 = http3_qpack::QpackResponseMeta {
+        stream_id: 4,
+        status: 200,
+    };
+    let st1 = http3_qpack::qpack_encoder_encode_response(enc, tbl, m1, h1, enc_instr, sec1);
+    assert(st1 == http3_qpack::QpackStatus.Ok);
     assert(tbl.insert_count == 1);
     assert(tbl.dropped_count == 0);
 
-    // Ack stream 0: 1xxxxxxx (stream_id = 0 -> 0x80)
     var ack0: u8[1] = [0x80];
-    assert(http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, ack0[0..1]) == http3_qpack::QpackStatus.Ok);
+    let st_ack = http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, ack0[0..1]);
+    assert(st_ack == http3_qpack::QpackStatus.Ok);
     assert(tbl.entries[0].ref_count == 0);
 
-    // Now stream 8 can insert and evict stream 0's entry.
     var sec2: u8[>..] = [];
-    assert(http3_qpack::qpack_encoder_encode_response(enc, tbl, 8, 200, h1, enc_instr, sec2) == http3_qpack::QpackStatus.Ok);
+    let m2 = http3_qpack::QpackResponseMeta {
+        stream_id: 8,
+        status: 200,
+    };
+    let st2 = http3_qpack::qpack_encoder_encode_response(enc, tbl, m2, h1, enc_instr, sec2);
+    assert(st2 == http3_qpack::QpackStatus.Ok);
     assert(tbl.insert_count == 2);
     assert(tbl.dropped_count == 1);
 }
@@ -145,17 +162,17 @@ fn test_decoder_stream_errors() {
     };
     http3_qpack::qpack_encoder_init(enc, tbl, 4096);
 
-    // Unknown stream ack (stream_id = 4 -> 0x84)
     var bad_ack: u8[1] = [0x84];
-    assert(http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, bad_ack[0..1]) == http3_qpack::QpackStatus.DecoderStreamError);
+    let st_bad = http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, bad_ack[0..1]);
+    assert(st_bad == http3_qpack::QpackStatus.DecoderStreamError);
 
-    // Zero increment (0x00)
     var zero_inc: u8[1] = [0x00];
-    assert(http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, zero_inc[0..1]) == http3_qpack::QpackStatus.DecoderStreamError);
+    let st_zero = http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, zero_inc[0..1]);
+    assert(st_zero == http3_qpack::QpackStatus.DecoderStreamError);
 
-    // Overflow increment (0x01 when insert_count == 0)
     var over_inc: u8[1] = [0x01];
-    assert(http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, over_inc[0..1]) == http3_qpack::QpackStatus.DecoderStreamError);
+    let st_over = http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, over_inc[0..1]);
+    assert(st_over == http3_qpack::QpackStatus.DecoderStreamError);
 }
 
 fn test_zero_capacity_fast_path() {
@@ -174,11 +191,17 @@ fn test_zero_capacity_fast_path() {
     var hdrs = http3_qpack::qpack_field_section_init(4096);
     add_hdr(hdrs, "x-custom", "val");
     var sec: u8[>..] = [];
-    assert(http3_qpack::qpack_encoder_encode_response(enc, tbl, 0, 200, hdrs, enc_instr, sec) == http3_qpack::QpackStatus.Ok);
+    let mz = http3_qpack::QpackResponseMeta {
+        stream_id: 0,
+        status: 200,
+    };
+    let st_z = http3_qpack::qpack_encoder_encode_response(enc, tbl, mz, hdrs, enc_instr, sec);
+    assert(st_z == http3_qpack::QpackStatus.Ok);
     assert(enc_instr.len == 0);
     assert(tbl.bytes.len == 0);
     assert(sec.len >= 2);
-    assert(sec[0] == 0x00 && sec[1] == 0x00);
+    assert(sec[0] == 0x00);
+    assert(sec[1] == 0x00);
 }
 
 fn test_peer_max_blocked_streams_cap() {
@@ -193,31 +216,43 @@ fn test_peer_max_blocked_streams_cap() {
     var enc_instr: u8[>..] = [];
     http3_qpack::qpack_encoder_apply_peer_settings(enc, tbl, 4096, 1, enc_instr);
 
-    // Stream 0 inserts and blocks (1/1 blocked streams used)
     var h0 = http3_qpack::qpack_field_section_init(4096);
     add_hdr(h0, "x-blk-1", "v1");
     var sec0: u8[>..] = [];
-    assert(http3_qpack::qpack_encoder_encode_response(enc, tbl, 0, 200, h0, enc_instr, sec0) == http3_qpack::QpackStatus.Ok);
+    let m0 = http3_qpack::QpackResponseMeta {
+        stream_id: 0,
+        status: 200,
+    };
+    let st0 = http3_qpack::qpack_encoder_encode_response(enc, tbl, m0, h0, enc_instr, sec0);
+    assert(st0 == http3_qpack::QpackStatus.Ok);
     assert(tbl.insert_count == 1);
     assert(enc.blocked_streams_used == 1);
 
-    // Stream 4 cannot block (cap = 1), so it must fall back to literal without inserting
     var h1 = http3_qpack::qpack_field_section_init(4096);
     add_hdr(h1, "x-blk-2", "v2");
     var sec1: u8[>..] = [];
-    assert(http3_qpack::qpack_encoder_encode_response(enc, tbl, 4, 200, h1, enc_instr, sec1) == http3_qpack::QpackStatus.Ok);
+    let m1 = http3_qpack::QpackResponseMeta {
+        stream_id: 4,
+        status: 200,
+    };
+    let st1 = http3_qpack::qpack_encoder_encode_response(enc, tbl, m1, h1, enc_instr, sec1);
+    assert(st1 == http3_qpack::QpackStatus.Ok);
     assert(tbl.insert_count == 1);
     assert(enc.blocked_streams_used == 1);
 
-    // Insert Count Increment = 1 (0x01) advances KRC to 1 and unblocks stream 0
     var inc1: u8[1] = [0x01];
-    assert(http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, inc1[0..1]) == http3_qpack::QpackStatus.Ok);
+    let st_inc = http3_qpack::qpack_encoder_feed_decoder_stream(enc, tbl, inc1[0..1]);
+    assert(st_inc == http3_qpack::QpackStatus.Ok);
     assert(enc.known_received_count == 1);
     assert(enc.blocked_streams_used == 0);
 
-    // Now stream 8 can insert and block (1/1)
     var sec2: u8[>..] = [];
-    assert(http3_qpack::qpack_encoder_encode_response(enc, tbl, 8, 200, h1, enc_instr, sec2) == http3_qpack::QpackStatus.Ok);
+    let m2 = http3_qpack::QpackResponseMeta {
+        stream_id: 8,
+        status: 200,
+    };
+    let st2 = http3_qpack::qpack_encoder_encode_response(enc, tbl, m2, h1, enc_instr, sec2);
+    assert(st2 == http3_qpack::QpackStatus.Ok);
     assert(tbl.insert_count == 2);
     assert(enc.blocked_streams_used == 1);
 }

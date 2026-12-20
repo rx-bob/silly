@@ -254,3 +254,13 @@ fn read_http3_handshake_settings(doc: YamlDocument&, http3: Http3Settings&,
         return read_http3_bounded(doc, retry_lifetime_spec, http3.retry_token_lifetime_ms,
             http3.retry_token_lifetime_mark, result);
     }
+
+fn h3_capture_docroot(dst: u8[..256]&, src: const u8[:]) {
+    if dst.len != 0 {
+        return;
+    }
+    let dlen = min(src.len, 256);
+    for di in dlen {
+        dst.push(src[di]);
+    }
+}

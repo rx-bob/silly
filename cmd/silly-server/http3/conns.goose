@@ -38,6 +38,25 @@ struct H3ConnStreamEntry {
     blocked_headers_off: i64 = 0,
     blocked_headers_len: i64 = 0,
     pending_data: u8[..4096] = [],
+    ready_to_stage: bool = false,
+}
+
+struct H3StreamLoc {
+    slot_idx: i64,
+    key: http3::H3StreamKey,
+}
+
+struct H3ResponseBuf {
+    active: bool = false,
+    conn_id: i64 = 0,
+    stream_id: i64 = 0,
+    key: http3::H3StreamKey = http3::H3StreamKey {
+        slot: -1,
+        slot_generation: 0,
+    },
+    offset: i64 = 0,
+    len: i64 = 0,
+    data: u8[65792] = [0; 65792],
 }
 
 /// Per-connection metadata slot in H3ConnTable (non-resizable).
@@ -85,6 +104,8 @@ root struct H3ConnTable {
     stream_slots: H3ConnStreamEntry[>..] = [],
     stream_free_list: i64[>..] = [],
     blocked_headers_buf: u8[>..] = [],
+    docroot_path: u8[..256] = [],
+    resp_bufs: H3ResponseBuf[>..] = [],
 }
 
 /// Initialize H3ConnTable preallocated to conn_quota with an O(1) free list.

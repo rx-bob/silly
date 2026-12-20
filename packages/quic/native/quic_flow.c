@@ -82,15 +82,13 @@ int64_t silly_quic_engine_conn_addrs(
         (const struct sockaddr *)&qc->local_addr.ss, out_local.data, out_local.len);
 }
 
-/**
- * Write a stream chunk packet and report consumed payload bytes and WRITE_MORE flag in out_meta.
- */
 int64_t silly_quic_engine_write_stream_chunk(int64_t handle, int64_t conn_id, int64_t stream_id,
-    QuicConstBytes data, int64_t fin, QuicBytes out_pkt, QuicI64Slice out_meta) {
+    QuicConstBytes data, QuicBytes out_pkt, QuicI64Slice out_meta) {
     QuicEngine *eng = (QuicEngine *)(intptr_t)handle;
     if (!eng || !out_pkt.data || out_pkt.len <= 0 || !out_meta.data || out_meta.len < 2) {
         return QUIC_ERR_INVAL;
     }
+    int64_t fin = out_meta.data[0];
     QuicConn *qc = silly_quic_find_conn_by_id(eng, conn_id);
     if (!qc || !qc->conn) {
         return QUIC_ERR_INVAL;

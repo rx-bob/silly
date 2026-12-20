@@ -197,3 +197,18 @@ fn qpack_table_duplicate(t: QpackDynamicTable&, rel_idx: u64, enforce_refs: bool
     }
     return qpack_table_insert(t, name_copy[0..name_copy.len], val_copy[0..val_copy.len], enforce_refs);
 }
+
+fn encode_prefix_int_dyn(val: u64, prefix_bits: i64, first_byte_mask: u8, out: u8[>..]&) {
+    let mask: u64 = ((1 as u64) << prefix_bits) - 1;
+    if val < mask {
+        out.push(first_byte_mask | (val as u8));
+        return;
+    }
+    out.push(first_byte_mask | (mask as u8));
+    var rem: u64 = val - mask;
+    while rem >= 128 {
+        out.push(((rem & 0x7f) as u8) | 0x80);
+        rem = rem >> 7;
+    }
+    out.push(rem as u8);
+}

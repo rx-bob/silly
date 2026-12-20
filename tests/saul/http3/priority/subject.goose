@@ -82,7 +82,13 @@ fn run_trace(out: u8[>..]&) {
     let def_pri = http3_wire::h3_parse_priority_field("");
     p.last_urgency = def_pri.urgency;
     p.last_inc = def_pri.incremental;
-    emit_obs(out, step, "parse_priority", "{\"name\":\"parse_priority\",\"args\":[true,3,false]}", snapshot_priority(p));
+    emit_obs(
+        out,
+        step,
+        "parse_priority",
+        "{\"name\":\"parse_priority\",\"args\":[true,3,false]}",
+        snapshot_priority(p),
+    );
     step = step + 1;
 
     var sched1 = http3::H3PriorityScheduler {
@@ -199,10 +205,15 @@ fn run_trace_part2(out: u8[>..]&, p: PriorityProjection&, step_in: i64) {
     emit_obs(out, step, "enqueue_s8", "{\"name\":\"enqueue_s8\",\"args\":[3,false]}", snapshot_priority(p));
     step = step + 1;
 
-    // 7. Invalid PRIORITY_UPDATE stream ID rejected with H3_ID_ERROR (264)
     let bad_upd = http3_wire::h3_decode_priority_update([1]);
     p.last_error = bad_upd.error_code as i64;
-    emit_obs(out, step, "decode_priority_update", "{\"name\":\"decode_priority_update\",\"args\":[1]}", snapshot_priority(p));
+    emit_obs(
+        out,
+        step,
+        "decode_priority_update",
+        "{\"name\":\"decode_priority_update\",\"args\":[1]}",
+        snapshot_priority(p),
+    );
 }
 
 fn generate_observations() -> u8[>..] {

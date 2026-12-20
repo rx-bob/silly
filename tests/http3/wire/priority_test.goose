@@ -11,25 +11,32 @@ fn send_settings(state: http3_wire::Http3ControlState&) {
 
 fn test_parse_priority_field() {
     let p_empty = http3_wire::h3_parse_priority_field("");
-    assert(p_empty.urgency == 3 && !p_empty.incremental);
+    assert(p_empty.urgency == 3);
+    assert(!p_empty.incremental);
 
     let p_u0 = http3_wire::h3_parse_priority_field("u=0");
-    assert(p_u0.urgency == 0 && !p_u0.incremental);
+    assert(p_u0.urgency == 0);
+    assert(!p_u0.incremental);
 
     let p_u7_i = http3_wire::h3_parse_priority_field("u=7, i");
-    assert(p_u7_i.urgency == 7 && p_u7_i.incremental);
+    assert(p_u7_i.urgency == 7);
+    assert(p_u7_i.incremental);
 
     let p_i0_u2 = http3_wire::h3_parse_priority_field("i=?0, u=2");
-    assert(p_i0_u2.urgency == 2 && !p_i0_u2.incremental);
+    assert(p_i0_u2.urgency == 2);
+    assert(!p_i0_u2.incremental);
 
     let p_params = http3_wire::h3_parse_priority_field("u=1;a=1, foo=bar, i");
-    assert(p_params.urgency == 1 && p_params.incremental);
+    assert(p_params.urgency == 1);
+    assert(p_params.incremental);
 
     let p_bad = http3_wire::h3_parse_priority_field("u=9, u=-1, i=maybe");
-    assert(p_bad.urgency == 3 && !p_bad.incremental);
+    assert(p_bad.urgency == 3);
+    assert(!p_bad.incremental);
 
     let p_quoted = http3_wire::h3_parse_priority_field("foo=\"a,b\", u=5, bar=(1, 2), i");
-    assert(p_quoted.urgency == 5 && p_quoted.incremental);
+    assert(p_quoted.urgency == 5);
+    assert(p_quoted.incremental);
 }
 
 fn test_encode_decode_priority_update() {

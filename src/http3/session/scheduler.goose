@@ -49,7 +49,11 @@ fn h3_sched_find_entry(sched: H3PriorityScheduler&, stream_id: i64) -> i64 {
     return -1;
 }
 
-fn h3_sched_consume_staged(sched: H3PriorityScheduler&, stream_id: i64, fallback: http3_wire::H3Priority) -> http3_wire::H3Priority {
+fn h3_sched_consume_staged(
+    sched: H3PriorityScheduler&,
+    stream_id: i64,
+    fallback: http3_wire::H3Priority,
+) -> http3_wire::H3Priority {
     for i in sched.staged.len {
         if sched.staged[i].occupied && sched.staged[i].stream_id == stream_id {
             sched.staged[i].occupied = false;

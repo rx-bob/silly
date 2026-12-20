@@ -31,22 +31,6 @@ fn qpack_decoder_init(dec: QpackDecoder&, max_blocked_streams: i64) {
     dec.last_ric = 0;
 }
 
-fn encode_prefix_int_dyn(val: u64, prefix_bits: i64, first_byte_mask: u8, out: u8[>..]&) {
-    let mask: u64 = ((1 as u64) << prefix_bits) - 1;
-    if val < mask {
-        out.push(first_byte_mask | (val as u8));
-        return;
-    }
-    out.push(first_byte_mask | (mask as u8));
-    var rem: u64 = val - mask;
-    while rem >= 128 {
-        out.push(((rem & 0x7f) as u8) | 0x80);
-        rem = rem >> 7;
-    }
-    out.push(rem as u8);
-}
-
-// Returns 0 = Ok, 1 = Incomplete, 2 = Error
 fn decode_qpack_string_resumable(
     buf: u8[:],
     pos: i64&,
@@ -339,21 +323,30 @@ fn qpack_decoder_append_dyn_field(
     return append_field(out, name, val);
 }
 
+struct QpackDecodeCursor {
+    pos: i64 = 0,
+    base: u64 = 0,
+    ric: u64 = 0,
+}
+
+struct QpackDecodeScratch {
+    name: u8[..16384] = [],
+    val: u8[..16384] = [],
+}
+
 fn qpack_decoder_decode_name_ref_field(
     table: QpackDynamicTable&,
     input: u8[:],
-    pos: i64&,
-    base: u64,
-    ric: u64,
-    val_scratch: u8[..16384]&,
+    cur: QpackDecodeCursor&,
+    scratch: QpackDecodeScratch&,
     out: QpackFieldSection&,
 ) -> QpackStatus {
-    let is_static = (input[pos] & 0x10) != 0;
+    let is_static = (input[cur.pos] & 0x10) != 0;
     var idx: u64 = 0;
-    if !decode_prefix_int(input, pos, 4, idx) {
+    if !decode_prefix_int(input, cur.pos, 4, idx) {
         return QpackStatus.DecompressionFailed;
     }
-    let vst = decode_qpack_string(input, pos, 7, 0x80, val_scratch);
+    let vst = decode_qpack_string(input, cur.pos, 7, 0x80, scratch.val);
     if vst != QpackStatus.Ok {
         return vst;
     }
@@ -365,27 +358,24 @@ fn qpack_decoder_decode_name_ref_field(
         if !static_table_get(idx as i64, se) {
             return QpackStatus.DecompressionFailed;
         }
-        return append_field(out, se.name, val_scratch[..]);
+        return append_field(out, se.name, scratch.val[..]);
     }
-    let abs = qpack_table_rel_to_abs_section(base, idx);
-    return qpack_decoder_append_dyn_field(table, abs, ric, val_scratch[..], true, out);
+    let abs = qpack_table_rel_to_abs_section(cur.base, idx);
+    return qpack_decoder_append_dyn_field(table, abs, cur.ric, scratch.val[..], true, out);
 }
 
 fn qpack_decoder_decode_field_line(
     table: QpackDynamicTable&,
     input: u8[:],
-    pos: i64&,
-    base: u64,
-    ric: u64,
-    name_scratch: u8[..16384]&,
-    val_scratch: u8[..16384]&,
+    cur: QpackDecodeCursor&,
+    scratch: QpackDecodeScratch&,
     out: QpackFieldSection&,
 ) -> QpackStatus {
-    let b = input[pos];
+    let b = input[cur.pos];
     if (b & 0x80) != 0 {
         let is_static = (b & 0x40) != 0;
         var idx: u64 = 0;
-        if !decode_prefix_int(input, pos, 6, idx) {
+        if !decode_prefix_int(input, cur.pos, 6, idx) {
             return QpackStatus.DecompressionFailed;
         }
         if is_static {
@@ -398,41 +388,41 @@ fn qpack_decoder_decode_field_line(
             }
             return append_field(out, se.name, se.value);
         }
-        let abs = qpack_table_rel_to_abs_section(base, idx);
-        return qpack_decoder_append_dyn_field(table, abs, ric, val_scratch[0..0], false, out);
+        let abs = qpack_table_rel_to_abs_section(cur.base, idx);
+        return qpack_decoder_append_dyn_field(table, abs, cur.ric, scratch.val[0..0], false, out);
     }
     if (b & 0x40) != 0 {
-        return qpack_decoder_decode_name_ref_field(table, input, pos, base, ric, val_scratch, out);
+        return qpack_decoder_decode_name_ref_field(table, input, cur, scratch, out);
     }
     if (b & 0x20) != 0 {
-        let nst = decode_qpack_string(input, pos, 3, 0x08, name_scratch);
+        let nst = decode_qpack_string(input, cur.pos, 3, 0x08, scratch.name);
         if nst != QpackStatus.Ok {
             return nst;
         }
-        let vst = decode_qpack_string(input, pos, 7, 0x80, val_scratch);
+        let vst = decode_qpack_string(input, cur.pos, 7, 0x80, scratch.val);
         if vst != QpackStatus.Ok {
             return vst;
         }
-        return append_field(out, name_scratch[..], val_scratch[..]);
+        return append_field(out, scratch.name[..], scratch.val[..]);
     }
     if (b & 0x10) != 0 {
         var idx: u64 = 0;
-        if !decode_prefix_int(input, pos, 4, idx) {
+        if !decode_prefix_int(input, cur.pos, 4, idx) {
             return QpackStatus.DecompressionFailed;
         }
-        let abs = qpack_table_post_base_to_abs(base, idx);
-        return qpack_decoder_append_dyn_field(table, abs as i64, ric, val_scratch[0..0], false, out);
+        let abs = qpack_table_post_base_to_abs(cur.base, idx);
+        return qpack_decoder_append_dyn_field(table, abs as i64, cur.ric, scratch.val[0..0], false, out);
     }
     var idx: u64 = 0;
-    if !decode_prefix_int(input, pos, 3, idx) {
+    if !decode_prefix_int(input, cur.pos, 3, idx) {
         return QpackStatus.DecompressionFailed;
     }
-    let vst = decode_qpack_string(input, pos, 7, 0x80, val_scratch);
+    let vst = decode_qpack_string(input, cur.pos, 7, 0x80, scratch.val);
     if vst != QpackStatus.Ok {
         return vst;
     }
-    let abs = qpack_table_post_base_to_abs(base, idx);
-    return qpack_decoder_append_dyn_field(table, abs as i64, ric, val_scratch[..], true, out);
+    let abs = qpack_table_post_base_to_abs(cur.base, idx);
+    return qpack_decoder_append_dyn_field(table, abs as i64, cur.ric, scratch.val[..], true, out);
 }
 
 fn qpack_decoder_decode_section(
@@ -440,67 +430,59 @@ fn qpack_decoder_decode_section(
     table: QpackDynamicTable&,
     stream_id: i64,
     input: u8[:],
-    max_size: i64,
     out: QpackFieldSection&,
     dec_instr_out: u8[>..]&,
 ) -> QpackStatus {
     out.fields.clear();
     out.buf.clear();
     out.field_section_size = 0;
-    out.max_field_section_size = max_size;
-
-    var pos: i64 = 0;
+    var cur = QpackDecodeCursor {
+        ..
+    };
     var enc_ric: u64 = 0;
-    if !decode_prefix_int(input, pos, 8, enc_ric) {
+    if !decode_prefix_int(input, cur.pos, 8, enc_ric) {
         return QpackStatus.DecompressionFailed;
     }
-    var ric: u64 = 0;
-    if !qpack_decoder_decode_ric(table, enc_ric, ric) {
+    if !qpack_decoder_decode_ric(table, enc_ric, cur.ric) || cur.pos >= input.len {
         return QpackStatus.DecompressionFailed;
     }
-    if pos >= input.len {
-        return QpackStatus.DecompressionFailed;
-    }
-    let sign = (input[pos] & 0x80) != 0;
+    let sign = (input[cur.pos] & 0x80) != 0;
     var delta_base: u64 = 0;
-    if !decode_prefix_int(input, pos, 7, delta_base) {
+    if !decode_prefix_int(input, cur.pos, 7, delta_base) {
         return QpackStatus.DecompressionFailed;
     }
-    var base: u64 = 0;
     if !sign {
-        base = ric + delta_base;
+        cur.base = cur.ric + delta_base;
     } else {
-        if delta_base + 1 > ric {
+        if delta_base + 1 > cur.ric {
             return QpackStatus.DecompressionFailed;
         }
-        base = ric - delta_base - 1;
+        cur.base = cur.ric - delta_base - 1;
     }
-
-    if ric > table.insert_count {
-        if !qpack_decoder_track_blocked(dec, stream_id, ric) {
+    if cur.ric > table.insert_count {
+        if !qpack_decoder_track_blocked(dec, stream_id, cur.ric) {
             return QpackStatus.DecompressionFailed;
         }
-        dec.last_ric = ric;
+        dec.last_ric = cur.ric;
         return QpackStatus.Blocked;
     }
-
-    var name_scratch: u8[..16384] = [];
-    var val_scratch: u8[..16384] = [];
-    while pos < input.len {
-        let st = qpack_decoder_decode_field_line(table, input, pos, base, ric, name_scratch, val_scratch, out);
+    var scratch = QpackDecodeScratch {
+        ..
+    };
+    while cur.pos < input.len {
+        let st = qpack_decoder_decode_field_line(table, input, cur, scratch, out);
         if st != QpackStatus.Ok {
             return st;
         }
     }
-
-    if ric > 0 {
+    if cur.ric > 0 {
         qpack_decoder_release_blocked(dec, stream_id);
-        if ric > dec.known_received_count {
-            dec.known_received_count = ric;
+        if cur.ric > dec.known_received_count {
+            dec.known_received_count = cur.ric;
         }
         encode_prefix_int_dyn(stream_id as u64, 7, 0x80, dec_instr_out);
     }
-    dec.last_ric = ric;
+    dec.last_ric = cur.ric;
     return QpackStatus.Ok;
 }
 
