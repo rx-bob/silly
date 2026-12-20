@@ -64,6 +64,37 @@ fn read_http3_bounded(doc: YamlDocument&, spec: Http3BoundedSpec, out: i64&, mar
         return true;
     }
 
+fn read_http3_qpack_settings(doc: YamlDocument&, http3: Http3Settings&, result: ConfigResult&) -> bool {
+    let enc_cap_spec = Http3BoundedSpec {
+        name: "http3-qpack-encoder-table-capacity",
+        min_val: 0,
+        max_val: 65536,
+        msg: "http3-qpack-encoder-table-capacity requires an integer from 0 through 65536",
+    };
+    if !read_http3_bounded(doc, enc_cap_spec, http3.qpack_encoder_table_capacity,
+        http3.qpack_encoder_table_capacity_mark, result) {
+            return false;
+        }
+    let dec_cap_spec = Http3BoundedSpec {
+        name: "http3-qpack-decoder-table-capacity",
+        min_val: 0,
+        max_val: 65536,
+        msg: "http3-qpack-decoder-table-capacity requires an integer from 0 through 65536",
+    };
+    if !read_http3_bounded(doc, dec_cap_spec, http3.qpack_decoder_table_capacity,
+        http3.qpack_decoder_table_capacity_mark, result) {
+            return false;
+        }
+    let blocked_spec = Http3BoundedSpec {
+        name: "http3-qpack-blocked-streams",
+        min_val: 0,
+        max_val: 100,
+        msg: "http3-qpack-blocked-streams requires an integer from 0 through 100",
+    };
+    return read_http3_bounded(doc, blocked_spec, http3.qpack_blocked_streams,
+        http3.qpack_blocked_streams_mark, result);
+}
+
 fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: ConfigResult&) -> bool {
     let alt_svc_spec = Http3FlagSpec {
         name: "http3-alt-svc",
@@ -115,6 +146,9 @@ fn read_http3_settings(doc: YamlDocument&, http3: Http3Settings&, result: Config
             return false;
         }
     if !read_http3_flow_control_settings(doc, http3, result) {
+        return false;
+    }
+    if !read_http3_qpack_settings(doc, http3, result) {
         return false;
     }
     return read_http3_handshake_settings(doc, http3, result);

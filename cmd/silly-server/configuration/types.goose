@@ -79,6 +79,15 @@ struct Http3Settings {
     max_streams: i64 = 100,
     max_streams_mark: ConfigMark = ConfigMark {
     },
+    qpack_encoder_table_capacity: i64 = 4096,
+    qpack_encoder_table_capacity_mark: ConfigMark = ConfigMark {
+    },
+    qpack_decoder_table_capacity: i64 = 4096,
+    qpack_decoder_table_capacity_mark: ConfigMark = ConfigMark {
+    },
+    qpack_blocked_streams: i64 = 16,
+    qpack_blocked_streams_mark: ConfigMark = ConfigMark {
+    },
     idle_timeout_ms: i64 = 30000,
     idle_timeout_mark: ConfigMark = ConfigMark {
     },

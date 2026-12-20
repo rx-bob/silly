@@ -48,6 +48,9 @@ fn check_paired_tcp_quic() {
     assert(cfg.http3.max_initial_handshake_packets == 1000);
     assert(cfg.http3.max_concurrent_handshakes == 64);
     assert(cfg.http3.retry_token_lifetime_ms == 10000);
+    assert(cfg.http3.qpack_encoder_table_capacity == 4096);
+    assert(cfg.http3.qpack_decoder_table_capacity == 4096);
+    assert(cfg.http3.qpack_blocked_streams == 16);
 }
 
 fn check_quic_only() {
@@ -219,10 +222,63 @@ fn check_rank43_directives() {
     }
 }
 
+fn check_rank44_directives() {
+    var min_cfg = standalone::Config {
+    };
+    let min_yaml = str(
+        "listen: 8080\n",
+        "http3-qpack-encoder-table-capacity: 0\n",
+        "http3-qpack-decoder-table-capacity: 0\n",
+        "http3-qpack-blocked-streams: 0\n",
+        "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"
+    );
+    assert(standalone::parse_config("/site/silly.conf", min_yaml, min_cfg).ok);
+    assert(min_cfg.http3.qpack_encoder_table_capacity == 0);
+    assert(min_cfg.http3.qpack_decoder_table_capacity == 0);
+    assert(min_cfg.http3.qpack_blocked_streams == 0);
+
+    var max_cfg = standalone::Config {
+    };
+    let max_yaml = str(
+        "listen: 8080\n",
+        "http3-qpack-encoder-table-capacity: 65536\n",
+        "http3-qpack-decoder-table-capacity: 65536\n",
+        "http3-qpack-blocked-streams: 100\n",
+        "hosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n"
+    );
+    assert(standalone::parse_config("/site/silly.conf", max_yaml, max_cfg).ok);
+    assert(max_cfg.http3.qpack_encoder_table_capacity == 65536);
+    assert(max_cfg.http3.qpack_decoder_table_capacity == 65536);
+    assert(max_cfg.http3.qpack_blocked_streams == 100);
+
+    let bad_rank44 = [
+        "http3-qpack-encoder-table-capacity: -1",
+        "http3-qpack-encoder-table-capacity: 65537",
+        "http3-qpack-encoder-table-capacity: nope",
+        "http3-qpack-decoder-table-capacity: -1",
+        "http3-qpack-decoder-table-capacity: 65537",
+        "http3-qpack-decoder-table-capacity: nope",
+        "http3-qpack-blocked-streams: -1",
+        "http3-qpack-blocked-streams: 101",
+        "http3-qpack-blocked-streams: nope",
+    ];
+    for case_line in bad_rank44 {
+        var bad_cfg = standalone::Config {
+        };
+        let bad_yaml = str("listen: 8080\n", case_line,
+            "\nhosts:\n  a:\n    paths:\n      /:\n        file.dir: ./p\n");
+        let res = standalone::parse_config("/site/silly.conf", bad_yaml, bad_cfg);
+        assert(!res.ok);
+        assert(res.line == 2);
+        assert(res.column > 0);
+    }
+}
+
 fn::main() {
     check_paired_tcp_quic();
     check_quic_only();
     check_quic_errors();
     check_http3_directives();
     check_rank43_directives();
+    check_rank44_directives();
 }
