@@ -221,66 +221,52 @@ static int write_packets(app_t *app) {
     return 0;
 }
 
-int main(int argc, char **argv) {
-    app_t app = {.method = "GET", .path = "/index.html", .req1_sid = -1, .req2_sid = -1};
-    const char *sess_in = NULL;
-
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) app.port = atoi(argv[++i]);
-        else if (strcmp(argv[i], "--sess-out") == 0 && i + 1 < argc) app.sess_out = argv[++i];
-        else if (strcmp(argv[i], "--sess-in") == 0 && i + 1 < argc) sess_in = argv[++i];
-        else if (strcmp(argv[i], "--early-data") == 0) app.early_data = 1;
-        else if (strcmp(argv[i], "--method") == 0 && i + 1 < argc) app.method = argv[++i];
-        else if (strcmp(argv[i], "--path") == 0 && i + 1 < argc) app.path = argv[++i];
-        else if (strcmp(argv[i], "--then-get") == 0 && i + 1 < argc) app.then_get = argv[++i];
-    }
-    if (app.port <= 0) { fprintf(stderr, "missing --port\n"); return 2; }
-
-    app.ssl_ctx = SSL_CTX_new(TLS_client_method());
-    SSL_CTX_set_min_proto_version(app.ssl_ctx, TLS1_3_VERSION);
-    SSL_CTX_set_max_proto_version(app.ssl_ctx, TLS1_3_VERSION);
-    SSL_CTX_set_session_cache_mode(app.ssl_ctx, SSL_SESS_CACHE_CLIENT);
-    SSL_CTX_sess_set_new_cb(app.ssl_ctx, new_session_cb);
-    app.ssl = SSL_new(app.ssl_ctx);
-    ngtcp2_crypto_ossl_configure_client_session(app.ssl);
-    SSL_set_connect_state(app.ssl);
-    SSL_set_app_data(app.ssl, &app);
-    SSL_set_tlsext_host_name(app.ssl, "localhost");
+static void init_tls_session(app_t *app, const char *sess_in) {
     static const uint8_t alpn[] = {2, 'h', '3'};
-    SSL_set_alpn_protos(app.ssl, alpn, sizeof(alpn));
-
+    app->ssl_ctx = SSL_CTX_new(TLS_client_method());
+    SSL_CTX_set_min_proto_version(app->ssl_ctx, TLS1_3_VERSION);
+    SSL_CTX_set_max_proto_version(app->ssl_ctx, TLS1_3_VERSION);
+    SSL_CTX_set_session_cache_mode(app->ssl_ctx, SSL_SESS_CACHE_CLIENT);
+    SSL_CTX_sess_set_new_cb(app->ssl_ctx, new_session_cb);
+    app->ssl = SSL_new(app->ssl_ctx);
+    ngtcp2_crypto_ossl_configure_client_session(app->ssl);
+    SSL_set_connect_state(app->ssl);
+    SSL_set_app_data(app->ssl, app);
+    SSL_set_tlsext_host_name(app->ssl, "localhost");
+    SSL_set_alpn_protos(app->ssl, alpn, sizeof(alpn));
     if (sess_in) {
         BIO *bio = BIO_new_file(sess_in, "r");
         if (bio) {
             SSL_SESSION *sess = PEM_read_bio_SSL_SESSION(bio, NULL, NULL, NULL);
             BIO_free(bio);
             if (sess) {
-                SSL_set_session(app.ssl, sess);
+                SSL_set_session(app->ssl, sess);
                 SSL_SESSION_free(sess);
             }
         }
     }
-    if (app.early_data) SSL_set_quic_tls_early_data_enabled(app.ssl, 1);
+    if (app->early_data) SSL_set_quic_tls_early_data_enabled(app->ssl, 1);
+}
 
-    app.fd = socket(AF_INET, SOCK_DGRAM, 0);
-    struct sockaddr_in local = {0};
-    local.sin_family = AF_INET;
-    inet_pton(AF_INET, "127.0.0.1", &local.sin_addr);
-    bind(app.fd, (struct sockaddr *)&local, sizeof(local));
-    socklen_t llen = sizeof(local);
-    getsockname(app.fd, (struct sockaddr *)&local, &llen);
-
-    app.peer.sin_family = AF_INET;
-    app.peer.sin_port = htons((uint16_t)app.port);
-    inet_pton(AF_INET, "127.0.0.1", &app.peer.sin_addr);
-
+static int init_quic_conn(app_t *app, struct sockaddr_in *local, socklen_t *llen,
+                          ngtcp2_crypto_conn_ref *ref, const char *sess_in) {
+    app->fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (app->fd < 0) return -1;
+    memset(local, 0, sizeof(*local));
+    local->sin_family = AF_INET;
+    inet_pton(AF_INET, "127.0.0.1", &local->sin_addr);
+    if (bind(app->fd, (struct sockaddr *)local, sizeof(*local)) != 0) return -1;
+    *llen = sizeof(*local);
+    getsockname(app->fd, (struct sockaddr *)local, llen);
+    app->peer.sin_family = AF_INET;
+    app->peer.sin_port = htons((uint16_t)app->port);
+    inet_pton(AF_INET, "127.0.0.1", &app->peer.sin_addr);
     ngtcp2_cid dcid, scid;
     RAND_bytes(dcid.data, 8);
     dcid.datalen = 8;
     RAND_bytes(scid.data, 8);
     scid.datalen = 8;
-
-    ngtcp2_path path = {{(struct sockaddr *)&local, llen}, {(struct sockaddr *)&app.peer, sizeof(app.peer)}, NULL};
+    ngtcp2_path path = {{(struct sockaddr *)local, *llen}, {(struct sockaddr *)&app->peer, sizeof(app->peer)}, NULL};
     ngtcp2_callbacks cbs = {
         .client_initial = ngtcp2_crypto_client_initial_cb,
         .recv_crypto_data = ngtcp2_crypto_recv_crypto_data_cb,
@@ -300,7 +286,6 @@ int main(int argc, char **argv) {
         .handshake_completed = handshake_completed_cb,
         .extend_max_local_streams_bidi = extend_max_streams_bidi_cb,
     };
-
     ngtcp2_settings settings;
     ngtcp2_settings_default(&settings);
     settings.initial_ts = now_ns();
@@ -312,14 +297,13 @@ int main(int argc, char **argv) {
     params.initial_max_stream_data_uni = 32768;
     params.initial_max_stream_data_bidi_local = 32768;
     params.initial_max_stream_data_bidi_remote = 32768;
-
-    ngtcp2_crypto_ossl_ctx_new(&app.ossl, app.ssl);
-    ngtcp2_crypto_conn_ref ref = {get_conn_cb, &app};
-    ngtcp2_conn_client_new(&app.conn, &dcid, &scid, &path, NGTCP2_PROTO_VER_V1, &cbs, &settings, &params, NULL, &app);
-    ngtcp2_conn_set_tls_native_handle(app.conn, app.ossl);
-    SSL_set_app_data(app.ssl, &ref);
-
-    if (app.early_data) {
+    ngtcp2_crypto_ossl_ctx_new(&app->ossl, app->ssl);
+    ref->get_conn = get_conn_cb;
+    ref->user_data = app;
+    ngtcp2_conn_client_new(&app->conn, &dcid, &scid, &path, NGTCP2_PROTO_VER_V1, &cbs, &settings, &params, NULL, app);
+    ngtcp2_conn_set_tls_native_handle(app->conn, app->ossl);
+    SSL_set_app_data(app->ssl, ref);
+    if (app->early_data) {
         if (sess_in) {
             char tpath[512];
             snprintf(tpath, sizeof(tpath), "%s.tp", sess_in);
@@ -328,44 +312,66 @@ int main(int argc, char **argv) {
                 uint8_t tp[512];
                 size_t n = fread(tp, 1, sizeof(tp), f);
                 fclose(f);
-                if (n > 0) ngtcp2_conn_decode_and_set_0rtt_transport_params(app.conn, tp, n);
+                if (n > 0) ngtcp2_conn_decode_and_set_0rtt_transport_params(app->conn, tp, n);
             }
         }
-        init_h3(&app);
-        if (submit_req(&app, app.method, app.path, &app.req1_sid) == 0) app.req1_sent = 1;
+        init_h3(app);
+        if (submit_req(app, app->method, app->path, &app->req1_sid) == 0) app->req1_sent = 1;
     }
+    return 0;
+}
 
+static void run_event_loop(app_t *app, const struct sockaddr_in *local, socklen_t llen) {
     uint8_t rbuf[4096];
-    int wait_ticket = app.sess_out ? 1 : 0, ticket_wait = 0;
+    int wait_ticket = app->sess_out ? 1 : 0;
+    int ticket_wait = 0;
     for (int iter = 0; iter < 500; iter++) {
-        if (app.h3_ready && !app.req1_sent &&
-            submit_req(&app, app.method, app.path, &app.req1_sid) == 0) {
-            app.req1_sent = 1;
+        if (app->h3_ready && !app->req1_sent &&
+            submit_req(app, app->method, app->path, &app->req1_sid) == 0) {
+            app->req1_sent = 1;
         }
-        if (app.req1_done && app.then_get && !app.req2_sent &&
-            submit_req(&app, "GET", app.then_get, &app.req2_sid) == 0) {
-            app.req2_sent = 1;
+        if (app->req1_done && app->then_get && !app->req2_sent &&
+            submit_req(app, "GET", app->then_get, &app->req2_sid) == 0) {
+            app->req2_sent = 1;
         }
-        write_packets(&app);
-        int reqs_done = app.req1_done && (!app.then_get || app.req2_done);
-        if (reqs_done && (!wait_ticket || app.ticket_saved || ++ticket_wait >= 25)) {
-            break;
-        }
-        struct pollfd pfd = {app.fd, POLLIN, 0};
+        write_packets(app);
+        int reqs_done = app->req1_done && (!app->then_get || app->req2_done);
+        if (reqs_done && (!wait_ticket || app->ticket_saved || ++ticket_wait >= 25)) break;
+        struct pollfd pfd = {app->fd, POLLIN, 0};
         if (poll(&pfd, 1, 20) > 0) {
             struct sockaddr_in from;
             socklen_t flen = sizeof(from);
-            ssize_t rn = recvfrom(app.fd, rbuf, sizeof(rbuf), 0, (struct sockaddr *)&from, &flen);
+            ssize_t rn = recvfrom(app->fd, rbuf, sizeof(rbuf), 0, (struct sockaddr *)&from, &flen);
             if (rn > 0) {
                 ngtcp2_pkt_info pi = {0};
-                ngtcp2_path rpath = {{(struct sockaddr *)&local, llen}, {(struct sockaddr *)&from, flen}, NULL};
-                ngtcp2_conn_read_pkt(app.conn, &rpath, &pi, rbuf, (size_t)rn, now_ns());
+                ngtcp2_path rpath = {{(struct sockaddr *)local, llen}, {(struct sockaddr *)&from, flen}, NULL};
+                ngtcp2_conn_read_pkt(app->conn, &rpath, &pi, rbuf, (size_t)rn, now_ns());
             }
         } else {
-            ngtcp2_conn_handle_expiry(app.conn, now_ns());
+            ngtcp2_conn_handle_expiry(app->conn, now_ns());
         }
     }
+}
 
+int main(int argc, char **argv) {
+    app_t app = {.method = "GET", .path = "/index.html", .req1_sid = -1, .req2_sid = -1};
+    const char *sess_in = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) app.port = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--sess-out") == 0 && i + 1 < argc) app.sess_out = argv[++i];
+        else if (strcmp(argv[i], "--sess-in") == 0 && i + 1 < argc) sess_in = argv[++i];
+        else if (strcmp(argv[i], "--early-data") == 0) app.early_data = 1;
+        else if (strcmp(argv[i], "--method") == 0 && i + 1 < argc) app.method = argv[++i];
+        else if (strcmp(argv[i], "--path") == 0 && i + 1 < argc) app.path = argv[++i];
+        else if (strcmp(argv[i], "--then-get") == 0 && i + 1 < argc) app.then_get = argv[++i];
+    }
+    if (app.port <= 0) { fprintf(stderr, "missing --port\n"); return 2; }
+    init_tls_session(&app, sess_in);
+    struct sockaddr_in local = {0};
+    socklen_t llen = 0;
+    ngtcp2_crypto_conn_ref ref = {0};
+    if (init_quic_conn(&app, &local, &llen, &ref, sess_in) != 0) return 1;
+    run_event_loop(&app, &local, llen);
     int ed = SSL_get_early_data_status(app.ssl);
     const char *ed_str = ed == SSL_EARLY_DATA_ACCEPTED ? "accepted"
                        : ed == SSL_EARLY_DATA_REJECTED ? "rejected"
