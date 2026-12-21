@@ -1,7 +1,9 @@
 namespace silly_client;
 
-import h3 from "./h3";
-
+import .h3.client_codec;
+import .h3.pool_bridge;
+import .h3.session_pool;
+import .h3.transport;
 import .h3_slot_meta;
 import .native;
 import .request;
