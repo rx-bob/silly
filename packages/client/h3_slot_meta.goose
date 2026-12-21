@@ -315,9 +315,9 @@ fn h3_delegate_fallback(idx: i64, slot_idx: i64) -> i64 {
             session_cache: m.tls_cache
         },
         http2: m.http2,
-        http3: m.http3,
         expect: m.expect,
         expect_timeout_ms: m.expect_timeout_ms,
+        http3: m.http3,
         ..
     };
     let adm = NativeSubmitOptions {

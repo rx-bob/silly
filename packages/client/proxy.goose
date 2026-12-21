@@ -224,9 +224,9 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             proxy_header: proxy_header,
             tls: options.tls,
             http2: options.http2,
-            http3: options.http3,
             expect: options.expect,
             expect_timeout_ms: options.expect_timeout_ms,
+            http3: options.http3,
             ..
         };
         match request.body_state {

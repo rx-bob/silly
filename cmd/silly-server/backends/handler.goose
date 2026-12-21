@@ -133,6 +133,12 @@ fn build_site_proxy_options(
             },
             max_concurrent_streams: action.http2_max_concurrent_streams,
         },
+        expect: if action.expect {
+            silly_client::UpstreamExpect.On
+        } else {
+            silly_client::UpstreamExpect.Off
+        },
+        tunnel_io_timeout_ms: action.tunnel_io_timeout_ms,
         http3: silly_client::UpstreamHttp3Options {
             ratio: action.http3_ratio,
             ecn: if action.http3_ecn {
@@ -142,12 +148,6 @@ fn build_site_proxy_options(
             },
             max_concurrent_streams: action.http3_max_concurrent_streams,
         },
-        expect: if action.expect {
-            silly_client::UpstreamExpect.On
-        } else {
-            silly_client::UpstreamExpect.Off
-        },
-        tunnel_io_timeout_ms: action.tunnel_io_timeout_ms,
         ..
     };
 }
