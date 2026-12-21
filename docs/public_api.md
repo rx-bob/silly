@@ -458,9 +458,18 @@ returns `UpstreamTlsStatsResult`. `ClientOptions.http2`, `RequestOptions.http2`,
 and `ProxyOptions.http2` accept `UpstreamHttp2Options` (`ratio`,
 `UpstreamHttp2Cleartext.{Inherit, Off, Force}`, `max_concurrent_streams`,
 defaulting to `0`, `Off`, `100`); `ClientSnapshot.http_version` reports
-`ClientHttpVersion.{Unknown, Http10, Http11, Http2}`,
+`ClientHttpVersion.{Unknown, Http10, Http11, Http2, Http3}`,
 `upstream_http2_supported()` probes `CURL_VERSION_HTTP2`, and
-`upstream_http2_stats` returns `UpstreamHttp2StatsResult`. `ClientOptions.expect`
+`upstream_http2_stats` returns `UpstreamHttp2StatsResult`. `ClientOptions.http3`,
+`RequestOptions.http3`, and `ProxyOptions.http3` accept `UpstreamHttp3Options`
+(`ratio`, `UpstreamHttp3Ecn.{Inherit, Off, On}`, `max_concurrent_streams`,
+defaulting to `0`, `Off`, `100`); `upstream_http3_supported()` probes whether a
+QUIC provider is registered via `register_quic_client_provider(ops: i64) -> i64`,
+and `upstream_http3_stats` returns `UpstreamHttp3StatsResult`
+(`UpstreamHttp3Stats`). HTTP/3 Bresenham sampling runs before `http2` on
+eligible `https://` non-Unix, non-`proxy_protocol` targets, with ECN control
+and pre-commit fallback to HTTP/2 or HTTP/1.1 (Rank 47/48 complete Phase 5
+telemetry/Prometheus export). `ClientOptions.expect`
 (`UpstreamExpect.Off` default) / `expect_timeout_ms` (`1000` default) and
 `RequestOptions` / `ProxyOptions` overrides (`UpstreamExpect.{Inherit, Off, On}`,
 `expect_timeout_ms: -1`) enable `Expect: 100-continue` with `ClientSnapshot.expect_state`

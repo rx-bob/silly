@@ -107,6 +107,8 @@ struct ClientOptions {
     },
     expect: UpstreamExpect = UpstreamExpect.Off,
     expect_timeout_ms: i64 = DEFAULT_EXPECT_TIMEOUT_MS,
+    http3: UpstreamHttp3Options = UpstreamHttp3Options {
+    },
 }
 struct Client {
     epoch: i64 = 0,

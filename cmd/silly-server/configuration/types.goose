@@ -220,6 +220,9 @@ struct ActionConfig {
     http2_ratio: i64 = 0,
     http2_force_cleartext: bool = false,
     http2_max_concurrent_streams: i64 = 100,
+    http3_ratio: i64 = 0,
+    http3_ecn: bool = false,
+    http3_max_concurrent_streams: i64 = 100,
     root_path: u8[..4096] = [],
     directory_policy: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     extension_start: i64 = 0,
@@ -249,5 +252,8 @@ struct Settings {
     http2_ratio: i64 = 0,
     http2_force_cleartext: bool = false,
     http2_max_concurrent_streams: i64 = 100,
+    http3_ratio: i64 = 0,
+    http3_ecn: bool = false,
+    http3_max_concurrent_streams: i64 = 100,
     extensions: silly::StaticExtension[>..] = [],
 }

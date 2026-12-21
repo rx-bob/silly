@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[77] = [
+const DIRECTIVES: DirectiveEntry[80] = [
     DirectiveEntry {
         name: "acme",
         scopes: [DirectiveScope.Global],
@@ -321,6 +321,21 @@ const DIRECTIVES: DirectiveEntry[77] = [
     },
     DirectiveEntry {
         name: "proxy.http2.ratio",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.http3.ecn",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.http3.max-concurrent-streams",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "proxy.http3.ratio",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
     },

@@ -231,13 +231,69 @@ tls_verify_id, force_cleartext)` and excluding `proxy_protocol: true`. Each
 session caps in-flight streams at `min(policy.max_concurrent_streams,
 peer_max_streams)` and overflows excess concurrency onto additional sessions;
 `ClientSnapshot.http_version` (`ClientHttpVersion.{Unknown, Http10, Http11,
-Http2}`) reports the negotiated version, and `upstream_http2_stats(client) ->
+Http2, Http3}`) reports the negotiated version, and `upstream_http2_stats(client) ->
 UpstreamHttp2StatsResult` exposes `sessions_live`, `sessions_created`,
 `streams_multiplexed`, `h2_requests`, `h1_fallbacks`, and `session_overflows`.
 Because `libcurl < 8.12` supports one `CURLOPT_SHARE` per easy handle, active
 HTTP/2 sessions use per-session `CURLSH` (`CURL_LOCK_DATA_CONNECT |
 CURL_LOCK_DATA_SSL_SESSION`) and `keepalive: 0` retires idle sessions
 immediately on completion.
+
+## Upstream HTTP/3 sessions
+
+By default, `ClientOptions.http3`, `RequestOptions.http3`, and
+`ProxyOptions.http3` (`UpstreamHttp3Options`) resolve to `ratio: 0` (sentinels
+`-1` for `ratio`, `UpstreamHttp3Ecn.Inherit` for `ecn`, and `0` for
+`max_concurrent_streams`), `ecn: false` (`UpstreamHttp3Ecn.Off`), and
+`max_concurrent_streams: 100` (valid non-zero range `1..2147483647`). Setting
+`ratio` (`0..100`) enables deterministic Bresenham sampling on eligible `https://`
+targets (excluding Unix-domain sockets and `proxy_protocol: true`). `start_client`
+and request submission fail with `ClientError.Unsupported` when `ratio > 0` and
+no QUIC client provider is registered (`upstream_http3_supported() -> bool`,
+backed by `register_quic_client_provider(ops: i64) -> i64`).
+
+When both `http3` and `http2` are configured, HTTP/3 Bresenham sampling is
+evaluated first; if HTTP/3 is not selected, HTTP/2 sampling runs as usual.
+`UpstreamHttp3Ecn.{Inherit, Off, On}` controls ECN marking on the QUIC
+transport. Each upstream HTTP/3 session caps in-flight streams at
+`max_concurrent_streams` and overflows excess concurrency onto additional
+sessions. If an HTTP/3 attempt fails before response commitment, it falls back
+to HTTP/2 (when `http2.ratio > 0` and `upstream_http2_supported()`) or HTTP/1.1;
+errors after commitment terminate the stream without fallback.
+`ClientSnapshot.http_version` reports `ClientHttpVersion.Http3` when negotiated,
+and `upstream_http3_stats(client) -> UpstreamHttp3StatsResult` exposes
+`UpstreamHttp3Stats` (`sessions_live`, `sessions_created`, `streams_multiplexed`,
+`h3_requests`, `fallback_requests`, `session_overflows`). Rank 47/48 complete
+Phase 5 telemetry/Prometheus export.
+
+```goose
+// Direct client usage:
+let client = start_client(ClientOptions {
+    http3: UpstreamHttp3Options {
+        ratio: 50,
+        ecn: UpstreamHttp3Ecn.On,
+        max_concurrent_streams: 100,
+    },
+    ..
+});
+let req = submit_with(client, "https://upstream.example/api", RequestOptions {
+    http3: UpstreamHttp3Options {
+        ratio: 100,
+        ..
+    },
+    ..
+});
+
+// Reverse proxy usage:
+proxy_response(ctx, client, "https://upstream.example/api", ProxyOptions {
+    http3: UpstreamHttp3Options {
+        ratio: 100,
+        ecn: UpstreamHttp3Ecn.On,
+        max_concurrent_streams: 200,
+    },
+    ..
+});
+```
 
 ## Upstream Expect (`100-continue`)
 

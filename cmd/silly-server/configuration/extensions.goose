@@ -140,6 +140,9 @@ fn inherit_settings(parent: Settings&) -> Settings {
         http2_ratio: parent.http2_ratio,
         http2_force_cleartext: parent.http2_force_cleartext,
         http2_max_concurrent_streams: parent.http2_max_concurrent_streams,
+        http3_ratio: parent.http3_ratio,
+        http3_ecn: parent.http3_ecn,
+        http3_max_concurrent_streams: parent.http3_max_concurrent_streams,
     };
     settings.extensions.append(parent.extensions);
     return settings;

@@ -62,7 +62,10 @@ fn redirect_status(status: i32) -> bool {
     return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
 }
 
-fn response(request: ClientRequest) -> ClientResponse {
+recursive fn response(request: ClientRequest) -> ClientResponse {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_response(request);
+    }
     var facts: i64[5] = [0; 5];
     let result = silly_client_response(request.epoch, request.token, facts);
     if result < 0 {
@@ -393,11 +396,7 @@ fn filter_client_trailers(parsed: ClientTrailers, request: ClientRequest) -> Cli
     }
     let nominated = connection_tokens(fields);
     if nominated.error != ClientError.None {
-        return ClientTrailers {
-            ok: false,
-            error: nominated.error,
-            ..
-        };
+        return trailers_error(nominated.error);
     }
     var filtered = ClientTrailers {
         ready: true,
@@ -420,14 +419,13 @@ fn filter_client_trailers(parsed: ClientTrailers, request: ClientRequest) -> Cli
     return filtered;
 }
 
-fn trailers(request: ClientRequest) -> ClientTrailers {
+recursive fn trailers(request: ClientRequest) -> ClientTrailers {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_trailers(request);
+    }
     let status = silly_client_trailer_status(request.epoch, request.token);
     if status < 0 {
-        return ClientTrailers {
-            ok: false,
-            error: client_error(-status),
-            ..
-        };
+        return trailers_error(client_error(-status));
     }
     if status == 0 {
         return ClientTrailers {
@@ -437,11 +435,7 @@ fn trailers(request: ClientRequest) -> ClientTrailers {
     var raw: u8[16384] = [0; 16384];
     let copied = silly_client_trailers(request.epoch, request.token, raw);
     if copied < 0 {
-        return ClientTrailers {
-            ok: false,
-            error: client_error(-copied),
-            ..
-        };
+        return trailers_error(client_error(-copied));
     }
     return filter_client_trailers(parse_client_trailers(raw[..copied]), request);
 }
@@ -474,7 +468,10 @@ fn content_type(head: ClientResponse&) -> HeaderValue {
     return get_header(head, "Content-Type");
 }
 
-fn take_informational(request: ClientRequest) -> ClientResponse {
+recursive fn take_informational(request: ClientRequest) -> ClientResponse {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_take_informational(request);
+    }
     var raw: u8[16384] = [0; 16384];
     let copied = silly_client_take_informational(request.epoch, request.token, raw);
     if copied < 0 {
@@ -485,10 +482,11 @@ fn take_informational(request: ClientRequest) -> ClientResponse {
         };
     }
     let end = find(raw[..copied], "\r\n");
-    if end < 10 {
-        return response_error(ClientError.Protocol);
-    }
-    let status = parse_status_line_code(raw[..end]);
+    let status = if end >= 10 {
+        parse_status_line_code(raw[..end])
+    } else {
+        -1
+    };
     if status < 100 {
         return response_error(ClientError.Protocol);
     }

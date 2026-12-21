@@ -964,6 +964,7 @@ static CURLSH *backend_take_idle(
 
 #include "pool_selection.inc"
 #include "../native_tunnel/pool_tunnel.inc"
+#include "../native_h3/quic_bridge.inc"
 static int client_wait_writable(curl_socket_t fd, int64_t deadline_ms) {
     int64_t remaining = deadline_ms - client_now();
     if (remaining <= 0) {

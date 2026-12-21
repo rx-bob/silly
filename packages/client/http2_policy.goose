@@ -49,6 +49,7 @@ enum ClientHttpVersion {
     Http10,
     Http11,
     Http2,
+    Http3,
 }
 
 struct UpstreamHttp2Stats {
@@ -181,6 +182,7 @@ fn client_http_version_from_code(code: i64) -> ClientHttpVersion {
         1 => ClientHttpVersion.Http10,
         2 => ClientHttpVersion.Http11,
         3 => ClientHttpVersion.Http2,
+        4 => ClientHttpVersion.Http3,
         _ => ClientHttpVersion.Unknown,
     };
 }
@@ -208,7 +210,7 @@ fn parse_status_line_code(line: const u8[:]) -> i32 {
         }
         return parse_status_digits(line, 9);
     }
-    if line.len >= 10 && line[..7] == "HTTP/2 " {
+    if line.len >= 10 && (line[..7] == "HTTP/2 " || line[..7] == "HTTP/3 ") {
         if line.len != 10 && line[10] != ' ' {
             return -1;
         }

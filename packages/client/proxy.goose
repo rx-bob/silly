@@ -8,6 +8,7 @@ import .backend_pool;
 import .expect_policy;
 import .header_forwarding;
 import .http2_policy;
+import .http3_policy;
 import .location_rewrite;
 import .proxy_protocol_v1;
 import .proxy_step;
@@ -165,6 +166,10 @@ fn proxy_response<A>(ctx: silly::Context<A, ProxyTransfer> & , options: ProxyOpt
     if !resolved_http2.ok {
         return silly::ResponseError.InvalidLimits;
     }
+    let resolved_http3 = resolve_override_http3_options(options.http3);
+    if !resolved_http3.ok {
+        return silly::ResponseError.InvalidLimits;
+    }
     if !valid_expect_timeout(options.expect_timeout_ms, true) {
         return silly::ResponseError.InvalidLimits;
     }
@@ -221,6 +226,7 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             http2: options.http2,
             expect: options.expect,
             expect_timeout_ms: options.expect_timeout_ms,
+            http3: options.http3,
             ..
         };
         match request.body_state {

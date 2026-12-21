@@ -53,6 +53,8 @@ struct ProxyOptions {
     expect_timeout_ms: i64 = -1,
     tunnel: TunnelPolicy = TunnelPolicy.Off,
     tunnel_io_timeout_ms: i64 = 30000,
+    http3: UpstreamHttp3Options = UpstreamHttp3Options {
+    },
 }
 struct ProxyFailure {
     error: ClientError,
