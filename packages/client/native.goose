@@ -89,3 +89,44 @@ extern fn silly_client_tunnel_pool_finish(epoch: i64, pool_id: i64, lease_fields
 
 extern fn silly_client_tunnel_tls_dispatch(sni_host: const u8[:], ca_file: const u8[:],
     verify: i64, out: i64[:]) -> i64;
+
+extern fn silly_client_quic_register(ops_ptr: i64) -> i64;
+
+extern fn silly_client_http3_supported() -> i64;
+
+extern fn silly_client_quic_engine_new(verify_peer: i64, ca_file: const u8[:], max_conns: i64) -> i64;
+
+extern fn silly_client_quic_engine_free(eng: i64);
+
+extern fn silly_client_quic_conn_open(eng: i64, sni_host: const u8[:], peer20: const u8[:],
+    local20: const u8[:], meta_i64: i64[:]) -> i64;
+
+extern fn silly_client_quic_conn_recv(eng: i64, conn_id: i64, pkt: const u8[:],
+    peer20: const u8[:], local20: const u8[:], ecn: i64, ecn_enabled: i64) -> i64;
+
+extern fn silly_client_quic_conn_write_pkt(eng: i64, conn_id: i64, out_pkt: u8[:],
+    out_meta: i64[:]) -> i64;
+
+extern fn silly_client_quic_open_bidi_stream(eng: i64, conn_id: i64) -> i64;
+
+extern fn silly_client_quic_open_uni_stream(eng: i64, conn_id: i64) -> i64;
+
+extern fn silly_client_quic_write_stream(eng: i64, conn_id: i64, stream_id: i64,
+    data: const u8[:], fin: i64, out_pkt: u8[:], out_meta: i64[:]) -> i64;
+
+extern fn silly_client_quic_shutdown_stream(eng: i64, conn_id: i64, stream_id: i64,
+    app_err: i64) -> i64;
+
+extern fn silly_client_quic_close_conn(eng: i64, conn_id: i64, app_err: i64, out_pkt: u8[:]) -> i64;
+
+extern fn silly_client_quic_handle_expiry(eng: i64) -> i64;
+
+extern fn silly_client_quic_poll_event(eng: i64, meta_i64: i64[:], out_data: u8[:]) -> i64;
+
+extern fn silly_client_quic_udp_open_client(peer_addr20: const u8[:], ecn_enabled: i64) -> i64;
+
+extern fn silly_client_quic_udp_recv_ecn(fd: i64, buf: u8[:], peer20: u8[:],
+    local20: u8[:], out_ecn: i64[:]) -> i64;
+
+extern fn silly_client_quic_udp_send_ecn(fd: i64, buf: const u8[:], peer20: const u8[:],
+    ecn: i64, last_ecn_io: i64[:]) -> i64;
