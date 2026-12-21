@@ -311,6 +311,24 @@ extern fn silly_native_access_timestamp(output: u8[:]) -> i64;
 
 extern fn silly_native_access_peer(fd: i32, output: u8[:]) -> i64;
 
+extern fn silly_native_access_wall_us() -> i64;
+
+extern fn silly_native_access_strftime(wall_sec: i64, fmt: const u8[:], output: u8[:]) -> i64;
+
+extern fn silly_native_access_tcp_info(fd: i32, cc_out: u8[:], stats: i64[:]) -> i64;
+
+fn access_wall_us() -> i64 {
+    return silly_native_access_wall_us();
+}
+
+fn access_strftime(wall_sec: i64, fmt: const u8[:], output: u8[:]) -> i64 {
+    return silly_native_access_strftime(wall_sec, fmt, output);
+}
+
+fn access_tcp_info(fd: i32, cc_out: u8[:], stats: i64[:]) -> i64 {
+    return silly_native_access_tcp_info(fd, cc_out, stats);
+}
+
 extern fn silly_native_peer_endpoint(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
 
 extern fn silly_native_local_endpoint(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
