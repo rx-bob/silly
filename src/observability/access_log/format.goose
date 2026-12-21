@@ -3,39 +3,13 @@ namespace silly;
 import std;
 
 import src.http.core.http_headers;
+import src.observability.access_log.tokens;
 import src.observability.access_log.types;
 import src.request.forms.request;
 import src.request.headers.headers;
 
 const ACCESS_LOG_COMBINED = "%h %l %u %t \"%r\" %s %b \"%{Referer}i\" \"%{User-agent}i\"";
 const ACCESS_LOG_RECORD_MAX = 64 * 1024;
-
-fn access_log_header_bit(name: const u8[:]) -> i64 {
-    if header_name_equal(name, "Referer") {
-        return ACCESS_FIELD_REFERER;
-    }
-    if header_name_equal(name, "User-agent") {
-        return ACCESS_FIELD_AGENT;
-    }
-    return ACCESS_FIELD_HEADERS;
-}
-
-fn access_log_field_bit(field: AccessLogField) -> i64 {
-    return match field {
-        H => ACCESS_FIELD_H,
-        L => ACCESS_FIELD_L,
-        U => ACCESS_FIELD_U,
-        T => ACCESS_FIELD_T,
-        R => ACCESS_FIELD_R,
-        S => ACCESS_FIELD_S,
-        B => ACCESS_FIELD_B,
-        M => ACCESS_FIELD_M,
-        V => ACCESS_FIELD_V,
-        Duration => ACCESS_FIELD_DURATION,
-        Error => ACCESS_FIELD_ERROR,
-        _ => 0,
-    };
-}
 
 fn access_log_add_op(result: AccessLogFormat&, op: AccessLogOperation) -> bool {
     if result.op_count >= ACCESS_LOG_OPS_MAX {
@@ -61,112 +35,6 @@ fn access_log_literal(result: AccessLogFormat&, start: i64, end: i64) -> bool {
             start: start,
             bytes: end - start,
         });
-}
-
-struct AccessToken {
-    valid: bool = false,
-    operation: AccessLogOperation = AccessLogOperation {
-    },
-    required: i64 = 0,
-    end: i64 = 0,
-}
-
-fn access_short_token(code: u8, end: i64) -> AccessToken {
-    var field: AccessLogField;
-    match code {
-        'h' => {
-            field = AccessLogField.H;
-        },
-        'l' => {
-            field = AccessLogField.L;
-        },
-        'u' => {
-            field = AccessLogField.U;
-        },
-        't' => {
-            field = AccessLogField.T;
-        },
-        'r' => {
-            field = AccessLogField.R;
-        },
-        's' => {
-            field = AccessLogField.S;
-        },
-        'b' => {
-            field = AccessLogField.B;
-        },
-        'm' => {
-            field = AccessLogField.M;
-        },
-        'V' => {
-            field = AccessLogField.V;
-        },
-        _ => {
-            return AccessToken {
-                end: end,
-                ..
-            };
-        },
-    }
-    return AccessToken {
-        valid: true,
-        operation: AccessLogOperation {
-            kind: AccessLogOpKind.Field,
-            field: field,
-            ..
-        },
-        required: access_log_field_bit(field),
-        end: end,
-    };
-}
-
-fn access_named_token(format: const u8[:], start: i64) -> AccessToken {
-    var close = start;
-    while close < format.len && format[close] != '}' {
-        close += 1;
-    }
-    if close + 1 >= format.len {
-        return AccessToken {
-            end: format.len,
-            ..
-        };
-    }
-    let name = format[start..close];
-    let end = close + 2;
-    if format[close + 1] == 'i' && valid_header_name(name) {
-        return AccessToken {
-            valid: true,
-            operation: AccessLogOperation {
-                kind: AccessLogOpKind.Header,
-                start: start,
-                bytes: name.len,
-                ..
-            },
-            required: access_log_header_bit(name),
-            end: end,
-        };
-    }
-    if format[close + 1] == 'x' && (name == "duration" || name == "error") {
-        let field = if name == "duration" {
-            AccessLogField.Duration
-        } else {
-            AccessLogField.Error
-        };
-        return AccessToken {
-            valid: true,
-            operation: AccessLogOperation {
-                kind: AccessLogOpKind.Field,
-                field: field,
-                ..
-            },
-            required: access_log_field_bit(field),
-            end: end,
-        };
-    }
-    return AccessToken {
-        end: end,
-        ..
-    };
 }
 
 fn access_unescaped_quote(format: const u8[:], index: i64) -> bool {
@@ -209,6 +77,8 @@ fn access_log_compile(format: const u8[:], escape: AccessLogEscape) -> AccessLog
         }
         var token = if format[index + 1] == '{' {
             access_named_token(format, index + 2)
+        } else if format[index + 1] == '<' {
+            access_orig_token(format, index + 2)
         } else {
             access_short_token(format[index + 1], index + 2)
         };

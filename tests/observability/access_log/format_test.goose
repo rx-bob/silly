@@ -100,7 +100,7 @@ fn compile_and_bounds() {
     let combined = silly::access_log_compile(silly::ACCESS_LOG_COMBINED, silly::AccessLogEscape.Apache);
     assert(combined.valid);
     assert((combined.required_fields & silly::ACCESS_FIELD_HEADERS) == silly::ACCESS_FIELD_HEADERS);
-    for error in["%", "%z", "%{broken", "%{}i", "%{protocol}x", "%{name}o"] {
+    for error in["%", "%z", "%{broken", "%{}i", "%{protocol}x", "%{bad name}o"] {
         let compiled = silly::access_log_compile(error, silly::AccessLogEscape.Apache);
         assert(!compiled.valid);
         assert(compiled.error_token.len > 0);
