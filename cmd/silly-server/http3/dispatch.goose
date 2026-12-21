@@ -195,6 +195,7 @@ fn h3_handle_stream_reset(
         let _ = silly_quic_provider::provider_extend_stream_credit(
             target.provider, table.slots[slot_idx].conn_id, -1, 0, conn_delta);
     }
+    h3_access_emit_stream(table.access, [], "", table.slots[slot_idx].peer[..], table.slots[slot_idx].local[..], key.slot, stream_id, table.stream_slots[key.slot].req_path[..], 0, "reset");
     h3_conn_close_stream(table, key);
     h3_dispatch_pending(table, slot_idx, target);
     h3_clear_blocked_headers(table, key.slot);

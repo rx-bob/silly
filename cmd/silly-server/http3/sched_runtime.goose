@@ -247,8 +247,15 @@ fn h3_finish_staged_stream(
     sched_key: i64,
 ) {
     let key = table.resp_bufs[buf_idx].key;
-    h3_access_record_resp_head(table.access, key.slot, 200, 0, 0, 0, table.resp_bufs[buf_idx].len, silly_transport::monotonic_ms().count * 1000);
+    let status: i64 = if table.stream_slots[key.slot].early_rejected_425 { 425 } else { 200 };
+    h3_access_record_resp_head(table.access, key.slot, status, 0, 0, 0, table.resp_bufs[buf_idx].len, silly_transport::monotonic_ms().count * 1000);
     h3_access_record_terminal(table.access, key.slot, silly_transport::monotonic_ms().count * 1000);
+    var ci64: i64[16] = [0; 16];
+    var ctxt: u8[256] = [0; 256];
+    if table.access.enabled && table.access.provider_handle != 0 && table.slots[slot_idx].conn_id != 0 {
+        let _ = silly_quic_provider::provider_conn_telemetry(silly_quic_provider::QuicEngineVtable { handle: table.access.provider_handle }, table.slots[slot_idx].conn_id, ci64[..], ctxt[..]);
+    }
+    h3_access_emit_stream(table.access, ci64[..], ctxt[..], table.slots[slot_idx].peer[..], table.slots[slot_idx].local[..], key.slot, table.stream_slots[key.slot].stream_id, table.stream_slots[key.slot].req_path[..], status, "");
     h3_slot_release_permits(table, slot_idx, key);
     h3_conn_close_stream(table, key);
     http3::h3_sched_remove(sched, sched_key);

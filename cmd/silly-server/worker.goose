@@ -377,6 +377,9 @@ fn spawn_quic_runtime_thread(
         service_uid: prepared.tickets.service_uid,
         active_migration: prepared.http3.active_migration,
         key_update_packets: prepared.http3.key_update_packets,
+        access_log_registry: 0,
+        access_sink_ids: [0; 256],
+        access_plan: 0,
     };
     return thread_spawn(quic_runtime_loop, cfg);
 }

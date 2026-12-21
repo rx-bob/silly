@@ -1,5 +1,6 @@
 namespace standalone;
 
+import quic from "../../../packages/quic";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 
@@ -96,4 +97,94 @@ fn test_h3_access_decode_addr20_and_priority() {
 fn::main() {
     standalone::test_h3_access_stream_telemetry_and_sticky_qpack();
     standalone::test_h3_access_decode_addr20_and_priority();
+}
+
+fn test_contains(hay: const u8[:], needle: const u8[:]) -> bool {
+    if needle.len == 0 { return true; }
+    if hay.len < needle.len { return false; }
+    for i in (hay.len - needle.len + 1) {
+        var ok = true;
+        for j in needle.len {
+            if hay[i + j] != needle[j] { ok = false; break; }
+        }
+        if ok { return true; }
+    }
+    return false;
+}
+
+fn test_h3_access_emit_stream_json() {
+    let reg = silly_transport::access_log_registry_create();
+    assert(reg != 0);
+    let sink = silly_transport::access_log_sink_open(reg, "/tmp/h3_access_test_sink.log");
+    assert(sink >= 0);
+    var sink_ids: i64[256] = [0; 256];
+    sink_ids[0] = sink;
+
+    let fmt_str = "{\"proto\":\"%H\",\"sid\":%{http3.stream-id}x,\"qv\":\"%{http3.quic-version}x\",\"qs\":\"%{http3.quic-stats}x\",\"alpn\":\"%{ssl.negotiated-protocol}x\",\"h1\":%{http1.request-index}x,\"h2\":%{http2.stream-id}x}";
+    let compiled = silly::access_log_compile(fmt_str, silly::AccessLogEscape.JSON);
+
+    var decls: silly::AccessLogDeclaration[1] = [silly::AccessLogDeclaration {
+        path_scope_id: 0,
+        path_start: 0,
+        path_bytes: 0,
+        format_start: 0,
+        format_bytes: fmt_str.len,
+        format_id: 0,
+        escape: silly::AccessLogEscape.JSON,
+    }];
+    var fmts: silly::AccessLogFormat[1] = [compiled];
+    var sel = silly::AccessLogSelection {};
+    sel.ids.push(0);
+    let plan = silly::AccessLogPlan {
+        declarations: decls[..],
+        bytes: fmt_str,
+        formats: fmts[..],
+        global_selection: sel,
+    };
+
+    var state = H3AccessState {};
+    h3_access_init_plan(state, reg, sink_ids, plan, 0);
+    assert(state.enabled);
+
+    h3_access_reset_slot(state, 0, 1000);
+    state.slots[0].authority.push('e');
+    state.slots[0].authority.push('x');
+    state.slots[0].path.push('/');
+    state.slots[0].method[0] = 'G';
+    state.slots[0].method[1] = 'E';
+    state.slots[0].method[2] = 'T';
+    state.slots[0].method_len = 3;
+
+    var peer: u8[20] = [0; 20];
+    var local: u8[20] = [0; 20];
+    var ci64: i64[16] = [0; 16];
+    h3_access_emit_stream(state, ci64[..], "", peer[..], local[..], 0, 4, "/", 200, "");
+    silly_transport::access_log_registry_close(reg);
+
+    var t = silly::AccessTelemetry {};
+    var conn_i64: i64[16] = [0; 16];
+    conn_i64[0] = 1;
+    let ctext = "cubic\0TLSv1.3\0TLS_AES_128_GCM_SHA256\0example.com\0h3\0\0";
+    h3_access_populate_telemetry(t, 4, state.slots[0], conn_i64[..], ctext);
+    t.protocol_bytes = h3_access_copy_slice(t.protocol, "HTTP/3.0");
+    let data = silly::AccessLogData {
+        peer: "127.0.0.1",
+        authority: "ex",
+        method: "GET",
+        request_line: "/",
+        status: 200,
+        payload_bytes: 0,
+        duration_us: 10,
+        telemetry: t,
+    };
+    var scratch: u8[4096] = [0; 4096];
+    let n = silly::render_access_log_into(scratch[..], fmt_str, compiled, data);
+    assert(n > 0);
+    let rendered = scratch[..n];
+    assert(test_contains(rendered, "\"proto\":\"HTTP/3.0\""));
+    assert(test_contains(rendered, "\"sid\":4"));
+    assert(test_contains(rendered, "\"qv\":\"0x00000001\""));
+    assert(test_contains(rendered, "\"alpn\":\"h3\""));
+    assert(test_contains(rendered, "\"h1\":null"));
+    assert(test_contains(rendered, "\"h2\":null"));
 }

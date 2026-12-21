@@ -138,8 +138,7 @@ struct QuicLoopConfig {
     policy: http3::Http3HandshakePolicy,
     idle_timeout_ms: i64,
     max_conns: i64,
-    flow: http3::H3FlowLimits = http3::H3FlowLimits {
-    },
+    flow: http3::H3FlowLimits = http3::H3FlowLimits {},
     conn_quota: i64 = 0,
     graceful_shutdown_timeout_ms: i64 = 0,
     worker_idx: i64 = 0,
@@ -159,6 +158,9 @@ struct QuicLoopConfig {
     service_uid: i64 = 0,
     active_migration: bool = true,
     key_update_packets: i64 = 0,
+    access_log_registry: i64 = 0,
+    access_sink_ids: i64[256] = [0; 256],
+    access_plan: i64 = 0,
 }
 
 /// Advance two-phase graceful drain; returns true when all connections are closed.
@@ -244,8 +246,8 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var peer: u8[20] = [0; 20];
     var local: u8[20] = [0; 20];
     var last_conn_id: i64 = 0;
-    var conn_table = H3ConnTable {
-    };
+    var conn_table = H3ConnTable {};
+    h3_access_init(conn_table.access, cfg.access_log_registry, cfg.access_sink_ids, cfg.access_plan, cfg.provider_handle);
     var sched = http3::H3PriorityScheduler {
     };
     var qdec0 = http3_qpack::QpackDecoder {
