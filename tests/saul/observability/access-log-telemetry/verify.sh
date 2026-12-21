@@ -57,4 +57,8 @@ for fault in \
 done
 cp "$work/subject.goose.orig" "$subj"
 
+python3 "$root/tests/saul/observability/access-log-telemetry/layout.py"
+python3 "$root/tests/saul/observability/access-log-telemetry/wire.py"
+python3 "$root/tests/saul/observability/access-log-telemetry/cost.py"
+
 echo "access-log-telemetry production controls passed"

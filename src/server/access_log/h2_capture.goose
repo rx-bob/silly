@@ -35,6 +35,8 @@ fn h2_capture_request_start(hooks: HookState&, slot: i64, connection_slot: i64, 
     }
     let t .= hooks.h2_access_telemetry[slot];
     reset_access_telemetry(t);
+    t.capture_mask = fields_mask;
+    t.h2.active = true;
     let proto = "HTTP/2.0";
     for i in proto.len {
         t.protocol[i] = proto[i];

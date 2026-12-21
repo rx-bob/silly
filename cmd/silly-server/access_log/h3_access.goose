@@ -1,7 +1,5 @@
 namespace standalone;
-
 import silly from "../../..";
-
 import silly.src.http3.qpack.decoder;
 import silly.src.http3.wire.priority;
 import silly.src.observability.access_log.protocol_fields;
@@ -9,7 +7,6 @@ import silly.src.observability.access_log.telemetry;
 import silly.src.observability.access_log.render;
 import silly.src.observability.access_log.types;
 import silly.src.routing.types.access_log_plan;
-
 /// Demand-gated per-stream HTTP/3 access-log telemetry sidecar (indexed by stream slot).
 struct H3AccessStreamMeta {
     active: bool = false,
@@ -40,7 +37,6 @@ struct H3AccessStreamMeta {
     extensible_priorities: u8[64] = [0; 64],
     extensible_priorities_bytes: i64 = 0,
 }
-
 struct H3AccessState {
     enabled: bool = false,
     registry: i64 = 0,
@@ -49,7 +45,6 @@ struct H3AccessState {
     provider_handle: i64 = 0,
     slots: H3AccessStreamMeta[>..] = [],
 }
-
 fn h3_access_init(
     state: H3AccessState&,
     registry: i64,
@@ -62,7 +57,6 @@ fn h3_access_init(
     state.provider_handle = provider_handle;
     state.enabled = registry != 0 && plan_handle != 0 && state.plan.declarations.len > 0;
 }
-
 fn h3_access_init_plan(
     state: H3AccessState&,
     registry: i64,
@@ -76,7 +70,6 @@ fn h3_access_init_plan(
     state.provider_handle = provider_handle;
     state.enabled = registry != 0 && plan.declarations.len > 0;
 }
-
 fn h3_access_ensure_slot(state: H3AccessState&, slot_idx: i64) {
     if !state.enabled || slot_idx < 0 {
         return;
@@ -86,7 +79,6 @@ fn h3_access_ensure_slot(state: H3AccessState&, slot_idx: i64) {
         });
     }
 }
-
 fn h3_access_reset_slot(state: H3AccessState&, slot_idx: i64, now_us: i64) {
     if !state.enabled || slot_idx < 0 {
         return;
@@ -98,14 +90,12 @@ fn h3_access_reset_slot(state: H3AccessState&, slot_idx: i64, now_us: i64) {
         request_us: now_us,
     };
 }
-
 fn h3_access_clear_slot(state: H3AccessState&, slot_idx: i64) {
     if !state.enabled || slot_idx < 0 || slot_idx >= state.slots.len {
         return;
     }
     state.slots[slot_idx].active = false;
 }
-
 fn h3_access_mark_qpack_blocked(state: H3AccessState&, slot_idx: i64) {
     if !state.enabled || slot_idx < 0 {
         return;
@@ -113,7 +103,6 @@ fn h3_access_mark_qpack_blocked(state: H3AccessState&, slot_idx: i64) {
     h3_access_ensure_slot(state, slot_idx);
     state.slots[slot_idx].ever_qpack_blocked = true;
 }
-
 fn h3_access_add_req_stream_bytes(state: H3AccessState&, slot_idx: i64, n: i64) {
     if !state.enabled || slot_idx < 0 || n <= 0 {
         return;
@@ -121,7 +110,6 @@ fn h3_access_add_req_stream_bytes(state: H3AccessState&, slot_idx: i64, n: i64) 
     h3_access_ensure_slot(state, slot_idx);
     state.slots[slot_idx].req_stream_bytes += n;
 }
-
 fn h3_access_add_resp_stream_bytes(state: H3AccessState&, slot_idx: i64, n: i64) {
     if !state.enabled || slot_idx < 0 || n <= 0 {
         return;
@@ -129,7 +117,6 @@ fn h3_access_add_resp_stream_bytes(state: H3AccessState&, slot_idx: i64, n: i64)
     h3_access_ensure_slot(state, slot_idx);
     state.slots[slot_idx].resp_stream_bytes += n;
 }
-
 fn h3_access_record_req_headers(
     state: H3AccessState&,
     slot_idx: i64,
@@ -145,7 +132,6 @@ fn h3_access_record_req_headers(
     state.slots[slot_idx].req_header_count = header_count;
     state.slots[slot_idx].req_header_text_bytes = header_text_bytes;
 }
-
 fn h3_access_record_resp_head(
     state: H3AccessState&,
     slot_idx: i64,
@@ -167,7 +153,6 @@ fn h3_access_record_resp_head(
     state.slots[slot_idx].resp_body_len = resp_body_len;
     state.slots[slot_idx].head_us = now_us;
 }
-
 fn h3_access_append_u8_dec(v: i64, out: u8[:], pos: i64) -> i64 {
     if pos >= out.len {
         return pos;
@@ -193,7 +178,6 @@ fn h3_access_append_u8_dec(v: i64, out: u8[:], pos: i64) -> i64 {
     out[pos] = ('0' as i64 + n) as u8;
     return pos + 1;
 }
-
 fn h3_access_append_hex_byte(b: u8, out: u8[:], pos: i64) -> i64 {
     if pos + 1 >= out.len {
         return pos;
@@ -204,7 +188,6 @@ fn h3_access_append_hex_byte(b: u8, out: u8[:], pos: i64) -> i64 {
     out[pos + 1] = if lo < 10 { ('0' as u8) + lo } else { ('a' as u8) + (lo - 10) };
     return pos + 2;
 }
-
 /// Pure Goose decode of H3ConnSlot.peer[20] / local[20] into IP string and port.
 fn h3_access_decode_addr20(addr20: u8[:], ip_out: u8[:], port_out: i64&) -> i64 {
     if addr20.len < 20 {
@@ -247,7 +230,6 @@ fn h3_access_decode_addr20(addr20: u8[:], ip_out: u8[:], port_out: i64&) -> i64 
     port_out = 0;
     return 0;
 }
-
 fn h3_access_format_priority(prio: http3_wire::H3Priority, out: u8[:]) -> i64 {
     if out.len < 4 {
         return 0;
@@ -263,14 +245,12 @@ fn h3_access_format_priority(prio: http3_wire::H3Priority, out: u8[:]) -> i64 {
     }
     return pos;
 }
-
 fn h3_access_compute_delivery_rate(cwnd: i64, smoothed_rtt_us: i64) -> i64 {
     if cwnd <= 0 || smoothed_rtt_us <= 0 {
         return -1;
     }
     return (cwnd * 1000000) / smoothed_rtt_us;
 }
-
 fn h3_access_copy_slice(dst: u8[:], src: const u8[:]) -> i64 {
     let n = if src.len < dst.len { src.len } else { dst.len };
     for i in 0..n {
@@ -278,7 +258,6 @@ fn h3_access_copy_slice(dst: u8[:], src: const u8[:]) -> i64 {
     }
     return n;
 }
-
 fn h3_access_next_nul_field(buf: const u8[:], pos: i64&) -> i64 {
     let start = pos;
     while pos < buf.len && buf[pos] != 0 {
@@ -290,7 +269,6 @@ fn h3_access_next_nul_field(buf: const u8[:], pos: i64&) -> i64 {
     }
     return end - start;
 }
-
 fn h3_access_on_req_headers(
     state: H3AccessState&,
     slot_idx: i64,
@@ -349,14 +327,12 @@ fn h3_access_on_req_headers(
         state.slots[slot_idx].request_us = now_us;
     }
 }
-
 fn h3_access_record_body_done(state: H3AccessState&, slot_idx: i64, now_us: i64) {
     if !state.enabled || slot_idx < 0 || slot_idx >= state.slots.len {
         return;
     }
     state.slots[slot_idx].body_us = now_us;
 }
-
 fn h3_access_record_terminal(state: H3AccessState&, slot_idx: i64, now_us: i64) {
     if !state.enabled || slot_idx < 0 || slot_idx >= state.slots.len {
         return;
@@ -364,7 +340,6 @@ fn h3_access_record_terminal(state: H3AccessState&, slot_idx: i64, now_us: i64) 
     state.slots[slot_idx].final_us = now_us;
     state.slots[slot_idx].terminal_us = now_us;
 }
-
 fn h3_access_populate_telemetry(
     t: silly::AccessTelemetry&,
     stream_id: i64,
@@ -407,40 +382,33 @@ fn h3_access_populate_telemetry(
         let cc_start = pos;
         let cc_len = h3_access_next_nul_field(conn_text, pos);
         t.cc_name_bytes = h3_access_copy_slice(t.cc_name, conn_text[cc_start..cc_start + cc_len]);
-
         let ver_start = pos;
         let ver_len = h3_access_next_nul_field(conn_text, pos);
         t.tls.protocol_version_bytes = h3_access_copy_slice(
             t.tls.protocol_version, conn_text[ver_start..ver_start + ver_len]);
-
         let cip_start = pos;
         let cip_len = h3_access_next_nul_field(conn_text, pos);
         t.tls.cipher_bytes = h3_access_copy_slice(t.tls.cipher, conn_text[cip_start..cip_start + cip_len]);
-
         let sni_start = pos;
         let sni_len = h3_access_next_nul_field(conn_text, pos);
         t.tls.server_name_bytes = h3_access_copy_slice(
             t.tls.server_name, conn_text[sni_start..sni_start + sni_len]);
-
         let alpn_start = pos;
         let alpn_len = h3_access_next_nul_field(conn_text, pos);
         t.tls.negotiated_protocol_bytes = h3_access_copy_slice(
             t.tls.negotiated_protocol, conn_text[alpn_start..alpn_start + alpn_len]);
-
         let sid_start = pos;
         let sid_len = h3_access_next_nul_field(conn_text, pos);
         t.tls.session_id_bytes = h3_access_copy_slice(
             t.tls.session_id, conn_text[sid_start..sid_start + sid_len]);
     }
 }
-
 fn h3_access_format_quic_stats(
     h3: const silly::AccessH3Telemetry&,
     out: u8[:],
 ) -> i64 {
     return silly::access_format_quic_stats(h3, out);
 }
-
 fn h3_access_emit_stream(
     state: H3AccessState&,
     conn_i64: i64[:],
