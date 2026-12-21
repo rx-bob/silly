@@ -31,10 +31,10 @@ struct H3RespHeadTelemetry {
 }
 
 struct H3AccessEmitConn {
-    conn_i64: i64[:] = [],
+    conn_i64: const i64[:] = [],
     conn_text: const u8[:] = "",
-    peer20: u8[:] = [],
-    local20: u8[:] = [],
+    peer20: const u8[:] = "",
+    local20: const u8[:] = "",
 }
 
 struct H3AccessEmitStream {
