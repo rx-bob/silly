@@ -4,6 +4,7 @@ import src.http2.hpack.hpack;
 import src.http2.session.admission.delay;
 import src.http2.session.connection;
 import src.http2.session.frame.frame_data;
+import src.http2.session.frame.priority;
 import src.http2.session.requests;
 import src.http2.session.responses;
 import src.http2.wire.frames;
@@ -242,8 +243,8 @@ fn h2_handle_headers<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionSt
         }
         session.block_priority_error = false;
         if (header.flags & 32) != 0 {
-            session.block_priority_error = (http2_wire::settings_u32(frame.payload[start..start + 4])
-                & H2_MAX_CREDIT) == header.stream_id;
+            let prio = h2_decode_priority_fields(frame.payload[start..start + 5]);
+            session.block_priority_error = prio.parent == header.stream_id as i64;
             start += 5;
         }
     }
@@ -478,7 +479,8 @@ fn h2_handle_frame<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
     } else if header.kind == 1 || header.kind == 9 {
         h2_handle_headers(owner, session, connection, frame, turn, driver, H, E, O);
     } else if header.kind == 2 {
-        if (http2_wire::settings_u32(frame.payload[..4]) & H2_MAX_CREDIT) == header.stream_id {
+        let prio = h2_decode_priority_fields(frame.payload);
+        if prio.parent == header.stream_id as i64 {
             h2_reset_request(owner, session, header.stream_id, 1, driver, turn.hooks, O);
         }
     } else if header.kind == 8 {
