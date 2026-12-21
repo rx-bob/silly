@@ -6,6 +6,7 @@ import silly from "../../..";
 import http3.conns;
 import http3.qpack_runtime;
 import http3.resumption_runtime;
+import access_log.h3_access;
 import quic.provider;
 import silly.src.http3.qpack.codec;
 import silly.src.http3.qpack.decoder;
@@ -186,11 +187,7 @@ fn h3_handle_stream_reset(
     h3_sched_clear_stream(table, sched, slot_idx, table.slots[slot_idx].conn_id, stream_id);
     var dec_instr: u8[>..] = [];
     http3_qpack::qpack_decoder_cancel_stream(qdec, stream_id, dec_instr);
-    if dec_instr.len > 0 {
-        h3_flush_uni_stream(
-            target, table.slots[slot_idx].conn_id,
-            table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
-    }
+    if dec_instr.len > 0 { h3_flush_uni_stream(target, table.slots[slot_idx].conn_id, table.slots[slot_idx].qpack_dec_stream_id, dec_instr); }
     h3_slot_release_permits(table, slot_idx, key);
     let conn_delta = table.slots[slot_idx].conn_credit_owed;
     if conn_delta > 0 {
@@ -237,6 +234,7 @@ fn h3_apply_bidi_frame(
         );
         if status == http3_qpack::QpackStatus.Blocked {
             table.stream_slots[key.slot].qpack_blocked = true;
+            h3_access_mark_qpack_blocked(table.access, key.slot);
             table.stream_slots[key.slot].qpack_ric = qdec.last_ric;
             table.stream_slots[key.slot].blocked_headers_off = table.blocked_headers_buf.len;
             table.stream_slots[key.slot].blocked_headers_len = payload.len;
@@ -249,6 +247,7 @@ fn h3_apply_bidi_frame(
             return http3::H3_ERR_QPACK_DECOMPRESSION_FAILED;
         }
         h3_extract_request_fields(table, key, qpack_out);
+        h3_access_on_req_headers(table.access, key.slot, payload.len, qpack_out, table.stream_slots[key.slot].req_priority, silly_transport::monotonic_ms().count * 1000);
         h3_classify_0rtt_request(table, key);
         if dec_instr.len > 0 {
             h3_flush_uni_stream(
@@ -322,6 +321,7 @@ fn h3_process_bidi_data(
                 payload: st.payload,
             };
             let err = h3_apply_bidi_frame(table, loc, target, fr, qdec, qdec_t);
+            h3_access_add_req_stream_bytes(table.access, key.slot, fr.payload.len);
             if err != 0 {
                 h3_close_with_err(table, slot_idx, target, err);
                 return false;

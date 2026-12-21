@@ -1,5 +1,7 @@
 namespace standalone;
 
+import access_log.h3_access;
+
 let H3_MAX_BODY_BYTES: i64 = 65536;
 let H3_DEFAULT_BODY_BYTES: i64 = 1024;
 let H3_PUMP_MAX_PKTS: i64 = 16;
@@ -245,6 +247,8 @@ fn h3_finish_staged_stream(
     sched_key: i64,
 ) {
     let key = table.resp_bufs[buf_idx].key;
+    h3_access_record_resp_head(table.access, key.slot, 200, 0, 0, 0, table.resp_bufs[buf_idx].len, silly_transport::monotonic_ms().count * 1000);
+    h3_access_record_terminal(table.access, key.slot, silly_transport::monotonic_ms().count * 1000);
     h3_slot_release_permits(table, slot_idx, key);
     h3_conn_close_stream(table, key);
     http3::h3_sched_remove(sched, sched_key);
@@ -280,6 +284,8 @@ fn h3_sched_send_chunk(
         table.resp_bufs[buf_idx].data[table.resp_bufs[buf_idx].offset..end_off],
         target.out_pkt, out_meta, out_path);
     if n > 0 {
+        h3_access_add_resp_stream_bytes(
+            table.access, table.resp_bufs[buf_idx].key.slot, end_off - table.resp_bufs[buf_idx].offset);
         let _ = silly_quic::udp_send(
             target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
         h3_tick_key_update_on_send(
