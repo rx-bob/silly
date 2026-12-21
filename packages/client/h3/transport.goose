@@ -1,4 +1,7 @@
 namespace h3_session_pool;
+
+import h3.transport_types;
+
 const H3_TOKEN_BIT: i64 = 1 << 60;
 const H3_MAX_REQUESTS: i64 = 128;
 const QUIC_EV_CONN_OPEN: i64 = 1;
@@ -9,76 +12,45 @@ const QUIC_EV_CONN_CLOSE: i64 = 6;
 const QUIC_EV_MAX_STREAMS_BIDI: i64 = 12;
 const QUIC_EV_ECN_CE: i64 = 13;
 extern fn silly_client_quic_engine_new(verify_peer: i64, ca_file: const u8[:], max_conns: i64) -> i64;
+
 extern fn silly_client_quic_engine_free(eng: i64);
+
 extern fn silly_client_quic_conn_open(eng: i64, sni_host: const u8[:], peer20: const u8[:],
     local20: const u8[:], meta_i64: i64[:]) -> i64;
+
 extern fn silly_client_quic_conn_recv(eng: i64, conn_id: i64, pkt: const u8[:],
     peer20: const u8[:], local20: const u8[:], ecn_meta: i64[:]) -> i64;
+
 extern fn silly_client_quic_conn_write_pkt(eng: i64, conn_id: i64, out_pkt: u8[:],
     out_meta: i64[:]) -> i64;
+
 extern fn silly_client_quic_open_bidi_stream(eng: i64, conn_id: i64) -> i64;
+
 extern fn silly_client_quic_open_uni_stream(eng: i64, conn_id: i64) -> i64;
+
 extern fn silly_client_quic_write_stream(eng: i64, conn_id: i64, data: const u8[:],
     out_pkt: u8[:], stream_meta: i64[:], out_meta: i64[:]) -> i64;
+
 extern fn silly_client_quic_shutdown_stream(eng: i64, conn_id: i64, stream_id: i64, app_err: i64) -> i64;
+
 extern fn silly_client_quic_close_conn(eng: i64, conn_id: i64, app_err: i64, out_pkt: u8[:]) -> i64;
+
 extern fn silly_client_quic_handle_expiry(eng: i64) -> i64;
+
 extern fn silly_client_quic_poll_event(eng: i64, meta_i64: i64[:], out_data: u8[:]) -> i64;
+
 extern fn silly_client_quic_udp_open_client(peer_addr20: const u8[:], ecn_enabled: i64) -> i64;
+
 extern fn silly_client_quic_udp_recv_ecn(fd: i64, buf: u8[:], peer20: u8[:],
     local20: u8[:], out_ecn: i64[:]) -> i64;
+
 extern fn silly_client_quic_udp_send_ecn(fd: i64, buf: const u8[:], peer20: const u8[:],
     ecn: i64, last_ecn_io: i64[:]) -> i64;
+
 extern fn silly_client_quic_udp_close(fd: i64) -> i64;
-struct H3RuntimeStats {
-    fallback_requests: i64 = 0,
-    ecn_ce_events: i64 = 0,
-    sessions_opened: i64 = 0,
-    requests_started: i64 = 0,
-}
-struct H3EngineEntry {
-    engine: i64 = 0,
-    verify_peer: i64 = 1,
-    ca_file: u8[..512] = [],
-}
-struct H3RequestSlot {
-    active: bool = false,
-    session_id: i64 = -1,
-    stream_id: i64 = -1,
-    headers_sent: bool = false,
-    body_fin_sent: bool = false,
-    upload_stream_mode: bool = false,
-    upload_eof: bool = false,
-    pre_commit_safe: bool = true,
-    body_bytes_sent: i64 = 0,
-    fail_reason: H3FallbackReason = H3FallbackReason.None,
-    needs_fallback: bool = false,
-    delegated_native_token: i64 = 0,
-    headers_ready: bool = false,
-    status: i64 = 0,
-    req_headers: u8[..16384] = [],
-    req_body: u8[..16384] = [],
-    resp_info: u8[..8192] = [],
-    info_pending_count: i64 = 0,
-    resp_headers: u8[..16384] = [],
-    resp_body: u8[..65536] = [],
-    resp_trailers: u8[..8192] = [],
-    has_trailers: bool = false,
-    decoder: H3ResponseStreamDecoder = h3_resp_decoder_new(-1, 65536),
-    read_offset: i64 = 0,
-    capture_proxy_timing: bool = false,
-    capture_proxy_bytes: bool = false,
-    capture_proxy_tls: bool = false,
-    timing_start_ms: i64 = -1,
-    timing_ready_ms: i64 = -1,
-    timing_sent_ms: i64 = -1,
-    timing_response_ms: i64 = -1,
-    timing_complete_ms: i64 = -1,
-    req_header_bytes: i64 = 0,
-    req_body_bytes: i64 = 0,
-    resp_header_bytes: i64 = 0,
-    resp_body_bytes: i64 = 0,
-}
+
+extern fn silly_client_quic_conn_telemetry(
+    eng: i64, conn_id: i64, out_i64: i64[:], out_text: u8[:]) -> i64;
 struct H3Runtime {
     epoch: i64 = 0,
     verify_peer: i64 = 1,
@@ -101,6 +73,7 @@ struct H3Runtime {
     stats: H3RuntimeStats = H3RuntimeStats {
     },
 }
+
 fn h3_runtime_new(epoch: i64, verify_peer: i64, ca_file: const u8[:]) -> H3Runtime {
     var rt = H3Runtime {
         epoch: epoch,
@@ -111,6 +84,7 @@ fn h3_runtime_new(epoch: i64, verify_peer: i64, ca_file: const u8[:]) -> H3Runti
     }
     return rt;
 }
+
 fn h3_runtime_free(rt: H3Runtime&) {
     for i in 0..H3_MAX_SESSIONS {
         if rt.sess_fds[i] >= 0 {
@@ -125,12 +99,15 @@ fn h3_runtime_free(rt: H3Runtime&) {
     }
     rt.engine_count = 0;
 }
+
 fn h3_is_token(token: i64) -> bool {
     return (token & H3_TOKEN_BIT) != 0;
 }
+
 fn h3_token_index(token: i64) -> i64 {
     return token & (H3_TOKEN_BIT - 1);
 }
+
 fn h3_find_session_by_conn(rt: H3Runtime&, eng: i64, conn_id: i64) -> i64 {
     for i in 0..H3_MAX_SESSIONS {
         if rt.sess_engines[i] == eng && rt.sess_conns[i] == conn_id && rt.table.slots[i].state != H3SessionState.Free {
@@ -139,6 +116,7 @@ fn h3_find_session_by_conn(rt: H3Runtime&, eng: i64, conn_id: i64) -> i64 {
     }
     return -1;
 }
+
 fn h3_find_req_by_stream(rt: H3Runtime&, sess_id: i64, stream_id: i64) -> i64 {
     for i in 0..H3_MAX_REQUESTS {
         if rt.reqs[i].active && rt.reqs[i].session_id == sess_id && rt.reqs[i].stream_id == stream_id {
@@ -147,6 +125,7 @@ fn h3_find_req_by_stream(rt: H3Runtime&, sess_id: i64, stream_id: i64) -> i64 {
     }
     return -1;
 }
+
 fn h3_maybe_trigger_fallback(rt: H3Runtime&, req_idx: i64, reason: H3FallbackReason) {
     if rt.reqs[req_idx].delegated_native_token != 0 || rt.reqs[req_idx].needs_fallback {
         return;
@@ -160,6 +139,7 @@ fn h3_maybe_trigger_fallback(rt: H3Runtime&, req_idx: i64, reason: H3FallbackRea
             rt.reqs[req_idx].decoder.phase = H3RespPhase.Failed;
         }
 }
+
 fn h3_send_udp_pkt(rt: H3Runtime&, sess_id: i64, pkt: const u8[:], ecn: i64) {
     let fd = rt.sess_fds[sess_id];
     if fd < 0 || pkt.len <= 0 {
@@ -174,6 +154,7 @@ fn h3_send_udp_pkt(rt: H3Runtime&, sess_id: i64, pkt: const u8[:], ecn: i64) {
     let _ = silly_client_quic_udp_send_ecn(fd, pkt, peer20, ecn, last_ecn);
     rt.sess_last_ecn[sess_id] = last_ecn[0];
 }
+
 fn h3_write_and_send(rt: H3Runtime&, sess_id: i64, sid: i64, data: const u8[:], fin: i64) -> i64 {
     let eng = rt.sess_engines[sess_id];
     let conn_id = rt.sess_conns[sess_id];
@@ -198,6 +179,7 @@ fn h3_write_and_send(rt: H3Runtime&, sess_id: i64, sid: i64, data: const u8[:], 
     }
     return off;
 }
+
 fn h3_send_outbound(rt: H3Runtime&, sess_id: i64) {
     let eng = rt.sess_engines[sess_id];
     let conn_id = rt.sess_conns[sess_id];
@@ -215,6 +197,7 @@ fn h3_send_outbound(rt: H3Runtime&, sess_id: i64) {
         h3_send_udp_pkt(rt, sess_id, pkt[..n], meta[0]);
     }
 }
+
 fn h3_recv_udp(rt: H3Runtime&) {
     var buf: u8[2048] = [0; 2048];
     var peer20: u8[20] = [0; 20];
@@ -242,6 +225,7 @@ fn h3_recv_udp(rt: H3Runtime&) {
         }
     }
 }
+
 fn h3_on_conn_open(rt: H3Runtime&, sess_id: i64) {
     rt.table.slots[sess_id].state = H3SessionState.Ready;
     for i in rt.reqs.len {
@@ -272,6 +256,7 @@ fn h3_on_conn_open(rt: H3Runtime&, sess_id: i64) {
         let _ = h3_write_and_send(rt, sess_id, dec_sid, dbuf, 0);
     }
 }
+
 fn h3_on_stream_data(rt: H3Runtime&, sess_id: i64, sid: i64, data: u8[:], fin: bool) {
     var qpack = http3_qpack::QpackDecoder {
     };
@@ -332,6 +317,7 @@ fn h3_on_stream_data(rt: H3Runtime&, sess_id: i64, sid: i64, data: u8[:], fin: b
         rt.reqs[ridx].decoder.phase = H3RespPhase.Done;
     }
 }
+
 fn h3_poll_events(rt: H3Runtime&, eng: i64) {
     var meta: i64[8] = [0; 8];
     var data: u8[4096] = [0; 4096];
@@ -373,6 +359,7 @@ fn h3_poll_events(rt: H3Runtime&, eng: i64) {
         }
     }
 }
+
 fn h3_flush_requests(rt: H3Runtime&) {
     for i in 0..H3_MAX_REQUESTS {
         if !rt.reqs[i].active || rt.reqs[i].needs_fallback || rt.reqs[i].delegated_native_token != 0 {
@@ -437,6 +424,7 @@ fn h3_flush_requests(rt: H3Runtime&) {
         }
     }
 }
+
 fn h3_drive_io(rt: H3Runtime&, now_ms: i64) {
     if rt.engine_count == 0 {
         return;

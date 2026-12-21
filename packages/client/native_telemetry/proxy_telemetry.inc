@@ -27,21 +27,32 @@ static struct client_telemetry_tls_entry client_telemetry_tls_ring[CLIENT_TLS_CA
 static size_t client_telemetry_tls_ring_next = 0;
 
 static void telemetry_origin_key(const char *url, char *out, size_t cap) {
-    if (!url || cap == 0) { if (cap > 0) out[0] = '\0'; return; }
+    if (!url || cap == 0) {
+        if (cap > 0) {
+            out[0] = '\0';
+        }
+        return;
+    }
     const char *scheme_end = strstr(url, "://");
     const char *start = scheme_end ? scheme_end + 3 : url;
     const char *slash = strchr(start, '/');
     size_t len = slash ? (size_t)(slash - url) : strlen(url);
-    if (len >= cap) len = cap - 1;
+    if (len >= cap) {
+        len = cap - 1;
+    }
     memcpy(out, url, len);
     out[len] = '\0';
 }
 
 static void telemetry_cache_tls(const char *url, const char *proto, const char *cipher) {
-    if (!url || !proto || !proto[0]) return;
+    if (!url || !proto || !proto[0]) {
+        return;
+    }
     char origin[128];
     telemetry_origin_key(url, origin, sizeof origin);
-    if (!origin[0]) return;
+    if (!origin[0]) {
+        return;
+    }
     for (size_t i = 0; i < CLIENT_TLS_CACHE_ENTRIES; ++i) {
         if (client_telemetry_tls_ring[i].valid &&
             strcmp(client_telemetry_tls_ring[i].origin, origin) == 0) {
@@ -61,31 +72,37 @@ static void telemetry_cache_tls(const char *url, const char *proto, const char *
 }
 
 static void telemetry_lookup_tls(const char *url, struct client_telemetry_slot *t) {
-    if (!url || !t || t->tls_protocol[0]) return;
+    if (!url || !t || t->tls_protocol[0]) {
+        return;
+    }
     char origin[128];
     telemetry_origin_key(url, origin, sizeof origin);
-    if (!origin[0]) return;
+    if (!origin[0]) {
+        return;
+    }
     for (size_t i = 0; i < CLIENT_TLS_CACHE_ENTRIES; ++i) {
         if (client_telemetry_tls_ring[i].valid &&
             strcmp(client_telemetry_tls_ring[i].origin, origin) == 0) {
             snprintf(t->tls_protocol, sizeof t->tls_protocol, "%s",
                 client_telemetry_tls_ring[i].tls_protocol);
-            snprintf(t->tls_cipher, sizeof t->tls_cipher, "%s",
-                client_telemetry_tls_ring[i].tls_cipher);
+            snprintf(
+                t->tls_cipher, sizeof t->tls_cipher, "%s", client_telemetry_tls_ring[i].tls_cipher);
             return;
         }
     }
 }
 
-static struct client_telemetry_slot *telemetry_slot_for(struct client_pool *pool,
-    struct client_slot *slot) {
-    if (!pool || !pool->telemetry || !slot) return NULL;
+static struct client_telemetry_slot *telemetry_slot_for(
+    struct client_pool *pool, struct client_slot *slot) {
+    if (!pool || !pool->telemetry || !slot) {
+        return NULL;
+    }
     ptrdiff_t idx = slot - pool->slots;
     return (idx >= 0 && idx < CLIENT_SLOTS) ? &pool->telemetry[idx] : NULL;
 }
 
-static void telemetry_prepare_slot(struct client_pool *pool, struct client_slot *slot,
-    uint64_t flags) {
+static void telemetry_prepare_slot(
+    struct client_pool *pool, struct client_slot *slot, uint64_t flags) {
     uint8_t want_bytes = (flags & (uint64_t)CLIENT_CAPTURE_PROXY_BYTES) != 0;
     uint8_t want_tls = (flags & (uint64_t)CLIENT_CAPTURE_PROXY_TLS) != 0;
     if ((want_bytes || want_tls) && !pool->telemetry) {
@@ -112,8 +129,8 @@ static void telemetry_copy_token(const char *src, const char *end, char *dst, si
     dst[len] = '\0';
 }
 
-static void telemetry_debug_text(struct client_pool *pool, struct client_slot *slot,
-    const char *data, size_t length) {
+static void telemetry_debug_text(
+    struct client_pool *pool, struct client_slot *slot, const char *data, size_t length) {
     struct client_telemetry_slot *t = telemetry_slot_for(pool, slot);
     if (!t || !t->capture_tls || !data || length == 0) {
         return;
@@ -147,8 +164,8 @@ static void telemetry_debug_text(struct client_pool *pool, struct client_slot *s
     }
 }
 
-static void telemetry_record_complete(struct client_pool *pool, struct client_slot *slot,
-    long connects) {
+static void telemetry_record_complete(
+    struct client_pool *pool, struct client_slot *slot, long connects) {
     struct client_telemetry_slot *t = telemetry_slot_for(pool, slot);
     if (!t || (!t->capture_bytes && !t->capture_tls)) {
         return;
@@ -176,11 +193,14 @@ static void telemetry_record_complete(struct client_pool *pool, struct client_sl
 }
 
 static void telemetry_free_pool(struct client_pool *pool) {
-    if (pool && pool->telemetry) { free(pool->telemetry); pool->telemetry = NULL; }
+    if (pool && pool->telemetry) {
+        free(pool->telemetry);
+        pool->telemetry = NULL;
+    }
 }
 
-int64_t silly_client_proxy_telemetry(int64_t epoch, int64_t token, client_ints out_i64,
-    client_bytes out_text) {
+int64_t silly_client_proxy_telemetry(
+    int64_t epoch, int64_t token, client_ints out_i64, client_bytes out_text) {
     pthread_mutex_lock(&client_lock);
     struct client_slot *slot = client_find(epoch, token);
     struct client_telemetry_slot *t = telemetry_slot_for(&client_pool, slot);

@@ -12,7 +12,8 @@ fn::main() {
     assert(fields.weight == 64);
 
     // 2. Apply to AccessH2Telemetry
-    var h2 = silly::AccessH2Telemetry {};
+    var h2 = silly::AccessH2Telemetry {
+    };
     assert(h2.priority_received_set == false);
     assert(h2.priority_received_weight == 16);
     assert(h2.priority_actual_weight == 16);

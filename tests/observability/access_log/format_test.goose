@@ -16,9 +16,9 @@ fn render(text: const u8[:], escape: silly::AccessLogEscape, data: silly::Access
 fn escape_goldens() {
     let bytes: u8[8] = [0x01, '"', '\\', '}', '~', 0x7f, 0x80, 'A'];
     let fields: silly::HeaderView[1] = [silly::HeaderView {
-            name: "X-Test",
-            value: bytes
-        }];
+        name: "X-Test",
+        value: bytes
+    }];
     let data = silly::AccessLogData {
         headers: fields,
         ..

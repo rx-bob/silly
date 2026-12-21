@@ -1,0 +1,95 @@
+namespace silly;
+
+import std;
+
+import src.http.response.response_identity;
+import src.http3.session.options;
+import src.server.access_log.response_capture;
+import src.server.connection.connection;
+import src.server.core.server_loop;
+import src.server.io.server_buffers;
+import src.server.io.server_io;
+
+fn write_connection(connection: Connection&, head: u8[:], body: u8[:], budget: i64) {
+    var driver = NoState {
+    };
+    var hooks = HookState {
+    };
+    write_connection_observed(connection, head, body, budget, driver, hooks, no_server_observer);
+}
+
+fn append_h1_alt_svc_if_enabled(wire: u8[>..]&, cfg: http3::Http3ListenerConfig, is_tls: bool) -> bool {
+    if !is_tls || !http3::http3_alt_svc_enabled(cfg) || wire.len < 2 {
+        return false;
+    }
+    wire.resize(wire.len - 2, 0);
+    let ok = http3::h3_maybe_append_alt_svc_line(cfg, is_tls, wire);
+    wire.push('\r');
+    wire.push('\n');
+    return ok;
+}
+
+fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Response&,
+    wire_options: ResponseWireOptions, cap: i64, stamp: i64 = -1) -> ResponseError {
+        var wire: u8[>..] = [];
+        if response.mode != ResponseBodyMode.Buffered {
+            return ResponseError.InvalidState;
+        }
+        if response.output.len > buffers.body.len {
+            return ResponseError.OutputLimit;
+        }
+        let plan = prepare_timed_h1_head(wire, response, wire_options, min(cap, buffers.head.len), connection, stamp);
+        if plan.error != ResponseError.None {
+            return plan.error;
+        }
+        if wire_options.http3_config != 0 {
+            let cfg = http3::http3_config_from_handle(wire_options.http3_config);
+            let _ = append_h1_alt_svc_if_enabled(wire, cfg, connection.tls_session != 0);
+        }
+        var terminal: u8[>..] = [];
+        if plan.trailers {
+            if plan.body_bytes > 0 {
+                var prefix: u8[>..] = [];
+                let prefix_error = write_chunk_prefix(prefix, plan.body_bytes, 18);
+                if prefix_error != ResponseError.None {
+                    return prefix_error;
+                }
+                wire.append(prefix);
+            }
+            let terminal_error = write_response_trailer_end(terminal,
+                response.header_fields[response_head_count(response)..], response.header_bytes,
+                min(cap, buffers.head.len) - wire.len - (if plan.body_bytes > 0 {
+                    2
+                } else {
+                    0
+                }));
+            if terminal_error != ResponseError.None {
+                return terminal_error;
+            }
+        }
+        let error = commit_response(response);
+        if error != ResponseError.None {
+            return error;
+        }
+        copy_server_bytes(buffers.head, wire);
+        connection.terminal_bytes = 0;
+        connection.terminal_sent = 0;
+        if plan.trailers {
+            if plan.body_bytes > 0 {
+                copy_server_bytes(buffers.head[wire.len..], "\r\n");
+                connection.terminal_bytes = 2;
+            }
+            copy_server_bytes(buffers.head[wire.len + connection.terminal_bytes..], terminal);
+            connection.terminal_bytes += terminal.len;
+        }
+        copy_server_bytes(buffers.body, response.output[..plan.body_bytes]);
+        connection.completion.status = response.status;
+        capture_http1_response_head_telemetry(buffers.hooks, connection, response, wire.len);
+        connection.close_after_reply = plan.close;
+        connection.head_bytes = wire.len;
+        connection.body_bytes = plan.body_bytes;
+        connection.head_sent = 0;
+        connection.body_sent = 0;
+        connection.phase = ConnectionPhase.Writing;
+        return ResponseError.None;
+    }

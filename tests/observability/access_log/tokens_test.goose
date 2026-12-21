@@ -128,7 +128,10 @@ fn test_all_64_extensions() {
 }
 
 fn test_json_unquoting() {
-    let compiled = silly::access_log_compile("{\"orig\":\"%<s\",\"port\":\"%{local}p\",\"conn\":\"%{connection-id}x\"}", silly::AccessLogEscape.JSON);
+    let compiled = silly::access_log_compile(
+        "{\"orig\":\"%<s\",\"port\":\"%{local}p\",\"conn\":\"%{connection-id}x\"}",
+        silly::AccessLogEscape.JSON,
+    );
     assert(compiled.valid);
     assert(compiled.op_count == 7);
     assert(compiled.ops[1].quoted);

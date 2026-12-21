@@ -3,10 +3,10 @@ namespace standalone;
 import quic from "../../../packages/quic";
 import silly from "../../..";
 
+import access_log.h3_access;
 import http3.conns;
 import http3.qpack_runtime;
 import http3.resumption_runtime;
-import access_log.h3_access;
 import quic.provider;
 import silly.src.http3.qpack.codec;
 import silly.src.http3.qpack.decoder;
@@ -187,7 +187,10 @@ fn h3_handle_stream_reset(
     h3_sched_clear_stream(table, sched, slot_idx, table.slots[slot_idx].conn_id, stream_id);
     var dec_instr: u8[>..] = [];
     http3_qpack::qpack_decoder_cancel_stream(qdec, stream_id, dec_instr);
-    if dec_instr.len > 0 { h3_flush_uni_stream(target, table.slots[slot_idx].conn_id, table.slots[slot_idx].qpack_dec_stream_id, dec_instr); }
+    if dec_instr.len > 0 {
+        h3_flush_uni_stream(target, table.slots[slot_idx].conn_id,
+            table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
+    }
     h3_slot_release_permits(table, slot_idx, key);
     let conn_delta = table.slots[slot_idx].conn_credit_owed;
     if conn_delta > 0 {
@@ -195,7 +198,18 @@ fn h3_handle_stream_reset(
         let _ = silly_quic_provider::provider_extend_stream_credit(
             target.provider, table.slots[slot_idx].conn_id, -1, 0, conn_delta);
     }
-    h3_access_emit_stream(table.access, [], "", table.slots[slot_idx].peer[..], table.slots[slot_idx].local[..], key.slot, stream_id, table.stream_slots[key.slot].req_path[..], 0, "reset");
+    h3_access_emit_stream(table.access,
+        H3AccessEmitConn {
+            peer20: table.slots[slot_idx].peer[..],
+            local20: table.slots[slot_idx].local[..]
+        },
+        H3AccessEmitStream {
+            slot_idx: key.slot,
+            stream_id: stream_id,
+            req_path: table.stream_slots[key.slot].req_path[..],
+            status: 0,
+            err: "reset",
+        });
     h3_conn_close_stream(table, key);
     h3_dispatch_pending(table, slot_idx, target);
     h3_clear_blocked_headers(table, key.slot);
@@ -206,75 +220,64 @@ struct H3BidiFrame {
     payload: u8[:],
 }
 
-fn h3_apply_bidi_frame(
-    table: H3ConnTable&,
-    loc: H3StreamLoc,
-    target: H3DispatchTarget,
-    frame: H3BidiFrame,
-    qdec: http3_qpack::QpackDecoder&,
-    qdec_t: http3_qpack::QpackDynamicTable&,
-) -> u64 {
-    let slot_idx = loc.slot_idx;
-    let key = loc.key;
-    let frame_type = frame.frame_type;
-    let payload = frame.payload;
-    if frame_type == http3_wire::FRAME_HEADERS {
-        let max_size = table.slots[slot_idx].field_section_max as i64;
-        if payload.len > max_size {
-            return http3::H3_ERR_EXCESSIVE_LOAD;
-        }
-        var qpack_out = http3_qpack::qpack_field_section_init(max_size);
-        var dec_instr: u8[>..] = [];
-        let status = http3_qpack::qpack_decoder_decode_section(
-            qdec,
-            qdec_t,
-            table.stream_slots[key.slot].stream_id,
-            payload,
-            qpack_out,
-            dec_instr,
-        );
-        if status == http3_qpack::QpackStatus.Blocked {
-            table.stream_slots[key.slot].qpack_blocked = true;
-            h3_access_mark_qpack_blocked(table.access, key.slot);
-            table.stream_slots[key.slot].qpack_ric = qdec.last_ric;
-            table.stream_slots[key.slot].blocked_headers_off = table.blocked_headers_buf.len;
-            table.stream_slots[key.slot].blocked_headers_len = payload.len;
-            for b in payload {
-                table.blocked_headers_buf.push(b);
+fn h3_apply_bidi_frame(table: H3ConnTable&, loc: H3StreamLoc, target: H3DispatchTarget,
+    frame: H3BidiFrame, qdec: http3_qpack::QpackDecoder&, qdec_t: http3_qpack::QpackDynamicTable&) -> u64 {
+        let slot_idx = loc.slot_idx;
+        let key = loc.key;
+        let frame_type = frame.frame_type;
+        let payload = frame.payload;
+        if frame_type == http3_wire::FRAME_HEADERS {
+            let max_size = table.slots[slot_idx].field_section_max as i64;
+            if payload.len > max_size {
+                return http3::H3_ERR_EXCESSIVE_LOAD;
             }
+            var qpack_out = http3_qpack::qpack_field_section_init(max_size);
+            var dec_instr: u8[>..] = [];
+            let status = http3_qpack::qpack_decoder_decode_section(qdec, qdec_t,
+                table.stream_slots[key.slot].stream_id, payload, qpack_out, dec_instr);
+            if status == http3_qpack::QpackStatus.Blocked {
+                table.stream_slots[key.slot].qpack_blocked = true;
+                h3_access_mark_qpack_blocked(table.access, key.slot);
+                table.stream_slots[key.slot].qpack_ric = qdec.last_ric;
+                table.stream_slots[key.slot].blocked_headers_off = table.blocked_headers_buf.len;
+                table.stream_slots[key.slot].blocked_headers_len = payload.len;
+                for b in payload {
+                    table.blocked_headers_buf.push(b);
+                }
+                return 0;
+            }
+            if status != http3_qpack::QpackStatus.Ok {
+                return http3::H3_ERR_QPACK_DECOMPRESSION_FAILED;
+            }
+            h3_extract_request_fields(table, key, qpack_out);
+            h3_access_on_req_headers(table.access, key.slot, payload.len, qpack_out,
+                table.stream_slots[key.slot].req_priority, silly_transport::monotonic_ms().count * 1000);
+            h3_classify_0rtt_request(table, key);
+            if dec_instr.len > 0 {
+                h3_flush_uni_stream(
+                    target, table.slots[slot_idx].conn_id,
+                    table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
+            }
+            table.stream_slots[key.slot].headers_received = true;
             return 0;
         }
-        if status != http3_qpack::QpackStatus.Ok {
-            return http3::H3_ERR_QPACK_DECOMPRESSION_FAILED;
+        if frame_type == http3_wire::FRAME_DATA {
+            if !table.stream_slots[key.slot].headers_received
+                && !table.stream_slots[key.slot].qpack_blocked {
+                    return http3::H3_ERR_FRAME_UNEXPECTED;
+            }
+            let max_body = table.slots[slot_idx].body_bytes_max;
+            if table.stream_slots[key.slot].body_len + payload.len > max_body {
+                return http3::H3_ERR_EXCESSIVE_LOAD;
+            }
+            table.stream_slots[key.slot].body_len = table.stream_slots[key.slot].body_len + payload.len;
+            return 0;
         }
-        h3_extract_request_fields(table, key, qpack_out);
-        h3_access_on_req_headers(table.access, key.slot, payload.len, qpack_out, table.stream_slots[key.slot].req_priority, silly_transport::monotonic_ms().count * 1000);
-        h3_classify_0rtt_request(table, key);
-        if dec_instr.len > 0 {
-            h3_flush_uni_stream(
-                target, table.slots[slot_idx].conn_id,
-                table.slots[slot_idx].qpack_dec_stream_id, dec_instr);
+        if !http3_wire::is_grease_id(frame_type) {
+            return http3::H3_ERR_FRAME_UNEXPECTED;
         }
-        table.stream_slots[key.slot].headers_received = true;
         return 0;
     }
-    if frame_type == http3_wire::FRAME_DATA {
-        if !table.stream_slots[key.slot].headers_received
-            && !table.stream_slots[key.slot].qpack_blocked {
-                return http3::H3_ERR_FRAME_UNEXPECTED;
-        }
-        let max_body = table.slots[slot_idx].body_bytes_max;
-        if table.stream_slots[key.slot].body_len + payload.len > max_body {
-            return http3::H3_ERR_EXCESSIVE_LOAD;
-        }
-        table.stream_slots[key.slot].body_len = table.stream_slots[key.slot].body_len + payload.len;
-        return 0;
-    }
-    if !http3_wire::is_grease_id(frame_type) {
-        return http3::H3_ERR_FRAME_UNEXPECTED;
-    }
-    return 0;
-}
 
 fn h3_consume_and_grant_bidi(table: H3ConnTable&, slot_idx: i64, key: http3::H3StreamKey,
     target: H3DispatchTarget, stream_id: i64, bytes: i64) {
@@ -472,21 +475,19 @@ fn h3_dispatch_goaway(slot: H3ConnSlot&, target: H3DispatchTarget,
         if !slot.active || slot.control_stream_id < 0 {
             return;
         }
-        let cutoff = http3::h3_drain_begin_with_conn(
-            slot.drain, slot.conn, now_ms, graceful_timeout_ms);
+        let cutoff = http3::h3_drain_begin_with_conn(slot.drain, slot.conn, now_ms, graceful_timeout_ms);
         var goaway_buf: u8[>..] = [];
         http3::h3_drain_encode_goaway(cutoff, goaway_buf);
         var out_path: u8[40] = [0; 40];
         let st = silly_quic::QuicStreamTarget {
             conn_id: slot.conn_id,
             stream_id: slot.control_stream_id,
-            fin: false,
+            fin: false
         };
         let n = silly_quic_provider::provider_write_stream_path(
             target.provider, st, goaway_buf, target.out_pkt, out_path);
         if n > 0 {
-            let _ = silly_quic::udp_send(
-                target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
+            let _ = silly_quic::udp_send(target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
         }
         let conn_target = H3DispatchTarget {
             provider: target.provider,

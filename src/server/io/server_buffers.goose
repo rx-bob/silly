@@ -13,6 +13,7 @@ import src.server.core.server_loop;
 import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_body;
+import src.server.io.server_reply_stage;
 import src.server.io.server_request;
 import src.server.policy.server_request_errors;
 import src.streaming.stream_flow.stream_stage;
@@ -39,13 +40,13 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
             connection.phase = ConnectionPhase.Executing;
         } else if outcome == ExecutionOutcome.Abandoned && driver_control_epoch(driver) > 0
             && runtime_control_stage(driver_control_epoch(driver)) != 0 {
-            release_connection(connection);
+                release_connection(connection);
         } else {
             request_error(connection, buffers, options, ResponseFailure {
-                    kind: ResponseFailureKind.Admission,
-                    status: execution_status(outcome),
-                    ..
-                }, E);
+                kind: ResponseFailureKind.Admission,
+                status: execution_status(outcome),
+                ..
+            }, E);
         }
         return;
     }
@@ -73,41 +74,41 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
 fn status_reply_timing(connection: Connection&, source: StatusSource?) {
     if !connection.streamed_input {
         status_h1_phase(source, connection, StatusPhaseSample {
-                phase: 2,
-                stamp: if connection.timing.len > 0 {
-                    connection.timing[0].body_ms
-                } else {
-                    -1
-                },
-                ..
-            });
-    }
-    status_h1_phase(source, connection, StatusPhaseSample {
-            phase: 3,
+            phase: 2,
+            stamp: if connection.timing.len > 0 {
+                connection.timing[0].body_ms
+            } else {
+                -1
+            },
             ..
         });
+    }
+    status_h1_phase(source, connection, StatusPhaseSample {
+        phase: 3,
+        ..
+    });
 }
 
 fn prepare_application_informational(connection: Connection&, options: ServerOptions,
     wire_options: ResponseWireOptions) {
-    connection.informational.policy = options.send_informational;
-    connection.informational.minor = wire_options.http_minor;
-    connection.informational.cap = options.response_head_bytes_max;
-    connection.informational.count_max = options.limits.header_count_max;
-    connection.informational.bytes_max = options.limits.header_bytes_max;
-    connection.informational.line_max = options.limits.header_line_bytes_max;
-}
+        connection.informational.policy = options.send_informational;
+        connection.informational.minor = wire_options.http_minor;
+        connection.informational.cap = options.response_head_bytes_max;
+        connection.informational.count_max = options.limits.header_count_max;
+        connection.informational.bytes_max = options.limits.header_bytes_max;
+        connection.informational.line_max = options.limits.header_line_bytes_max;
+    }
 
 fn application_reply<D, H, O>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
-    return application_reply_with(connection, buffers, options, request, wire_options, driver,
-        H, O, select_application_response_identity);
-}
+        return application_reply_with(connection, buffers, options, request, wire_options, driver,
+            H, O, select_application_response_identity);
+    }
 
 fn select_application_response_identity<D>(driver: D&, response: Response&,
     buffers: ConnectionBuffers) -> ResponseError {
-    return select_response_identity(response, buffers.identity, buffers.date_cache);
-}
+        return select_response_identity(response, buffers.identity, buffers.date_cache);
+    }
 
 fn application_reply_response(
     limits: Limits,
@@ -124,105 +125,160 @@ fn application_reply_response(
 
 fn application_reply_record_generated_status(connection: Connection&, buffers: ConnectionBuffers,
     response: Response&) {
-    if connection.completion.selection == CompletionSelection.Generated {
-        status_generated(buffers.hooks.status_source, response.status);
+        if connection.completion.selection == CompletionSelection.Generated {
+            status_generated(buffers.hooks.status_source, response.status);
+        }
     }
-}
 
 fn finish_application_tunnel(connection: Connection&, buffers: ConnectionBuffers,
     tunnel_accept: TunnelAccept&) -> ResponseFailure {
-    let tunnels = buffers.tunnels;
-    if !tunnels || !enter_tunnel_phase(tunnels, connection, tunnel_accept,
-        buffers.head[..connection.head_bytes],
-        buffers.staging[connection.staged_read..connection.staged_bytes], connection.turn_ms) {
+        let tunnels = buffers.tunnels;
+        if !tunnels || !enter_tunnel_phase(tunnels, connection, tunnel_accept,
+            buffers.head[..connection.head_bytes],
+            buffers.staging[connection.staged_read..connection.staged_bytes], connection.turn_ms) {
+                return ResponseFailure {
+                    kind: ResponseFailureKind.Admission,
+                    status: 503,
+                    error: ResponseError.InvalidState,
+                    ..
+                };
+            }
         return ResponseFailure {
-            kind: ResponseFailureKind.Admission,
-            status: 503,
-            error: ResponseError.InvalidState,
             ..
         };
     }
-    return ResponseFailure { .. };
-}
 
 fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
     options: ServerOptions, request: Request, wire_options: ResponseWireOptions, driver: D&) -> ResponseFailure {
-    var fields: HeaderField[>..] = [];
-    var headers: u8[>..] = [];
-    var output: u8[>..] = [];
-    var response = application_reply_response(options.limits, fields, headers, output);
-    prepare_application_informational(connection, options, wire_options);
-    var interim = InformationalOffer {
+        var fields: HeaderField[>..] = [];
+        var headers: u8[>..] = [];
+        var output: u8[>..] = [];
+        var response = application_reply_response(options.limits, fields, headers, output);
+        prepare_application_informational(connection, options, wire_options);
+        var interim = build_application_informational(connection, buffers);
+        var app = NoState {
+            ..
+        };
+        var tunnel_accept = TunnelAccept {
+            ..
+        };
+        bind_application_reply_telemetry(connection, buffers.hooks, response, tunnel_accept, interim);
+        var ctx = BufferedContext {
+            status_source: buffers.hooks.status_source,
+            request: request,
+            response: response,
+            app: app,
+            informational_output: interim,
+            audit: connection.completion,
+            logger: options.resolved_logger,
+            endpoint_cache: connection.endpoint_cache,
+        };
+        if !permit_inline(driver) {
+            release_connection(connection);
+            return ResponseFailure {
+                ..
+            };
+        }
+        H(driver, ctx);
+        if park_prefix_reply(driver, connection, options) {
+            release_tunnel_accept(tunnel_accept);
+            return ResponseFailure {
+                ..
+            };
+        }
+        observe_application_reply(connection, buffers.hooks, response, driver, O);
+        let failure = check_application_reply_failure(
+            connection, buffers, response, tunnel_accept, driver_streaming(driver));
+        if failure.error != ResponseError.None || buffers.hooks.failure != HookResult.Ok {
+            return failure;
+        }
+        var policy_error = ResponseError.None;
+        if !identity_deferred(driver, response) {
+            capture_http1_orig_response(buffers.hooks, connection, response);
+            policy_error = apply_response_policy(response, connection.response_policy);
+            if policy_error == ResponseError.None {
+                policy_error = apply_application_header_rewrite(connection, buffers.rewrite_plan, response);
+            }
+            if policy_error == ResponseError.None {
+                policy_error = Select(driver, response, buffers);
+            }
+        }
+        if policy_error != ResponseError.None {
+            release_tunnel_accept(tunnel_accept);
+            return policy_failure_result(policy_error, connection.rewrite_failed);
+        }
+        if tunnel_accept.selected && tunnel_accept.status == 101 {
+            response.status = 101;
+        }
+        var staged_wire = wire_options;
+        staged_wire.http3_config = options.http3_config;
+        let error = stage_application_reply(
+            driver, connection, buffers, response, staged_wire, options.response_head_bytes_max);
+        return finish_staged_application_reply(connection, buffers, response, tunnel_accept, error);
+    }
+
+fn build_application_informational(connection: Connection&, buffers: ConnectionBuffers) -> InformationalOffer {
+    return InformationalOffer {
         state: connection.informational,
         bytes: buffers.informational,
-        rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
+        rewrite_early: header_rewrite_program(
+            buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
     };
-    var app = NoState { .. };
-    var tunnel_accept = TunnelAccept { .. };
-    response.tunnel_accept .= tunnel_accept;
-    var ctx = BufferedContext {
-        status_source: buffers.hooks.status_source,
-        request: request, response: response, app: app, informational_output: interim,
-        audit: connection.completion,
-        access_env: if connection.slot >= 0 && connection.slot < buffers.hooks.access_telemetry.len {
-            buffers.hooks.access_telemetry[connection.slot].env
-        } else {
-            null
-        },
-        logger: options.resolved_logger,
-        endpoint_cache: connection.endpoint_cache,
+}
+
+fn policy_failure_result(error: ResponseError, rewrite_failed: bool) -> ResponseFailure {
+    return ResponseFailure {
+        kind: ResponseFailureKind.Serialization,
+        error: error,
+        rewrite_failed: rewrite_failed,
+        ..
     };
-    if !permit_inline(driver) {
-        release_connection(connection);
-        return ResponseFailure { .. };
+}
+
+fn apply_application_header_rewrite(connection: Connection&, rewrite_plan: HeaderRewritePlanView,
+    response: Response&) -> ResponseError {
+        let prog = header_rewrite_program(rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Final);
+        let err = apply_header_rewrite(response, prog);
+        connection.rewrite_failed = err != ResponseError.None;
+        return err;
     }
-    H(driver, ctx);
-    if park_prefix_reply(driver, connection, options) {
-        release_tunnel_accept(tunnel_accept);
-        return ResponseFailure { .. };
-    }
-    observe_application_reply(connection, buffers.hooks, response, driver, O);
-    if buffers.hooks.failure != HookResult.Ok {
-        release_tunnel_accept(tunnel_accept);
-        return ResponseFailure { .. };
-    }
-    let failure = response_failure(response, driver_streaming(driver));
-    if failure.error != ResponseError.None {
-        release_tunnel_accept(tunnel_accept);
+
+fn check_application_reply_failure(connection: Connection&, buffers: ConnectionBuffers,
+    response: Response&, tunnel_accept: TunnelAccept&, streaming: bool) -> ResponseFailure {
+        if buffers.hooks.failure != HookResult.Ok {
+            release_tunnel_accept(tunnel_accept);
+            return ResponseFailure {
+                ..
+            };
+        }
+        let failure = response_failure(response, streaming);
+        if failure.error != ResponseError.None {
+            release_tunnel_accept(tunnel_accept);
+        }
         return failure;
     }
-    var policy_error = ResponseError.None;
-    if !identity_deferred(driver, response) {
-        capture_http1_orig_response(buffers.hooks, connection, response);
-        policy_error = apply_response_policy(response, connection.response_policy);
-        if policy_error == ResponseError.None {
-            policy_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
-                connection.rewrite_leaf, HeaderRewritePhase.Final));
-            connection.rewrite_failed = policy_error != ResponseError.None;
-        }
-        if policy_error == ResponseError.None {
-            policy_error = Select(driver, response, buffers);
+
+fn bind_application_reply_telemetry(connection: Connection&, hooks: HookState&,
+    response: Response&, tunnel_accept: TunnelAccept&, interim: InformationalOffer&) {
+        response.tunnel_accept .= tunnel_accept;
+        response.access_telemetry_mask = connection.access_selection.fields;
+        if connection.slot >= 0 && connection.slot < hooks.access_telemetry.len {
+            interim.access_env .= hooks.access_telemetry[connection.slot].env;
         }
     }
-    if policy_error != ResponseError.None {
-        release_tunnel_accept(tunnel_accept);
-        return ResponseFailure { kind: ResponseFailureKind.Serialization, error: policy_error,
-            rewrite_failed: connection.rewrite_failed, .. };
-    }
-    if tunnel_accept.selected && tunnel_accept.status == 101 {
-        response.status = 101;
-    }
-    let error = stage_application_reply(driver, connection, buffers, response, wire_options, options.response_head_bytes_max, options.http3_config);
-    if error != ResponseError.None {
-        release_tunnel_accept(tunnel_accept);
+
+fn finish_staged_application_reply(connection: Connection&, buffers: ConnectionBuffers,
+    response: Response&, tunnel_accept: TunnelAccept&, error: ResponseError) -> ResponseFailure {
+        if error != ResponseError.None {
+            release_tunnel_accept(tunnel_accept);
+            return serialization_failure(error);
+        }
+        application_reply_record_generated_status(connection, buffers, response);
+        if tunnel_accept.selected {
+            return finish_application_tunnel(connection, buffers, tunnel_accept);
+        }
         return serialization_failure(error);
     }
-    application_reply_record_generated_status(connection, buffers, response);
-    if tunnel_accept.selected {
-        return finish_application_tunnel(connection, buffers, tunnel_accept);
-    }
-    return serialization_failure(error);
-}
 
 fn serialization_failure(error: ResponseError) -> ResponseFailure {
     return ResponseFailure {
@@ -242,175 +298,102 @@ fn observe_application_reply<D, O>(connection: Connection&, hooks: HookState&, r
     if connection.completion.selection == CompletionSelection.Matched || connection.completion.handler_ran {
         connection.completion.handler_ran = true;
         observe_server(driver, hooks, ServerEvent.HandlerFinished {
-                completion: connection.completion,
-            }, O);
+            completion: connection.completion,
+        }, O);
     }
 }
 
 fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     wire_options: ResponseWireOptions, failure: ResponseFailure) {
-    status_generated(buffers.hooks.status_source, failure.status);
-    report_response_failure(connection, error_destination(options), failure);
-    var fields: HeaderField[>..] = [];
-    var headers: u8[>..] = [];
-    var output: u8[>..] = [];
-    var response = Response {
-        limits: options.limits,
-        header_fields: fields,
-        header_bytes: headers,
-        output: output,
-        ..
-    };
-    E(response, scoped_response_failure(connection, buffers.input, failure));
-    if response_failure(response).error != ResponseError.None {
-        build_failure(connection, buffers, options, wire_options.http_minor);
-        return;
-    }
-    let minor = wire_options.http_minor;
-    capture_http1_orig_response(buffers.hooks, connection, response);
-    if apply_response_policy(response, connection.response_policy) != ResponseError.None {
-        build_failure(connection, buffers, options, minor);
-        return;
-    }
-    if !failure.rewrite_failed && !connection.rewrite_failed
-        && apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
-        connection.rewrite_leaf, HeaderRewritePhase.Final)) != ResponseError.None {
-        build_failure(connection, buffers, options, minor);
-        return;
-    }
-    if select_response_identity(response, buffers.identity, buffers.date_cache) != ResponseError.None {
-        build_failure(connection, buffers, options, minor);
-        return;
-    }
-    let error = stage_reply(connection, buffers, response, wire_options, options.response_head_bytes_max, -1, options.http3_config);
-    if error != ResponseError.None {
-        build_failure(connection, buffers, options, minor);
-    }
-}
-
-fn append_h1_alt_svc_if_enabled(wire: u8[>..]&, cfg: http3::Http3ListenerConfig, is_tls: bool) -> bool {
-    if !is_tls || !http3::http3_alt_svc_enabled(cfg) || wire.len < 2 {
-        return false;
-    }
-    wire.resize(wire.len - 2, 0);
-    let ok = http3::h3_maybe_append_alt_svc_line(cfg, is_tls, wire);
-    wire.push('\r');
-    wire.push('\n');
-    return ok;
-}
-
-fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Response&,
-    wire_options: ResponseWireOptions, cap: i64, stamp: i64 = -1, http3_config: i64 = 0) -> ResponseError {
-    var wire: u8[>..] = [];
-    if response.mode != ResponseBodyMode.Buffered {
-        return ResponseError.InvalidState;
-    }
-    if response.output.len > buffers.body.len {
-        return ResponseError.OutputLimit;
-    }
-    let plan = prepare_timed_h1_head(wire, response, wire_options, min(cap, buffers.head.len), connection, stamp);
-    if plan.error != ResponseError.None {
-        return plan.error;
-    }
-    if http3_config != 0 {
-        let _ = append_h1_alt_svc_if_enabled(wire, http3::http3_config_from_handle(http3_config), connection.tls_session != 0);
-    }
-    var terminal: u8[>..] = [];
-    if plan.trailers {
-        if plan.body_bytes > 0 {
-            var prefix: u8[>..] = [];
-            let prefix_error = write_chunk_prefix(prefix, plan.body_bytes, 18);
-            if prefix_error != ResponseError.None {
-                return prefix_error;
+        status_generated(buffers.hooks.status_source, failure.status);
+        report_response_failure(connection, error_destination(options), failure);
+        var fields: HeaderField[>..] = [];
+        var headers: u8[>..] = [];
+        var output: u8[>..] = [];
+        var response = Response {
+            limits: options.limits,
+            header_fields: fields,
+            header_bytes: headers,
+            output: output,
+            ..
+        };
+        E(response, scoped_response_failure(connection, buffers.input, failure));
+        if response_failure(response).error != ResponseError.None {
+            build_failure(connection, buffers, options, wire_options.http_minor);
+            return;
+        }
+        let minor = wire_options.http_minor;
+        capture_http1_orig_response(buffers.hooks, connection, response);
+        if apply_response_policy(response, connection.response_policy) != ResponseError.None {
+            build_failure(connection, buffers, options, minor);
+            return;
+        }
+        if !failure.rewrite_failed && !connection.rewrite_failed
+            && apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+            connection.rewrite_leaf, HeaderRewritePhase.Final)) != ResponseError.None {
+                build_failure(connection, buffers, options, minor);
+                return;
             }
-            wire.append(prefix);
+        if select_response_identity(response, buffers.identity, buffers.date_cache) != ResponseError.None {
+            build_failure(connection, buffers, options, minor);
+            return;
         }
-        let terminal_error = write_response_trailer_end(terminal,
-            response.header_fields[response_head_count(response)..], response.header_bytes,
-            min(cap, buffers.head.len) - wire.len - (if plan.body_bytes > 0 {
-                2
-            } else {
-                0
-            }));
-        if terminal_error != ResponseError.None {
-            return terminal_error;
+        var staged_wire = wire_options;
+        staged_wire.http3_config = options.http3_config;
+        let error = stage_reply(connection, buffers, response, staged_wire, options.response_head_bytes_max);
+        if error != ResponseError.None {
+            build_failure(connection, buffers, options, minor);
         }
     }
-    let error = commit_response(response);
-    if error != ResponseError.None {
-        return error;
-    }
-    copy_server_bytes(buffers.head, wire);
-    connection.terminal_bytes = 0;
-    connection.terminal_sent = 0;
-    if plan.trailers {
-        if plan.body_bytes > 0 {
-            copy_server_bytes(buffers.head[wire.len..], "\r\n");
-            connection.terminal_bytes = 2;
-        }
-        copy_server_bytes(buffers.head[wire.len + connection.terminal_bytes..], terminal);
-        connection.terminal_bytes += terminal.len;
-    }
-    copy_server_bytes(buffers.body, response.output[..plan.body_bytes]);
-    connection.completion.status = response.status;
-    capture_http1_response_head_telemetry(buffers.hooks, connection, response, wire.len);
-    connection.close_after_reply = plan.close;
-    connection.head_bytes = wire.len;
-    connection.body_bytes = plan.body_bytes;
-    connection.head_sent = 0;
-    connection.body_sent = 0;
-    connection.phase = ConnectionPhase.Writing;
-    return ResponseError.None;
-}
 
 fn build_failure(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
     http_minor: i32 = 1) {
-    connection.completion.status = 500;
-    connection.close_after_reply = true;
-    connection.head_bytes = 0;
-    connection.terminal_bytes = 0;
-    connection.terminal_sent = 0;
-    connection.timing_pending = false;
-    connection.body_bytes = 0;
-    connection.head_sent = 0;
-    connection.body_sent = 0;
-    var fields: HeaderField[>..] = [];
-    var headers: u8[>..] = [];
-    var output: u8[>..] = [];
-    var response = Response {
-        limits: options.limits,
-        header_fields: fields,
-        header_bytes: headers,
-        output: output,
-        phase: ResponsePhase.Prepared,
-        status: 500,
-        ..
-    };
-    var wire: u8[>..] = [];
-    let cap = min(options.response_head_bytes_max, buffers.head.len);
-    let wire_options = ResponseWireOptions {
-        http_minor: http_minor,
-        ..
-    };
-    if select_response_identity(response, buffers.identity, buffers.date_cache) == ResponseError.None {
-        let plan = prepare_response_head(wire, response, wire_options, cap);
-        if plan.error == ResponseError.None {
-            copy_server_bytes(buffers.head, wire);
-            connection.head_bytes = wire.len;
-            connection.phase = ConnectionPhase.Writing;
+        connection.completion.status = 500;
+        connection.close_after_reply = true;
+        connection.head_bytes = 0;
+        connection.terminal_bytes = 0;
+        connection.terminal_sent = 0;
+        connection.timing_pending = false;
+        connection.body_bytes = 0;
+        connection.head_sent = 0;
+        connection.body_sent = 0;
+        var fields: HeaderField[>..] = [];
+        var headers: u8[>..] = [];
+        var output: u8[>..] = [];
+        var response = Response {
+            limits: options.limits,
+            header_fields: fields,
+            header_bytes: headers,
+            output: output,
+            phase: ResponsePhase.Prepared,
+            status: 500,
+            ..
+        };
+        var wire: u8[>..] = [];
+        let cap = min(options.response_head_bytes_max, buffers.head.len);
+        let wire_options = ResponseWireOptions {
+            http_minor: http_minor,
+            ..
+        };
+        if select_response_identity(response, buffers.identity, buffers.date_cache) == ResponseError.None {
+            let plan = prepare_response_head(wire, response, wire_options, cap);
+            if plan.error == ResponseError.None {
+                copy_server_bytes(buffers.head, wire);
+                connection.head_bytes = wire.len;
+                connection.phase = ConnectionPhase.Writing;
+                return;
+            }
+        }
+        let minimal = str("HTTP/1.", http_minor,
+            " 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        if minimal.len > cap {
+            release_connection(connection);
             return;
         }
+        copy_server_bytes(buffers.head, minimal);
+        connection.head_bytes = minimal.len;
+        connection.phase = ConnectionPhase.Writing;
     }
-    let minimal = str("HTTP/1.", http_minor,
-        " 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    if minimal.len > cap {
-        release_connection(connection);
-        return;
-    }
-    copy_server_bytes(buffers.head, minimal);
-    connection.head_bytes = minimal.len;
-    connection.phase = ConnectionPhase.Writing;
-}
 
 fn empty_reply(ctx: BufferedContext&, status: i32) {
     if begin_response(ctx.response, status) == ResponseError.None {
@@ -441,31 +424,31 @@ fn scoped_response_failure(connection: Connection&, input: u8[:], failure: Respo
 fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i64,
     rewrite_plan: HeaderRewritePlanView = HeaderRewritePlanView {
     }) -> ConnectionBuffers {
-    let input_start = index * options.limits.head_bytes_max;
-    let head_start = index * options.response_head_bytes_max;
-    let body_start = index * options.limits.output_bytes_max;
-    let request_start = index * options.limits.body_bytes_max;
-    let staging_start = index * server_read_bytes(options);
-    let access_start = index * storage.access_header_slots;
-    let informational = storage.informational[min(storage.informational.len,
-        index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
-        + 1) * server_h1_informational_capacity(options))];
-    storage.connections[index].informational_bytes = informational;
-    return ConnectionBuffers {
-        input: storage.input[input_start..input_start + options.limits.head_bytes_max],
-        head: storage.head[head_start..head_start + options.response_head_bytes_max],
-        body: storage.body[body_start..body_start + options.limits.output_bytes_max],
-        request: storage.request[request_start..request_start + options.limits.body_bytes_max],
-        staging: storage.staging[staging_start..staging_start + server_read_bytes(options)],
-        hooks: storage.hooks,
-        identity: storage.http2.identity,
-        date_cache: storage.http2.date_cache,
-        informational: informational,
-        access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
-        rewrite_plan: rewrite_plan,
-        tunnels: storage.tunnels,
-    };
-}
+        let input_start = index * options.limits.head_bytes_max;
+        let head_start = index * options.response_head_bytes_max;
+        let body_start = index * options.limits.output_bytes_max;
+        let request_start = index * options.limits.body_bytes_max;
+        let staging_start = index * server_read_bytes(options);
+        let access_start = index * storage.access_header_slots;
+        let informational = storage.informational[min(storage.informational.len,
+            index * server_h1_informational_capacity(options))..min(storage.informational.len, (index
+            + 1) * server_h1_informational_capacity(options))];
+        storage.connections[index].informational_bytes = informational;
+        return ConnectionBuffers {
+            input: storage.input[input_start..input_start + options.limits.head_bytes_max],
+            head: storage.head[head_start..head_start + options.response_head_bytes_max],
+            body: storage.body[body_start..body_start + options.limits.output_bytes_max],
+            request: storage.request[request_start..request_start + options.limits.body_bytes_max],
+            staging: storage.staging[staging_start..staging_start + server_read_bytes(options)],
+            hooks: storage.hooks,
+            identity: storage.http2.identity,
+            date_cache: storage.http2.date_cache,
+            informational: informational,
+            access_headers: storage.access_headers[access_start..access_start + storage.access_header_slots],
+            rewrite_plan: rewrite_plan,
+            tunnels: storage.tunnels,
+        };
+    }
 
 fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, stamp: i64 = -1) -> bool {
     if !connection.timing_pending || connection.timing.len == 0 || status != WireStatus.Complete {
@@ -485,9 +468,9 @@ fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, st
     if late.len > 0 && offset >= connection.head_bytes && late.len + 19 <= connection.timing_cap - offset {
         var suffix: u8[>..] = [];
         append_wire_field(suffix, HeaderView {
-                name: "Server-Timing",
-                value: late,
-            });
+            name: "Server-Timing",
+            value: late,
+        });
         suffix.append("\r\n");
         copy_server_bytes(head[offset..], suffix);
         connection.terminal_bytes += suffix.len - 2;
@@ -498,6 +481,6 @@ fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, st
 fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
     if connection.generation == generation && connection.phase != ConnectionPhase.Free
         && connection.tls_want != 0 && (events & connection.tls_want) != 0 {
-        connection.tls_ready = true;
+            connection.tls_ready = true;
     }
 }

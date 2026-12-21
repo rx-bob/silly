@@ -4,7 +4,7 @@ import silly from "../../../..";
 
 import std;
 
-import.subject;
+import .subject;
 
 fn begin(replay: i64, input: u8[:]) {
     var reply: u8[>..] = [];
@@ -31,7 +31,10 @@ fn trace_narrow(bundle: i64, fault: i64) {
     assert(replay != 0);
     defer saul::replay_free(replay);
 
-    var s = access_log_telemetry_subject::TelemetrySubject { fault: fault, .. };
+    var s = access_log_telemetry_subject::TelemetrySubject {
+        fault: fault,
+        ..
+    };
     var reply: u8[>..] = [];
     assert(saul::replay_begin_init(replay, "[]", reply));
     assert(saul::reply_status(reply, false) == 0);
@@ -59,22 +62,7 @@ fn trace_narrow(bundle: i64, fault: i64) {
     finish(replay, "narrow reset", s, true);
 }
 
-fn trace_full(bundle: i64, fault: i64) {
-    let replay = saul::replay_start(bundle, "AccessLogTelemetry");
-    assert(replay != 0);
-    defer saul::replay_free(replay);
-
-    var s = access_log_telemetry_subject::TelemetrySubject { fault: fault, .. };
-    var reply: u8[>..] = [];
-    assert(saul::replay_begin_init(replay, "[]", reply));
-    assert(saul::reply_status(reply, false) == 0);
-    reply.clear();
-    assert(saul::replay_finish_init(replay, access_log_telemetry_subject::snapshot(s, true), reply));
-    if saul::reply_status(reply, true) != 0 {
-        print("init mismatch: ", reply);
-        assert(false);
-    }
-
+fn trace_full_h1(replay: i64, s: access_log_telemetry_subject::TelemetrySubject&) {
     // Gen 1: H1 + TLS + rewrite + out-of-order clock rejection
     access_log_telemetry_subject::start(s, 1, "%m %s %b");
     begin(replay, str("{\"name\":\"start\",\"args\":[1,", s.capture_mask, "]}"));
@@ -103,7 +91,9 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"reset\",\"args\":[]}");
     access_log_telemetry_subject::reset(s);
     finish(replay, "h1 reset", s, true);
+}
 
+fn trace_full_h2_h3(replay: i64, s: access_log_telemetry_subject::TelemetrySubject&) {
     // Gen 2: H2 + PRIORITY + proxy
     access_log_telemetry_subject::start(s, 2, "%m %s %b");
     begin(replay, str("{\"name\":\"start\",\"args\":[2,", s.capture_mask, "]}"));
@@ -133,6 +123,29 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"reset\",\"args\":[]}");
     access_log_telemetry_subject::reset(s);
     finish(replay, "h3 reset", s, true);
+}
+
+fn trace_full(bundle: i64, fault: i64) {
+    let replay = saul::replay_start(bundle, "AccessLogTelemetry");
+    assert(replay != 0);
+    defer saul::replay_free(replay);
+
+    var s = access_log_telemetry_subject::TelemetrySubject {
+        fault: fault,
+        ..
+    };
+    var reply: u8[>..] = [];
+    assert(saul::replay_begin_init(replay, "[]", reply));
+    assert(saul::reply_status(reply, false) == 0);
+    reply.clear();
+    assert(saul::replay_finish_init(replay, access_log_telemetry_subject::snapshot(s, true), reply));
+    if saul::reply_status(reply, true) != 0 {
+        print("init mismatch: ", reply);
+        assert(false);
+    }
+
+    trace_full_h1(replay, s);
+    trace_full_h2_h3(replay, s);
 }
 
 fn::main() {

@@ -252,8 +252,8 @@ fn create_tls_session(provider: i64, context: i64, fd: i32) -> i64 {
         let window = silly_ticket_rotation::next_window(state);
         if !window.due || silly_native_tls_ticket_rotate(provider, context, state.start, window.start,
             window.issue_end, window.accept_end) == 0 {
-            break;
-        }
+                break;
+            }
     }
     return silly_native_tls_create(provider, context, fd);
 }
@@ -271,8 +271,8 @@ fn create_tls_session_buffered(provider: i64, context: i64, fd: i32, prefix: con
         let window = silly_ticket_rotation::next_window(state);
         if !window.due || silly_native_tls_ticket_rotate(provider, context, state.start, window.start,
             window.issue_end, window.accept_end) == 0 {
-            break;
-        }
+                break;
+            }
     }
     return silly_native_tls_create_buffered(provider, context, fd, prefix);
 }

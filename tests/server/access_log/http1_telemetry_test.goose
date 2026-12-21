@@ -1,9 +1,26 @@
-import std;
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 
+import std;
+
+fn set_single_resp_header(resp: silly::Response&, name: const u8[:], value: const u8[:]) {
+    resp.header_fields.clear();
+    resp.header_bytes.clear();
+    let name_start = resp.header_bytes.len;
+    resp.header_bytes.append(name);
+    let value_start = resp.header_bytes.len;
+    resp.header_bytes.append(value);
+    resp.header_fields.push(silly::HeaderField {
+        name_start: name_start,
+        name_bytes: name.len,
+        value_start: value_start,
+        value_bytes: value.len,
+    });
+}
+
 fn test_http1_orig_vs_final_response_capture() {
-    var telemetry_slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry {}; 1];
+    var telemetry_slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry {
+    }; 1];
     var hooks = silly::HookState {
         access_telemetry: telemetry_slots,
         ..
@@ -29,17 +46,11 @@ fn test_http1_orig_vs_final_response_capture() {
         output: output,
         ..
     };
-    for ch in "X-Rewrite" { header_bytes.push(ch); }
-    for ch in "before" { header_bytes.push(ch); }
-    fields.push(silly::HeaderField { name_start: 0, name_bytes: 9, value_start: 9, value_bytes: 6 });
+    set_single_resp_header(resp, "X-Rewrite", "before");
     silly::capture_http1_orig_response(hooks, conn, resp);
 
     resp.status = 201;
-    fields.clear();
-    header_bytes.clear();
-    for ch in "X-Rewrite" { header_bytes.push(ch); }
-    for ch in "after" { header_bytes.push(ch); }
-    fields.push(silly::HeaderField { name_start: 0, name_bytes: 9, value_start: 9, value_bytes: 5 });
+    set_single_resp_header(resp, "X-Rewrite", "after");
     // Second orig capture must be a no-op because orig_frozen is true.
     silly::capture_http1_orig_response(hooks, conn, resp);
     silly::capture_http1_response_head_telemetry(hooks, conn, resp, 64);
@@ -56,7 +67,8 @@ fn test_http1_orig_vs_final_response_capture() {
 }
 
 fn test_http1_extensible_priorities_and_phase_timings() {
-    var telemetry_slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry {}; 1];
+    var telemetry_slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry {
+    }; 1];
     var hooks = silly::HookState {
         access_telemetry: telemetry_slots,
         ..
@@ -77,8 +89,14 @@ fn test_http1_extensible_priorities_and_phase_timings() {
         head_bytes: 32,
         ..
     };
-    var idx_entries: silly::HeaderIndexEntry[1] = [silly::HeaderIndexEntry { field_index: 0, .. }; 1];
-    var hdrs: silly::HeaderView[1] = [silly::HeaderView { name: "Priority", value: "u=1, i" }];
+    var idx_entries: silly::HeaderIndexEntry[1] = [silly::HeaderIndexEntry {
+        field_index: 0,
+        ..
+    }; 1];
+    var hdrs: silly::HeaderView[1] = [silly::HeaderView {
+        name: "Priority",
+        value: "u=1, i"
+    }];
     silly::capture_http1_request_telemetry(hooks, conn, parsed, idx_entries, hdrs, "example.com");
 
     silly::capture_http1_head_timing(hooks, conn);
@@ -109,7 +127,8 @@ fn test_http1_extensible_priorities_and_phase_timings() {
 }
 
 fn test_http1_narrow_format_skips_timing_and_wall_clock() {
-    var telemetry_slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry {}; 1];
+    var telemetry_slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry {
+    }; 1];
     var hooks = silly::HookState {
         access_telemetry: telemetry_slots,
         ..

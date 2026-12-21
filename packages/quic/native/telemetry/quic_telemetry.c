@@ -81,10 +81,12 @@ int64_t silly_quic_conn_telemetry_fill(
     const unsigned char *sid = sess ? SSL_SESSION_get_id(sess, &sid_len) : NULL;
 
     pos = append_nul_field(out_text.data, cap, pos, cc_name, strlen(cc_name));
-    pos = append_nul_field(out_text.data, cap, pos, ssl_ver ? ssl_ver : "", ssl_ver ? strlen(ssl_ver) : 0);
+    pos = append_nul_field(
+        out_text.data, cap, pos, ssl_ver ? ssl_ver : "", ssl_ver ? strlen(ssl_ver) : 0);
     pos = append_nul_field(
         out_text.data, cap, pos, ssl_cipher ? ssl_cipher : "", ssl_cipher ? strlen(ssl_cipher) : 0);
-    pos = append_nul_field(out_text.data, cap, pos, ssl_sni ? ssl_sni : "", ssl_sni ? strlen(ssl_sni) : 0);
+    pos = append_nul_field(
+        out_text.data, cap, pos, ssl_sni ? ssl_sni : "", ssl_sni ? strlen(ssl_sni) : 0);
     pos = append_nul_field(out_text.data, cap, pos, (const char *)alpn, (size_t)alpn_len);
     pos = append_hex_field(out_text.data, cap, pos, sid, sid ? sid_len : 0);
     return (int64_t)pos;
@@ -96,5 +98,6 @@ int64_t silly_quic_engine_conn_telemetry(
     if (!eng) {
         return QUIC_ERR_INVAL;
     }
-    return silly_quic_conn_telemetry_fill(silly_quic_find_conn_by_id(eng, conn_id), out_i64, out_text);
+    return silly_quic_conn_telemetry_fill(
+        silly_quic_find_conn_by_id(eng, conn_id), out_i64, out_text);
 }

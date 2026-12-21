@@ -65,10 +65,10 @@ fn access_append_byte(out: AccessRecordWriter&, byte: u8, escape: AccessLogEscap
 fn access_render_value(out: AccessRecordWriter&, value: FieldValue, quoted: bool, escape: AccessLogEscape) -> bool {
     if !value.present {
         return access_append(out, if escape == AccessLogEscape.Apache {
-                "-"
-            } else {
-                "null"
-            });
+            "-"
+        } else {
+            "null"
+        });
     }
     if quoted && !access_append(out, "\"") {
         return false;
@@ -92,7 +92,8 @@ fn access_resp_header_value(headers: const AccessRespHeaders&, name: const u8[:]
         }
         idx += 1;
     }
-    return FieldValue {};
+    return FieldValue {
+    };
 }
 
 fn access_env_var_value(env: const AccessEnvVars&, name: const u8[:]) -> FieldValue {
@@ -105,7 +106,8 @@ fn access_env_var_value(env: const AccessEnvVars&, name: const u8[:]) -> FieldVa
         }
         idx += 1;
     }
-    return FieldValue {};
+    return FieldValue {
+    };
 }
 
 fn access_numeric_value(out: u8[>..]&, field: AccessLogField, data: AccessLogData) -> bool {
@@ -136,6 +138,25 @@ fn access_numeric_value(out: u8[>..]&, field: AccessLogField, data: AccessLogDat
     return true;
 }
 
+fn access_telemetry_i64_field(v: i64, buf: u8[:]) -> FieldValue {
+    let n = access_format_i64_into(v, buf);
+    return if n >= 0 {
+        access_present(buf[..n])
+    } else {
+        FieldValue {
+        }
+    };
+}
+
+fn access_telemetry_slice_field(val: const u8[:]) -> FieldValue {
+    return if val.len > 0 {
+        access_present(val)
+    } else {
+        FieldValue {
+        }
+    };
+}
+
 fn access_core_field_value(field: AccessLogField, data: AccessLogData, buf: u8[:]) -> FieldValue {
     if field == AccessLogField.Error {
         return access_present(data.error);
@@ -153,59 +174,19 @@ fn access_core_field_value(field: AccessLogField, data: AccessLogData, buf: u8[:
     }
     let t .= data.telemetry;
     if t != null {
-        match field {
-            U => {
-                return if t.remote_user_bytes > 0 {
-                    access_present(t.remote_user[..t.remote_user_bytes])
-                } else { FieldValue {} };
-            },
-            LocalAddr => {
-                return if t.local_addr_bytes > 0 {
-                    access_present(t.local_addr[..t.local_addr_bytes])
-                } else { FieldValue {} };
-            },
-            Protocol => {
-                return if t.protocol_bytes > 0 {
-                    access_present(t.protocol[..t.protocol_bytes])
-                } else { FieldValue {} };
-            },
-            UrlPath => {
-                return if t.url_path_bytes > 0 {
-                    access_present(t.url_path[..t.url_path_bytes])
-                } else { FieldValue {} };
-            },
-            ServerName => {
-                return if t.host_name_bytes > 0 {
-                    access_present(t.host_name[..t.host_name_bytes])
-                } else { FieldValue {} };
-            },
-            Query => {
-                return access_present(t.query[..t.query_bytes]);
-            },
-            Port => {
-                let n = access_format_i64_into(t.local_port, buf);
-                return if n >= 0 { access_present(buf[..n]) } else { FieldValue {} };
-            },
-            LocalPort => {
-                let n = access_format_i64_into(t.local_port, buf);
-                return if n >= 0 { access_present(buf[..n]) } else { FieldValue {} };
-            },
-            RemotePort => {
-                let n = access_format_i64_into(t.remote_port, buf);
-                return if n >= 0 { access_present(buf[..n]) } else { FieldValue {} };
-            },
-            OrigStatus => {
-                let n = access_format_i64_into(t.orig_status, buf);
-                return if n >= 0 { access_present(buf[..n]) } else { FieldValue {} };
-            },
-            ConnectionId => {
-                let n = access_format_i64_into(t.connection_id, buf);
-                return if n >= 0 { access_present(buf[..n]) } else { FieldValue {} };
-            },
-            RequestId => {
-                let n = access_format_i64_into(t.request_id, buf);
-                return if n >= 0 { access_present(buf[..n]) } else { FieldValue {} };
-            },
+        return match field {
+            U => access_telemetry_slice_field(t.remote_user[..t.remote_user_bytes]),
+            LocalAddr => access_telemetry_slice_field(t.local_addr[..t.local_addr_bytes]),
+            Protocol => access_telemetry_slice_field(t.protocol[..t.protocol_bytes]),
+            UrlPath => access_telemetry_slice_field(t.url_path[..t.url_path_bytes]),
+            ServerName => access_telemetry_slice_field(t.host_name[..t.host_name_bytes]),
+            Query => access_present(t.query[..t.query_bytes]),
+            Port => access_telemetry_i64_field(t.local_port, buf),
+            LocalPort => access_telemetry_i64_field(t.local_port, buf),
+            RemotePort => access_telemetry_i64_field(t.remote_port, buf),
+            OrigStatus => access_telemetry_i64_field(t.orig_status, buf),
+            ConnectionId => access_telemetry_i64_field(t.connection_id, buf),
+            RequestId => access_telemetry_i64_field(t.request_id, buf),
             _ => {
                 let proto_val = access_protocol_field_value(field, t, buf);
                 if proto_val.present {
@@ -213,102 +194,99 @@ fn access_core_field_value(field: AccessLogField, data: AccessLogData, buf: u8[:
                 }
                 return access_proxy_field_value(field, t, buf);
             },
-        }
+        };
     }
-    return FieldValue {};
+    return FieldValue {
+    };
 }
+
+fn access_render_telemetry_op(out: AccessRecordWriter&, source: const u8[:], op: AccessLogOperation,
+    data: AccessLogData, escape: AccessLogEscape) -> bool {
+        let t .= data.telemetry;
+        guard t else {
+            return access_render_value(out, FieldValue {
+            }, op.quoted, escape);
+        }
+        let spec = source[op.start..op.start + op.bytes];
+        if op.kind == AccessLogOpKind.RespHeader {
+            return access_render_value(out, access_resp_header_value(t.final_resp_headers, spec), op.quoted, escape);
+        }
+        if op.kind == AccessLogOpKind.OrigRespHeader {
+            return access_render_value(out, access_resp_header_value(t.orig_resp_headers, spec), op.quoted, escape);
+        }
+        if op.kind == AccessLogOpKind.EnvVar {
+            return access_render_value(out, access_env_var_value(t.env, spec), op.quoted, escape);
+        }
+        var tbuf: u8[128] = [0; 128];
+        let n = format_wall_time_into(t.timing.wall_us, spec, tbuf);
+        let val = if n >= 0 {
+            access_present(tbuf[..n])
+        } else {
+            FieldValue {
+            }
+        };
+        return access_render_value(out, val, op.quoted, escape);
+    }
 
 fn access_render_operation(out: AccessRecordWriter&, source: const u8[:], op: AccessLogOperation,
     data: AccessLogData, escape: AccessLogEscape) -> bool {
-    if op.kind == AccessLogOpKind.Literal {
-        return access_append(out, source[op.start..op.start + op.bytes]);
-    }
-    if op.kind == AccessLogOpKind.Header {
-        let name = source[op.start..op.start + op.bytes];
-        for field in data.headers {
-            if header_name_equal(field.name, name) {
-                return access_render_value(out, access_present(trim_http_space(field.value)), op.quoted, escape);
+        if op.kind == AccessLogOpKind.Literal {
+            return access_append(out, source[op.start..op.start + op.bytes]);
+        }
+        if op.kind == AccessLogOpKind.Header {
+            let name = source[op.start..op.start + op.bytes];
+            for field in data.headers {
+                if header_name_equal(field.name, name) {
+                    return access_render_value(out, access_present(trim_http_space(field.value)), op.quoted, escape);
+                }
             }
+            return access_render_value(out, FieldValue {
+            }, op.quoted, escape);
         }
-        return access_render_value(out, FieldValue {}, op.quoted, escape);
-    }
-    if op.kind == AccessLogOpKind.RespHeader {
-        let t .= data.telemetry;
-    if t != null {
-            let name = source[op.start..op.start + op.bytes];
-            return access_render_value(out, access_resp_header_value(t.final_resp_headers, name),
-                op.quoted, escape);
+        if op.kind == AccessLogOpKind.RespHeader || op.kind == AccessLogOpKind.OrigRespHeader
+            || op.kind == AccessLogOpKind.EnvVar || op.kind == AccessLogOpKind.TimeFormat {
+                return access_render_telemetry_op(out, source, op, data, escape);
         }
-        return access_render_value(out, FieldValue {}, op.quoted, escape);
-    }
-    if op.kind == AccessLogOpKind.OrigRespHeader {
-        let t .= data.telemetry;
-    if t != null {
-            let name = source[op.start..op.start + op.bytes];
-            return access_render_value(out, access_resp_header_value(t.orig_resp_headers, name),
-                op.quoted, escape);
-        }
-        return access_render_value(out, FieldValue {}, op.quoted, escape);
-    }
-    if op.kind == AccessLogOpKind.EnvVar {
-        let t .= data.telemetry;
-    if t != null {
-            let name = source[op.start..op.start + op.bytes];
-            return access_render_value(out, access_env_var_value(t.env, name), op.quoted, escape);
-        }
-        return access_render_value(out, FieldValue {}, op.quoted, escape);
-    }
-    if op.kind == AccessLogOpKind.TimeFormat {
-        let t .= data.telemetry;
-    if t != null {
-            var tbuf: u8[128] = [0; 128];
-            let spec = source[op.start..op.start + op.bytes];
-            let n = format_wall_time_into(t.timing.wall_us, spec, tbuf);
-            let val = if n >= 0 { access_present(tbuf[..n]) } else { FieldValue {} };
-            return access_render_value(out, val, op.quoted, escape);
-        }
-        return access_render_value(out, FieldValue {}, op.quoted, escape);
-    }
-    if op.field == AccessLogField.S || op.field == AccessLogField.B || op.field == AccessLogField.Duration {
-        var number: u8[>..] = [];
-        let present = access_numeric_value(number, op.field, data);
-        return access_render_value(out, FieldValue {
+        if op.field == AccessLogField.S || op.field == AccessLogField.B || op.field == AccessLogField.Duration {
+            var number: u8[>..] = [];
+            let present = access_numeric_value(number, op.field, data);
+            return access_render_value(out, FieldValue {
                 present: present,
                 value: number
             }, op.quoted, escape);
+        }
+        var buf: u8[512] = [0; 512];
+        let val = access_core_field_value(op.field, data, buf);
+        return access_render_value(out, val, op.quoted, escape);
     }
-    var buf: u8[512] = [0; 512];
-    let val = access_core_field_value(op.field, data, buf);
-    return access_render_value(out, val, op.quoted, escape);
-}
 
 fn render_access_log_into(storage: u8[:], format_text: const u8[:], compiled: const AccessLogFormat&,
     data: AccessLogData) -> i64 {
-    if !compiled.valid {
-        return -1;
-    }
-    var out = AccessRecordWriter {
-        storage: storage[..min(storage.len, ACCESS_LOG_RECORD_MAX)],
-    };
-    for op in compiled.ops[..compiled.op_count] {
-        if !access_render_operation(out, format_text, op, data, compiled.escape) {
+        if !compiled.valid {
             return -1;
         }
+        var out = AccessRecordWriter {
+            storage: storage[..min(storage.len, ACCESS_LOG_RECORD_MAX)],
+        };
+        for op in compiled.ops[..compiled.op_count] {
+            if !access_render_operation(out, format_text, op, data, compiled.escape) {
+                return -1;
+            }
+        }
+        return if access_append(out, "\n") {
+            out.used
+        } else {
+            -1
+        };
     }
-    return if access_append(out, "\n") {
-        out.used
-    } else {
-        -1
-    };
-}
 
 fn render_access_log(out: u8[>..]&, format_text: const u8[:], compiled: const AccessLogFormat&,
     data: AccessLogData) -> AccessLogRenderResult {
-    var storage: u8[ACCESS_LOG_RECORD_MAX] = [0; ACCESS_LOG_RECORD_MAX];
-    let count = render_access_log_into(storage, format_text, compiled, data);
-    if count < 0 {
-        return AccessLogRenderResult.Overflow;
+        var storage: u8[ACCESS_LOG_RECORD_MAX] = [0; ACCESS_LOG_RECORD_MAX];
+        let count = render_access_log_into(storage, format_text, compiled, data);
+        if count < 0 {
+            return AccessLogRenderResult.Overflow;
+        }
+        out.append(storage[..count]);
+        return AccessLogRenderResult.Ok;
     }
-    out.append(storage[..count]);
-    return AccessLogRenderResult.Ok;
-}

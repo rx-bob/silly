@@ -126,15 +126,14 @@ fn submit_request(client: Client, url: u8[:], options: RequestOptions = RequestO
 
 fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
     capture_proxy_timing: bool, keepalive_timeout_ms: i64 = PROXY_KEEPALIVE_DEFAULT_MS,
-    pool: i64 = 0, capture_proxy_bytes: bool = false,
-    capture_proxy_tls: bool = false) -> ClientSubmitResult {
+    pool: i64 = 0) -> ClientSubmitResult {
         return submit_request_hop(client, url, options, NativeSubmitOptions {
             hops: 0,
             capture_proxy_timing: capture_proxy_timing,
             keepalive_timeout_ms: keepalive_timeout_ms,
             pool: pool,
-            capture_proxy_bytes: capture_proxy_bytes,
-            capture_proxy_tls: capture_proxy_tls,
+            capture_proxy_bytes: false,
+            capture_proxy_tls: false,
         });
     }
 

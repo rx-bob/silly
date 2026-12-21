@@ -5,6 +5,7 @@ import silly from "../../..";
 
 import std;
 
+import access_log.config;
 import backends.configuration;
 import backends.tls_policy;
 import client.request;
@@ -12,14 +13,13 @@ import config;
 import configuration.acme;
 import configuration.extensions;
 import configuration.header_rewrites;
-import access_log.config;
-import http3.config;
 import configuration.listen;
 import configuration.members;
 import configuration.ocsp;
 import configuration.tickets;
 import configuration.types;
 import directives;
+import http3.config;
 import yaml.reader;
 
 fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {

@@ -37,7 +37,6 @@ enum RequestBody {
 
 struct Request {
     server_timing: ServerTiming = ServerTiming.Off,
-    access_telemetry_mask: i64 = 0,
     listener_id: i64 = 0,
     client_addr: PeerAddress = PeerAddress {
     },

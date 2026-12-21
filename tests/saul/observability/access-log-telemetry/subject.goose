@@ -48,8 +48,10 @@ struct TelemetrySubject {
     h1_emitted: bool = false,
     h2_emitted: bool = false,
     h3_emitted: bool = false,
-    telem: silly::AccessTelemetry = silly::AccessTelemetry {},
-    compiled: silly::AccessLogFormat = silly::AccessLogFormat {},
+    telem: silly::AccessTelemetry = silly::AccessTelemetry {
+    },
+    compiled: silly::AccessLogFormat = silly::AccessLogFormat {
+    },
     fault: i64 = 0,
     format_text: u8[>..] = [],
 }
@@ -232,8 +234,16 @@ fn reset(s: TelemetrySubject&) {
 }
 
 fn snapshot(s: TelemetrySubject&, accepted: bool) -> u8[>..] {
-    let status = if accepted { "accepted" } else { "rejected" };
-    let reason_json = if accepted { "" } else { ",\"reason\":\"non_monotonic_timings\"" };
+    let status = if accepted {
+        "accepted"
+    } else {
+        "rejected"
+    };
+    let reason_json = if accepted {
+        ""
+    } else {
+        ",\"reason\":\"non_monotonic_timings\""
+    };
     return str(
         "{\"status\":\"", status, "\"", reason_json, ",\"state\":{\"generation\":", s.generation,
         ",\"active\":", s.active,

@@ -62,7 +62,8 @@ fn test_capability_bitmask() {
 }
 
 fn test_reset_access_telemetry() {
-    let t = silly::AccessTelemetry {};
+    let t = silly::AccessTelemetry {
+    };
     t.capture_mask = silly::ACCESS_CAP_TIMING | silly::ACCESS_CAP_TLS;
     t.local_addr_bytes = 9;
     t.local_addr[0] = 49;

@@ -11,7 +11,8 @@ struct H2PriorityFields {
 
 fn h2_decode_priority_fields(payload: const u8[:]) -> H2PriorityFields {
     if payload.len < 5 {
-        return H2PriorityFields {};
+        return H2PriorityFields {
+        };
     }
     let raw = http2_wire::settings_u32(payload[..4]);
     let exclusive = (payload[0] & 0x80) != 0;

@@ -59,15 +59,15 @@ fn driver_canonical_host<R>(driver: RoutePlan<R>&, selection: HostSelection) -> 
     return "";
 }
 
-fn driver_canonical_host<R, A>(driver: RouteDriver<R, A>&, selection: HostSelection) -> const u8[:] {
+fn driver_canonical_host<R, A>(driver: RouteDriver<R, A> & , selection: HostSelection) -> const u8[:] {
     return driver_canonical_host(driver.plan, selection);
 }
 
-fn driver_canonical_host<R, A>(driver: LifecycleDriver<R, A>&, selection: HostSelection) -> const u8[:] {
+fn driver_canonical_host<R, A>(driver: LifecycleDriver<R, A> & , selection: HostSelection) -> const u8[:] {
     return driver_canonical_host(driver.plan, selection);
 }
 
-fn driver_canonical_host<R, A, S>(driver: StreamDriver<R, A, S>&, selection: HostSelection) -> const u8[:] {
+fn driver_canonical_host<R, A, S>(driver: StreamDriver<R, A, S> & , selection: HostSelection) -> const u8[:] {
     return driver_canonical_host(driver.lifecycle, selection);
 }
 
@@ -106,7 +106,7 @@ fn start_access_capture_with<D, Clock, Timestamp, Peer>(connection: Connection&,
 fn snapshot_access_line(connection: Connection&, input: u8[:]) {
     if connection.access_selection.ids.len == 0 || connection.scan.request_line_end < 0
         || connection.access_method_bytes > 0 || connection.access_line_bytes > 0 {
-        return;
+            return;
     }
     if (connection.access_selection.fields & (ACCESS_FIELD_M | ACCESS_FIELD_R)) == 0 {
         return;
@@ -124,54 +124,54 @@ fn snapshot_access_line(connection: Connection&, input: u8[:]) {
 
 fn select_access_capture<D>(connection: Connection&, driver: D&, parsed: const ParsedHead&,
     index: HeaderIndexEntry[:], buffers: const ConnectionBuffers&, admission: BodyAdmission) {
-    let plan = driver_access_plan(driver);
-    if plan.declarations.len == 0 {
-        return;
-    }
-    let route_id = if admission.selection == CompletionSelection.Generated {
-        admission.policy_route_id
-    } else {
-        admission.route_id
-    };
-    let path_valid = admission.route_result == RouteMatchResult.Matched
-        || admission.route_result == RouteMatchResult.GeneratedOptions
-        || admission.route_result == RouteMatchResult.MethodNotAllowed
-        || admission.route_result == RouteMatchResult.NotFound;
-    let target = if path_valid {
-        parsed.target
-    } else {
-        ""
-    };
-    connection.access_selection = effective_access_logs(plan, connection.host_selection, target, route_id);
-    if (connection.access_selection.fields & ACCESS_FIELD_M) != 0 {
-        connection.access_method_bytes = parsed.method.len;
-    }
-    if (connection.access_selection.fields & ACCESS_FIELD_R) != 0 {
-        connection.access_line_bytes = connection.scan.request_line_end;
-    }
-    if (connection.access_selection.fields & ACCESS_FIELD_H) != 0 && connection.access_peer.len == 0 {
-        if connection.client_addr.origin != PeerOrigin.None {
-            if connection.client_addr.text.len > 0 {
-                connection.access_peer.append(connection.client_addr.text);
-            }
+        let plan = driver_access_plan(driver);
+        if plan.declarations.len == 0 {
+            return;
+        }
+        let route_id = if admission.selection == CompletionSelection.Generated {
+            admission.policy_route_id
         } else {
-            var peer: u8[64] = [0; 64];
-            let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
-            connection.access_peer.append(peer[..count]);
+            admission.route_id
+        };
+        let path_valid = admission.route_result == RouteMatchResult.Matched
+            || admission.route_result == RouteMatchResult.GeneratedOptions
+            || admission.route_result == RouteMatchResult.MethodNotAllowed
+            || admission.route_result == RouteMatchResult.NotFound;
+        let target = if path_valid {
+            parsed.target
+        } else {
+            ""
+        };
+        connection.access_selection = effective_access_logs(plan, connection.host_selection, target, route_id);
+        if (connection.access_selection.fields & ACCESS_FIELD_M) != 0 {
+            connection.access_method_bytes = parsed.method.len;
+        }
+        if (connection.access_selection.fields & ACCESS_FIELD_R) != 0 {
+            connection.access_line_bytes = connection.scan.request_line_end;
+        }
+        if (connection.access_selection.fields & ACCESS_FIELD_H) != 0 && connection.access_peer.len == 0 {
+            if connection.client_addr.origin != PeerOrigin.None {
+                if connection.client_addr.text.len > 0 {
+                    connection.access_peer.append(connection.client_addr.text);
+                }
+            } else {
+                var peer: u8[64] = [0; 64];
+                let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
+                connection.access_peer.append(peer[..count]);
+            }
+        }
+        if (connection.access_selection.fields & ACCESS_FIELD_V) != 0 {
+            capture_access_authority(connection, parsed, index, buffers.input);
+        }
+        if (connection.access_selection.fields & ACCESS_FIELD_HEADERS) != 0 {
+            let retained = buffers.access_headers;
+            assert(retained.len >= index.len);
+            for entry in index {
+                retained[entry.field_index] = entry.source;
+            }
+            connection.access_header_count = index.len;
         }
     }
-    if (connection.access_selection.fields & ACCESS_FIELD_V) != 0 {
-        capture_access_authority(connection, parsed, index, buffers.input);
-    }
-    if (connection.access_selection.fields & ACCESS_FIELD_HEADERS) != 0 {
-        let retained = buffers.access_headers;
-        assert(retained.len >= index.len);
-        for entry in index {
-            retained[entry.field_index] = entry.source;
-        }
-        connection.access_header_count = index.len;
-    }
-}
 
 fn enqueue_access_record(registry: i64, sink_id: i64, data: const u8[:]) -> bool {
     return silly_transport::access_log_sink_enqueue(registry, sink_id, data);
@@ -236,33 +236,34 @@ fn access_duration_us(start: i64, end: i64) -> i64 {
 
 fn render_access_record<Render>(scratch: u8[:], connection: Connection&, hooks: HookState&, plan: AccessLogPlan,
     id: i64, duration: i64) -> i64 {
-    let head = access_head(connection, hooks);
-    var fields: HeaderView[>..] = [];
-    capture_access_header_views(connection, hooks, head, fields);
-    let authority_start = connection.access_authority_start;
-    let authority_end = authority_start + connection.access_authority_bytes;
-    let telemetry: const AccessTelemetry? = if connection.slot >= 0 && connection.slot < hooks.access_telemetry.len {
-        hooks.access_telemetry[connection.slot]
-    } else {
-        null
-    };
-    let data = AccessLogData {
-        peer: connection.access_peer,
-        authority: head[authority_start..authority_end],
-        method: head[..connection.access_method_bytes],
-        request_line: head[..connection.access_line_bytes],
-        timestamp: connection.access_timestamp,
-        status: connection.completion.status,
-        payload_bytes: connection.access_payload_bytes,
-        duration_us: duration,
-        error: connection.first_request_failure,
-        headers: fields,
-        telemetry: telemetry,
-        ..
-    };
-    return Render(scratch, access_log_format_text(plan, id),
-        plan.formats[plan.declarations[id].format_id], data);
-}
+        let head = access_head(connection, hooks);
+        var fields: HeaderView[>..] = [];
+        capture_access_header_views(connection, hooks, head, fields);
+        let authority_start = connection.access_authority_start;
+        let authority_end = authority_start + connection.access_authority_bytes;
+        let telemetry: const AccessTelemetry? = if connection.slot >= 0
+            && connection.slot < hooks.access_telemetry.len {
+                hooks.access_telemetry[connection.slot]
+        } else {
+            null
+        };
+        let data = AccessLogData {
+            peer: connection.access_peer,
+            authority: head[authority_start..authority_end],
+            method: head[..connection.access_method_bytes],
+            request_line: head[..connection.access_line_bytes],
+            timestamp: connection.access_timestamp,
+            status: connection.completion.status,
+            payload_bytes: connection.access_payload_bytes,
+            duration_us: duration,
+            error: connection.first_request_failure,
+            headers: fields,
+            telemetry: telemetry,
+            ..
+        };
+        return Render(scratch, access_log_format_text(plan, id),
+            plan.formats[plan.declarations[id].format_id], data);
+    }
 
 fn access_head(connection: Connection&, hooks: HookState&) -> const u8[:] {
     if connection.slot < 0 || hooks.access_head_stride == 0 {
@@ -274,49 +275,49 @@ fn access_head(connection: Connection&, hooks: HookState&) -> const u8[:] {
 
 fn capture_access_header_views(connection: Connection&, hooks: HookState&, input: const u8[:],
     fields: HeaderView[>..]&) {
-    if connection.access_header_count == 0 {
-        return;
-    }
-    let start = connection.slot * hooks.access_header_stride;
-    let retained = hooks.access_header_fields[start..start + connection.access_header_count];
-    for entry in retained {
-        fields.push(HeaderView {
+        if connection.access_header_count == 0 {
+            return;
+        }
+        let start = connection.slot * hooks.access_header_stride;
+        let retained = hooks.access_header_fields[start..start + connection.access_header_count];
+        for entry in retained {
+            fields.push(HeaderView {
                 name: input[entry.name_start..entry.name_start + entry.name_bytes],
                 value: input[entry.value_start..entry.value_start + entry.value_bytes],
             });
+        }
     }
-}
 
 fn capture_access_authority(connection: Connection&, parsed: const ParsedHead&,
     index: HeaderIndexEntry[:], input: const u8[:]) {
-    if parsed.target_form == TargetForm.Absolute {
-        connection.access_authority_start = parsed.method.len + 1 + (if parsed.target_scheme == TargetScheme.Https {
+        if parsed.target_form == TargetForm.Absolute {
+            connection.access_authority_start = parsed.method.len + 1 + (if parsed.target_scheme == TargetScheme.Https {
                 8
             } else {
                 7
             });
-        connection.access_authority_bytes = parsed.authority.len;
-        return;
-    }
-    if parsed.target_form == TargetForm.Authority {
-        connection.access_authority_start = parsed.method.len + 1;
-        connection.access_authority_bytes = parsed.authority.len;
-        return;
-    }
-    for entry in index {
-        let field = entry.source;
-        if header_name_equal(input[field.name_start..field.name_start + field.name_bytes], "Host") {
-            var start = field.value_start;
-            let end = field.value_start + field.value_bytes;
-            while start < end && (input[start] == ' ' || input[start] == '\t') {
-                start += 1;
-            }
-            connection.access_authority_start = start;
-            connection.access_authority_bytes = parsed.host.len;
+            connection.access_authority_bytes = parsed.authority.len;
             return;
         }
+        if parsed.target_form == TargetForm.Authority {
+            connection.access_authority_start = parsed.method.len + 1;
+            connection.access_authority_bytes = parsed.authority.len;
+            return;
+        }
+        for entry in index {
+            let field = entry.source;
+            if header_name_equal(input[field.name_start..field.name_start + field.name_bytes], "Host") {
+                var start = field.value_start;
+                let end = field.value_start + field.value_bytes;
+                while start < end && (input[start] == ' ' || input[start] == '\t') {
+                    start += 1;
+                }
+                connection.access_authority_start = start;
+                connection.access_authority_bytes = parsed.host.len;
+                return;
+            }
+        }
     }
-}
 
 const ACCESS_HEADER_STORAGE_MAX = 16 * 1024 * 1024;
 
@@ -386,101 +387,102 @@ fn startup_server_options_failure(options: ServerOptions) -> ServerResult {
 
 fn h2_capture_access<D>(request: H2RequestSlot&, connection: Connection&, driver: D&, parsed: ParsedHead,
     admission: BodyAdmission) {
-    let plan = driver_access_plan(driver);
-    if plan.declarations.len == 0 {
-        return;
-    }
-    let route_id = if admission.selection == CompletionSelection.Generated {
-        admission.policy_route_id
-    } else {
-        admission.route_id
-    };
-    let path_valid = admission.route_result == RouteMatchResult.Matched
-        || admission.route_result == RouteMatchResult.GeneratedOptions
-        || admission.route_result == RouteMatchResult.MethodNotAllowed
-        || admission.route_result == RouteMatchResult.NotFound;
-    request.access_selection = effective_access_logs(plan, admission.host,
-        if path_valid {
-            parsed.target
+        let plan = driver_access_plan(driver);
+        if plan.declarations.len == 0 {
+            return;
+        }
+        let route_id = if admission.selection == CompletionSelection.Generated {
+            admission.policy_route_id
         } else {
-            ""
-        }, route_id);
-    if (request.access_selection.fields & ACCESS_FIELD_DURATION) != 0 {
-        request.access_started_us = silly_transport::silly_native_access_clock();
-    }
-    if (request.access_selection.fields & ACCESS_FIELD_T) != 0 {
-        var timestamp: u8[64] = [0; 64];
-        let count = silly_transport::silly_native_access_timestamp(timestamp);
-        request.access_timestamp.append(timestamp[..count]);
-    }
-    if (request.access_selection.fields & ACCESS_FIELD_H) != 0 {
-        if request.client_addr.origin != PeerOrigin.None {
-            if request.client_addr.text.len > 0 {
-                request.access_peer.append(request.client_addr.text);
+            admission.route_id
+        };
+        let path_valid = admission.route_result == RouteMatchResult.Matched
+            || admission.route_result == RouteMatchResult.GeneratedOptions
+            || admission.route_result == RouteMatchResult.MethodNotAllowed
+            || admission.route_result == RouteMatchResult.NotFound;
+        request.access_selection = effective_access_logs(plan, admission.host,
+            if path_valid {
+                parsed.target
+            } else {
+                ""
+            }, route_id);
+        if (request.access_selection.fields & ACCESS_FIELD_DURATION) != 0 {
+            request.access_started_us = silly_transport::silly_native_access_clock();
+        }
+        if (request.access_selection.fields & ACCESS_FIELD_T) != 0 {
+            var timestamp: u8[64] = [0; 64];
+            let count = silly_transport::silly_native_access_timestamp(timestamp);
+            request.access_timestamp.append(timestamp[..count]);
+        }
+        if (request.access_selection.fields & ACCESS_FIELD_H) != 0 {
+            if request.client_addr.origin != PeerOrigin.None {
+                if request.client_addr.text.len > 0 {
+                    request.access_peer.append(request.client_addr.text);
+                }
+            } else {
+                var peer: u8[64] = [0; 64];
+                let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
+                request.access_peer.append(peer[..count]);
             }
-        } else {
-            var peer: u8[64] = [0; 64];
-            let count = silly_transport::silly_native_access_peer(connection.socket.fd, peer);
-            request.access_peer.append(peer[..count]);
         }
     }
-}
 
 fn h2_emit_access_records<D>(request: H2RequestSlot&, request_slot: i64, connection_slot: i64,
     driver: D&, hooks: HookState&) {
-    if request.access_selection.ids.len == 0 || hooks.access_log_registry == 0 {
-        return;
-    }
-    let plan = driver_access_plan(driver);
-    h2_capture_emit_telemetry(hooks, request_slot, connection_slot, request, request.access_selection.fields);
-    let parsed = h2_request_head(request.headers).parsed;
-    var cookie: u8[>..] = [];
-    var fields: HeaderView[>..] = [];
-    h2_request_views(request.headers, parsed, cookie, fields);
-    let line = str(parsed.method, " ", parsed.target, " HTTP/2");
-    let duration = access_duration_us(request.access_started_us, silly_transport::silly_native_access_clock());
-    let telemetry: const AccessTelemetry? = if request_slot >= 0
-        && request_slot < hooks.h2_access_telemetry.len {
-        hooks.h2_access_telemetry[request_slot]
-    } else if connection_slot >= 0 && connection_slot < hooks.access_telemetry.len {
-        hooks.access_telemetry[connection_slot]
-    } else {
-        null
-    };
-    let data = AccessLogData {
-        peer: request.access_peer,
-        authority: parsed.host,
-        method: parsed.method,
-        request_line: line,
-        timestamp: request.access_timestamp,
-        status: if request.response_started {
-            request.completion.status as i64
-        } else {
-            0
-        },
-        payload_bytes: request.response_sent,
-        duration_us: duration,
-        error: if request.cancelled {
-            "reset"
-        } else {
-            ""
-        },
-        headers: fields,
-        telemetry: telemetry,
-    };
-    var lengths: i64[ACCESS_LOG_SELECTION_MAX] = [-2; ACCESS_LOG_SELECTION_MAX];
-    for id in request.access_selection.ids {
-        let format_id = plan.declarations[id].format_id;
-        let start = format_id * ACCESS_LOG_RECORD_MAX;
-        let scratch = hooks.access_render_bytes[start..start + ACCESS_LOG_RECORD_MAX];
-        if lengths[format_id] == -2 {
-            lengths[format_id] = render_access_log_into(scratch, access_log_format_text(plan, id),
-                plan.formats[format_id], data);
+        if request.access_selection.ids.len == 0 || hooks.access_log_registry == 0 {
+            return;
         }
-        if lengths[format_id] >= 0 {
-            enqueue_access_record(hooks.access_log_registry, hooks.access_sink_ids[id], scratch[..lengths[format_id]]);
+        let plan = driver_access_plan(driver);
+        h2_capture_emit_telemetry(hooks, request_slot, connection_slot, request, request.access_selection.fields);
+        let parsed = h2_request_head(request.headers).parsed;
+        var cookie: u8[>..] = [];
+        var fields: HeaderView[>..] = [];
+        h2_request_views(request.headers, parsed, cookie, fields);
+        let line = str(parsed.method, " ", parsed.target, " HTTP/2");
+        let duration = access_duration_us(request.access_started_us, silly_transport::silly_native_access_clock());
+        let telemetry: const AccessTelemetry? = if request_slot >= 0
+            && request_slot < hooks.h2_access_telemetry.len {
+                hooks.h2_access_telemetry[request_slot]
+        } else if connection_slot >= 0 && connection_slot < hooks.access_telemetry.len {
+            hooks.access_telemetry[connection_slot]
         } else {
-            enqueue_access_record(hooks.access_log_registry, hooks.access_sink_ids[id], "");
+            null
+        };
+        let data = AccessLogData {
+            peer: request.access_peer,
+            authority: parsed.host,
+            method: parsed.method,
+            request_line: line,
+            timestamp: request.access_timestamp,
+            status: if request.response_started {
+                request.completion.status as i64
+            } else {
+                0
+            },
+            payload_bytes: request.response_sent,
+            duration_us: duration,
+            error: if request.cancelled {
+                "reset"
+            } else {
+                ""
+            },
+            headers: fields,
+            telemetry: telemetry,
+        };
+        var lengths: i64[ACCESS_LOG_SELECTION_MAX] = [-2; ACCESS_LOG_SELECTION_MAX];
+        for id in request.access_selection.ids {
+            let format_id = plan.declarations[id].format_id;
+            let start = format_id * ACCESS_LOG_RECORD_MAX;
+            let scratch = hooks.access_render_bytes[start..start + ACCESS_LOG_RECORD_MAX];
+            if lengths[format_id] == -2 {
+                lengths[format_id] = render_access_log_into(scratch, access_log_format_text(plan, id),
+                    plan.formats[format_id], data);
+            }
+            if lengths[format_id] >= 0 {
+                enqueue_access_record(hooks.access_log_registry, hooks.access_sink_ids[id],
+                    scratch[..lengths[format_id]]);
+            } else {
+                enqueue_access_record(hooks.access_log_registry, hooks.access_sink_ids[id], "");
+            }
         }
     }
-}

@@ -22,8 +22,8 @@ import src.tunnel.tunnel_h2;
 
 fn full_response_policy<R, A, S>(policy: FlatResponsePolicyState, driver: StreamDriver<R, A, S> & ,
     leaf: i64) -> ResponsePolicyState {
-    return full_response_policy(policy, driver.lifecycle.plan, leaf);
-}
+        return full_response_policy(policy, driver.lifecycle.plan, leaf);
+    }
 
 fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, options: ServerOptions, driver: D&) -> bool {
     let head = h2_request_head(request.headers, connection.http2_limits.enable_connect_protocol);
@@ -76,45 +76,45 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
 
 fn h2_admit_request<D>(request: H2RequestSlot&, connection: Connection&, options: ServerOptions,
     driver: D&, head: H2RequestHead) -> BodyAdmission, bool {
-    var limit_status: i32 = 0;
-    if request.headers.fields.len > options.limits.header_count_max
-        || request.headers.bytes.len > options.limits.header_bytes_max
-        || request.headers.bytes.len > options.limits.head_bytes_max {
-        limit_status = 431;
-    }
-    let parsed = head.parsed;
-    if parsed.method.len + parsed.target.len + 1 > options.limits.request_line_bytes_max {
-        limit_status = 414;
-    }
-    for field in request.headers.fields {
-        if field.name_length + field.value_length + 2 > options.limits.header_line_bytes_max {
-            limit_status = 431;
+        var limit_status: i32 = 0;
+        if request.headers.fields.len > options.limits.header_count_max
+            || request.headers.bytes.len > options.limits.header_bytes_max
+            || request.headers.bytes.len > options.limits.head_bytes_max {
+                limit_status = 431;
         }
+        let parsed = head.parsed;
+        if parsed.method.len + parsed.target.len + 1 > options.limits.request_line_bytes_max {
+            limit_status = 414;
+        }
+        for field in request.headers.fields {
+            if field.name_length + field.value_length + 2 > options.limits.header_line_bytes_max {
+                limit_status = 431;
+            }
+        }
+        let secure = parsed.target_scheme == TargetScheme.Https
+            || (parsed.method == "CONNECT" && connection.tls_session != 0);
+        let host = effective_host_context(parsed, connection.listener_id, secure);
+        var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
+        let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
+        if auth_denied {
+            admission = BodyAdmission {
+                status: 421,
+                cap: options.body_limits.bytes_max,
+                host: admission.host,
+                ..
+            };
+        } else if limit_status != 0 {
+            admission.status = limit_status;
+            admission.streamed = false;
+        }
+        if !admission.streamed {
+            admission.cap = min(admission.cap, options.limits.body_bytes_max);
+        }
+        if admission.status == 0 && head.has_length && parsed.content_length > admission.cap {
+            admission.status = 413;
+        }
+        return admission, auth_denied;
     }
-    let secure = parsed.target_scheme == TargetScheme.Https
-        || (parsed.method == "CONNECT" && connection.tls_session != 0);
-    let host = effective_host_context(parsed, connection.listener_id, secure);
-    var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
-    let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
-    if auth_denied {
-        admission = BodyAdmission {
-            status: 421,
-            cap: options.body_limits.bytes_max,
-            host: admission.host,
-            ..
-        };
-    } else if limit_status != 0 {
-        admission.status = limit_status;
-        admission.streamed = false;
-    }
-    if !admission.streamed {
-        admission.cap = min(admission.cap, options.limits.body_bytes_max);
-    }
-    if admission.status == 0 && head.has_length && parsed.content_length > admission.cap {
-        admission.status = 413;
-    }
-    return admission, auth_denied;
-}
 
 fn h2_continue_response(session: H2ConnectionState&, key: H2StreamKey) -> bool {
     var fields = hpack::HpackFields {
@@ -129,60 +129,61 @@ fn h2_continue_response(session: H2ConnectionState&, key: H2StreamKey) -> bool {
 
 fn h2_complete_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     driver: D&, hooks: HookState&, outcome: TransferOutcome) {
-    if !h2_stream_current(owner.streams, key) {
-        return;
-    }
-    let request .= owner.requests[key.slot];
-    if outcome == TransferOutcome.Cancelled {
-        request.cancelled = true;
-        h2_remove_key(session.ready_keys, key);
-        if (!h2_offer_empty(session.offer) && h2_stream_key_equal(session.offer.stream, key))
-            || h2_stream_key_equal(session.output_continuation, key) {
+        if !h2_stream_current(owner.streams, key) {
             return;
         }
+        let request .= owner.requests[key.slot];
+        if outcome == TransferOutcome.Cancelled {
+            request.cancelled = true;
+            h2_remove_key(session.ready_keys, key);
+            if (!h2_offer_empty(session.offer) && h2_stream_key_equal(session.offer.stream, key))
+                || h2_stream_key_equal(session.output_continuation, key) {
+                    return;
+            }
+        }
+        h2_force_complete_request(owner, session, key, driver, hooks, outcome, O);
     }
-    h2_force_complete_request(owner, session, key, driver, hooks, outcome, O);
-}
 
 fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     driver: D&, hooks: HookState&, outcome: TransferOutcome) {
-    if !h2_stream_current(owner.streams, key) {
-        return;
-    }
-    let request .= owner.requests[key.slot];
-    request.cancelled = outcome == TransferOutcome.Cancelled;
-    if request.cancelled {
-        cancel_h2_prefix_reply(owner, key, driver, hooks, O);
-    }
-    if outcome == TransferOutcome.Delivered && request.head_valid {
-        h2_delay_note_delivery(session);
-    }
-    if request.head_valid {
-        if outcome == TransferOutcome.Cancelled && request.completion.execution == ExecutionOutcome.Queued {
-            request.completion.execution = ExecutionOutcome.Abandoned;
+        if !h2_stream_current(owner.streams, key) {
+            return;
         }
-        request.completion.transfer = outcome;
-        status_transfer(hooks, outcome);
-        status_timing_finish(hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, outcome);
-        h2_observe_terminal(owner, key, request, hooks);
-        h2_emit_access_records(request, key.slot, key.connection_slot, driver, hooks);
-        h2_reset_access_telemetry(hooks, key.slot);
-        access_record(hooks.logger, request.completion, hooks.log_owner, request.response_started);
-        observe_server(driver, hooks, ServerEvent.TransferFinished {
+        let request .= owner.requests[key.slot];
+        request.cancelled = outcome == TransferOutcome.Cancelled;
+        if request.cancelled {
+            cancel_h2_prefix_reply(owner, key, driver, hooks, O);
+        }
+        if outcome == TransferOutcome.Delivered && request.head_valid {
+            h2_delay_note_delivery(session);
+        }
+        if request.head_valid {
+            if outcome == TransferOutcome.Cancelled && request.completion.execution == ExecutionOutcome.Queued {
+                request.completion.execution = ExecutionOutcome.Abandoned;
+            }
+            request.completion.transfer = outcome;
+            status_transfer(hooks, outcome);
+            status_timing_finish(hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64,
+                outcome);
+            h2_observe_terminal(owner, key, request, hooks);
+            h2_emit_access_records(request, key.slot, key.connection_slot, driver, hooks);
+            h2_reset_access_telemetry(hooks, key.slot);
+            access_record(hooks.logger, request.completion, hooks.log_owner, request.response_started);
+            observe_server(driver, hooks, ServerEvent.TransferFinished {
                 completion: request.completion,
             }, O);
+        }
+        h2_release_permits(session, request);
+        h2_untrack(session, key);
+        h2_tunnel_release(owner, session, owner.streams.slots[key.slot]);
+        h2_stream_release(owner.streams, session.streams, key);
+        request.response_ready = false;
+        if request.terminal_bytes > 0 {
+            request.terminal_bytes = 0;
+            request.terminal_header_list = 0;
+            request.header_block.clear();
+        }
     }
-    h2_release_permits(session, request);
-    h2_untrack(session, key);
-    h2_tunnel_release(owner, session, owner.streams.slots[key.slot]);
-    h2_stream_release(owner.streams, session.streams, key);
-    request.response_ready = false;
-    if request.terminal_bytes > 0 {
-        request.terminal_bytes = 0;
-        request.terminal_header_list = 0;
-        request.header_block.clear();
-    }
-}
 
 struct H2StageTiming {
     cap: i64 = H2_HEADER_BLOCK_MAX,
@@ -193,11 +194,11 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
     response: Response&, method: u8[:], timing: H2StageTiming = H2StageTiming {
         ..
     }) -> bool {
-    let cap = timing.cap;
-    let stamp = timing.stamp;
-    let request .= owner.requests[key.slot];
-    request.stream_dispatched = true;
-    let plan = h2_encode_timed_response(response, ResponseWireOptions {
+        let cap = timing.cap;
+        let stamp = timing.stamp;
+        let request .= owner.requests[key.slot];
+        request.stream_dispatched = true;
+        let plan = h2_encode_timed_response(response, ResponseWireOptions {
             request_method: method,
             ..
         }, request.header_block, request.timing, H2TimingOptions {
@@ -207,86 +208,86 @@ fn h2_stage_buffered_response(owner: H2OwnerStorage&, session: H2ConnectionState
             stamp: stamp,
             ..
         });
-    if plan.error != ResponseError.None || plan.body_bytes < 0
-        || request.header_block.len > cap {
-        return false;
+        if plan.error != ResponseError.None || plan.body_bytes < 0
+            || request.header_block.len > cap {
+                return false;
+        }
+        let target = h2_response_payload(owner, key.slot);
+        if plan.body_bytes > target.len {
+            return false;
+        }
+        copy_server_bytes(target, response.output[..plan.body_bytes]);
+        request.response_count = plan.body_bytes;
+        request.response_header_list = plan.header_list_bytes;
+        request.timing_pending = plan.timing_pending;
+        request.timing_cap = cap;
+        request.terminal_bytes = plan.terminal_bytes;
+        request.terminal_header_list = plan.terminal_header_list;
+        request.completion.status = response.status;
+        request.response_ready = true;
+        h2_mark_ready(owner, session, key);
+        return true;
     }
-    let target = h2_response_payload(owner, key.slot);
-    if plan.body_bytes > target.len {
-        return false;
-    }
-    copy_server_bytes(target, response.output[..plan.body_bytes]);
-    request.response_count = plan.body_bytes;
-    request.response_header_list = plan.header_list_bytes;
-    request.timing_pending = plan.timing_pending;
-    request.timing_cap = cap;
-    request.terminal_bytes = plan.terminal_bytes;
-    request.terminal_header_list = plan.terminal_header_list;
-    request.completion.status = response.status;
-    request.response_ready = true;
-    h2_mark_ready(owner, session, key);
-    return true;
-}
 
 fn h2_minimal_error(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     options: ServerOptions, status: i32) -> bool {
-    let request .= owner.requests[key.slot];
-    if request.response_started || request.header_started {
-        return false;
-    }
-    request.header_block.clear();
-    request.response_ready = false;
-    request.timing_pending = false;
-    request.output_finished = true;
-    request.stream_output = false;
-    var fields: HeaderField[>..] = [];
-    var bytes: u8[>..] = [];
-    var body: u8[>..] = [];
-    var response = Response {
-        limits: options.limits,
-        header_fields: fields,
-        header_bytes: bytes,
-        output: body,
-        phase: ResponsePhase.Prepared,
-        status: status,
-        ..
-    };
-    let cap = options.response_head_bytes_max;
-    let timing = H2StageTiming {
-        cap: cap,
-        ..
-    };
-    if select_response_identity(response, owner.identity, owner.date_cache) == ResponseError.None {
-        if h2_stage_buffered_response(owner, session, key, response, "GET", timing) {
-            return true;
+        let request .= owner.requests[key.slot];
+        if request.response_started || request.header_started {
+            return false;
         }
+        request.header_block.clear();
+        request.response_ready = false;
+        request.timing_pending = false;
+        request.output_finished = true;
+        request.stream_output = false;
+        var fields: HeaderField[>..] = [];
+        var bytes: u8[>..] = [];
+        var body: u8[>..] = [];
+        var response = Response {
+            limits: options.limits,
+            header_fields: fields,
+            header_bytes: bytes,
+            output: body,
+            phase: ResponsePhase.Prepared,
+            status: status,
+            ..
+        };
+        let cap = options.response_head_bytes_max;
+        let timing = H2StageTiming {
+            cap: cap,
+            ..
+        };
+        if select_response_identity(response, owner.identity, owner.date_cache) == ResponseError.None {
+            if h2_stage_buffered_response(owner, session, key, response, "GET", timing) {
+                return true;
+            }
+        }
+        return h2_status_only_error(owner, session, key, status, cap);
     }
-    return h2_status_only_error(owner, session, key, status, cap);
-}
 
 fn h2_status_only_error(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     status: i32, cap: i64) -> bool {
-    var fields = hpack::HpackFields {
-    };
-    if !h2_add_response_field(fields, ":status", str(status)) {
-        return false;
+        var fields = hpack::HpackFields {
+        };
+        if !h2_add_response_field(fields, ":status", str(status)) {
+            return false;
+        }
+        var head: u8[..H2_HEADER_BLOCK_MAX] = [];
+        if hpack::encode(fields, head, session.settings.max_header_list_size) != hpack::HpackResult.Ok
+            || head.len > cap {
+                return false;
+        }
+        let request .= owner.requests[key.slot];
+        request.header_block.clear();
+        request.header_block.append(head);
+        request.response_count = 0;
+        request.response_header_list = fields.bytes.len + fields.fields.len * 32;
+        request.terminal_bytes = 0;
+        request.terminal_header_list = 0;
+        request.timing_pending = false;
+        request.completion.status = status;
+        request.response_ready = true;
+        request.stream_dispatched = true;
+        h2_mark_ready(owner, session, key);
+        return true;
     }
-    var head: u8[..H2_HEADER_BLOCK_MAX] = [];
-    if hpack::encode(fields, head, session.settings.max_header_list_size) != hpack::HpackResult.Ok
-        || head.len > cap {
-        return false;
-    }
-    let request .= owner.requests[key.slot];
-    request.header_block.clear();
-    request.header_block.append(head);
-    request.response_count = 0;
-    request.response_header_list = fields.bytes.len + fields.fields.len * 32;
-    request.terminal_bytes = 0;
-    request.terminal_header_list = 0;
-    request.timing_pending = false;
-    request.completion.status = status;
-    request.response_ready = true;
-    request.stream_dispatched = true;
-    h2_mark_ready(owner, session, key);
-    return true;
-}

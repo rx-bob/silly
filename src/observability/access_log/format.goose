@@ -28,10 +28,10 @@ fn access_log_literal(result: AccessLogFormat&, start: i64, end: i64) -> bool {
         return true;
     }
     return access_log_add_op(result, AccessLogOperation {
-            kind: AccessLogOpKind.Literal,
-            start: start,
-            bytes: end - start,
-        });
+        kind: AccessLogOpKind.Literal,
+        start: start,
+        bytes: end - start,
+    });
 }
 
 fn access_unescaped_quote(format: const u8[:], index: i64) -> bool {
@@ -65,8 +65,8 @@ fn access_log_compile(format: const u8[:], escape: AccessLogEscape) -> AccessLog
         if format[index + 1] == '%' {
             if !access_log_literal(result, literal_start, token_start)
                 || !access_log_literal(result, index + 1, index + 2) {
-                access_log_format_error(result, format, index, index + 2);
-                return result;
+                    access_log_format_error(result, format, index, index + 2);
+                    return result;
             }
             index += 2;
             literal_start = index;

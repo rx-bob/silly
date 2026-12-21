@@ -1,10 +1,14 @@
 namespace standalone;
+
 import client from "../../packages/client";
 import quill from "../../vendors/quill";
 import silly from "../..";
+
 import os;
 import std;
+
 import access_log.prepare;
+import access_log.worker_access_log;
 import activation;
 import backends.handler;
 import backends.resources;
@@ -23,9 +27,11 @@ import privilege_gate;
 import shutdown;
 import silly.src.files.static.static_extensions;
 import site;
+
 fn worker_error(path: const u8[:], message: const u8[:], code: i32 = 0) {
     write_stderr(str(path, ": ", message, " (system error ", code, ")\n"));
 }
+
 fn finish_executor(executor: silly::FileExecutor&) -> bool {
     let stopped = silly::stop_file_executor(executor);
     if !stopped.ok {
@@ -38,6 +44,7 @@ fn finish_executor(executor: silly::FileExecutor&) -> bool {
     }
     return result.complete;
 }
+
 fn startup_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     check_only: bool, token: i64) -> bool {
         var activation = SiteActivation {
@@ -50,6 +57,7 @@ fn startup_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
         },
             activation, control);
     }
+
 fn managed_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, control: silly_transport::Descriptor&) -> bool {
         var ok = false;
@@ -68,6 +76,7 @@ struct WorkerStartup {
     check_only: bool = false,
     token: i64 = 0,
 }
+
 fn startup_generation(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     startup: WorkerStartup, activation: SiteActivation&, control: silly_transport::Descriptor&) -> bool {
         let managed = control.fd >= 0;
@@ -103,6 +112,7 @@ fn startup_generation(path: const u8[:], prepared: PreparedSite&, plan: silly::R
         }
         return privilege_gate(gate, startup.check_only, step);
     }
+
 fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>) -> bool {
     var signals = silly::install_shutdown_signals();
     if !signals.ok {
@@ -116,6 +126,7 @@ fn worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Rou
     }
     return served && uninstalled;
 }
+
 fn run_process_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, token: i64) -> bool {
         var lease = PidLease {
@@ -129,6 +140,7 @@ fn run_process_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::R
         }
         var control = silly_transport::Descriptor {
         };
+
         fn serve() -> bool {
             return run_reported_worker(path, prepared, plan, activation, token, control);
         }
@@ -138,6 +150,7 @@ fn run_process_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::R
         }
         return result.served && result.retired;
     }
+
 fn run_reported_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, token: i64, control: silly_transport::Descriptor&) -> bool {
         if silly::shutdown_signal_requested(token) {
@@ -166,6 +179,7 @@ fn run_reported_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::
         }
         return served && stopped;
     }
+
 fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, token: i64, control: silly_transport::Descriptor&) -> bool {
         var started = silly::start_file_executor(prepared.executor_options);
@@ -197,6 +211,7 @@ fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         }
         return served && finished && client_finished;
     }
+
 fn serve_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, token: i64, control: silly_transport::Descriptor&) -> bool {
         return if control.fd >= 0 {
@@ -207,6 +222,7 @@ fn serve_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePl
             with_signals(path, prepared, plan, activation, token)
         };
     }
+
 fn run_ocsp_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, token: i64, control: silly_transport::Descriptor&) -> bool {
         var program: u8[..4096] = [];
@@ -237,6 +253,7 @@ fn run_ocsp_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::Rout
         let joined = thread_wait(coordinator);
         return served && joined && closed.status == silly_transport::IoStatus.Ready;
     }
+
 fn with_signals(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, token: i64) -> bool {
         var wake = silly_transport::wake_pair();
@@ -279,6 +296,7 @@ struct QuicWorkerSlot {
     quota: i64 = 0,
     active: bool = false,
 }
+
 fn start_quic_worker(path: const u8[:], prepared: PreparedSite&, use_reuseport: bool,
     quota: i64, slot: QuicWorkerSlot&) -> bool {
         slot.rt = quic_runtime_start(path, prepared, use_reuseport, quota);
@@ -297,28 +315,22 @@ fn start_quic_worker(path: const u8[:], prepared: PreparedSite&, use_reuseport: 
         slot.active = true;
         return true;
     }
+
 fn spawn_quic_runtime_thread(
     slot: QuicWorkerSlot,
     worker_idx: i64,
     prepared: PreparedSite&,
     seed: H3SharedTicketSeed,
-    access_log_registry: i64 = 0,
-    access_sink_ids: i64[256] = [0; 256],
+    access_log: WorkerAccessLog,
 ) -> i64 {
-    let retry_flag = if prepared.http3.retry {
-        1
-    } else {
-        0
-    };
+    var retry_flag: i64 = 0;
+    if prepared.http3.retry {
+        retry_flag = 1;
+    }
     let max_handshakes = min(prepared.http3.max_concurrent_handshakes, slot.quota);
-    let policy = quic_build_handshake_policy(
-        retry_flag,
-        prepared.http3.amp_limit,
-        prepared.http3.handshake_timeout_rtt_multiplier,
-        prepared.http3.max_initial_handshake_packets,
-        max_handshakes,
-        prepared.http3.retry_token_lifetime_ms,
-    );
+    let policy = quic_build_handshake_policy(retry_flag, prepared.http3.amp_limit,
+        prepared.http3.handshake_timeout_rtt_multiplier, prepared.http3.max_initial_handshake_packets,
+        max_handshakes, prepared.http3.retry_token_lifetime_ms);
     let max_streams = min(prepared.http3.max_streams, http3::H3_MAX_STREAMS);
     let flow = http3::H3FlowLimits {
         max_streams_bidi: max_streams,
@@ -328,11 +340,10 @@ fn spawn_quic_runtime_thread(
         max_quic_connections: prepared.http3.max_quic_connections,
         num_quic_threads: prepared.http3.num_quic_threads,
     };
-    let docroot_fd: i64 = if prepared.app.mounts.len > 0 {
-        prepared.app.mounts[0].root.fd
-    } else {
-        -1
-    };
+    var docroot_fd: i64 = -1;
+    if prepared.app.mounts.len > 0 {
+        docroot_fd = prepared.app.mounts[0].root.fd;
+    }
     let cfg = QuicLoopConfig {
         udp_fd: slot.rt.udp_fd,
         provider_handle: slot.rt.provider.handle,
@@ -359,12 +370,13 @@ fn spawn_quic_runtime_thread(
         service_uid: prepared.tickets.service_uid,
         active_migration: prepared.http3.active_migration,
         key_update_packets: prepared.http3.key_update_packets,
-        access_log_registry: access_log_registry,
-        access_sink_ids: access_sink_ids,
+        access_log_registry: access_log.registry,
+        access_sink_ids: access_log.sink_ids,
         access_plan: 0,
     };
     return thread_spawn(quic_runtime_loop, cfg);
 }
+
 fn stop_quic_workers(workers: QuicWorkerSlot[:]) {
     for i in workers.len {
         if workers[i].active {
@@ -382,9 +394,9 @@ fn stop_quic_workers(workers: QuicWorkerSlot[:]) {
         }
     }
 }
+
 fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
-    workers: QuicWorkerSlot[..16]&, quic_port: i64&,
-    access_log_registry: i64 = 0, access_sink_ids: i64[256] = [0; 256]) -> bool {
+    workers: QuicWorkerSlot[..16]&, quic_port: i64&, access_log: WorkerAccessLog) -> bool {
         if !prepared.quic_enabled {
             return true;
         }
@@ -418,8 +430,7 @@ fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
                 stop_quic_workers(workers);
                 return false;
             }
-            slot.thread = spawn_quic_runtime_thread(slot, i, prepared, seed,
-                access_log_registry, access_sink_ids);
+            slot.thread = spawn_quic_runtime_thread(slot, i, prepared, seed, access_log);
             workers.push(slot);
         }
         h3_resumption_zero_seed(seed);
@@ -428,25 +439,21 @@ fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
         }
         return true;
     }
+
 fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, wake: silly_transport::Descriptor, managed: bool = false) -> bool {
-        var access_sink_ids: i64[256] = [0; 256];
-        let access_registry = open_shared_access_log_registry(plan.access_log, access_sink_ids);
-        if access_registry < 0 {
+        var access_log = open_worker_access_log(plan);
+        if access_log.registry < 0 {
             return false;
         }
-        defer close_shared_access_log_registry(access_registry);
+        defer close_worker_access_log(access_log);
         var quic_workers: QuicWorkerSlot[..16] = [];
         var quic_port: i64 = 0;
-        if !start_quic_workers(path, prepared, quic_workers, quic_port,
-            access_registry, access_sink_ids) {
+        if !start_quic_workers(path, prepared, quic_workers, quic_port, access_log) {
             return false;
         }
         var options = site_options(prepared, quic_port);
-        if access_registry != 0 {
-            options.access_log_registry = access_registry;
-            options.owned_access_log_registry = false;
-        }
+        apply_worker_access_log_options(options, access_log);
         fn site_media(state: silly::StaticTransfer&) {
             if state.mount.extension_count == 0 {
                 silly::default_static_media(state);
@@ -456,6 +463,7 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
             silly::append_static_media(state.transfer.content_type,
                 prepared.extensions[start..start + state.mount.extension_count], state.path);
         }
+
         fn site_file_step(state: silly::StaticTransfer&, event: silly::StreamEvent,
             out: silly::ChunkWriter&) -> silly::StreamStep {
                 return silly::static_file_step_with_media(state, event, out,

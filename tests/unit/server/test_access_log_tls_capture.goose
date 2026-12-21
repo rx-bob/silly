@@ -1,10 +1,10 @@
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+
 import std;
 
-fn main() {
-    var tls = silly::AccessTlsTelemetry {};
-    let raw = silly_transport::TlsTelemetry {
+fn make_sample_raw_tls() -> silly_transport::TlsTelemetry {
+    return silly_transport::TlsTelemetry {
         version: [
             'T' as u8, 'L' as u8, 'S' as u8, 'v' as u8, '1' as u8, '.' as u8, '3' as u8,
             0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -43,6 +43,12 @@ fn main() {
         ],
         ech_present: 0,
     };
+}
+
+fn main() {
+    var tls = silly::AccessTlsTelemetry {
+    };
+    let raw = make_sample_raw_tls();
     silly::populate_tls_telemetry(tls, raw);
     assert(tls.active);
     assert(tls.backend_bytes == 7);
@@ -58,7 +64,9 @@ fn main() {
     assert(tls.ech_cipher_bytes == 0);
     assert(tls.ech_cipher_bits == -1);
 
-    var slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry { .. }];
+    var slots: silly::AccessTelemetry[1] = [silly::AccessTelemetry {
+        ..
+    }];
     slots[0].connection_id = 42;
     slots[0].tls = tls;
     var hooks = silly::HookState {

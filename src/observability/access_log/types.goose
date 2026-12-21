@@ -1,7 +1,7 @@
 namespace silly;
 
-import src.request.headers.header_index;
 import src.observability.access_log.telemetry;
+import src.request.headers.header_index;
 
 enum AccessLogEscape {
     Apache,
@@ -163,7 +163,7 @@ struct AccessLogFormat {
     error_bytes: i64 = 0,
     op_count: i64 = 0,
     ops: AccessLogOperation[ACCESS_LOG_OPS_MAX] = [AccessLogOperation {
-        }; ACCESS_LOG_OPS_MAX],
+    }; ACCESS_LOG_OPS_MAX],
 }
 enum AccessLogRenderResult {
     Ok,
@@ -183,27 +183,27 @@ const ACCESS_FIELD_V = 1 << 10;
 const ACCESS_FIELD_DURATION = 1 << 11;
 const ACCESS_FIELD_ERROR = 1 << 12;
 const ACCESS_FIELD_HEADERS = ACCESS_FIELD_REFERER | ACCESS_FIELD_AGENT;
-const ACCESS_CAP_LOCAL_ADDR: i64    = 1 << 13;
-const ACCESS_CAP_PORTS: i64         = 1 << 14;
-const ACCESS_CAP_HOST_NAME: i64     = 1 << 15;
-const ACCESS_CAP_PROTOCOL: i64      = 1 << 16;
-const ACCESS_CAP_URI_PARTS: i64     = 1 << 17;
-const ACCESS_CAP_TIME_FMT: i64      = 1 << 18;
-const ACCESS_CAP_RESP_HEADERS: i64  = 1 << 19;
-const ACCESS_CAP_ORIG_RESP: i64     = 1 << 20;
-const ACCESS_CAP_ENV_VARS: i64      = 1 << 21;
-const ACCESS_CAP_REQ_IDS: i64       = 1 << 22;
-const ACCESS_CAP_HDR_BYTES: i64     = 1 << 23;
-const ACCESS_CAP_TIMING: i64        = 1 << 24;
-const ACCESS_CAP_TCP_INFO: i64      = 1 << 25;
-const ACCESS_CAP_TLS: i64           = 1 << 26;
-const ACCESS_CAP_TLS_ECH: i64       = 1 << 27;
-const ACCESS_CAP_H2_PRIORITY: i64   = 1 << 28;
-const ACCESS_CAP_EXT_PRIORITY: i64  = 1 << 29;
-const ACCESS_CAP_QUIC: i64          = 1 << 30;
-const ACCESS_CAP_PROXY_TIMING: i64  = 1 << 31;
-const ACCESS_CAP_PROXY_BYTES: i64   = 1 << 32;
-const ACCESS_CAP_PROXY_TLS: i64     = 1 << 33;
+const ACCESS_CAP_LOCAL_ADDR: i64 = 1 << 13;
+const ACCESS_CAP_PORTS: i64 = 1 << 14;
+const ACCESS_CAP_HOST_NAME: i64 = 1 << 15;
+const ACCESS_CAP_PROTOCOL: i64 = 1 << 16;
+const ACCESS_CAP_URI_PARTS: i64 = 1 << 17;
+const ACCESS_CAP_TIME_FMT: i64 = 1 << 18;
+const ACCESS_CAP_RESP_HEADERS: i64 = 1 << 19;
+const ACCESS_CAP_ORIG_RESP: i64 = 1 << 20;
+const ACCESS_CAP_ENV_VARS: i64 = 1 << 21;
+const ACCESS_CAP_REQ_IDS: i64 = 1 << 22;
+const ACCESS_CAP_HDR_BYTES: i64 = 1 << 23;
+const ACCESS_CAP_TIMING: i64 = 1 << 24;
+const ACCESS_CAP_TCP_INFO: i64 = 1 << 25;
+const ACCESS_CAP_TLS: i64 = 1 << 26;
+const ACCESS_CAP_TLS_ECH: i64 = 1 << 27;
+const ACCESS_CAP_H2_PRIORITY: i64 = 1 << 28;
+const ACCESS_CAP_EXT_PRIORITY: i64 = 1 << 29;
+const ACCESS_CAP_QUIC: i64 = 1 << 30;
+const ACCESS_CAP_PROXY_TIMING: i64 = 1 << 31;
+const ACCESS_CAP_PROXY_BYTES: i64 = 1 << 32;
+const ACCESS_CAP_PROXY_TLS: i64 = 1 << 33;
 const ACCESS_CAP_PROXY_ANY: i64 =
     ACCESS_CAP_PROXY_TIMING | ACCESS_CAP_PROXY_BYTES | ACCESS_CAP_PROXY_TLS;
 const ACCESS_CAP_ANY_TELEMETRY: i64 =

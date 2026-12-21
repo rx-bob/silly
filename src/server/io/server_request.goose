@@ -12,7 +12,6 @@ fn build_buffered_request<D>(connection: Connection&, buffers: ConnectionBuffers
     fields: HeaderView[:], index: HeaderIndexEntry[:], driver: D&) -> Request {
     return Request {
         server_timing: connection.response_policy.server_timing,
-        access_telemetry_mask: connection.access_selection.fields,
         listener_id: connection.listener_id,
         client_addr: if connection.client_addr.origin != PeerOrigin.None {
             connection.client_addr

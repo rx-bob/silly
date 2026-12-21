@@ -85,7 +85,8 @@ struct AccessProxyTelemetry {
     req_body_bytes: i64 = -1,
     resp_header_bytes: i64 = -1,
     resp_body_bytes: i64 = -1,
-    tls: AccessTlsTelemetry = AccessTlsTelemetry {},
+    tls: AccessTlsTelemetry = AccessTlsTelemetry {
+    },
 }
 
 struct AccessEnvEntry {
@@ -98,7 +99,8 @@ struct AccessEnvEntry {
 struct AccessEnvVars {
     count: i64 = 0,
     used_bytes: i64 = 0,
-    entries: AccessEnvEntry[ACCESS_ENV_CAP] = [AccessEnvEntry {}; ACCESS_ENV_CAP],
+    entries: AccessEnvEntry[ACCESS_ENV_CAP] = [AccessEnvEntry {
+    }; ACCESS_ENV_CAP],
     storage: u8[ACCESS_ENV_STORAGE_CAP] = [0; ACCESS_ENV_STORAGE_CAP],
 }
 
@@ -112,7 +114,8 @@ struct AccessRespHeaderEntry {
 struct AccessRespHeaders {
     count: i64 = 0,
     used_bytes: i64 = 0,
-    entries: AccessRespHeaderEntry[ACCESS_RESP_HDR_CAP] = [AccessRespHeaderEntry {}; ACCESS_RESP_HDR_CAP],
+    entries: AccessRespHeaderEntry[ACCESS_RESP_HDR_CAP] = [AccessRespHeaderEntry {
+    }; ACCESS_RESP_HDR_CAP],
     storage: u8[ACCESS_RESP_HDR_STORAGE_CAP] = [0; ACCESS_RESP_HDR_STORAGE_CAP],
 }
 
@@ -147,16 +150,25 @@ struct AccessTelemetry {
     cc_name: u8[32] = [0; 32],
     cc_name_bytes: i64 = 0,
     delivery_rate: i64 = -1,
-    timing: AccessTimingUs = AccessTimingUs {},
-    tls: AccessTlsTelemetry = AccessTlsTelemetry {},
-    h2: AccessH2Telemetry = AccessH2Telemetry {},
-    h3: AccessH3Telemetry = AccessH3Telemetry {},
-    proxy: AccessProxyTelemetry = AccessProxyTelemetry {},
-    env: AccessEnvVars = AccessEnvVars {},
-    orig_resp_headers: AccessRespHeaders = AccessRespHeaders {},
-    final_resp_headers: AccessRespHeaders = AccessRespHeaders {},
+    timing: AccessTimingUs = AccessTimingUs {
+    },
+    tls: AccessTlsTelemetry = AccessTlsTelemetry {
+    },
+    h2: AccessH2Telemetry = AccessH2Telemetry {
+    },
+    h3: AccessH3Telemetry = AccessH3Telemetry {
+    },
+    proxy: AccessProxyTelemetry = AccessProxyTelemetry {
+    },
+    env: AccessEnvVars = AccessEnvVars {
+    },
+    orig_resp_headers: AccessRespHeaders = AccessRespHeaders {
+    },
+    final_resp_headers: AccessRespHeaders = AccessRespHeaders {
+    },
 }
 
 fn reset_access_telemetry(t: AccessTelemetry&) {
-    t = AccessTelemetry {};
+    t = AccessTelemetry {
+    };
 }

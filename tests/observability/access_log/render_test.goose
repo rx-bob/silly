@@ -2,6 +2,7 @@ namespace access_render_test;
 
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+
 import std;
 
 fn bytes_eq(left: const u8[:], right: const u8[:]) -> bool {
@@ -65,7 +66,8 @@ fn render(fmt: const u8[:], escape: silly::AccessLogEscape, data: silly::AccessL
 }
 
 fn test_h1_core_and_empty_query() {
-    var t = silly::AccessTelemetry {};
+    var t = silly::AccessTelemetry {
+    };
     t.local_addr_bytes = copy_into(t.local_addr, "127.0.0.1");
     t.local_port = 8080;
     t.remote_port = 54321;
@@ -102,9 +104,15 @@ fn test_h1_core_and_empty_query() {
         telemetry: t,
     };
 
-    let apache_fmt = "%A %p %{remote}p %H %v %U [%q] %u %<s %s %{connection-id}x %{request-id}x %{http1.request-index}x %<{X-Rewrite}o %{X-Rewrite}o %{USER_ID}e %{total-time}x";
+    var apache_fmt: u8[>..] = [];
+    apache_fmt.append("%A %p %{remote}p %H %v %U [%q] %u %<s %s ");
+    apache_fmt.append("%{connection-id}x %{request-id}x %{http1.request-index}x ");
+    apache_fmt.append("%<{X-Rewrite}o %{X-Rewrite}o %{USER_ID}e %{total-time}x");
     let apache_out = render(apache_fmt, silly::AccessLogEscape.Apache, data);
-    assert(bytes_eq(apache_out, "127.0.0.1 8080 54321 HTTP/1.1 example.com /items [] alice 200 201 7 42 3 before after u-99 0.002500\n"));
+    assert(bytes_eq(
+        apache_out,
+        "127.0.0.1 8080 54321 HTTP/1.1 example.com /items [] alice 200 201 7 42 3 before after u-99 0.002500\n",
+        ));
 
     let json_fmt = "{\"q\":\"%q\",\"idx\":%{http1.request-index}x,\"orig\":\"%<{X-Rewrite}o\",\"final\":\"%{X-Rewrite}o\",\"env\":\"%{USER_ID}e\"}";
     let json_out = render(json_fmt, silly::AccessLogEscape.JSON, data);
@@ -112,7 +120,8 @@ fn test_h1_core_and_empty_query() {
 }
 
 fn test_tls_h2_h3_proxy_and_exclusivity() {
-    var t = silly::AccessTelemetry {};
+    var t = silly::AccessTelemetry {
+    };
     t.protocol_bytes = copy_into(t.protocol, "HTTP/2");
     t.http1_request_index = 1; // must NOT render because proto != HTTP/1.x
     t.tls.active = true;
@@ -146,11 +155,16 @@ fn test_tls_h2_h3_proxy_and_exclusivity() {
         telemetry: t,
     };
 
-    let fmt = "%{http1.request-index}x %{http2.stream-id}x %{http2.priority.received}x %{extensible-priorities}x %{http3.stream-id}x %{ssl.protocol-version}x %{ssl.cipher-bits}x %{proxy.request-bytes}x %{proxy.ssl.protocol-version}x";
+    var fmt: u8[>..] = [];
+    fmt.append("%{http1.request-index}x %{http2.stream-id}x %{http2.priority.received}x ");
+    fmt.append("%{extensible-priorities}x %{http3.stream-id}x %{ssl.protocol-version}x ");
+    fmt.append("%{ssl.cipher-bits}x %{proxy.request-bytes}x %{proxy.ssl.protocol-version}x");
     let apache_out = render(fmt, silly::AccessLogEscape.Apache, data);
     assert(bytes_eq(apache_out, "- 5 1:0:32 u=1, i - TLSv1.3 128 150 TLSv1.3\n"));
 
-    let json_fmt = "{\"h1\":%{http1.request-index}x,\"h2\":%{http2.stream-id}x,\"h3\":%{http3.stream-id}x,\"bits\":%{ssl.cipher-bits}x}";
+    var json_fmt: u8[>..] = [];
+    json_fmt.append("{\"h1\":%{http1.request-index}x,\"h2\":%{http2.stream-id}x,");
+    json_fmt.append("\"h3\":%{http3.stream-id}x,\"bits\":%{ssl.cipher-bits}x}");
     let json_out = render(json_fmt, silly::AccessLogEscape.JSON, data);
     assert(bytes_eq(json_out, "{\"h1\":null,\"h2\":5,\"h3\":null,\"bits\":128}\n"));
 }
@@ -159,7 +173,9 @@ fn test_overflow_returns_minus_one() {
     let compiled = silly::access_log_compile("%m", silly::AccessLogEscape.Apache);
     assert(compiled.valid);
     var small: u8[1] = [0; 1];
-    let data = silly::AccessLogData { method: "GET" };
+    let data = silly::AccessLogData {
+        method: "GET"
+    };
     assert(silly::render_access_log_into(small, "%m", compiled, data) == -1);
 }
 

@@ -13,6 +13,7 @@ import .proxy_step;
 import .proxy_types;
 import .request;
 import .response;
+import .telemetry.proxy_telemetry;
 import .transport;
 import .types;
 import silly;
@@ -302,51 +303,6 @@ fn append_announced_trailer_names(out: ForwardHeaders&, value: u8[:], head: Clie
             }
         }
     }
-
-fn proxy_capture_telemetry(state: ProxyTransfer&, metadata: silly::StreamMetadata&) {
-    if (!state.capture_proxy_bytes && !state.capture_proxy_tls) || state.upstream.token == 0 {
-        return;
-    }
-    var text_buf: u8[256] = [0; 256];
-    let tel = proxy_telemetry(state.upstream, text_buf);
-    if !tel.ok {
-        return;
-    }
-    var out = silly::AccessProxyTelemetry {
-        active: true,
-        ..
-    };
-    if state.capture_proxy_bytes && tel.capture_bytes {
-        out.req_header_bytes = tel.req_header_bytes;
-        out.req_body_bytes = tel.req_body_bytes;
-        out.resp_header_bytes = tel.resp_header_bytes;
-        out.resp_body_bytes = tel.resp_body_bytes;
-    }
-    if state.capture_proxy_tls && tel.capture_tls {
-        out.tls.active = true;
-        out.tls.cipher_bits = tel.tls_cipher_bits;
-        out.tls.session_reused = if tel.tls_session_reused { 1 } else { 0 };
-        let proto_len = if tel.tls_protocol.len <= out.tls.protocol_version.len {
-            tel.tls_protocol.len
-        } else {
-            out.tls.protocol_version.len
-        };
-        out.tls.protocol_version_bytes = proto_len;
-        for i in proto_len {
-            out.tls.protocol_version[i] = tel.tls_protocol[i];
-        }
-        let cipher_len = if tel.tls_cipher.len <= out.tls.cipher.len {
-            tel.tls_cipher.len
-        } else {
-            out.tls.cipher.len
-        };
-        out.tls.cipher_bytes = cipher_len;
-        for i in cipher_len {
-            out.tls.cipher[i] = tel.tls_cipher[i];
-        }
-    }
-    metadata.proxy_telemetry = out;
-}
 
 fn proxy_finish_trailers(state: ProxyTransfer&, out: silly::ChunkWriter&) -> ClientError {
     let metadata = out.metadata;

@@ -25,7 +25,7 @@ fn format_u64_into(value: u64, output: u8[:]) -> i64 {
         count = 1;
     } else {
         while current > 0 {
-            digits[count] = ('0' as u64 + (current % 10)) as u8;
+            digits[count] = ('0' + (current % 10)) as u8;
             current = current / 10;
             count = count + 1;
         }
@@ -48,7 +48,7 @@ fn format_padded_u64_into(value: u64, width: i64, output: u8[:]) -> i64 {
     var current: u64 = value;
     var idx: i64 = width - 1;
     while idx >= 0 {
-        output[idx] = ('0' as u64 + (current % 10)) as u8;
+        output[idx] = ('0' + (current % 10)) as u8;
         current = current / 10;
         idx = idx - 1;
     }

@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.http2.hpack.hpack;
+import src.observability.access_log.telemetry;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.header_rewrite.header_rewrite_fields;
 
@@ -64,6 +65,7 @@ struct InformationalOffer {
     configured_bytes: const u8[:] = "",
     rewrite_early: HeaderRewriteProgram = HeaderRewriteProgram {
     },
+    access_env: AccessEnvVars? = null,
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {

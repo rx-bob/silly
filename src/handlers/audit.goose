@@ -2,10 +2,10 @@ namespace silly;
 
 import std;
 
+import .context;
+import .endpoint;
 import src.observability.access_log.telemetry;
 import src.observability.access_log.types;
-import.context;
-import.endpoint;
 
 fn audit_sink<A, S>(ctx: Context<A, S> & ) -> CompletionData& {
     let sink = ctx.audit;
@@ -67,17 +67,21 @@ fn audit_response_payload<A, S>(ctx: Context<A, S> & , cap: i64) {
     sink.audit.response_truncated = bytes.len > cap;
 }
 
-fn set_log_env<A, S>(ctx: Context<A, S>&, name: u8[:], value: u8[:]) {
-    if (ctx.request.access_telemetry_mask & ACCESS_CAP_ENV_VARS) == 0 {
+fn set_log_env<A, S>(ctx: Context<A, S> & , name: u8[:], value: u8[:]) {
+    if (ctx.response.access_telemetry_mask & ACCESS_CAP_ENV_VARS) == 0 {
         return;
     }
-    let env = ctx.access_env;
+    let offer = ctx.informational_output;
+    guard offer else {
+        return;
+    }
+    let env = offer.access_env;
     guard env else {
         return;
     }
     if name.len == 0 || env.count >= ACCESS_ENV_CAP
         || env.used_bytes + name.len + value.len > ACCESS_ENV_STORAGE_CAP {
-        return;
+            return;
     }
     let name_start = env.used_bytes;
     for i in name.len {

@@ -4,8 +4,8 @@ import silly from "../..";
 
 import std;
 
-import config;
 import access_log.prepare;
+import config;
 import configuration.types;
 import site;
 
@@ -39,6 +39,41 @@ fn apply_header_rewrites(router: silly::Router<Route>&, config: Config&, start: 
     return failing;
 }
 
+fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: PathConfig,
+    failing: ConfigMark&) -> bool {
+        var actions: Route[..64] = [];
+        var options = silly::RouteOptions {
+        };
+        for index in path.action_count {
+            if config.actions[path.action_start + index].pool >= 0 {
+                options.body = silly::BodyMode.Streamed;
+            }
+            actions.push(path.action_start + index);
+        }
+        if path.header_count > 0 || path.access_log_count > 0 {
+            scope.scope(path.prefix) {
+                path_scope => {
+                    failing = apply_header_rewrites(path_scope, config,
+                        path.header_start, path.header_count);
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_access_logs(path_scope, config,
+                            path.access_log_start, path.access_log_count);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        path_scope.prefix("", actions, options);
+                    }
+                }
+            }
+        } else {
+            scope.prefix(path.prefix, actions, options);
+        }
+        if scope.issue.error != silly::RouteError.None {
+            failing = path.mark;
+            return false;
+        }
+        return true;
+    }
+
 fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
     var failing = ConfigMark {
     };
@@ -61,41 +96,14 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
         let name = str("site", index);
         router.host(name) {
             scope =>
-            failing = apply_header_rewrites(scope, config, host.header_start, host.header_count);
+                failing = apply_header_rewrites(scope, config, host.header_start, host.header_count);
             if scope.issue.error == silly::RouteError.None {
                 failing = apply_access_logs(scope, config, host.access_log_start,
                     host.access_log_count);
             }
             if scope.issue.error == silly::RouteError.None {
                 for path in config.paths[host.path_start..host.path_start + host.path_count] {
-                    var actions: Route[..64] = [];
-                    var options = silly::RouteOptions {
-                    };
-                    for index in path.action_count {
-                        if config.actions[path.action_start + index].pool >= 0 {
-                            options.body = silly::BodyMode.Streamed;
-                        }
-                        actions.push(path.action_start + index);
-                    }
-                    if path.header_count > 0 || path.access_log_count > 0 {
-                        scope.scope(path.prefix) {
-                            path_scope => {
-                                failing = apply_header_rewrites(path_scope, config,
-                                    path.header_start, path.header_count);
-                                if path_scope.issue.error == silly::RouteError.None {
-                                    failing = apply_access_logs(path_scope, config,
-                                        path.access_log_start, path.access_log_count);
-                                }
-                                if path_scope.issue.error == silly::RouteError.None {
-                                    path_scope.prefix("", actions, options);
-                                }
-                            }
-                        }
-                    } else {
-                        scope.prefix(path.prefix, actions, options);
-                    }
-                    if scope.issue.error != silly::RouteError.None {
-                        failing = path.mark;
+                    if !configure_path_route(scope, config, path, failing) {
                         break;
                     }
                 }

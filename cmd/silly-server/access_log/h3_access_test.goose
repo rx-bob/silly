@@ -4,7 +4,8 @@ import quic from "../../../packages/quic";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 
-import h3_access;
+import access_log.h3_access;
+import access_log.h3_access_telemetry;
 import silly.src.http3.wire.priority;
 import silly.src.observability.access_log.telemetry;
 
@@ -17,7 +18,8 @@ fn test_h3_access_stream_telemetry_and_sticky_qpack() {
     h3_access_add_resp_stream_bytes(state, 0, 256);
     h3_access_mark_qpack_blocked(state, 0);
 
-    var t = silly::AccessTelemetry {};
+    var t = silly::AccessTelemetry {
+    };
     var conn_i64: i64[16] = [0; 16];
     conn_i64[0] = 1;
     conn_i64[1] = 10;
@@ -100,16 +102,70 @@ fn::main() {
 }
 
 fn test_contains(hay: const u8[:], needle: const u8[:]) -> bool {
-    if needle.len == 0 { return true; }
-    if hay.len < needle.len { return false; }
-    for i in (hay.len - needle.len + 1) {
+    if needle.len == 0 {
+        return true;
+    }
+    if hay.len < needle.len {
+        return false;
+    }
+    for i in(hay.len - needle.len + 1) {
         var ok = true;
         for j in needle.len {
-            if hay[i + j] != needle[j] { ok = false; break; }
+            if hay[i + j] != needle[j] {
+                ok = false;
+                break;
+            }
         }
-        if ok { return true; }
+        if ok {
+            return true;
+        }
     }
     return false;
+}
+
+fn setup_h3_test_slot(state: H3AccessState&) {
+    h3_access_reset_slot(state, 0, 1000);
+    state.slots[0].authority.push('e');
+    state.slots[0].authority.push('x');
+    state.slots[0].path.push('/');
+    state.slots[0].method[0] = 'G';
+    state.slots[0].method[1] = 'E';
+    state.slots[0].method[2] = 'T';
+    state.slots[0].method_len = 3;
+}
+
+fn verify_h3_access_json_render(
+    fmt_str: const u8[:],
+    compiled: silly::AccessLogFormat,
+    meta: const H3AccessStreamMeta&,
+) {
+    var t = silly::AccessTelemetry {
+    };
+    var conn_i64: i64[16] = [0; 16];
+    conn_i64[0] = 1;
+    let ctext = "cubic\0TLSv1.3\0TLS_AES_128_GCM_SHA256\0example.com\0h3\0\0";
+    h3_access_populate_telemetry(t, 4, meta, conn_i64[..], ctext);
+    t.protocol_bytes = h3_access_copy_slice(t.protocol, "HTTP/3.0");
+    let data = silly::AccessLogData {
+        peer: "127.0.0.1",
+        authority: "ex",
+        method: "GET",
+        request_line: "/",
+        status: 200,
+        payload_bytes: 0,
+        duration_us: 10,
+        telemetry: t,
+    };
+    var scratch: u8[4096] = [0; 4096];
+    let n = silly::render_access_log_into(scratch[..], fmt_str, compiled, data);
+    assert(n > 0);
+    let rendered = scratch[..n];
+    assert(test_contains(rendered, "\"proto\":\"HTTP/3.0\""));
+    assert(test_contains(rendered, "\"sid\":4"));
+    assert(test_contains(rendered, "\"qv\":\"0x00000001\""));
+    assert(test_contains(rendered, "\"alpn\":\"h3\""));
+    assert(test_contains(rendered, "\"h1\":null"));
+    assert(test_contains(rendered, "\"h2\":null"));
 }
 
 fn test_h3_access_emit_stream_json() {
@@ -133,7 +189,8 @@ fn test_h3_access_emit_stream_json() {
         escape: silly::AccessLogEscape.JSON,
     }];
     var fmts: silly::AccessLogFormat[1] = [compiled];
-    var sel = silly::AccessLogSelection {};
+    var sel = silly::AccessLogSelection {
+    };
     sel.ids.push(0);
     let plan = silly::AccessLogPlan {
         declarations: decls[..],
@@ -142,49 +199,30 @@ fn test_h3_access_emit_stream_json() {
         global_selection: sel,
     };
 
-    var state = H3AccessState {};
+    var state = H3AccessState {
+    };
     h3_access_init_plan(state, reg, sink_ids, plan, 0);
     assert(state.enabled);
-
-    h3_access_reset_slot(state, 0, 1000);
-    state.slots[0].authority.push('e');
-    state.slots[0].authority.push('x');
-    state.slots[0].path.push('/');
-    state.slots[0].method[0] = 'G';
-    state.slots[0].method[1] = 'E';
-    state.slots[0].method[2] = 'T';
-    state.slots[0].method_len = 3;
+    setup_h3_test_slot(state);
 
     var peer: u8[20] = [0; 20];
     var local: u8[20] = [0; 20];
     var ci64: i64[16] = [0; 16];
-    h3_access_emit_stream(state, ci64[..], "", peer[..], local[..], 0, 4, "/", 200, "");
+    let conn = H3AccessEmitConn {
+        conn_i64: ci64[..],
+        conn_text: "",
+        peer20: peer[..],
+        local20: local[..],
+    };
+    let stream = H3AccessEmitStream {
+        slot_idx: 0,
+        stream_id: 4,
+        req_path: "/",
+        status: 200,
+        err: "",
+    };
+    h3_access_emit_stream(state, conn, stream);
     silly_transport::access_log_registry_close(reg);
 
-    var t = silly::AccessTelemetry {};
-    var conn_i64: i64[16] = [0; 16];
-    conn_i64[0] = 1;
-    let ctext = "cubic\0TLSv1.3\0TLS_AES_128_GCM_SHA256\0example.com\0h3\0\0";
-    h3_access_populate_telemetry(t, 4, state.slots[0], conn_i64[..], ctext);
-    t.protocol_bytes = h3_access_copy_slice(t.protocol, "HTTP/3.0");
-    let data = silly::AccessLogData {
-        peer: "127.0.0.1",
-        authority: "ex",
-        method: "GET",
-        request_line: "/",
-        status: 200,
-        payload_bytes: 0,
-        duration_us: 10,
-        telemetry: t,
-    };
-    var scratch: u8[4096] = [0; 4096];
-    let n = silly::render_access_log_into(scratch[..], fmt_str, compiled, data);
-    assert(n > 0);
-    let rendered = scratch[..n];
-    assert(test_contains(rendered, "\"proto\":\"HTTP/3.0\""));
-    assert(test_contains(rendered, "\"sid\":4"));
-    assert(test_contains(rendered, "\"qv\":\"0x00000001\""));
-    assert(test_contains(rendered, "\"alpn\":\"h3\""));
-    assert(test_contains(rendered, "\"h1\":null"));
-    assert(test_contains(rendered, "\"h2\":null"));
+    verify_h3_access_json_render(fmt_str, compiled, state.slots[0]);
 }

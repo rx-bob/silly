@@ -138,7 +138,8 @@ struct QuicLoopConfig {
     policy: http3::Http3HandshakePolicy,
     idle_timeout_ms: i64,
     max_conns: i64,
-    flow: http3::H3FlowLimits = http3::H3FlowLimits {},
+    flow: http3::H3FlowLimits = http3::H3FlowLimits {
+    },
     conn_quota: i64 = 0,
     graceful_shutdown_timeout_ms: i64 = 0,
     worker_idx: i64 = 0,
@@ -220,11 +221,10 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     let provider = silly_quic_provider::QuicEngineVtable {
         handle: cfg.provider_handle
     };
-    let quota = if cfg.conn_quota > 0 {
-        cfg.conn_quota
-    } else {
-        cfg.max_conns
-    };
+    var quota = cfg.max_conns;
+    if cfg.conn_quota > 0 {
+        quota = cfg.conn_quota;
+    }
     let _ = silly_quic_provider::provider_set_transport_params(
         provider, min(cfg.flow.max_streams_bidi, http3::H3_MAX_STREAMS),
         cfg.flow.input_window_size, cfg.flow.conn_window_size, cfg.idle_timeout_ms);
@@ -246,8 +246,10 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var peer: u8[20] = [0; 20];
     var local: u8[20] = [0; 20];
     var last_conn_id: i64 = 0;
-    var conn_table = H3ConnTable {};
-    h3_access_init(conn_table.access, cfg.access_log_registry, cfg.access_sink_ids, cfg.access_plan, cfg.provider_handle);
+    var conn_table = H3ConnTable {
+    };
+    h3_access_init(conn_table.access, cfg.access_log_registry, cfg.access_sink_ids,
+        cfg.access_plan, cfg.provider_handle);
     var sched = http3::H3PriorityScheduler {
     };
     var qdec0 = http3_qpack::QpackDecoder {
@@ -287,12 +289,11 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     conn_table.key_update_policy = http3::Http3KeyUpdatePolicy {
         packet_threshold: cfg.key_update_packets,
     };
-    let _ = silly_quic_provider::provider_set_migration_policy(
-        provider, if cfg.active_migration {
-            1
-        } else {
-            0
-        }, 8);
+    var mig_flag: i64 = 0;
+    if cfg.active_migration {
+        mig_flag = 1;
+    }
+    let _ = silly_quic_provider::provider_set_migration_policy(provider, mig_flag, 8);
     for di in cfg.docroot_path.len {
         conn_table.docroot_path.push(cfg.docroot_path[di]);
     }
@@ -472,8 +473,7 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
                         }
                     }
                 }
-                if ev == silly_quic::QUIC_EV_PATH_VALIDATED
-                    || ev == silly_quic::QUIC_EV_PATH_FAILED
+                if ev == silly_quic::QUIC_EV_PATH_VALIDATED || ev == silly_quic::QUIC_EV_PATH_FAILED
                     || ev == silly_quic::QUIC_EV_KEY_UPDATED {
                         h3_handle_migration_event(conn_table, ev, ev_meta, ev_data);
                 }
@@ -485,15 +485,14 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
         }
         last_conn_id = recv_state.last_conn_id;
         let _ = silly_quic_provider::provider_handle_expiry(provider);
-        h3_resumption_tick(res_state, provider, silly_transport::monotonic_ms().count);
+        let now_ms = silly_transport::monotonic_ms().count;
+        h3_resumption_tick(res_state, provider, now_ms);
         let has_pending_sched = h3_sched_pump(sched, conn_table, target);
         h3_flush_all_active_conns(target, conn_table);
-        if draining && quic_drain_step(conn_table, sched, target,
-            silly_transport::monotonic_ms().count, drain_deadline_ms, has_drain_timeout) {
-                break;
-            }
-        quic_poll_wait(cfg.stop_fd, cfg.udp_fd, draining, drain_deadline_ms, has_drain_timeout,
-            has_pending_sched);
+        if draining && quic_drain_step(conn_table, sched, target, now_ms, drain_deadline_ms, has_drain_timeout) {
+            break;
+        }
+        quic_poll_wait(cfg.stop_fd, cfg.udp_fd, draining, drain_deadline_ms, has_drain_timeout, has_pending_sched);
     }
     quic_zero_retry_ring(ring);
     http3::h3_ticket_ring_zero(res_state.ring);
