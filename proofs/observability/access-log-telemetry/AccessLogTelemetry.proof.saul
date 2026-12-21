@@ -1,0 +1,193 @@
+require "LAWS"
+
+implement AccessLogTelemetry
+  def init() : StepResult(AccessLogTelemetry)
+    StepResult.accepted(AccessLogTelemetry.new(
+      generation: 1,
+      active: false,
+      proto: 0,
+      capture_mask: 0,
+      captured_bits: 0,
+      orig_frozen: false,
+      orig_status: 0,
+      final_status: 0,
+      orig_hdr: 0,
+      final_hdr: 0,
+      t_req: 0,
+      t_head: 0,
+      t_body: 0,
+      t_final: 0,
+      t_term: 0,
+      d_req_hdr: 0,
+      d_req_body: 0,
+      d_req_total: 0,
+      d_process: 0,
+      d_resp: 0,
+      d_total: 0,
+      proxy_req_hdr: 0,
+      proxy_req_body: 0,
+      proxy_req_total: 0,
+      proxy_resp_hdr: 0,
+      proxy_resp_body: 0,
+      proxy_resp_total: 0,
+      h3_req_stream: 0,
+      h3_resp_stream: 0,
+      h1_emitted: false,
+      h2_emitted: false,
+      h3_emitted: false
+    ))
+  end
+
+  on start(proto: Nat, capture_mask: Nat) do
+    guard not self.active and proto <= 3, :invalid_start
+    self.with(
+      active: true,
+      proto: proto,
+      capture_mask: capture_mask,
+      captured_bits: 0,
+      h3_req_stream: 0,
+      h3_resp_stream: 0,
+      h1_emitted: false,
+      h2_emitted: false,
+      h3_emitted: false
+    )
+  end
+
+  on capture(bit: Nat) do
+    guard self.active, :not_active
+    if self.capture_mask != 0
+      self.with(captured_bits: self.captured_bits + bit)
+    else
+      self
+    end
+  end
+
+  on freeze_original(status: Nat, hdr: Nat) do
+    guard self.active and not self.orig_frozen, :cannot_freeze
+    self.with(orig_frozen: true, orig_status: status, final_status: status, orig_hdr: hdr, final_hdr: hdr)
+  end
+
+  on rewrite_response(status: Nat, hdr: Nat) do
+    guard self.active and self.orig_frozen, :not_frozen
+    self.with(final_status: status, final_hdr: hdr)
+  end
+
+  on record_timings(t_req: Nat, t_head: Nat, t_body: Nat, t_final: Nat, t_term: Nat) do
+    guard self.active and t_req <= t_head and t_head <= t_body and t_body <= t_final and t_final <= t_term, :non_monotonic_timings
+    self.with(
+      t_req: t_req,
+      t_head: t_head,
+      t_body: t_body,
+      t_final: t_final,
+      t_term: t_term,
+      d_req_hdr: t_head - t_req,
+      d_req_body: t_body - t_head,
+      d_req_total: t_body - t_req,
+      d_process: t_final - t_body,
+      d_resp: t_term - t_final,
+      d_total: t_term - t_req
+    )
+  end
+
+  on record_proxy_bytes(req_hdr: Nat, req_body: Nat, resp_hdr: Nat, resp_body: Nat) do
+    guard self.active, :not_active
+    self.with(
+      proxy_req_hdr: req_hdr,
+      proxy_req_body: req_body,
+      proxy_req_total: req_hdr + req_body,
+      proxy_resp_hdr: resp_hdr,
+      proxy_resp_body: resp_body,
+      proxy_resp_total: resp_hdr + resp_body
+    )
+  end
+
+  on emit_proto(h3_req_stream: Nat, h3_resp_stream: Nat) do
+    guard self.active and self.proto >= 1 and self.proto <= 3, :invalid_proto
+    if self.proto == 1
+      self.with(h1_emitted: true)
+    else
+      if self.proto == 2
+        self.with(h2_emitted: true)
+      else
+        self.with(h3_emitted: true, h3_req_stream: h3_req_stream, h3_resp_stream: h3_resp_stream)
+      end
+    end
+  end
+
+  on reset() do
+    self.with(
+      generation: self.generation + 1,
+      active: false,
+      proto: 0,
+      capture_mask: 0,
+      captured_bits: 0,
+      orig_frozen: false,
+      orig_status: 0,
+      final_status: 0,
+      orig_hdr: 0,
+      final_hdr: 0,
+      t_req: 0,
+      t_head: 0,
+      t_body: 0,
+      t_final: 0,
+      t_term: 0,
+      d_req_hdr: 0,
+      d_req_body: 0,
+      d_req_total: 0,
+      d_process: 0,
+      d_resp: 0,
+      d_total: 0,
+      proxy_req_hdr: 0,
+      proxy_req_body: 0,
+      proxy_req_total: 0,
+      proxy_resp_hdr: 0,
+      proxy_resp_body: 0,
+      proxy_resp_total: 0,
+      h3_req_stream: 0,
+      h3_resp_stream: 0,
+      h1_emitted: false,
+      h2_emitted: false,
+      h3_emitted: false
+    )
+  end
+end
+
+proof :narrow_format_zero_capture do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when AccessLogTelemetryAction.start(proto, capture_mask) then qed
+    when AccessLogTelemetryAction.capture(bit) then qed
+    when AccessLogTelemetryAction.freeze_original(status, hdr) then qed
+    when AccessLogTelemetryAction.rewrite_response(status, hdr) then qed
+    when AccessLogTelemetryAction.record_timings(t_req, t_head, t_body, t_final, t_term) then qed
+    when AccessLogTelemetryAction.record_proxy_bytes(req_hdr, req_body, resp_hdr, resp_body) then qed
+    when AccessLogTelemetryAction.emit_proto(h3_req_stream, h3_resp_stream) then qed
+    when AccessLogTelemetryAction.reset then qed
+    end
+  end
+end
+
+proof :protocol_field_isolation do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when AccessLogTelemetryAction.start(proto, capture_mask) then qed
+    when AccessLogTelemetryAction.capture(bit) then qed
+    when AccessLogTelemetryAction.freeze_original(status, hdr) then qed
+    when AccessLogTelemetryAction.rewrite_response(status, hdr) then qed
+    when AccessLogTelemetryAction.record_timings(t_req, t_head, t_body, t_final, t_term) then qed
+    when AccessLogTelemetryAction.record_proxy_bytes(req_hdr, req_body, resp_hdr, resp_body) then qed
+    when AccessLogTelemetryAction.emit_proto(h3_req_stream, h3_resp_stream) then qed
+    when AccessLogTelemetryAction.reset then qed
+    end
+  end
+end
+
+proof :original_frozen_before_rewrite do |s, status, hdr| qed end
+
+proof :phase_timings_monotonic do |s, t_req, t_head, t_body, t_final, t_term| qed end
+
+proof :byte_count_conservation do |s, req_hdr, req_body, resp_hdr, resp_body| qed end
+
+proof :clean_slot_reset do |s| qed end
