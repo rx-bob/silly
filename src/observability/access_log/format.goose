@@ -33,6 +33,7 @@ fn access_log_field_bit(field: AccessLogField) -> i64 {
         V => ACCESS_FIELD_V,
         Duration => ACCESS_FIELD_DURATION,
         Error => ACCESS_FIELD_ERROR,
+        _ => 0,
     };
 }
 
