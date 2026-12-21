@@ -5,6 +5,7 @@ import silly from "../..";
 import .backend_pool;
 import .collect;
 import .expect_policy;
+import .h3_runtime_registry;
 import .http2_policy;
 import .http3_policy;
 import .location_rewrite;

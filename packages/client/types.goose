@@ -105,6 +105,8 @@ struct ClientOptions {
     },
     http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
+    http3: UpstreamHttp3Options = UpstreamHttp3Options {
+    },
     expect: UpstreamExpect = UpstreamExpect.Off,
     expect_timeout_ms: i64 = DEFAULT_EXPECT_TIMEOUT_MS,
 }

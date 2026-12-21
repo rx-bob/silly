@@ -49,6 +49,8 @@ struct ProxyOptions {
     },
     http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
+    http3: UpstreamHttp3Options = UpstreamHttp3Options {
+    },
     expect: UpstreamExpect = UpstreamExpect.Inherit,
     expect_timeout_ms: i64 = -1,
     tunnel: TunnelPolicy = TunnelPolicy.Off,

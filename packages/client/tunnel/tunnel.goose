@@ -3,6 +3,7 @@ namespace silly_client;
 import expect_policy;
 import forward_tokens;
 import http2_policy;
+import http3_policy;
 import proxy_types;
 import request;
 import tunnel.dial;
@@ -100,6 +101,7 @@ fn proxy_tunnel<A>(ctx: silly::Context<A, ProxyTransfer> & ,
         if options.tunnel_io_timeout_ms < 1 || options.tunnel_io_timeout_ms > 2147483647
             || !resolve_override_tls_options(options.tls).ok
             || !resolve_override_http2_options(options.http2).ok
+            || !resolve_override_http3_options(options.http3).ok
             || !valid_expect_timeout(options.expect_timeout_ms, true) {
                 return silly::ResponseError.InvalidLimits;
         }

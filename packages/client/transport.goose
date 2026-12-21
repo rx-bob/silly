@@ -53,6 +53,21 @@ fn start_client(options: ClientOptions = ClientOptions {
             ..
         };
     }
+    let resolved_http3 = resolve_client_http3_options(options.http3);
+    if !resolved_http3.ok {
+        return ClientStartResult {
+            ok: false,
+            error: resolved_http3.error,
+            ..
+        };
+    }
+    if resolved_http3.policy.ratio > 0 && silly_client_http3_supported() <= 0 {
+        return ClientStartResult {
+            ok: false,
+            error: ClientError.Unsupported,
+            ..
+        };
+    }
     if !valid_expect_timeout(options.expect_timeout_ms, false) {
         return ClientStartResult {
             ok: false,
@@ -81,6 +96,13 @@ fn start_client(options: ClientOptions = ClientOptions {
             ClientError.None
         },
     };
+    if result > 0 && resolved_http3.policy.ratio > 0 {
+        h3_start_client(result, resolved_http3.policy, if resolved.policy.verify_peer != UpstreamTlsVerify.Skip {
+            1
+        } else {
+            0
+        }, resolved.policy.ca_file);
+    }
     let logger = options.logger;
     if logger {
         started.client.logger = logger;
@@ -141,6 +163,9 @@ fn claim_outbound(epoch: i64, token: i64, cancel: bool, logger: const quill::Log
 }
 
 fn snapshot(request: ClientRequest) -> ClientSnapshot {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_snapshot(request, false);
+    }
     if request.pool_owned {
         service_pool_selection(request.epoch);
     }
@@ -150,6 +175,9 @@ fn snapshot(request: ClientRequest) -> ClientSnapshot {
 }
 
 fn snapshot(request: ClientRequest, capture_timing: bool) -> ClientSnapshot {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_snapshot(request, capture_timing);
+    }
     if !capture_timing {
         return snapshot(request);
     }
@@ -230,10 +258,16 @@ fn snapshot_result(request: ClientRequest, fields: i64[:], result: i64) -> Clien
 }
 
 fn read(request: ClientRequest, output: u8[:]) -> ClientReadResult {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_read(request, output);
+    }
     return client_read_result(silly_client_read(request.epoch, request.token, output));
 }
 
 fn headers(request: ClientRequest, output: u8[:]) -> ClientReadResult {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_headers(request, output);
+    }
     return client_read_result(silly_client_headers(request.epoch, request.token, output));
 }
 
@@ -254,10 +288,16 @@ fn client_read_result(result: i64) -> ClientReadResult {
 }
 
 fn cancel(request: ClientRequest) -> ClientOperation {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_cancel(request);
+    }
     return client_operation(silly_client_cancel(request.epoch, request.token));
 }
 
 fn release(request: ClientRequest&) -> ClientOperation {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_release(request);
+    }
     var code = silly_client_release(request.epoch, request.token);
     if code == -16 {
         claim_outbound(request.epoch, request.token, false, request.logger, request.has_logger);
@@ -289,6 +329,7 @@ fn drain_wake(client: Client) -> ClientOperation {
 }
 
 fn stop_client(client: Client) -> ClientOperation {
+    h3_stop_client(client.epoch);
     return client_operation(silly_client_stop(client.epoch));
 }
 
@@ -304,6 +345,7 @@ fn finish_client(client: Client&) -> ClientFinishResult {
         ready
     };
     if result == 1 {
+        h3_finish_client(client.epoch);
         client = Client {
         };
     }
@@ -334,6 +376,9 @@ fn abandon(request: ClientRequest&) -> ClientOperation {
             ok: true,
             ..
         };
+    }
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_abandon(request);
     }
     claim_outbound(request.epoch, request.token, true, request.logger, request.has_logger);
     let result = client_operation(silly_client_abandon(request.epoch, request.token));
@@ -368,6 +413,10 @@ fn upstream_tls_stats(client: Client) -> UpstreamTlsStatsResult {
     };
 }
 
+fn register_quic_client_provider(ops: i64) -> i64 {
+    return silly_client_quic_register(ops);
+}
+
 fn upstream_http2_supported() -> bool {
     return silly_client_http2_supported() > 0;
 }
@@ -394,4 +443,8 @@ fn upstream_http2_stats(client: Client) -> UpstreamHttp2StatsResult {
         },
         error: ClientError.None,
     };
+}
+
+fn register_quic_client_provider(ops: i64) -> i64 {
+    return silly_client_quic_register(ops);
 }

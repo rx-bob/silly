@@ -40,6 +40,8 @@ struct RequestOptions {
     },
     http2: UpstreamHttp2Options = UpstreamHttp2Options {
     },
+    http3: UpstreamHttp3Options = UpstreamHttp3Options {
+    },
     expect: UpstreamExpect = UpstreamExpect.Inherit,
     expect_timeout_ms: i64 = -1,
 }
@@ -173,6 +175,19 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
                 ..
             };
         }
+        let resolved_http3 = resolve_override_http3_options(options.http3);
+        if !resolved_http3.ok {
+            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
+                options.correlation
+            } else {
+                ""
+            });
+            return ClientSubmitResult {
+                ok: false,
+                error: resolved_http3.error,
+                ..
+            };
+        }
         if !valid_expect_timeout(options.expect_timeout_ms, true) {
             outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
                 options.correlation
@@ -198,6 +213,47 @@ fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
                 error: error,
                 ..
             };
+        }
+        return submit_http3_or_native(client, url, options, headers, admission, resolved_http3.policy);
+    }
+
+fn url_is_https(url: u8[:]) -> bool {
+    return url.len >= 8 && url[0] == 'h' && url[1] == 't' && url[2] == 't' && url[3] == 'p'
+        && url[4] == 's' && url[5] == ':' && url[6] == '/' && url[7] == '/';
+}
+
+fn url_is_unix(url: u8[:]) -> bool {
+    if url.len < 5 {
+        return false;
+    }
+    for i in 0..(url.len - 4) {
+        if url[i] == 'u' && url[i + 1] == 'n' && url[i + 2] == 'i'
+            && url[i + 3] == 'x' && url[i + 4] == ':' {
+                return true;
+        }
+    }
+    return false;
+}
+
+fn submit_http3_or_native(client: Client, url: u8[:], options: RequestOptions, headers: u8[:],
+    admission: NativeSubmitOptions, policy: UpstreamHttp3Options) -> ClientSubmitResult {
+        let eff_ratio = if policy.ratio >= 0 {
+            policy.ratio
+        } else {
+            h3_client_ratio(client.epoch)
+        };
+        if eff_ratio <= 0 {
+            return submit_native(client, url, options, headers, admission);
+        }
+        let is_https = url_is_https(url);
+        let is_unix = url_is_unix(url);
+        var roll = h3_next_roll(client.epoch);
+        if is_https && !is_unix && !options.proxy_protocol
+            && select_upstream_http3(is_https, is_unix, options.proxy_protocol, eff_ratio, roll) {
+                let h3_res = h3_submit(client, url, options, headers, admission);
+                if h3_res.ok {
+                    return h3_res;
+                }
         }
         return submit_native(client, url, options, headers, admission);
     }
@@ -343,9 +399,15 @@ fn native_submission(client: Client, result: i64, hops: i64, pool: i64) -> Clien
 }
 
 fn write_upload(request: ClientRequest, bytes: u8[:]) -> ClientReadResult {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_write_upload(request, bytes);
+    }
     return client_read_result(silly_client_upload(request.epoch, request.token, bytes));
 }
 
 fn finish_upload(request: ClientRequest) -> ClientOperation {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_finish_upload(request);
+    }
     return client_operation(silly_client_upload_end(request.epoch, request.token));
 }
