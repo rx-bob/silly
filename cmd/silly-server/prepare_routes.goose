@@ -5,6 +5,7 @@ import silly from "../..";
 import std;
 
 import config;
+import access_log.prepare;
 import configuration.types;
 import site;
 
@@ -51,12 +52,20 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
     if router.issue.error != silly::RouteError.None {
         return failing;
     }
+    failing = apply_access_logs(router, config, config.global_access_log_start, config.global_access_log_count);
+    if router.issue.error != silly::RouteError.None {
+        return failing;
+    }
     for index in config.hosts.len {
         let host = config.hosts[index];
         let name = str("site", index);
         router.host(name) {
             scope =>
             failing = apply_header_rewrites(scope, config, host.header_start, host.header_count);
+            if scope.issue.error == silly::RouteError.None {
+                failing = apply_access_logs(scope, config, host.access_log_start,
+                    host.access_log_count);
+            }
             if scope.issue.error == silly::RouteError.None {
                 for path in config.paths[host.path_start..host.path_start + host.path_count] {
                     var actions: Route[..64] = [];
@@ -68,11 +77,15 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
                         }
                         actions.push(path.action_start + index);
                     }
-                    if path.header_count > 0 {
+                    if path.header_count > 0 || path.access_log_count > 0 {
                         scope.scope(path.prefix) {
                             path_scope => {
                                 failing = apply_header_rewrites(path_scope, config,
                                     path.header_start, path.header_count);
+                                if path_scope.issue.error == silly::RouteError.None {
+                                    failing = apply_access_logs(path_scope, config,
+                                        path.access_log_start, path.access_log_count);
+                                }
                                 if path_scope.issue.error == silly::RouteError.None {
                                     path_scope.prefix("", actions, options);
                                 }

@@ -7,6 +7,7 @@ import silly from "../..";
 import os;
 import std;
 
+import access_log.prepare;
 import activation;
 import backends.handler;
 import backends.resources;
@@ -322,6 +323,8 @@ fn spawn_quic_runtime_thread(
     worker_idx: i64,
     prepared: PreparedSite&,
     seed: H3SharedTicketSeed,
+    access_log_registry: i64 = 0,
+    access_sink_ids: i64[256] = [0; 256],
 ) -> i64 {
     let retry_flag = if prepared.http3.retry {
         1
@@ -377,8 +380,8 @@ fn spawn_quic_runtime_thread(
         service_uid: prepared.tickets.service_uid,
         active_migration: prepared.http3.active_migration,
         key_update_packets: prepared.http3.key_update_packets,
-        access_log_registry: 0,
-        access_sink_ids: [0; 256],
+        access_log_registry: access_log_registry,
+        access_sink_ids: access_sink_ids,
         access_plan: 0,
     };
     return thread_spawn(quic_runtime_loop, cfg);
@@ -403,7 +406,8 @@ fn stop_quic_workers(workers: QuicWorkerSlot[:]) {
 }
 
 fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
-    workers: QuicWorkerSlot[..16]&, quic_port: i64&) -> bool {
+    workers: QuicWorkerSlot[..16]&, quic_port: i64&,
+    access_log_registry: i64 = 0, access_sink_ids: i64[256] = [0; 256]) -> bool {
         if !prepared.quic_enabled {
             return true;
         }
@@ -437,7 +441,8 @@ fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
                 stop_quic_workers(workers);
                 return false;
             }
-            slot.thread = spawn_quic_runtime_thread(slot, i, prepared, seed);
+            slot.thread = spawn_quic_runtime_thread(slot, i, prepared, seed,
+                access_log_registry, access_sink_ids);
             workers.push(slot);
         }
         h3_resumption_zero_seed(seed);
@@ -449,12 +454,23 @@ fn start_quic_workers(path: const u8[:], prepared: PreparedSite&,
 
 fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan<Route>,
     activation: SiteActivation&, wake: silly_transport::Descriptor, managed: bool = false) -> bool {
-        var quic_workers: QuicWorkerSlot[..16] = [];
-        var quic_port: i64 = 0;
-        if !start_quic_workers(path, prepared, quic_workers, quic_port) {
+        var access_sink_ids: i64[256] = [0; 256];
+        let access_registry = open_shared_access_log_registry(plan.access_log, access_sink_ids);
+        if access_registry < 0 {
             return false;
         }
-        let options = site_options(prepared, quic_port);
+        defer close_shared_access_log_registry(access_registry);
+        var quic_workers: QuicWorkerSlot[..16] = [];
+        var quic_port: i64 = 0;
+        if !start_quic_workers(path, prepared, quic_workers, quic_port,
+            access_registry, access_sink_ids) {
+            return false;
+        }
+        var options = site_options(prepared, quic_port);
+        if access_registry != 0 {
+            options.access_log_registry = access_registry;
+            options.owned_access_log_registry = false;
+        }
         fn site_media(state: silly::StaticTransfer&) {
             if state.mount.extension_count == 0 {
                 silly::default_static_media(state);
