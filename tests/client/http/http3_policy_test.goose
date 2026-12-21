@@ -1,6 +1,6 @@
 import client from "../../../packages/client";
+import h3 from "../../../packages/client/h3";
 import quill from "../../../vendors/quill";
-import session_pool from "../../../packages/client/h3";
 import silly from "../../../";
 
 fn test_default_resolution() {
@@ -254,6 +254,237 @@ fn test_h3_fallback_gating() {
     assert(!h3_session_pool::h3_fallback_allowed(true, 0, h3_session_pool::H3FallbackReason.PostCommitError));
 }
 
+fn bytes_eq(a: u8[:], b: u8[:]) -> bool {
+    if a.len != b.len {
+        return false;
+    }
+    for i in a.len {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn append_h3_frame(kind: u64, payload: u8[:], out: u8[>..]&) {
+    let kt = http3_wire::encode_varint_bytes(kind);
+    for i in kt.len {
+        out.push(kt[i]);
+    }
+    let kl = http3_wire::encode_varint_bytes(payload.len as u64);
+    for i in kl.len {
+        out.push(kl[i]);
+    }
+    for b in payload {
+        out.push(b);
+    }
+}
+
+fn test_h3_client_control_and_request_encoding() {
+    var ctrl_out: u8[>..] = [];
+    let settings = http3_wire::Http3Settings {
+        qpack_max_table_capacity: 4096,
+        max_field_section_size: 16384,
+        qpack_blocked_streams: 16,
+    };
+    h3_session_pool::h3_encode_client_control_stream(settings, ctrl_out);
+    assert(ctrl_out.len > 2);
+    assert(ctrl_out[0] == 0x00);
+    assert(ctrl_out[1] == 0x04);
+
+    var qenc: u8[>..] = [];
+    h3_session_pool::h3_encode_qpack_stream_header(http3_wire::STREAM_QPACK_ENCODER, qenc);
+    assert(qenc.len == 1 && qenc[0] == 0x02);
+
+    var req_wire: u8[>..] = [];
+    let raw_hdrs = "Host: ignored.example\r\nConnection: keep-alive\r\nTE: trailers\r\nX-Custom-Hdr: Val1\r\nUpgrade: h2c\r\n";
+    assert(h3_session_pool::h3_encode_request_headers("POST", "api.example:443", "/submit", raw_hdrs, req_wire));
+    assert(h3_session_pool::h3_encode_data_frame("hello", req_wire));
+
+    var fdec = http3_wire::frame_decoder_new(16384);
+    let s1 = http3_wire::frame_decoder_step(fdec, req_wire[..]);
+    assert(s1.status == http3_wire::FrameDecodeStatus.Frame);
+    assert(s1.header.kind == http3_wire::FRAME_HEADERS);
+
+    var sec = http3_qpack::qpack_field_section_init(16384);
+    let qst = http3_qpack::decode_qpack_field_section(s1.payload[..], 16384, sec);
+    assert(qst == http3_qpack::QpackStatus.Ok);
+    assert(sec.fields.len == 6);
+    var saw_te = false;
+    var saw_custom = false;
+    for i in sec.fields.len {
+        let f = sec.fields[i];
+        let n = sec.buf[f.name_off..f.name_off + f.name_len];
+        let v = sec.buf[f.value_off..f.value_off + f.value_len];
+        assert(!bytes_eq(n, "host") && !bytes_eq(n, "connection") && !bytes_eq(n, "upgrade"));
+        if bytes_eq(n, "te") {
+            assert(bytes_eq(v, "trailers"));
+            saw_te = true;
+        }
+        if bytes_eq(n, "x-custom-hdr") {
+            assert(bytes_eq(v, "Val1"));
+            saw_custom = true;
+        }
+    }
+    assert(saw_te && saw_custom);
+
+    let s2 = http3_wire::frame_decoder_step(fdec, req_wire[s1.consumed..]);
+    assert(s2.status == http3_wire::FrameDecodeStatus.Frame);
+    assert(s2.header.kind == http3_wire::FRAME_DATA);
+    assert(bytes_eq(s2.payload[..], "hello"));
+}
+
+fn test_h3_response_decoding_103_200_data_trailers() {
+    var wire_resp: u8[>..] = [];
+
+    var q103: u8[..16384] = [];
+    http3_qpack::encode_qpack_prefix(q103);
+    http3_qpack::encode_qpack_literal(":status", "103", q103);
+    http3_qpack::encode_qpack_literal("link", "</style.css>; rel=preload", q103);
+    append_h3_frame(http3_wire::FRAME_HEADERS, q103[..], wire_resp);
+
+    var q200: u8[..16384] = [];
+    http3_qpack::encode_qpack_prefix(q200);
+    http3_qpack::encode_qpack_literal(":status", "200", q200);
+    http3_qpack::encode_qpack_literal("content-type", "text/plain", q200);
+    append_h3_frame(http3_wire::FRAME_HEADERS, q200[..], wire_resp);
+
+    append_h3_frame(http3_wire::FRAME_DATA, "body-chunk", wire_resp);
+
+    var qtr: u8[..16384] = [];
+    http3_qpack::encode_qpack_prefix(qtr);
+    http3_qpack::encode_qpack_literal("x-checksum", "abc123", qtr);
+    append_h3_frame(http3_wire::FRAME_HEADERS, qtr[..], wire_resp);
+
+    var qdec = http3_qpack::QpackDecoder {
+        ..
+    };
+    http3_qpack::qpack_decoder_init(qdec, 0);
+    var qtbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
+    http3_qpack::qpack_table_init(qtbl, 0);
+    var dec = h3_session_pool::h3_resp_decoder_new(0, 16384);
+    var out = h3_session_pool::H3ResponseOutput {
+        ..
+    };
+    assert(h3_session_pool::h3_resp_decoder_feed(dec, qdec, qtbl, wire_resp[..], out));
+    assert(dec.info_count == 1);
+    assert(out.has_final_headers);
+    assert(out.has_trailers);
+    assert(bytes_eq(out.info_headers[..], "HTTP/3 103\r\nlink: </style.css>; rel=preload\r\n\r\n"));
+    assert(bytes_eq(out.final_headers[..], "HTTP/3 200\r\ncontent-type: text/plain\r\n\r\n"));
+    assert(bytes_eq(out.body[..], "body-chunk"));
+    assert(bytes_eq(out.trailers[..], "x-checksum: abc123\r\n"));
+}
+
+fn test_h3_dynamic_qpack_and_peer_uni_streams() {
+    var ctrl = http3_wire::Http3ControlState {
+        ..
+    };
+    var qdec = http3_qpack::QpackDecoder {
+        ..
+    };
+    http3_qpack::qpack_decoder_init(qdec, 4);
+    var qtbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
+    http3_qpack::qpack_table_init(qtbl, 4096);
+    var dec = h3_session_pool::h3_resp_decoder_new(0, 16384);
+
+    // Server QPACK encoder stream (type 0x02): Set Capacity 4096 + Insert Literal ("x-dyn", "ok")
+    var enc_stream: u8[>..] = [];
+    enc_stream.push(0x02);
+    // Set Dynamic Table Capacity = 4096: prefix 5-bit (0x20), 4096 - 31 = 4065 -> 0x3f, 0xe1, 0x1f
+    enc_stream.push(0x3f);
+    enc_stream.push(0xe1);
+    enc_stream.push(0x1f);
+    // Insert With Literal Name (0x40, 5-bit name len = 5 -> 0x45), "x-dyn", val len = 2 -> 0x02, "ok"
+    enc_stream.push(0x45);
+    for b in "x-dyn" {
+        enc_stream.push(b);
+    }
+    enc_stream.push(0x02);
+    for b in "ok" {
+        enc_stream.push(b);
+    }
+
+    var uni_q = h3_session_pool::h3_peer_uni_stream_new(7, 16384);
+    assert(h3_session_pool::h3_peer_uni_stream_feed(uni_q, ctrl, qdec, qtbl, enc_stream[..]));
+
+    // Response using dynamic table index 0 (RIC=1 -> enc_ric=2, delta_base=0, indexed dynamic rel=0 -> 0x80)
+    var qdyn: u8[>..] = [];
+    qdyn.push(0x02); // enc_ric = 2 (RIC = 1)
+    qdyn.push(0x00); // delta_base = 0 (sign=0)
+    qdyn.push(0xd9); // static index 25 (:status: 200) -> 0xc0 | 25 = 0xd9
+    qdyn.push(0x80); // dynamic indexed T=0 rel=0
+
+    var resp_wire: u8[>..] = [];
+    append_h3_frame(http3_wire::FRAME_HEADERS, qdyn[..], resp_wire);
+    var out = h3_session_pool::H3ResponseOutput {
+        ..
+    };
+    assert(h3_session_pool::h3_resp_decoder_feed(dec, qdec, qtbl, resp_wire[..], out));
+    assert(out.has_final_headers);
+    assert(bytes_eq(out.final_headers[..], "HTTP/3 200\r\nx-dyn: ok\r\n\r\n"));
+
+    // Server control stream (type 0x00): SETTINGS then GOAWAY(4)
+    var ctrl_stream: u8[>..] = [];
+    ctrl_stream.push(0x00);
+    let sf = http3_wire::encode_local_settings(8192);
+    for i in sf.len {
+        ctrl_stream.push(sf[i]);
+    }
+    var goaway_payload: u8[>..] = [];
+    goaway_payload.push(0x04);
+    append_h3_frame(http3_wire::FRAME_GOAWAY, goaway_payload[..], ctrl_stream);
+
+    var uni_c = h3_session_pool::h3_peer_uni_stream_new(3, 16384);
+    assert(h3_session_pool::h3_peer_uni_stream_feed(uni_c, ctrl, qdec, qtbl, ctrl_stream[..]));
+    assert(ctrl.settings_received);
+    assert(ctrl.has_goaway && ctrl.last_goaway_id == 4);
+
+    // Duplicate control stream must fail with H3_STREAM_CREATION_ERROR
+    var uni_dup = h3_session_pool::h3_peer_uni_stream_new(11, 16384);
+    var dup_bytes: u8[1] = [0x00];
+    assert(!h3_session_pool::h3_peer_uni_stream_feed(uni_dup, ctrl, qdec, qtbl, dup_bytes[..]));
+    assert(uni_dup.error_code == http3_wire::H3_STREAM_CREATION_ERROR);
+}
+
+fn test_h3_negative_malformed_frames() {
+    var qdec = http3_qpack::QpackDecoder {
+        ..
+    };
+    http3_qpack::qpack_decoder_init(qdec, 0);
+    var qtbl = http3_qpack::QpackDynamicTable {
+        ..
+    };
+    http3_qpack::qpack_table_init(qtbl, 0);
+    // DATA before final HEADERS
+    var dec1 = h3_session_pool::h3_resp_decoder_new(0, 16384);
+    var out1 = h3_session_pool::H3ResponseOutput {
+        ..
+    };
+    var bad_data: u8[>..] = [];
+    append_h3_frame(http3_wire::FRAME_DATA, "early", bad_data);
+    assert(!h3_session_pool::h3_resp_decoder_feed(dec1, qdec, qtbl, bad_data[..], out1));
+    assert(dec1.error_code == http3_wire::H3_FRAME_UNEXPECTED);
+
+    // Uppercase response header name
+    var dec2 = h3_session_pool::h3_resp_decoder_new(0, 16384);
+    var out2 = h3_session_pool::H3ResponseOutput {
+        ..
+    };
+    var qbad: u8[..16384] = [];
+    http3_qpack::encode_qpack_prefix(qbad);
+    http3_qpack::encode_qpack_literal(":status", "200", qbad);
+    http3_qpack::encode_qpack_literal("X-Bad", "1", qbad);
+    var bad_hdr: u8[>..] = [];
+    append_h3_frame(http3_wire::FRAME_HEADERS, qbad[..], bad_hdr);
+    assert(!h3_session_pool::h3_resp_decoder_feed(dec2, qdec, qtbl, bad_hdr[..], out2));
+    assert(dec2.error_code == http3_wire::H3_MESSAGE_ERROR);
+}
+
 fn main() {
     test_default_resolution();
     test_invalid_bounds();
@@ -266,4 +497,8 @@ fn main() {
     test_h3_goaway_draining();
     test_h3_idle_expiry_and_eviction();
     test_h3_fallback_gating();
+    test_h3_client_control_and_request_encoding();
+    test_h3_response_decoding_103_200_data_trailers();
+    test_h3_dynamic_qpack_and_peer_uni_streams();
+    test_h3_negative_malformed_frames();
 }
