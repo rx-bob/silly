@@ -89,6 +89,9 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
     };
     connection.close_after_reply = plan.close;
     connection.head_bytes = wire.len;
+    if !slot.deferred {
+        capture_http1_response_head_telemetry(buffers.hooks, connection, response, wire.len);
+    }
     connection.body_bytes = 0;
     connection.head_sent = 0;
     connection.body_sent = 0;

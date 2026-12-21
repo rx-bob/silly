@@ -193,6 +193,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     }
     var policy_error = ResponseError.None;
     if !identity_deferred(driver, response) {
+        capture_http1_orig_response(buffers.hooks, connection, response);
         policy_error = apply_response_policy(response, connection.response_policy);
         if policy_error == ResponseError.None {
             policy_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
@@ -266,6 +267,7 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         return;
     }
     let minor = wire_options.http_minor;
+    capture_http1_orig_response(buffers.hooks, connection, response);
     if apply_response_policy(response, connection.response_policy) != ResponseError.None {
         build_failure(connection, buffers, options, minor);
         return;

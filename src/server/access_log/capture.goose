@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.http.parser.http_head_types;
+import src.http3.wire.priority;
 import src.observability.access_log.telemetry;
 import src.observability.access_log.types;
 import src.request.headers.header_index;
@@ -187,6 +188,72 @@ fn capture_http1_request_telemetry(hooks: HookState&, connection: Connection&,
         t.request_header_text_bytes = text_bytes;
         t.request_body_bytes = connection.received_bytes;
     }
+    if (mask & ACCESS_CAP_EXT_PRIORITY) != 0 {
+        for h in headers {
+            if h.name.len == 8 && ascii_eq_ci(h.name, "priority") {
+                let pri = http3_wire::h3_parse_priority_field(h.value);
+                var n: i64 = 0;
+                t.h2.extensible_priorities[n] = 'u';
+                n += 1;
+                t.h2.extensible_priorities[n] = '=';
+                n += 1;
+                t.h2.extensible_priorities[n] = ('0' + pri.urgency) as u8;
+                n += 1;
+                if pri.incremental {
+                    t.h2.extensible_priorities[n] = ',';
+                    n += 1;
+                    t.h2.extensible_priorities[n] = ' ';
+                    n += 1;
+                    t.h2.extensible_priorities[n] = 'i';
+                    n += 1;
+                }
+                t.h2.extensible_priorities_bytes = n;
+                break;
+            }
+        }
+    }
+}
+
+fn capture_http1_request_start_timing(hooks: HookState&, connection: Connection&) {
+    if connection.slot < 0 || connection.slot >= hooks.access_telemetry.len {
+        return;
+    }
+    let t .= hooks.access_telemetry[connection.slot];
+    let mask = connection.access_selection.fields;
+    if (mask & ACCESS_CAP_TIMING) != 0 {
+        let now_us = silly_transport::silly_native_access_clock();
+        t.timing.request_us = now_us;
+        if t.timing.accepted_us < 0 {
+            t.timing.accepted_us = now_us;
+        }
+    }
+    if (mask & ACCESS_CAP_TIME_FMT) != 0 {
+        t.timing.wall_us = silly_transport::silly_native_access_wall_us();
+    }
+}
+
+fn capture_http1_head_timing(hooks: HookState&, connection: Connection&) {
+    if connection.slot < 0 || connection.slot >= hooks.access_telemetry.len {
+        return;
+    }
+    if (connection.access_selection.fields & ACCESS_CAP_TIMING) == 0 {
+        return;
+    }
+    let t .= hooks.access_telemetry[connection.slot];
+    let now_us = silly_transport::silly_native_access_clock();
+    t.timing.head_us = if now_us >= t.timing.request_us { now_us } else { t.timing.request_us };
+}
+
+fn capture_http1_body_timing(hooks: HookState&, connection: Connection&) {
+    if connection.slot < 0 || connection.slot >= hooks.access_telemetry.len {
+        return;
+    }
+    if (connection.access_selection.fields & ACCESS_CAP_TIMING) == 0 {
+        return;
+    }
+    let t .= hooks.access_telemetry[connection.slot];
+    let now_us = silly_transport::silly_native_access_clock();
+    t.timing.body_us = if now_us >= t.timing.head_us { now_us } else { t.timing.head_us };
 }
 
 fn capture_http1_completion_telemetry(hooks: HookState&, connection: Connection&) {
@@ -201,5 +268,10 @@ fn capture_http1_completion_telemetry(hooks: HookState&, connection: Connection&
         var stats: i64[1] = [-1];
         t.cc_name_bytes = silly_transport::access_tcp_info(connection.socket.fd, t.cc_name, stats);
         t.delivery_rate = stats[0];
+    }
+    if (t.capture_mask & ACCESS_CAP_TIMING) != 0 {
+        let now_us = silly_transport::silly_native_access_clock();
+        let floor_us = if t.timing.final_us >= 0 { t.timing.final_us } else { t.timing.request_us };
+        t.timing.terminal_us = if now_us >= floor_us { now_us } else { floor_us };
     }
 }

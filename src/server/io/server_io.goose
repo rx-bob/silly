@@ -84,6 +84,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
             }
             reset_slot_access_telemetry(buffers.hooks, connection.slot);
             start_access_capture(connection, driver);
+            capture_http1_request_start_timing(buffers.hooks, connection);
             share_access_timing(connection);
             status_timing_begin(buffers.hooks.status_source, connection.slot, false, connection.generation,
                 connection.request_generation, if connection.timing.len > 0 {
@@ -100,6 +101,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
     snapshot_request(connection, buffers.input[..connection.input_bytes]);
     snapshot_access_line(connection, buffers.input[..connection.input_bytes]);
     if scanned == HeadResult.Complete {
+        capture_http1_head_timing(buffers.hooks, connection);
         if connection.timing.len > 0 {
             connection.timing[0].head_ms = max(connection.turn_ms, connection.timing[0].request_ms);
         }
@@ -231,6 +233,7 @@ fn consume_request_body<D, H, E, O>(connection: Connection&, buffers: Connection
     connection.staged_read += result.consumed;
     connection.request_bytes += result.produced;
     if result.status == BodyStatus.Complete {
+        capture_http1_body_timing(buffers.hooks, connection);
         if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off {
             connection.timing[0].body_ms = max(connection.turn_ms, connection.timing[0].head_ms);
         }
