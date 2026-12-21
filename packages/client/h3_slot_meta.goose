@@ -198,51 +198,66 @@ fn h3_slot_index(token: i64) -> i64 {
     return token & (H3_TOKEN_BIT - 1);
 }
 
-fn h3_save_meta(meta: H3SlotMeta&, client: Client, target_url: const u8[:], options: RequestOptions,
-    headers: const u8[:], admission: NativeSubmitOptions, lease: h3_session_pool::H3PoolLease) {
-        meta = H3SlotMeta {
-            client: client,
-            decoding: options.decoding,
-            body_mode: options.body_mode,
-            body_length: options.body_length,
-            capture_informational: options.capture_informational,
-            proxy_protocol: options.proxy_protocol,
-            tls_verify: options.tls.verify_peer,
-            tls_cache: options.tls.session_cache,
-            http2: options.http2,
-            http3: options.http3,
-            expect: options.expect,
-            expect_timeout_ms: options.expect_timeout_ms,
-            hops: admission.hops,
-            capture_proxy_timing: admission.capture_proxy_timing,
-            pool: admission.pool,
-            lease: lease,
-        };
-        if target_url.len <= 2048 {
-            meta.url.append(target_url);
-        }
-        if options.method.len <= 32 {
-            meta.method.append(options.method);
-        }
-        if headers.len <= 16384 {
-            meta.headers_raw.append(headers);
-        }
-        if options.body.len <= 16384 {
-            meta.body_buf.append(options.body);
-        }
-        if options.tls.ca_file.len <= 512 {
-            meta.ca_file.append(options.tls.ca_file);
-        }
-        if options.correlation.len <= 128 {
-            meta.correlation.append(options.correlation);
-        }
-        if options.proxy_header.len <= 128 {
-            meta.proxy_header.append(options.proxy_header);
-        }
-        if admission.keepalive_timeout_ms > 0 {
-            meta.keepalive_ms = admission.keepalive_timeout_ms;
-        }
+struct H3SaveMetaAdmission {
+    headers: const u8[:] = "",
+    admission: NativeSubmitOptions = NativeSubmitOptions {
+        ..
+    },
+    lease: h3_session_pool::H3PoolLease = h3_session_pool::H3PoolLease {
+        ..
+    },
+}
+
+fn h3_save_meta(
+    meta: H3SlotMeta&,
+    client: Client,
+    target_url: const u8[:],
+    options: RequestOptions,
+    extra: H3SaveMetaAdmission
+) {
+    meta = H3SlotMeta {
+        client: client,
+        decoding: options.decoding,
+        body_mode: options.body_mode,
+        body_length: options.body_length,
+        capture_informational: options.capture_informational,
+        proxy_protocol: options.proxy_protocol,
+        tls_verify: options.tls.verify_peer,
+        tls_cache: options.tls.session_cache,
+        http2: options.http2,
+        http3: options.http3,
+        expect: options.expect,
+        expect_timeout_ms: options.expect_timeout_ms,
+        hops: extra.admission.hops,
+        capture_proxy_timing: extra.admission.capture_proxy_timing,
+        pool: extra.admission.pool,
+        lease: extra.lease,
+    };
+    if target_url.len <= 2048 {
+        meta.url.append(target_url);
     }
+    if options.method.len <= 32 {
+        meta.method.append(options.method);
+    }
+    if extra.headers.len <= 16384 {
+        meta.headers_raw.append(extra.headers);
+    }
+    if options.body.len <= 16384 {
+        meta.body_buf.append(options.body);
+    }
+    if options.tls.ca_file.len <= 512 {
+        meta.ca_file.append(options.tls.ca_file);
+    }
+    if options.correlation.len <= 128 {
+        meta.correlation.append(options.correlation);
+    }
+    if options.proxy_header.len <= 128 {
+        meta.proxy_header.append(options.proxy_header);
+    }
+    if extra.admission.keepalive_timeout_ms > 0 {
+        meta.keepalive_ms = extra.admission.keepalive_timeout_ms;
+    }
+}
 
 fn h3_delegated_request(request: ClientRequest) -> ClientRequest {
     silly_client_quic_lock();
@@ -371,7 +386,8 @@ fn h3_finish_local(request: ClientRequest&) -> ClientOperation {
     let idx = h3_find_client(request.epoch);
     let slot_idx = h3_slot_index(request.token);
     if idx >= 0 && slot_idx >= 0 && slot_idx < H3_MAX_REQUESTS && g_h3_clients[idx].rt.reqs[slot_idx].active {
-        h3_free_slot(idx, slot_idx, g_h3_clients[idx].rt.reqs[slot_idx].decoder.phase == h3_session_pool::H3RespPhase.Done);
+        let phase = g_h3_clients[idx].rt.reqs[slot_idx].decoder.phase;
+        h3_free_slot(idx, slot_idx, phase == h3_session_pool::H3RespPhase.Done);
     }
     silly_client_quic_unlock();
     request = ClientRequest {
@@ -379,5 +395,62 @@ fn h3_finish_local(request: ClientRequest&) -> ClientOperation {
     return ClientOperation {
         ok: true,
         error: ClientError.None
+    };
+}
+
+fn h3_submit_error(error: ClientError) -> ClientSubmitResult {
+    return ClientSubmitResult {
+        ok: false,
+        error: error,
+        ..
+    };
+}
+
+fn trailers_error(error: ClientError) -> ClientTrailers {
+    return ClientTrailers {
+        ok: false,
+        error: error,
+        ..
+    };
+}
+
+fn h3_find_free_request_slot(idx: i64) -> i64 {
+    for i in 0..H3_MAX_REQUESTS {
+        if !g_h3_clients[idx].rt.reqs[i].active {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn h3_snapshot_from_slot(r: h3_session_pool::H3RequestSlot) -> ClientSnapshot {
+    let failed = r.decoder.phase == h3_session_pool::H3RespPhase.Failed;
+    let done = r.decoder.phase == h3_session_pool::H3RespPhase.Done;
+    return ClientSnapshot {
+        ok: !failed,
+        status: if failed {
+            ClientStatus.Failed
+        } else if done {
+            ClientStatus.Complete
+        } else {
+            ClientStatus.Active
+        },
+        error: if failed {
+            ClientError.Protocol
+        } else {
+            ClientError.None
+        },
+        phase: if done {
+            ClientPhase.Complete
+        } else if r.headers_ready {
+            ClientPhase.Body
+        } else {
+            ClientPhase.Response
+        },
+        status_code: r.status as i32,
+        received_bytes: r.resp_body.len,
+        informational_pending: r.info_pending_count,
+        http_version: ClientHttpVersion.Http3,
+        ..
     };
 }

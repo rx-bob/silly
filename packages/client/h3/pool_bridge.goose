@@ -54,6 +54,49 @@ fn h3_parse_u16(s: const u8[:]) -> i64 {
     return -1;
 }
 
+fn h3_parse_authority(auth: const u8[:], out: H3ResolvedTarget&) -> bool {
+    var colon: i64 = -1;
+    if auth[0] == '[' {
+        var rb: i64 = -1;
+        for i in 1..auth.len {
+            if auth[i] == ']' {
+                rb = i;
+                break;
+            }
+        }
+        if rb <= 1 || rb - 1 > 256 {
+            return false;
+        }
+        out.host.append(auth[1..rb]);
+        if rb + 1 < auth.len && auth[rb + 1] == ':' {
+            colon = rb + 1;
+        }
+    } else {
+        for i in 0..auth.len {
+            if auth[i] == ':' {
+                colon = i;
+                break;
+            }
+        }
+        var hlen = auth.len;
+        if colon >= 0 {
+            hlen = colon;
+        }
+        if hlen == 0 || hlen > 256 {
+            return false;
+        }
+        out.host.append(auth[..hlen]);
+    }
+    if colon >= 0 {
+        let p = h3_parse_u16(auth[colon + 1..]);
+        if p < 0 {
+            return false;
+        }
+        out.port = p;
+    }
+    return true;
+}
+
 fn h3_parse_target(url: const u8[:]) -> H3ResolvedTarget {
     var out = H3ResolvedTarget {
     };
@@ -78,44 +121,8 @@ fn h3_parse_target(url: const u8[:]) -> H3ResolvedTarget {
     } else {
         out.path.append("/");
     }
-    var colon: i64 = -1;
-    if auth[0] == '[' {
-        var rb: i64 = -1;
-        for i in 1..auth.len {
-            if auth[i] == ']' {
-                rb = i;
-                break;
-            }
-        }
-        if rb <= 1 || rb - 1 > 256 {
-            return out;
-        }
-        out.host.append(auth[1..rb]);
-        if rb + 1 < auth.len && auth[rb + 1] == ':' {
-            colon = rb + 1;
-        }
-    } else {
-        for i in 0..auth.len {
-            if auth[i] == ':' {
-                colon = i;
-                break;
-            }
-        }
-        var hlen = auth.len;
-        if colon >= 0 {
-            hlen = colon;
-        }
-        if hlen == 0 || hlen > 256 {
-            return out;
-        }
-        out.host.append(auth[..hlen]);
-    }
-    if colon >= 0 {
-        let p = h3_parse_u16(auth[colon + 1..]);
-        if p < 0 {
-            return out;
-        }
-        out.port = p;
+    if !h3_parse_authority(auth, out) {
+        return out;
     }
     let plan = silly_transport::resolve_endpoints(out.host, out.port as i32, true);
     if !plan.ready || plan.endpoints.len == 0 {
@@ -312,50 +319,61 @@ fn h3_find_or_alloc_uni(rt: H3Runtime&, sess_id: i64, sid: u64) -> i64 {
     return -1;
 }
 
-fn h3_open_session(rt: H3Runtime&, sess_id: i64, target: H3ResolvedTarget,
-    verify_peer: i64, ca_file: const u8[:], ecn: bool, now_ms: i64) -> bool {
-        if rt.sess_fds[sess_id] >= 0 {
-            h3_close_session(rt, sess_id);
-        }
-        let eng = h3_get_engine(rt, verify_peer, ca_file);
-        if eng <= 0 {
-            return false;
-        }
-        let ecn_flag: i64 = if ecn {
-            1
-        } else {
-            0
-        };
-        let fd = silly_client_quic_udp_open_client(target.peer20, ecn_flag);
-        if fd < 0 {
-            return false;
-        }
-        var local20: u8[20] = [0; 20];
-        local20[0] = target.peer20[0];
-        var conn_meta: i64[1] = [ecn_flag];
-        let conn_id = silly_client_quic_conn_open(eng, target.host[..], target.peer20, local20, conn_meta);
-        if conn_id < 0 {
-            let _ = silly_client_quic_udp_close(fd);
-            return false;
-        }
-        rt.table.slots[sess_id].state = H3SessionState.Connecting;
-        rt.sess_engines[sess_id] = eng;
-        rt.sess_conns[sess_id] = conn_id;
-        rt.sess_fds[sess_id] = fd;
-        rt.sess_last_ecn[sess_id] = 0;
-        rt.sess_created_ms[sess_id] = now_ms;
-        let base = sess_id * 20;
-        for i in 0..20 {
-            rt.sess_peer20[base + i] = target.peer20[i];
-        }
-        rt.sess_ctrl[sess_id] = http3_wire::Http3ControlState {
-        };
-        for k in 0..3 {
-            rt.sess_uni[sess_id * 3 + k] = h3_peer_uni_stream_new(0, 65536);
-        }
-        rt.stats.sessions_opened += 1;
-        return true;
+struct H3OpenSessionParams {
+    verify_peer: i64 = 1,
+    ca_file: const u8[:] = "",
+    ecn: bool = false,
+    now_ms: i64 = 0,
+}
+
+fn h3_open_session(
+    rt: H3Runtime&,
+    sess_id: i64,
+    target: H3ResolvedTarget,
+    params: H3OpenSessionParams
+) -> bool {
+    if rt.sess_fds[sess_id] >= 0 {
+        h3_close_session(rt, sess_id);
     }
+    let eng = h3_get_engine(rt, params.verify_peer, params.ca_file);
+    if eng <= 0 {
+        return false;
+    }
+    let ecn_flag: i64 = if params.ecn {
+        1
+    } else {
+        0
+    };
+    let fd = silly_client_quic_udp_open_client(target.peer20, ecn_flag);
+    if fd < 0 {
+        return false;
+    }
+    var local20: u8[20] = [0; 20];
+    local20[0] = target.peer20[0];
+    var conn_meta: i64[1] = [ecn_flag];
+    let conn_id = silly_client_quic_conn_open(eng, target.host[..], target.peer20, local20, conn_meta);
+    if conn_id < 0 {
+        let _ = silly_client_quic_udp_close(fd);
+        return false;
+    }
+    rt.table.slots[sess_id].state = H3SessionState.Connecting;
+    rt.sess_engines[sess_id] = eng;
+    rt.sess_conns[sess_id] = conn_id;
+    rt.sess_fds[sess_id] = fd;
+    rt.sess_last_ecn[sess_id] = 0;
+    rt.sess_created_ms[sess_id] = params.now_ms;
+    let base = sess_id * 20;
+    for i in 0..20 {
+        rt.sess_peer20[base + i] = target.peer20[i];
+    }
+    rt.sess_ctrl[sess_id] = http3_wire::Http3ControlState {
+    };
+    for k in 0..3 {
+        rt.sess_uni[sess_id * 3 + k] = h3_peer_uni_stream_new(0, 65536);
+    }
+    rt.stats.sessions_opened += 1;
+    return true;
+}
 
 fn h3_join_pool_url(target_url: u8[..2048]&, url: const u8[:]) {
     if url.len > 0 && target_url.len + url.len + 1 <= 2048 {

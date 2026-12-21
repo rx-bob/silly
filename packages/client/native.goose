@@ -102,7 +102,7 @@ extern fn silly_client_quic_conn_open(eng: i64, sni_host: const u8[:], peer20: c
     local20: const u8[:], meta_i64: i64[:]) -> i64;
 
 extern fn silly_client_quic_conn_recv(eng: i64, conn_id: i64, pkt: const u8[:],
-    peer20: const u8[:], local20: const u8[:], ecn: i64, ecn_enabled: i64) -> i64;
+    peer20: const u8[:], local20: const u8[:], ecn_meta: i64[:]) -> i64;
 
 extern fn silly_client_quic_conn_write_pkt(eng: i64, conn_id: i64, out_pkt: u8[:],
     out_meta: i64[:]) -> i64;
@@ -111,8 +111,8 @@ extern fn silly_client_quic_open_bidi_stream(eng: i64, conn_id: i64) -> i64;
 
 extern fn silly_client_quic_open_uni_stream(eng: i64, conn_id: i64) -> i64;
 
-extern fn silly_client_quic_write_stream(eng: i64, conn_id: i64, stream_id: i64,
-    data: const u8[:], fin: i64, out_pkt: u8[:], out_meta: i64[:]) -> i64;
+extern fn silly_client_quic_write_stream(eng: i64, conn_id: i64, data: const u8[:],
+    out_pkt: u8[:], stream_meta: i64[:], out_meta: i64[:]) -> i64;
 
 extern fn silly_client_quic_shutdown_stream(eng: i64, conn_id: i64, stream_id: i64,
     app_err: i64) -> i64;

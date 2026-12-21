@@ -133,86 +133,56 @@ fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
         });
     }
 
+fn reject_submit_hop(
+    client: Client,
+    hops: i64,
+    correlation: u8[:],
+    error: ClientError
+) -> ClientSubmitResult {
+    let safe_corr = if correlation.len <= 128 {
+        correlation
+    } else {
+        ""
+    };
+    let code = if error == ClientError.Limit {
+        10
+    } else {
+        1
+    };
+    outbound_failure(client, code, hops, safe_corr);
+    return ClientSubmitResult {
+        ok: false,
+        error: error,
+        ..
+    };
+}
+
 fn submit_request_hop(client: Client, url: u8[:], options: RequestOptions,
     admission: NativeSubmitOptions) -> ClientSubmitResult {
         let hops = admission.hops;
         if options.method.len > 32 || !request_token(options.method) || options.body_length < - 1
             || options.correlation.len > 128 {
-                outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
-                    options.correlation
-                } else {
-                    ""
-                });
-                return ClientSubmitResult {
-                    ok: false,
-                    error: ClientError.Invalid,
-                    ..
-                };
+                return reject_submit_hop(client, hops, options.correlation, ClientError.Invalid);
         }
         let resolved_tls = resolve_override_tls_options(options.tls);
         if !resolved_tls.ok {
-            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
-                options.correlation
-            } else {
-                ""
-            });
-            return ClientSubmitResult {
-                ok: false,
-                error: resolved_tls.error,
-                ..
-            };
+            return reject_submit_hop(client, hops, options.correlation, resolved_tls.error);
         }
         let resolved_http2 = resolve_override_http2_options(options.http2);
         if !resolved_http2.ok {
-            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
-                options.correlation
-            } else {
-                ""
-            });
-            return ClientSubmitResult {
-                ok: false,
-                error: resolved_http2.error,
-                ..
-            };
+            return reject_submit_hop(client, hops, options.correlation, resolved_http2.error);
         }
         let resolved_http3 = resolve_override_http3_options(options.http3);
         if !resolved_http3.ok {
-            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
-                options.correlation
-            } else {
-                ""
-            });
-            return ClientSubmitResult {
-                ok: false,
-                error: resolved_http3.error,
-                ..
-            };
+            return reject_submit_hop(client, hops, options.correlation, resolved_http3.error);
         }
         if !valid_expect_timeout(options.expect_timeout_ms, true) {
-            outbound_failure(client, 1, hops, if options.correlation.len <= 128 {
-                options.correlation
-            } else {
-                ""
-            });
-            return ClientSubmitResult {
-                ok: false,
-                error: ClientError.Invalid,
-                ..
-            };
+            return reject_submit_hop(client, hops, options.correlation, ClientError.Invalid);
         }
         var headers: u8[>..] = [];
         let error = request_headers(headers, options);
         if error != ClientError.None {
-            outbound_failure(client, if error == ClientError.Limit {
-                10
-            } else {
-                1
-            }, hops, options.correlation);
-            return ClientSubmitResult {
-                ok: false,
-                error: error,
-                ..
-            };
+            return reject_submit_hop(client, hops, options.correlation, error);
         }
         return submit_http3_or_native(client, url, options, headers, admission, resolved_http3.policy);
     }

@@ -154,21 +154,18 @@ void silly_quic_apply_transport_params(const QuicEngine *eng, ngtcp2_transport_p
 void silly_quic_setup_conn_resumption(QuicEngine *eng, QuicConn *qc);
 int64_t silly_quic_engine_set_resumption_policy(int64_t handle, int64_t enabled,
     int64_t allow_early_data, int64_t max_tickets, int64_t lifetime_s);
-int64_t silly_quic_engine_set_ticket_keys(int64_t handle, QuicConstBytes keys_bytes,
-    int64_t key_count, QuicConstBytes scope_digest);
+int64_t silly_quic_engine_set_ticket_keys(
+    int64_t handle, QuicConstBytes keys_bytes, int64_t key_count, QuicConstBytes scope_digest);
 int silly_quic_sockaddr_eq(const struct sockaddr *a, const struct sockaddr *b);
-size_t silly_quic_path_amp_clamp(
-    const QuicConn *qc, const struct sockaddr *dest_peer, size_t len);
-int silly_quic_begin_path_validation_cb(ngtcp2_conn *conn, uint32_t flags,
-    const ngtcp2_path *path, const ngtcp2_path *fallback_path, void *user_data);
+size_t silly_quic_path_amp_clamp(const QuicConn *qc, const struct sockaddr *dest_peer, size_t len);
+int silly_quic_begin_path_validation_cb(ngtcp2_conn *conn, uint32_t flags, const ngtcp2_path *path,
+    const ngtcp2_path *fallback_path, void *user_data);
 int silly_quic_path_validation_cb(ngtcp2_conn *conn, uint32_t flags, const ngtcp2_path *path,
     const ngtcp2_path *old_path, ngtcp2_path_validation_result res, void *user_data);
-int silly_quic_remove_connection_id_cb(
-    ngtcp2_conn *conn, const ngtcp2_cid *cid, void *user_data);
+int silly_quic_remove_connection_id_cb(ngtcp2_conn *conn, const ngtcp2_cid *cid, void *user_data);
 int silly_quic_update_key_cb(ngtcp2_conn *conn, uint8_t *rx_secret, uint8_t *tx_secret,
-    ngtcp2_crypto_aead_ctx *rx_aead_ctx, uint8_t *rx_iv,
-    ngtcp2_crypto_aead_ctx *tx_aead_ctx, uint8_t *tx_iv,
-    const uint8_t *current_rx_secret, const uint8_t *current_tx_secret,
+    ngtcp2_crypto_aead_ctx *rx_aead_ctx, uint8_t *rx_iv, ngtcp2_crypto_aead_ctx *tx_aead_ctx,
+    uint8_t *tx_iv, const uint8_t *current_rx_secret, const uint8_t *current_tx_secret,
     size_t secretlen, void *user_data);
 
 static inline size_t silly_quic_amp_clamp(const QuicConn *qc, size_t len) {
@@ -188,30 +185,52 @@ typedef struct {
     void (*engine_free)(int64_t eng);
     int64_t (*conn_open)(int64_t eng, QuicConstBytes sni_host, QuicConstBytes peer20,
         QuicConstBytes local20, QuicI64Slice meta_i64);
-    int64_t (*conn_recv)(int64_t eng, int64_t conn_id, QuicConstBytes pkt,
-        QuicConstBytes peer20, QuicConstBytes local20, int64_t ecn, int64_t ecn_enabled);
+    int64_t (*conn_recv)(int64_t eng, int64_t conn_id, QuicConstBytes pkt, QuicConstBytes peer20,
+        QuicConstBytes local20, int64_t ecn, int64_t ecn_enabled);
     int64_t (*conn_write_pkt)(
         int64_t eng, int64_t conn_id, QuicBytes out_pkt, QuicI64Slice out_meta);
     int64_t (*open_bidi_stream)(int64_t eng, int64_t conn_id);
     int64_t (*open_uni_stream)(int64_t eng, int64_t conn_id);
-    int64_t (*write_stream)(int64_t eng, int64_t conn_id, int64_t stream_id,
-        QuicConstBytes data, int64_t fin, QuicBytes out_pkt, QuicI64Slice out_meta);
+    int64_t (*write_stream)(int64_t eng, int64_t conn_id, int64_t stream_id, QuicConstBytes data,
+        int64_t fin, QuicBytes out_pkt, QuicI64Slice out_meta);
     int64_t (*shutdown_stream)(int64_t eng, int64_t conn_id, int64_t stream_id, int64_t app_err);
     int64_t (*close_conn)(int64_t eng, int64_t conn_id, int64_t app_err, QuicBytes out_pkt);
     int64_t (*handle_expiry)(int64_t eng);
     int64_t (*poll_event)(int64_t eng, QuicI64Slice meta_i64, QuicBytes out_data);
     int64_t (*udp_open_client)(QuicConstBytes peer_addr20, int64_t ecn_enabled);
-    int64_t (*udp_recv_ecn)(int64_t fd, QuicBytes buf, QuicBytes peer20, QuicBytes local20, QuicI64Slice out_ecn);
-    int64_t (*udp_send_ecn)(int64_t fd, QuicConstBytes buf, QuicConstBytes peer20, int64_t ecn, QuicI64Slice last_ecn_io);
+    int64_t (*udp_recv_ecn)(
+        int64_t fd, QuicBytes buf, QuicBytes peer20, QuicBytes local20, QuicI64Slice out_ecn);
+    int64_t (*udp_send_ecn)(int64_t fd, QuicConstBytes buf, QuicConstBytes peer20, int64_t ecn,
+        QuicI64Slice last_ecn_io);
     int64_t (*udp_close)(int64_t fd);
 } SillyQuicClientOps;
+
+typedef struct {
+    QuicEngine base;
+    int verify_peer;
+} QuicClientEngine;
+
+int64_t silly_quic_client_conn_recv(int64_t handle, int64_t conn_id, QuicConstBytes pkt,
+    QuicConstBytes peer20, QuicConstBytes local20, int64_t ecn, int64_t ecn_enabled);
+int64_t silly_quic_client_conn_write_pkt(
+    int64_t handle, int64_t conn_id, QuicBytes out_pkt, QuicI64Slice out_meta);
+int64_t silly_quic_client_open_bidi_stream(int64_t handle, int64_t conn_id);
+int64_t silly_quic_client_open_uni_stream(int64_t handle, int64_t conn_id);
+int64_t silly_quic_client_write_stream(int64_t handle, int64_t conn_id, int64_t stream_id,
+    QuicConstBytes data, int64_t fin, QuicBytes out_pkt, QuicI64Slice out_meta);
+int64_t silly_quic_client_shutdown_stream(
+    int64_t handle, int64_t conn_id, int64_t stream_id, int64_t app_err);
+int64_t silly_quic_client_close_conn(
+    int64_t handle, int64_t conn_id, int64_t app_err, QuicBytes out_pkt);
+int64_t silly_quic_client_handle_expiry(int64_t handle);
+int64_t silly_quic_client_poll_event(int64_t handle, QuicI64Slice meta_i64, QuicBytes out_data);
 
 int64_t silly_quic_udp_close(int64_t fd);
 
 int64_t silly_quic_udp_open_client(QuicConstBytes peer_addr20, int64_t ecn_enabled);
-int64_t silly_quic_udp_recv_ecn(int64_t fd, QuicBytes buf, QuicBytes peer20,
-    QuicBytes local20, QuicI64Slice out_ecn);
-int64_t silly_quic_udp_send_ecn(int64_t fd, QuicConstBytes buf, QuicConstBytes peer20,
-    int64_t ecn, QuicI64Slice last_ecn_io);
+int64_t silly_quic_udp_recv_ecn(
+    int64_t fd, QuicBytes buf, QuicBytes peer20, QuicBytes local20, QuicI64Slice out_ecn);
+int64_t silly_quic_udp_send_ecn(
+    int64_t fd, QuicConstBytes buf, QuicConstBytes peer20, int64_t ecn, QuicI64Slice last_ecn_io);
 
 #endif

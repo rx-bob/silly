@@ -35,45 +35,33 @@ fn start_client_native(options: ClientOptions, tls_fields: i64[:], h2_fields: i6
         return silly_client_start(fields, ca_file);
     }
 
+fn start_client_error(error: ClientError) -> ClientStartResult {
+    return ClientStartResult {
+        ok: false,
+        error: error,
+        ..
+    };
+}
+
 fn start_client(options: ClientOptions = ClientOptions {
 }) -> ClientStartResult {
     let resolved = resolve_client_tls_options(options);
     if !resolved.ok {
-        return ClientStartResult {
-            ok: false,
-            error: resolved.error,
-            ..
-        };
+        return start_client_error(resolved.error);
     }
     let resolved_http2 = resolve_client_http2_options(options.http2);
     if !resolved_http2.ok {
-        return ClientStartResult {
-            ok: false,
-            error: resolved_http2.error,
-            ..
-        };
+        return start_client_error(resolved_http2.error);
     }
     let resolved_http3 = resolve_client_http3_options(options.http3);
     if !resolved_http3.ok {
-        return ClientStartResult {
-            ok: false,
-            error: resolved_http3.error,
-            ..
-        };
+        return start_client_error(resolved_http3.error);
     }
     if resolved_http3.policy.ratio > 0 && silly_client_http3_supported() <= 0 {
-        return ClientStartResult {
-            ok: false,
-            error: ClientError.Unsupported,
-            ..
-        };
+        return start_client_error(ClientError.Unsupported);
     }
     if !valid_expect_timeout(options.expect_timeout_ms, false) {
-        return ClientStartResult {
-            ok: false,
-            error: ClientError.Invalid,
-            ..
-        };
+        return start_client_error(ClientError.Invalid);
     }
     let resolved_expect = resolve_client_expect(options.expect);
     let tls_fields = pack_upstream_tls_fields(resolved.policy);
@@ -97,11 +85,12 @@ fn start_client(options: ClientOptions = ClientOptions {
         },
     };
     if result > 0 {
-        h3_start_client(result, resolved_http3.policy, if resolved.policy.verify_peer != UpstreamTlsVerify.Skip {
+        let verify = if resolved.policy.verify_peer != UpstreamTlsVerify.Skip {
             1
         } else {
             0
-        }, resolved.policy.ca_file);
+        };
+        h3_start_client(result, resolved_http3.policy, verify, resolved.policy.ca_file);
     }
     let logger = options.logger;
     if logger {

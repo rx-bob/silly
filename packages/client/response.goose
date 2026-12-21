@@ -1,7 +1,9 @@
 namespace silly_client;
 
 import silly from "../..";
+
 import std;
+
 import .decoding;
 import .errors;
 import .forward_tokens;
@@ -109,7 +111,12 @@ recursive fn response(request: ClientRequest) -> ClientResponse {
 }
 
 fn response_error(error: ClientError, informational_pending: i64 = 0) -> ClientResponse {
-    return ClientResponse { ok: false, error: error, informational_pending: informational_pending, .. };
+    return ClientResponse {
+        ok: false,
+        error: error,
+        informational_pending: informational_pending,
+        ..
+    };
 }
 
 fn response_header_value(value: u8[:]) -> bool {
@@ -273,7 +280,8 @@ fn get_header(head: ClientResponse&, name: u8[:]) -> HeaderValue {
             };
         }
     }
-    return HeaderValue {};
+    return HeaderValue {
+    };
 }
 
 fn parse_client_trailers(raw: u8[:]) -> ClientTrailers {
@@ -388,11 +396,7 @@ fn filter_client_trailers(parsed: ClientTrailers, request: ClientRequest) -> Cli
     }
     let nominated = connection_tokens(fields);
     if nominated.error != ClientError.None {
-        return ClientTrailers {
-            ok: false,
-            error: nominated.error,
-            ..
-        };
+        return trailers_error(nominated.error);
     }
     var filtered = ClientTrailers {
         ready: true,
@@ -421,11 +425,7 @@ recursive fn trailers(request: ClientRequest) -> ClientTrailers {
     }
     let status = silly_client_trailer_status(request.epoch, request.token);
     if status < 0 {
-        return ClientTrailers {
-            ok: false,
-            error: client_error(-status),
-            ..
-        };
+        return trailers_error(client_error(-status));
     }
     if status == 0 {
         return ClientTrailers {
@@ -435,11 +435,7 @@ recursive fn trailers(request: ClientRequest) -> ClientTrailers {
     var raw: u8[16384] = [0; 16384];
     let copied = silly_client_trailers(request.epoch, request.token, raw);
     if copied < 0 {
-        return ClientTrailers {
-            ok: false,
-            error: client_error(-copied),
-            ..
-        };
+        return trailers_error(client_error(-copied));
     }
     return filter_client_trailers(parse_client_trailers(raw[..copied]), request);
 }
@@ -464,7 +460,8 @@ fn get_trailer(head: ClientTrailers&, name: u8[:]) -> HeaderValue {
             };
         }
     }
-    return HeaderValue {};
+    return HeaderValue {
+    };
 }
 
 fn content_type(head: ClientResponse&) -> HeaderValue {
@@ -481,13 +478,15 @@ recursive fn take_informational(request: ClientRequest) -> ClientResponse {
         return response_error(client_error(-copied));
     }
     if copied == 0 {
-        return ClientResponse {};
+        return ClientResponse {
+        };
     }
     let end = find(raw[..copied], "\r\n");
-    if end < 10 {
-        return response_error(ClientError.Protocol);
-    }
-    let status = parse_status_line_code(raw[..end]);
+    let status = if end >= 10 {
+        parse_status_line_code(raw[..end])
+    } else {
+        -1
+    };
     if status < 100 {
         return response_error(ClientError.Protocol);
     }

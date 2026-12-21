@@ -1,2 +1,2 @@
-c_sources = ["native/quic_udp.c", "native/quic_engine.c", "native/quic_conn.c", "native/quic_retry.c", "native/quic_flow.c", "native/quic_resumption.c", "native/quic_migration.c", "native/quic_client.c"];
+c_sources = ["native/quic_udp.c", "native/quic_engine.c", "native/quic_conn.c", "native/quic_retry.c", "native/quic_flow.c", "native/quic_resumption.c", "native/quic_migration.c", "native/quic_client.c", "native/quic_client_ops.c"];
 c_libs = ["ngtcp2", "ngtcp2_crypto_ossl", "ssl", "crypto"];

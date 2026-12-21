@@ -219,7 +219,12 @@ fn append_status_line(status: i64, out: u8[>..]&) {
     append_bytes(out, "\r\n");
 }
 
-fn validate_and_serialize_headers(sec: http3_qpack::QpackFieldSection&, is_trailers: bool, out_status: i64&, out: u8[>..]&) -> bool {
+fn validate_and_serialize_headers(
+    sec: http3_qpack::QpackFieldSection&,
+    is_trailers: bool,
+    out_status: i64&,
+    out: u8[>..]&
+) -> bool {
     var status: i64 = -1;
     for i in sec.fields.len {
         let f = sec.fields[i];
@@ -436,7 +441,9 @@ fn h3_peer_uni_stream_feed(
     }
     if s.stream_type == http3_wire::STREAM_QPACK_ENCODER {
         var dec_instr_out: u8[>..] = [];
-        if http3_qpack::qpack_decoder_feed_encoder_stream(qpack_dec, qpack_tbl, rem, dec_instr_out) != http3_qpack::QpackStatus.Ok {
+        let qst = http3_qpack::qpack_decoder_feed_encoder_stream(
+            qpack_dec, qpack_tbl, rem, dec_instr_out);
+        if qst != http3_qpack::QpackStatus.Ok {
             return uni_fail(s, QPACK_ENCODER_STREAM_ERROR);
         }
     }

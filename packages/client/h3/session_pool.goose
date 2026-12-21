@@ -215,6 +215,82 @@ fn h3_session_expire_idle(var table: H3SessionTable, now_ms: i64) -> H3ExpireRes
     };
 }
 
+fn h3_session_try_reuse(
+    var table: H3SessionTable,
+    slot_id: i64,
+    req_max_streams: i64,
+) -> H3AcquireResult {
+    let st: H3SessionState = table.slots[slot_id].state;
+    if st != H3SessionState.Ready && st != H3SessionState.Connecting {
+        return H3AcquireResult {
+            ok: false,
+            slot_id: -1,
+            reused: false,
+            overflowed: false,
+            table: table,
+        };
+    }
+    let eff_cap: i64 = h3_effective_stream_cap(
+        req_max_streams,
+        table.slots[slot_id].sess_max_streams,
+        table.slots[slot_id].peer_max_bidi,
+    );
+    if table.slots[slot_id].active_streams >= eff_cap {
+        return H3AcquireResult {
+            ok: false,
+            slot_id: -1,
+            reused: false,
+            overflowed: false,
+            table: table,
+        };
+    }
+    if table.slots[slot_id].active_streams > 0 {
+        table.streams_multiplexed += 1;
+    }
+    table.slots[slot_id].active_streams += 1;
+    table.slots[slot_id].idle_released_ms = -1;
+    table.slots[slot_id].idle_expires_ms = -1;
+    return H3AcquireResult {
+        ok: true,
+        slot_id: slot_id,
+        reused: true,
+        overflowed: false,
+        table: table,
+    };
+}
+
+fn h3_session_create_slot(
+    var table: H3SessionTable,
+    target_idx: i64,
+    key: H3PartitionKey,
+    req_max_streams: i64,
+    forbid_idle: bool,
+    matched_blocked: bool,
+) -> H3AcquireResult {
+    table.slots[target_idx] = H3SessionSlot {
+        state: H3SessionState.Ready,
+        key: key,
+        active_streams: 1,
+        sess_max_streams: req_max_streams,
+        peer_max_bidi: req_max_streams,
+        goaway_stream_id: -1,
+        forbid_idle: forbid_idle,
+        idle_released_ms: -1,
+        idle_expires_ms: -1,
+    };
+    table.sessions_created += 1;
+    if matched_blocked {
+        table.session_overflows += 1;
+    }
+    return H3AcquireResult {
+        ok: true,
+        slot_id: target_idx,
+        reused: false,
+        overflowed: matched_blocked,
+        table: table,
+    };
+}
+
 fn h3_session_acquire(
     var table: H3SessionTable,
     key: H3PartitionKey,
@@ -249,29 +325,11 @@ fn h3_session_acquire(
             }
         }
         if h3_partition_key_eq(table.slots[i].key, key) {
-            let st: H3SessionState = table.slots[i].state;
-            if st == H3SessionState.Ready || st == H3SessionState.Connecting {
-                let eff_cap: i64 = h3_effective_stream_cap(
-                    req_max_streams,
-                    table.slots[i].sess_max_streams,
-                    table.slots[i].peer_max_bidi,
-                );
-                if table.slots[i].active_streams < eff_cap {
-                    if table.slots[i].active_streams > 0 {
-                        table.streams_multiplexed += 1;
-                    }
-                    table.slots[i].active_streams += 1;
-                    table.slots[i].idle_released_ms = -1;
-                    table.slots[i].idle_expires_ms = -1;
-                    return H3AcquireResult {
-                        ok: true,
-                        slot_id: i,
-                        reused: true,
-                        overflowed: false,
-                        table: table,
-                    };
-                }
+            let reused = h3_session_try_reuse(table, i, req_max_streams);
+            if reused.ok {
+                return reused;
             }
+            table = reused.table;
             matched_blocked = true;
         }
     }
@@ -292,28 +350,7 @@ fn h3_session_acquire(
         };
     }
 
-    table.slots[target_idx] = H3SessionSlot {
-        state: H3SessionState.Ready,
-        key: key,
-        active_streams: 1,
-        sess_max_streams: req_max_streams,
-        peer_max_bidi: req_max_streams,
-        goaway_stream_id: -1,
-        forbid_idle: forbid_idle,
-        idle_released_ms: -1,
-        idle_expires_ms: -1,
-    };
-    table.sessions_created += 1;
-    if matched_blocked {
-        table.session_overflows += 1;
-    }
-    return H3AcquireResult {
-        ok: true,
-        slot_id: target_idx,
-        reused: false,
-        overflowed: matched_blocked,
-        table: table,
-    };
+    return h3_session_create_slot(table, target_idx, key, req_max_streams, forbid_idle, matched_blocked);
 }
 
 fn h3_session_on_goaway(var table: H3SessionTable, slot_id: i64, goaway_stream_id: i64) -> H3GoawayResult {
@@ -355,8 +392,12 @@ fn h3_session_release(
     }
     if table.slots[slot_id].active_streams == 0 {
         let st: H3SessionState = table.slots[slot_id].state;
-        if table.slots[slot_id].forbid_idle || st == H3SessionState.Draining || st == H3SessionState.Dead || !ok || keepalive_ms <= 0 {
-            table.slots[slot_id] = h3_retire_slot(table.slots[slot_id]);
+        if table.slots[slot_id].forbid_idle
+            || st == H3SessionState.Draining
+            || st == H3SessionState.Dead
+            || !ok
+            || keepalive_ms <= 0 {
+                table.slots[slot_id] = h3_retire_slot(table.slots[slot_id]);
         } else {
             table.slots[slot_id].idle_released_ms = now_ms;
             table.slots[slot_id].idle_expires_ms = now_ms + keepalive_ms;

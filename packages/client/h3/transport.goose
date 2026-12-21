@@ -19,7 +19,7 @@ extern fn silly_client_quic_conn_open(eng: i64, sni_host: const u8[:], peer20: c
     local20: const u8[:], meta_i64: i64[:]) -> i64;
 
 extern fn silly_client_quic_conn_recv(eng: i64, conn_id: i64, pkt: const u8[:],
-    peer20: const u8[:], local20: const u8[:], ecn: i64, ecn_enabled: i64) -> i64;
+    peer20: const u8[:], local20: const u8[:], ecn_meta: i64[:]) -> i64;
 
 extern fn silly_client_quic_conn_write_pkt(eng: i64, conn_id: i64, out_pkt: u8[:],
     out_meta: i64[:]) -> i64;
@@ -28,8 +28,8 @@ extern fn silly_client_quic_open_bidi_stream(eng: i64, conn_id: i64) -> i64;
 
 extern fn silly_client_quic_open_uni_stream(eng: i64, conn_id: i64) -> i64;
 
-extern fn silly_client_quic_write_stream(eng: i64, conn_id: i64, stream_id: i64,
-    data: const u8[:], fin: i64, out_pkt: u8[:], out_meta: i64[:]) -> i64;
+extern fn silly_client_quic_write_stream(eng: i64, conn_id: i64, data: const u8[:],
+    out_pkt: u8[:], stream_meta: i64[:], out_meta: i64[:]) -> i64;
 
 extern fn silly_client_quic_shutdown_stream(eng: i64, conn_id: i64, stream_id: i64, app_err: i64) -> i64;
 
@@ -200,10 +200,11 @@ fn h3_write_and_send(rt: H3Runtime&, sess_id: i64, sid: i64, data: const u8[:], 
         return 0;
     }
     var pkt: u8[1500] = [0; 1500];
+    var stream_meta: i64[2] = [sid, fin];
     var meta: i64[2] = [0, 0];
     var off: i64 = 0;
     for _ in 0..32 {
-        let n = silly_client_quic_write_stream(eng, conn_id, sid, data[off..], fin, pkt, meta);
+        let n = silly_client_quic_write_stream(eng, conn_id, data[off..], pkt, stream_meta, meta);
         if n > 0 {
             h3_send_udp_pkt(rt, sess_id, pkt[..n], meta[0]);
         }
@@ -257,7 +258,8 @@ fn h3_recv_udp(rt: H3Runtime&) {
             if n <= 0 {
                 break;
             }
-            let _ = silly_client_quic_conn_recv(eng, conn_id, buf[..n], peer20, local20, ecn_out[0], ecn_en);
+            var ecn_meta: i64[2] = [ecn_out[0], ecn_en];
+            let _ = silly_client_quic_conn_recv(eng, conn_id, buf[..n], peer20, local20, ecn_meta);
         }
     }
 }

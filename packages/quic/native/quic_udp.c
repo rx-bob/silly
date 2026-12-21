@@ -273,8 +273,8 @@ int64_t silly_quic_udp_open_client(QuicConstBytes peer_addr20, int64_t ecn_enabl
     if (ecn_enabled != 0) {
         int on = 1;
         int rc = (family == AF_INET6)
-            ? setsockopt(fd, IPPROTO_IPV6, IPV6_RECVTCLASS, &on, sizeof(on))
-            : setsockopt(fd, IPPROTO_IP, IP_RECVTOS, &on, sizeof(on));
+                     ? setsockopt(fd, IPPROTO_IPV6, IPV6_RECVTCLASS, &on, sizeof(on))
+                     : setsockopt(fd, IPPROTO_IP, IP_RECVTOS, &on, sizeof(on));
         if (rc < 0) {
             close(fd);
             return QUIC_ERR_SYS;
@@ -294,7 +294,7 @@ int64_t silly_quic_udp_open_client(QuicConstBytes peer_addr20, int64_t ecn_enabl
 
 static int64_t quic_extract_ecn(const struct msghdr *msg) {
     for (struct cmsghdr *cmsg = CMSG_FIRSTHDR((struct msghdr *)msg); cmsg != NULL;
-         cmsg = CMSG_NXTHDR((struct msghdr *)msg, cmsg)) {
+        cmsg = CMSG_NXTHDR((struct msghdr *)msg, cmsg)) {
         if ((cmsg->cmsg_level == IPPROTO_IP &&
                 (cmsg->cmsg_type == IP_RECVTOS || cmsg->cmsg_type == IP_TOS)) ||
             (cmsg->cmsg_level == IPPROTO_IPV6 && cmsg->cmsg_type == IPV6_TCLASS)) {
@@ -311,8 +311,8 @@ static int64_t quic_extract_ecn(const struct msghdr *msg) {
     return 0;
 }
 
-int64_t silly_quic_udp_recv_ecn(int64_t fd, QuicBytes buf, QuicBytes peer20,
-    QuicBytes local20, QuicI64Slice out_ecn) {
+int64_t silly_quic_udp_recv_ecn(
+    int64_t fd, QuicBytes buf, QuicBytes peer20, QuicBytes local20, QuicI64Slice out_ecn) {
     if (fd < 0 || !buf.data || buf.len <= 0) {
         return QUIC_ERR_INVAL;
     }
@@ -340,8 +340,8 @@ int64_t silly_quic_udp_recv_ecn(int64_t fd, QuicBytes buf, QuicBytes peer20,
     return (int64_t)n;
 }
 
-int64_t silly_quic_udp_send_ecn(int64_t fd, QuicConstBytes buf, QuicConstBytes peer20,
-    int64_t ecn, QuicI64Slice last_ecn_io) {
+int64_t silly_quic_udp_send_ecn(
+    int64_t fd, QuicConstBytes buf, QuicConstBytes peer20, int64_t ecn, QuicI64Slice last_ecn_io) {
     if (fd < 0 || !buf.data || buf.len < 0) {
         return QUIC_ERR_INVAL;
     }
@@ -353,15 +353,15 @@ int64_t silly_quic_udp_send_ecn(int64_t fd, QuicConstBytes buf, QuicConstBytes p
     if (last_ecn_io.data && last_ecn_io.len >= 1 && last_ecn_io.data[0] != masked) {
         int tos = (int)masked;
         int rc = (peer_sa.ss.ss_family == AF_INET6)
-            ? setsockopt((int)fd, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof(tos))
-            : setsockopt((int)fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+                     ? setsockopt((int)fd, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof(tos))
+                     : setsockopt((int)fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
         if (rc < 0) {
             return QUIC_ERR_SYS;
         }
         last_ecn_io.data[0] = masked;
     }
-    ssize_t n = sendto((int)fd, buf.data, (size_t)buf.len, 0,
-        (struct sockaddr *)&peer_sa.ss, peer_sa.len);
+    ssize_t n =
+        sendto((int)fd, buf.data, (size_t)buf.len, 0, (struct sockaddr *)&peer_sa.ss, peer_sa.len);
     if (n < 0) {
         return (errno == EAGAIN || errno == EWOULDBLOCK) ? QUIC_ERR_WOULDBLOCK : QUIC_ERR_SYS;
     }

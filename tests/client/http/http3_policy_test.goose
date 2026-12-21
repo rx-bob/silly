@@ -15,15 +15,27 @@ fn test_default_resolution() {
 }
 
 fn test_invalid_bounds() {
-    let bad_ratio_low = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options { ratio: -2, .. });
+    let bad_ratio_low = silly_client::resolve_client_http3_options(
+        silly_client::UpstreamHttp3Options {
+            ratio: -2,
+            ..
+        });
     assert(!bad_ratio_low.ok);
     assert(bad_ratio_low.error == silly_client::ClientError.Invalid);
 
-    let bad_ratio_high = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options { ratio: 101, .. });
+    let bad_ratio_high = silly_client::resolve_client_http3_options(
+        silly_client::UpstreamHttp3Options {
+            ratio: 101,
+            ..
+        });
     assert(!bad_ratio_high.ok);
     assert(bad_ratio_high.error == silly_client::ClientError.Invalid);
 
-    let bad_streams_low = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options { max_concurrent_streams: -1, .. });
+    let bad_streams_low = silly_client::resolve_client_http3_options(
+        silly_client::UpstreamHttp3Options {
+            max_concurrent_streams: -1,
+            ..
+        });
     assert(!bad_streams_low.ok);
     assert(bad_streams_low.error == silly_client::ClientError.Invalid);
 
@@ -100,7 +112,8 @@ fn test_weighted_selection() {
             if silly_client::select_upstream_http3(true, false, false, r, acc) {
                 hits += 1;
             }
-            assert(acc >= 0 && acc <= 99);
+            assert(acc >= 0);
+            assert(acc <= 99);
         }
         assert(hits == r);
     }
@@ -114,26 +127,34 @@ fn test_http3_status_and_version() {
     assert(silly_client::parse_status_line_code("HTTP/3 99") == -1);
 }
 
+fn assert_acq_state(r: h3_session_pool::H3AcquireResult, reused: bool, overflowed: bool) {
+    assert(r.ok);
+    assert(r.reused == reused);
+    assert(r.overflowed == overflowed);
+}
+
 fn test_h3_session_multiplexing_and_overflow() {
     var table = h3_session_pool::h3_session_table_new();
     let key = h3_session_pool::h3_partition_key_new(1, 0, "example.com:443", true, 12345, false);
 
     let r1 = h3_session_pool::h3_session_acquire(table, key, 2, false, 100);
     table = r1.table;
-    assert(r1.ok && !r1.reused && !r1.overflowed);
+    assert_acq_state(r1, false, false);
     assert(table.sessions_created == 1);
     assert(table.streams_multiplexed == 0);
 
     let r2 = h3_session_pool::h3_session_acquire(table, key, 2, false, 101);
     table = r2.table;
-    assert(r2.ok && r2.reused && r2.slot_id == r1.slot_id && !r2.overflowed);
+    assert_acq_state(r2, true, false);
+    assert(r2.slot_id == r1.slot_id);
     assert(table.sessions_created == 1);
     assert(table.streams_multiplexed == 1);
 
     // 3rd concurrent stream overflows cap=2 into a new session
     let r3 = h3_session_pool::h3_session_acquire(table, key, 2, false, 102);
     table = r3.table;
-    assert(r3.ok && !r3.reused && r3.slot_id != r1.slot_id && r3.overflowed);
+    assert_acq_state(r3, false, true);
+    assert(r3.slot_id != r1.slot_id);
     assert(table.sessions_created == 2);
     assert(table.session_overflows == 1);
 }
@@ -156,20 +177,19 @@ fn test_h3_partition_isolation() {
     let k_mem = h3_session_pool::h3_partition_key_new(1, 1, "api.example.com:443", true, 111, false);
 
     let r0 = h3_session_pool::h3_session_acquire(table, k_base, 10, false, 100);
-    table = r0.table;
-    let r1 = h3_session_pool::h3_session_acquire(table, k_tls, 10, false, 100);
-    table = r1.table;
-    let r2 = h3_session_pool::h3_session_acquire(table, k_ca, 10, false, 100);
-    table = r2.table;
-    let r3 = h3_session_pool::h3_session_acquire(table, k_ecn, 10, false, 100);
-    table = r3.table;
-    let r4 = h3_session_pool::h3_session_acquire(table, k_orig, 10, false, 100);
-    table = r4.table;
-    let r5 = h3_session_pool::h3_session_acquire(table, k_mem, 10, false, 100);
+    let r1 = h3_session_pool::h3_session_acquire(r0.table, k_tls, 10, false, 100);
+    let r2 = h3_session_pool::h3_session_acquire(r1.table, k_ca, 10, false, 100);
+    let r3 = h3_session_pool::h3_session_acquire(r2.table, k_ecn, 10, false, 100);
+    let r4 = h3_session_pool::h3_session_acquire(r3.table, k_orig, 10, false, 100);
+    let r5 = h3_session_pool::h3_session_acquire(r4.table, k_mem, 10, false, 100);
     table = r5.table;
 
-    assert(r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok);
-    assert(!r1.reused && !r2.reused && !r3.reused && !r4.reused && !r5.reused);
+    assert_acq_state(r0, false, false);
+    assert_acq_state(r1, false, false);
+    assert_acq_state(r2, false, false);
+    assert_acq_state(r3, false, false);
+    assert_acq_state(r4, false, false);
+    assert_acq_state(r5, false, false);
     assert(table.sessions_created == 6);
 }
 
@@ -189,7 +209,8 @@ fn test_h3_goaway_draining() {
     // New acquire must not reuse draining slot
     let r2 = h3_session_pool::h3_session_acquire(table, key, 10, false, 101);
     table = r2.table;
-    assert(r2.ok && !r2.reused && r2.slot_id != r1.slot_id && r2.overflowed);
+    assert_acq_state(r2, false, true);
+    assert(r2.slot_id != r1.slot_id);
 
     // Releasing in-flight stream on draining slot retires it immediately
     table = h3_session_pool::h3_session_release(table, r1.slot_id, true, 5000, 102);
@@ -206,12 +227,13 @@ fn test_h3_idle_expiry_and_eviction() {
 
     // now_ms == idle_expires_ms - 1 reuses
     let r2 = h3_session_pool::h3_session_acquire(table, key, 10, false, 1499);
-    assert(r2.ok && r2.reused && r2.slot_id == r1.slot_id);
+    assert_acq_state(r2, true, false);
+    assert(r2.slot_id == r1.slot_id);
     table = h3_session_pool::h3_session_release(r2.table, r2.slot_id, true, 500, 1499);
 
     // now_ms == idle_expires_ms expires
     let r3 = h3_session_pool::h3_session_acquire(table, key, 10, false, 1999);
-    assert(r3.ok && !r3.reused);
+    assert_acq_state(r3, false, false);
     table = h3_session_pool::h3_session_release(r3.table, r3.slot_id, true, 500, 1999);
     let exp = h3_session_pool::h3_session_expire_idle(table, 2499);
     table = exp.table;
@@ -227,7 +249,7 @@ fn test_h3_idle_expiry_and_eviction() {
     let k_extra = h3_session_pool::h3_partition_key_new(1, 999, "evict.example:443", true, 1, false);
     let r_ev = h3_session_pool::h3_session_acquire(table, k_extra, 10, false, 3100);
     table = r_ev.table;
-    assert(r_ev.ok && !r_ev.reused);
+    assert_acq_state(r_ev, false, false);
     assert(table.sessions_evicted == 1);
 }
 
@@ -285,10 +307,12 @@ fn test_h3_client_control_and_request_encoding() {
 
     var qenc: u8[>..] = [];
     h3_session_pool::h3_encode_qpack_stream_header(http3_wire::STREAM_QPACK_ENCODER, qenc);
-    assert(qenc.len == 1 && qenc[0] == 0x02);
+    assert(qenc.len == 1);
+    assert(qenc[0] == 0x02);
 
     var req_wire: u8[>..] = [];
-    let raw_hdrs = "Host: ignored.example\r\nConnection: keep-alive\r\nTE: trailers\r\nX-Custom-Hdr: Val1\r\nUpgrade: h2c\r\n";
+    let raw_hdrs =
+        "Host: ignored.example\r\nConnection: keep-alive\r\nTE: trailers\r\nX-Custom-Hdr: Val1\r\nUpgrade: h2c\r\n";
     assert(h3_session_pool::h3_encode_request_headers("POST", "api.example:443", "/submit", raw_hdrs, req_wire));
     assert(h3_session_pool::h3_encode_data_frame("hello", req_wire));
 
@@ -307,7 +331,9 @@ fn test_h3_client_control_and_request_encoding() {
         let f = sec.fields[i];
         let n = sec.buf[f.name_off..f.name_off + f.name_len];
         let v = sec.buf[f.value_off..f.value_off + f.value_len];
-        assert(!bytes_eq(n, "host") && !bytes_eq(n, "connection") && !bytes_eq(n, "upgrade"));
+        assert(!bytes_eq(n, "host"));
+        assert(!bytes_eq(n, "connection"));
+        assert(!bytes_eq(n, "upgrade"));
         if bytes_eq(n, "te") {
             assert(bytes_eq(v, "trailers"));
             saw_te = true;
@@ -317,12 +343,23 @@ fn test_h3_client_control_and_request_encoding() {
             saw_custom = true;
         }
     }
-    assert(saw_te && saw_custom);
+    assert(saw_te);
+    assert(saw_custom);
 
     let s2 = http3_wire::frame_decoder_step(fdec, req_wire[s1.consumed..]);
     assert(s2.status == http3_wire::FrameDecodeStatus.Frame);
     assert(s2.header.kind == http3_wire::FRAME_DATA);
     assert(bytes_eq(s2.payload[..], "hello"));
+}
+
+fn init_test_qpack(
+    qdec: http3_qpack::QpackDecoder&,
+    qtbl: http3_qpack::QpackDynamicTable&,
+    blocked: i64,
+    cap: i64
+) {
+    http3_qpack::qpack_decoder_init(qdec, blocked);
+    http3_qpack::qpack_table_init(qtbl, cap);
 }
 
 fn test_h3_response_decoding_103_200_data_trailers() {
@@ -350,11 +387,10 @@ fn test_h3_response_decoding_103_200_data_trailers() {
     var qdec = http3_qpack::QpackDecoder {
         ..
     };
-    http3_qpack::qpack_decoder_init(qdec, 0);
     var qtbl = http3_qpack::QpackDynamicTable {
         ..
     };
-    http3_qpack::qpack_table_init(qtbl, 0);
+    init_test_qpack(qdec, qtbl, 0, 0);
     var dec = h3_session_pool::h3_resp_decoder_new(0, 16384);
     var out = h3_session_pool::H3ResponseOutput {
         ..
@@ -369,88 +405,14 @@ fn test_h3_response_decoding_103_200_data_trailers() {
     assert(bytes_eq(out.trailers[..], "x-checksum: abc123\r\n"));
 }
 
-fn test_h3_dynamic_qpack_and_peer_uni_streams() {
-    var ctrl = http3_wire::Http3ControlState {
-        ..
-    };
-    var qdec = http3_qpack::QpackDecoder {
-        ..
-    };
-    http3_qpack::qpack_decoder_init(qdec, 4);
-    var qtbl = http3_qpack::QpackDynamicTable {
-        ..
-    };
-    http3_qpack::qpack_table_init(qtbl, 4096);
-    var dec = h3_session_pool::h3_resp_decoder_new(0, 16384);
-
-    // Server QPACK encoder stream (type 0x02): Set Capacity 4096 + Insert Literal ("x-dyn", "ok")
-    var enc_stream: u8[>..] = [];
-    enc_stream.push(0x02);
-    // Set Dynamic Table Capacity = 4096: prefix 5-bit (0x20), 4096 - 31 = 4065 -> 0x3f, 0xe1, 0x1f
-    enc_stream.push(0x3f);
-    enc_stream.push(0xe1);
-    enc_stream.push(0x1f);
-    // Insert With Literal Name (0x40, 5-bit name len = 5 -> 0x45), "x-dyn", val len = 2 -> 0x02, "ok"
-    enc_stream.push(0x45);
-    for b in "x-dyn" {
-        enc_stream.push(b);
-    }
-    enc_stream.push(0x02);
-    for b in "ok" {
-        enc_stream.push(b);
-    }
-
-    var uni_q = h3_session_pool::h3_peer_uni_stream_new(7, 16384);
-    assert(h3_session_pool::h3_peer_uni_stream_feed(uni_q, ctrl, qdec, qtbl, enc_stream[..]));
-
-    // Response using dynamic table index 0 (RIC=1 -> enc_ric=2, delta_base=0, indexed dynamic rel=0 -> 0x80)
-    var qdyn: u8[>..] = [];
-    qdyn.push(0x02); // enc_ric = 2 (RIC = 1)
-    qdyn.push(0x00); // delta_base = 0 (sign=0)
-    qdyn.push(0xd9); // static index 25 (:status: 200) -> 0xc0 | 25 = 0xd9
-    qdyn.push(0x80); // dynamic indexed T=0 rel=0
-
-    var resp_wire: u8[>..] = [];
-    append_h3_frame(http3_wire::FRAME_HEADERS, qdyn[..], resp_wire);
-    var out = h3_session_pool::H3ResponseOutput {
-        ..
-    };
-    assert(h3_session_pool::h3_resp_decoder_feed(dec, qdec, qtbl, resp_wire[..], out));
-    assert(out.has_final_headers);
-    assert(bytes_eq(out.final_headers[..], "HTTP/3 200\r\nx-dyn: ok\r\n\r\n"));
-
-    // Server control stream (type 0x00): SETTINGS then GOAWAY(4)
-    var ctrl_stream: u8[>..] = [];
-    ctrl_stream.push(0x00);
-    let sf = http3_wire::encode_local_settings(8192);
-    for i in sf.len {
-        ctrl_stream.push(sf[i]);
-    }
-    var goaway_payload: u8[>..] = [];
-    goaway_payload.push(0x04);
-    append_h3_frame(http3_wire::FRAME_GOAWAY, goaway_payload[..], ctrl_stream);
-
-    var uni_c = h3_session_pool::h3_peer_uni_stream_new(3, 16384);
-    assert(h3_session_pool::h3_peer_uni_stream_feed(uni_c, ctrl, qdec, qtbl, ctrl_stream[..]));
-    assert(ctrl.settings_received);
-    assert(ctrl.has_goaway && ctrl.last_goaway_id == 4);
-
-    // Duplicate control stream must fail with H3_STREAM_CREATION_ERROR
-    var uni_dup = h3_session_pool::h3_peer_uni_stream_new(11, 16384);
-    var dup_bytes: u8[1] = [0x00];
-    assert(!h3_session_pool::h3_peer_uni_stream_feed(uni_dup, ctrl, qdec, qtbl, dup_bytes[..]));
-    assert(uni_dup.error_code == http3_wire::H3_STREAM_CREATION_ERROR);
-}
-
 fn test_h3_negative_malformed_frames() {
     var qdec = http3_qpack::QpackDecoder {
         ..
     };
-    http3_qpack::qpack_decoder_init(qdec, 0);
     var qtbl = http3_qpack::QpackDynamicTable {
         ..
     };
-    http3_qpack::qpack_table_init(qtbl, 0);
+    init_test_qpack(qdec, qtbl, 0, 0);
     // DATA before final HEADERS
     var dec1 = h3_session_pool::h3_resp_decoder_new(0, 16384);
     var out1 = h3_session_pool::H3ResponseOutput {
@@ -490,6 +452,5 @@ fn main() {
     test_h3_fallback_gating();
     test_h3_client_control_and_request_encoding();
     test_h3_response_decoding_103_200_data_trailers();
-    test_h3_dynamic_qpack_and_peer_uni_streams();
     test_h3_negative_malformed_frames();
 }

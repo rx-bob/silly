@@ -86,15 +86,11 @@ fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & 
     prepare_pool_response(ctx, ctx.app.actions[route]);
 }
 
-fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , action: SiteAction) {
-    if ctx.request.method == "CONNECT" && !action.tunnel {
-        let err = silly::respond_text(ctx, 405, "");
-        if err != silly::ResponseError.None {
-            silly::fail_response(ctx.response, err);
-        }
-        return;
-    }
-    let options = silly_client::ProxyOptions {
+fn build_site_proxy_options(
+    ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & ,
+    action: SiteAction
+) -> silly_client::ProxyOptions {
+    return silly_client::ProxyOptions {
         client: ctx.app.client,
         pool: ctx.app.pools[action.pool],
         host: if action.preserve_host {
@@ -154,6 +150,17 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
         tunnel_io_timeout_ms: action.tunnel_io_timeout_ms,
         ..
     };
+}
+
+fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , action: SiteAction) {
+    if ctx.request.method == "CONNECT" && !action.tunnel {
+        let err = silly::respond_text(ctx, 405, "");
+        if err != silly::ResponseError.None {
+            silly::fail_response(ctx.response, err);
+        }
+        return;
+    }
+    let options = build_site_proxy_options(ctx, action);
     let result = if action.tunnel && silly_client::is_tunnel_request(ctx.request) {
         silly_client::proxy_tunnel(ctx, options)
     } else {
