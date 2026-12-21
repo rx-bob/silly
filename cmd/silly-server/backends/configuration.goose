@@ -5,6 +5,7 @@ import client from "../../../packages/client";
 import std;
 
 import backends.http2_policy;
+import backends.http3_policy;
 import client.backend_pool;
 import config;
 import configuration.members;
@@ -191,6 +192,9 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             http2_ratio: settings.http2_ratio,
             http2_force_cleartext: settings.http2_force_cleartext,
             http2_max_concurrent_streams: settings.http2_max_concurrent_streams,
+            http3_ratio: settings.http3_ratio,
+            http3_ecn: settings.http3_ecn,
+            http3_max_concurrent_streams: settings.http3_max_concurrent_streams,
             ..
         });
         config.proxy_actions += 1;
@@ -237,5 +241,8 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
         "proxy.proxy-protocol requires ON or OFF", result, settings.proxy_protocol) {
             return false;
         }
-    return read_upstream_http2_policy(doc, id, settings, result);
+    if !read_upstream_http2_policy(doc, id, settings, result) {
+        return false;
+    }
+    return read_upstream_http3_policy(doc, id, settings, result);
 }

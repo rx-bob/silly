@@ -1,17 +1,20 @@
 namespace standalone;
 
 import client from "../../../packages/client";
+import quic from "../../../packages/quic";
 import silly from "../../..";
 
 import os;
 
 import client.backend_pool;
 import client.http2_policy;
+import client.http3_policy;
 import client.transport;
 import client.types;
 import config;
 import configuration.types;
 import prepare;
+import quic.client_dispatch;
 import site;
 
 fn backend_descriptor_count(backend: Config&) -> i64 {
@@ -20,7 +23,17 @@ fn backend_descriptor_count(backend: Config&) -> i64 {
     }
     let options = silly_client::ClientOptions {
     };
-    return 4 + 4 * options.concurrency_max;
+    var count = 4 + 4 * options.concurrency_max;
+    var needs_http3 = false;
+    for action in backend.actions {
+        if action.http3_ratio > 0 {
+            needs_http3 = true;
+        }
+    }
+    if needs_http3 {
+        count += options.concurrency_max;
+    }
+    return count;
 }
 
 fn append_proxy_rewrite_range(prepared: PreparedSite&, config: Config&, start: i64, count: i64) {
@@ -109,6 +122,9 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
                 http2_ratio: act.http2_ratio,
                 http2_force_cleartext: act.http2_force_cleartext,
                 http2_max_concurrent_streams: act.http2_max_concurrent_streams,
+                http3_ratio: act.http3_ratio,
+                http3_ecn: act.http3_ecn,
+                http3_max_concurrent_streams: act.http3_max_concurrent_streams,
                 ..
             });
             spans.push(if pool >= 0 && cmd_count > 0 {
@@ -185,13 +201,22 @@ fn start_proxy_client(prepared: PreparedSite&) -> bool {
         return true;
     }
     var needs_http2 = false;
+    var needs_http3 = false;
     for action in prepared.site_actions {
         if action.http2_ratio > 0 {
             needs_http2 = true;
         }
+        if action.http3_ratio > 0 {
+            needs_http3 = true;
+        }
     }
     if needs_http2 && !silly_client::upstream_http2_supported() {
         return false;
+    }
+    if needs_http3 {
+        if silly_client::register_quic_client_provider(silly_quic::client_dispatch()) < 0 {
+            return false;
+        }
     }
     var client_idle_timeout_ms: i64 = 0;
     for action in prepared.site_actions {

@@ -137,6 +137,15 @@ fn prepare_pool_response(ctx: silly::Context<SiteApp, silly_client::ProxyTransfe
             },
             max_concurrent_streams: action.http2_max_concurrent_streams,
         },
+        http3: silly_client::UpstreamHttp3Options {
+            ratio: action.http3_ratio,
+            ecn: if action.http3_ecn {
+                silly_client::UpstreamHttp3Ecn.On
+            } else {
+                silly_client::UpstreamHttp3Ecn.Off
+            },
+            max_concurrent_streams: action.http3_max_concurrent_streams,
+        },
         expect: if action.expect {
             silly_client::UpstreamExpect.On
         } else {

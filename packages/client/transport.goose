@@ -444,7 +444,3 @@ fn upstream_http2_stats(client: Client) -> UpstreamHttp2StatsResult {
         error: ClientError.None,
     };
 }
-
-fn register_quic_client_provider(ops: i64) -> i64 {
-    return silly_client_quic_register(ops);
-}
