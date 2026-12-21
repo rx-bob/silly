@@ -1,0 +1,243 @@
+# Upstream HTTP/3 session & policy laws
+# ratio_opt: 0..100, 101 = Inherit (-1)
+# max_streams_opt: 0 = Inherit (100), >= 1 = explicit
+# H3_MAX_SESSIONS = 64
+
+def min3(a: Nat, b: Nat, c: Nat) : Nat
+  if a <= b
+    if a <= c
+      a
+    else
+      c
+    end
+  elsif b <= c
+    b
+  else
+    c
+  end
+end
+
+def h3_selected(is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat, ratio_acc: Nat) : Bool
+  if eff_ratio == 0
+    false
+  elsif not is_https
+    false
+  elsif is_unix
+    false
+  elsif proxy_protocol
+    false
+  elsif eff_ratio >= 100
+    true
+  else
+    ratio_acc + eff_ratio >= 100
+  end
+end
+
+def next_acc(is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat, ratio_acc: Nat) : Nat
+  if eff_ratio == 0
+    ratio_acc
+  elsif not is_https
+    ratio_acc
+  elsif is_unix
+    ratio_acc
+  elsif proxy_protocol
+    ratio_acc
+  elsif eff_ratio >= 100
+    ratio_acc
+  elsif ratio_acc + eff_ratio >= 100
+    ratio_acc + eff_ratio - 100
+  else
+    ratio_acc + eff_ratio
+  end
+end
+
+def can_reuse_h3(selected: Bool, same_partition_open: Bool, draining: Bool, sess_active: Nat, cap: Nat, now_ms: Nat, idle_expires_ms: Nat) : Bool
+  if selected
+    if same_partition_open
+      if draining
+        false
+      elsif sess_active == 0
+        if now_ms >= idle_expires_ms
+          false
+        else
+          true
+        end
+      elsif sess_active + 1 <= cap
+        true
+      else
+        false
+      end
+    else
+      false
+    end
+  else
+    false
+  end
+end
+
+def is_overflow_h3(selected: Bool, same_partition_open: Bool, draining: Bool, sess_active: Nat, cap: Nat) : Bool
+  if selected
+    if same_partition_open
+      if draining
+        false
+      elsif sess_active == 0
+        false
+      elsif sess_active + 1 <= cap
+        false
+      else
+        true
+      end
+    else
+      false
+    end
+  else
+    false
+  end
+end
+
+def next_streams_h3(selected: Bool, reused: Bool, sess_active: Nat) : Nat
+  if not selected
+    0
+  elsif reused
+    sess_active + 1
+  else
+    1
+  end
+end
+
+def next_new_session_h3(selected: Bool, reused: Bool) : Bool
+  if selected
+    not reused
+  else
+    false
+  end
+end
+
+def next_live_h3(selected: Bool, reused: Bool, current_live: Nat) : Nat
+  if not selected
+    current_live
+  elsif reused
+    current_live
+  elsif current_live < 64
+    current_live + 1
+  else
+    64
+  end
+end
+
+def fallback_ok(pre_commit_safe: Bool, body_bytes_sent: Nat, reason_pre_commit: Bool) : Bool
+  if not pre_commit_safe
+    false
+  elsif body_bytes_sent != 0
+    false
+  else
+    reason_pre_commit
+  end
+end
+
+machine UpstreamHttp3
+  field ratio: Nat
+  field max_streams: Nat
+  field ratio_acc: Nat
+  field sessions_live: Nat
+  field sessions_created: Nat
+  field session_overflows: Nat
+  field last_h3_selected: Bool
+  field last_session_reused: Bool
+  field last_session_streams: Nat
+  field last_session_cap: Nat
+  field last_overflow: Bool
+  field last_retired: Bool
+  field last_fallback_allowed: Bool
+
+  init()
+  action configure_root(ratio_opt: Nat, max_streams_opt: Nat)
+  action dispatch_request(is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat)
+  action dispatch_session(selected: Bool, cap: Nat, same_partition_open: Bool, draining: Bool, sess_active: Nat, now_ms: Nat, idle_expires_ms: Nat)
+  action release_stream(sess_active: Nat, keepalive_timeout_ms: Nat, ok: Bool)
+  action check_fallback(pre_commit_safe: Bool, body_bytes_sent: Nat, reason_pre_commit: Bool)
+
+  law :ratio_zero_never_selects_h3 do |s: UpstreamHttp3, is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat|
+    case s.dispatch_request(is_https, is_unix, proxy_protocol, eff_ratio)
+    when StepResult.accepted(n) then if eff_ratio == 0 then not n.last_h3_selected else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :cleartext_http_never_selects_h3 do |s: UpstreamHttp3, is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat|
+    case s.dispatch_request(is_https, is_unix, proxy_protocol, eff_ratio)
+    when StepResult.accepted(n) then if not is_https then (not n.last_h3_selected) and (not n.last_session_reused) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :unix_upstream_never_selects_h3 do |s: UpstreamHttp3, is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat|
+    case s.dispatch_request(is_https, is_unix, proxy_protocol, eff_ratio)
+    when StepResult.accepted(n) then if is_unix then (not n.last_h3_selected) and (not n.last_session_reused) else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :proxy_protocol_never_selects_h3 do |s: UpstreamHttp3, is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat|
+    case s.dispatch_request(is_https, is_unix, proxy_protocol, eff_ratio)
+    when StepResult.accepted(n) then if proxy_protocol then (not n.last_h3_selected) and (not n.last_session_reused) and n.sessions_created == s.sessions_created else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stream_cap_preserved_and_overflow do |s: UpstreamHttp3, selected: Bool, cap: Nat, same_partition_open: Bool, draining: Bool, sess_active: Nat, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(selected, cap, same_partition_open, draining, sess_active, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if not selected then true elsif same_partition_open and (not draining) and sess_active >= 1 and sess_active + 1 > n.last_session_cap then n.last_overflow and (not n.last_session_reused) and n.sessions_created == s.sessions_created + 1 elsif n.last_session_cap >= 1 then n.last_session_streams <= n.last_session_cap else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :goaway_draining_never_reused do |s: UpstreamHttp3, selected: Bool, cap: Nat, same_partition_open: Bool, draining: Bool, sess_active: Nat, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(selected, cap, same_partition_open, draining, sess_active, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if draining then not n.last_session_reused else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :partition_isolation do |s: UpstreamHttp3, selected: Bool, cap: Nat, same_partition_open: Bool, draining: Bool, sess_active: Nat, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(selected, cap, same_partition_open, draining, sess_active, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if not same_partition_open then not n.last_session_reused else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :idle_deadline_is_exclusive do |s: UpstreamHttp3, selected: Bool, cap: Nat, same_partition_open: Bool, draining: Bool, sess_active: Nat, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(selected, cap, same_partition_open, draining, sess_active, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if sess_active == 0 and now_ms >= idle_expires_ms then not n.last_session_reused else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :keepalive_zero_retires_immediately do |s: UpstreamHttp3, sess_active: Nat, keepalive_timeout_ms: Nat, ok: Bool|
+    case s.release_stream(sess_active, keepalive_timeout_ms, ok)
+    when StepResult.accepted(n) then if sess_active <= 1 and keepalive_timeout_ms == 0 then n.last_retired else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :fallback_only_pre_commit_and_zero_body do |s: UpstreamHttp3, pre_commit_safe: Bool, body_bytes_sent: Nat, reason_pre_commit: Bool|
+    case s.check_fallback(pre_commit_safe, body_bytes_sent, reason_pre_commit)
+    when StepResult.accepted(n) then if (not pre_commit_safe) or body_bytes_sent != 0 then not n.last_fallback_allowed else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :bounded_session_table do |s: UpstreamHttp3, selected: Bool, cap: Nat, same_partition_open: Bool, draining: Bool, sess_active: Nat, now_ms: Nat, idle_expires_ms: Nat|
+    case s.dispatch_session(selected, cap, same_partition_open, draining, sess_active, now_ms, idle_expires_ms)
+    when StepResult.accepted(n) then if s.sessions_live <= 64 then n.sessions_live <= 64 else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :deterministic_weighted_selection do |s: UpstreamHttp3, is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat|
+    case s.dispatch_request(is_https, is_unix, proxy_protocol, eff_ratio)
+    when StepResult.accepted(n) then if is_https and (not is_unix) and (not proxy_protocol) and eff_ratio == 100 then n.last_h3_selected elsif s.ratio_acc <= 99 and eff_ratio <= 100 then n.ratio_acc <= 99 else true end
+    when StepResult.rejected(_) then true
+    end
+  end
+end

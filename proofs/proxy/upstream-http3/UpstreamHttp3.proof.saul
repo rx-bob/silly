@@ -1,0 +1,194 @@
+require "LAWS"
+
+implement UpstreamHttp3
+  def init() : StepResult(UpstreamHttp3)
+    StepResult.accepted(UpstreamHttp3.new(
+      ratio: 0,
+      max_streams: 100,
+      ratio_acc: 0,
+      sessions_live: 0,
+      sessions_created: 0,
+      session_overflows: 0,
+      last_h3_selected: false,
+      last_session_reused: false,
+      last_session_streams: 0,
+      last_session_cap: 0,
+      last_overflow: false,
+      last_retired: false,
+      last_fallback_allowed: false
+    ))
+  end
+
+  on configure_root(ratio_opt: Nat, max_streams_opt: Nat) do
+    guard ratio_opt <= 101, :invalid_ratio
+    eff_ratio = if ratio_opt == 101 then 0 else ratio_opt end
+    eff_max = if max_streams_opt == 0 then 100 else max_streams_opt end
+    self.with(
+      ratio: eff_ratio,
+      max_streams: eff_max,
+      ratio_acc: 0,
+      sessions_live: 0
+    )
+  end
+
+  on dispatch_request(is_https: Bool, is_unix: Bool, proxy_protocol: Bool, eff_ratio: Nat) do
+    selected = h3_selected(is_https, is_unix, proxy_protocol, eff_ratio, self.ratio_acc)
+    acc = next_acc(is_https, is_unix, proxy_protocol, eff_ratio, self.ratio_acc)
+    reused = if selected then self.last_session_reused else false end
+
+    self.with(
+      ratio_acc: acc,
+      last_h3_selected: selected,
+      last_session_reused: reused
+    )
+  end
+
+  on dispatch_session(selected: Bool, cap: Nat, same_partition_open: Bool, draining: Bool, sess_active: Nat, now_ms: Nat, idle_expires_ms: Nat) do
+    next_live_new = if self.sessions_live < 64 then self.sessions_live + 1 else 64 end
+    if not selected
+      self.with(
+        last_h3_selected: false,
+        last_session_reused: false,
+        last_session_streams: 0,
+        last_session_cap: cap,
+        last_overflow: false
+      )
+    elsif (not same_partition_open) or draining
+      gw_flag = same_partition_open and draining
+      gw_ov = if gw_flag then self.session_overflows + 1 else self.session_overflows end
+      self.with(
+        sessions_live: next_live_new,
+        sessions_created: self.sessions_created + 1,
+        session_overflows: gw_ov,
+        last_h3_selected: true,
+        last_session_reused: false,
+        last_session_streams: 1,
+        last_session_cap: cap,
+        last_overflow: gw_flag
+      )
+    elsif sess_active == 0
+      if now_ms >= idle_expires_ms
+        self.with(
+          sessions_created: self.sessions_created + 1,
+          last_h3_selected: true,
+          last_session_reused: false,
+          last_session_streams: 1,
+          last_session_cap: cap,
+          last_overflow: false
+        )
+      else
+        self.with(
+          last_h3_selected: true,
+          last_session_reused: true,
+          last_session_streams: 1,
+          last_session_cap: cap,
+          last_overflow: false
+        )
+      end
+    elsif sess_active + 1 <= cap
+      self.with(
+        last_h3_selected: true,
+        last_session_reused: true,
+        last_session_streams: sess_active + 1,
+        last_session_cap: cap,
+        last_overflow: false
+      )
+    else
+      self.with(
+        sessions_live: next_live_new,
+        sessions_created: self.sessions_created + 1,
+        session_overflows: self.session_overflows + 1,
+        last_h3_selected: true,
+        last_session_reused: false,
+        last_session_streams: 1,
+        last_session_cap: cap,
+        last_overflow: true
+      )
+    end
+  end
+
+  on release_stream(sess_active: Nat, keepalive_timeout_ms: Nat, ok: Bool) do
+    remaining = if sess_active > 0 then sess_active - 1 else 0 end
+    retired = remaining == 0 and ((not ok) or keepalive_timeout_ms == 0)
+    live = if retired and self.sessions_live > 0 then self.sessions_live - 1 else self.sessions_live end
+    self.with(
+      sessions_live: live,
+      last_retired: retired
+    )
+  end
+
+  on check_fallback(pre_commit_safe: Bool, body_bytes_sent: Nat, reason_pre_commit: Bool) do
+    allowed = fallback_ok(pre_commit_safe, body_bytes_sent, reason_pre_commit)
+    self.with(
+      last_fallback_allowed: allowed
+    )
+  end
+end
+
+proof :ratio_zero_never_selects_h3 do |s,is_https,is_unix,proxy_protocol,eff_ratio|
+  qed
+end
+
+proof :cleartext_http_never_selects_h3 do |s,is_https,is_unix,proxy_protocol,eff_ratio|
+  if is_https
+    qed
+  else
+    qed
+  end
+end
+
+proof :unix_upstream_never_selects_h3 do |s,is_https,is_unix,proxy_protocol,eff_ratio|
+  if is_unix
+    qed
+  else
+    qed
+  end
+end
+
+proof :proxy_protocol_never_selects_h3 do |s,is_https,is_unix,proxy_protocol,eff_ratio|
+  if proxy_protocol
+    qed
+  else
+    qed
+  end
+end
+
+proof :stream_cap_preserved_and_overflow do |s,selected,cap,same_partition_open,draining,sess_active,now_ms,idle_expires_ms|
+  if s.sessions_live < 64
+    qed
+  else
+    qed
+  end
+end
+proof :goaway_draining_never_reused do qed end
+proof :partition_isolation do qed end
+proof :idle_deadline_is_exclusive do qed end
+proof :bounded_session_table do qed end
+
+proof :keepalive_zero_retires_immediately do |s,sess_active,keepalive_timeout_ms,ok|
+  if keepalive_timeout_ms == 0
+    qed
+  else
+    qed
+  end
+end
+
+proof :fallback_only_pre_commit_and_zero_body do |s,pre_commit_safe,body_bytes_sent,reason_pre_commit|
+  if pre_commit_safe
+    if body_bytes_sent == 0
+      qed
+    else
+      qed
+    end
+  else
+    qed
+  end
+end
+
+proof :deterministic_weighted_selection do |s,is_https,is_unix,proxy_protocol,eff_ratio|
+  if eff_ratio == 100
+    qed
+  else
+    qed
+  end
+end
