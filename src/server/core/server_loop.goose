@@ -104,8 +104,8 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
             };
         }
         if !draining && (storage.events[0] & silly_transport::READ) != 0 {
-            let accepted = accept_connections(storage.connections, listener, options, clock.count,
-                storage.hooks.status_source);
+            let accepted = accept_connections_with_hooks(storage.connections, listener, options, clock.count,
+                storage.hooks);
             if accepted.status != silly_transport::IoStatus.Ready
                 && accepted.status != silly_transport::IoStatus.WouldBlock
                 && accepted.status != silly_transport::IoStatus.Interrupted {

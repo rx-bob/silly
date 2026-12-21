@@ -193,6 +193,13 @@ fn init_owned_tunnels(tunnels: TunnelStorage&, tunnel_slots: TunnelSlot[:], tunn
 fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage) -> ServerResult {
     let access = driver_access_plan(driver);
+    let telemetry_count = if access.declarations.len > 0 && (access.fields & ACCESS_CAP_ANY_TELEMETRY) != 0 {
+        options.connections_max
+    } else {
+        0
+    };
+    var access_telemetry: AccessTelemetry[..] = [..telemetry_count];
+    access_telemetry.resize(telemetry_count, AccessTelemetry { .. });
     let access_render_count = access.formats.len * ACCESS_LOG_RECORD_MAX;
     var access_render_bytes: u8[..] = [..access_render_count];
     access_render_bytes.resize(access_render_count, 0);
@@ -241,8 +248,8 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
     var events: i32[..] = [..poll_count];
     events.resize(poll_count, 0);
     var serving_hooks = hooks;
-    bind_access_storage(serving_hooks, input, access_headers, access_render_bytes, options.limits.head_bytes_max,
-        header_slots);
+    bind_access_storage(serving_hooks, input, access_headers, access_render_bytes, access_telemetry,
+        options.limits.head_bytes_max, header_slots);
     var storage = ServerStorage {
         connections: connections, informational: informational, input: input, head: head,
         body: body, request: request, staging: staging, fds: fds,
@@ -255,12 +262,13 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
 }
 
 fn bind_access_storage(serving_hooks: HookState&, input: u8[:], access_headers: HeaderField[:],
-    access_render_bytes: u8[:], head_stride: i64, header_slots: i64) {
+    access_render_bytes: u8[:], access_telemetry: AccessTelemetry[:], head_stride: i64, header_slots: i64) {
     serving_hooks.access_input = input;
     serving_hooks.access_head_stride = head_stride;
     serving_hooks.access_header_fields = access_headers;
     serving_hooks.access_header_stride = header_slots;
     serving_hooks.access_render_bytes = access_render_bytes;
+    serving_hooks.access_telemetry = access_telemetry;
 }
 
 fn owner_timing_count(options: ServerOptions) -> i64 {

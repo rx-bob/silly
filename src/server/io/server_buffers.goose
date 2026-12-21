@@ -160,9 +160,16 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
     var tunnel_accept = TunnelAccept { .. };
     response.tunnel_accept .= tunnel_accept;
     var ctx = BufferedContext {
+        status_source: buffers.hooks.status_source,
         request: request, response: response, app: app, informational_output: interim,
-        audit: connection.completion, logger: options.resolved_logger,
-        status_source: buffers.hooks.status_source, endpoint_cache: connection.endpoint_cache,
+        audit: connection.completion,
+        access_env: if connection.slot >= 0 && connection.slot < buffers.hooks.access_telemetry.len {
+            buffers.hooks.access_telemetry[connection.slot].env
+        } else {
+            null
+        },
+        logger: options.resolved_logger,
+        endpoint_cache: connection.endpoint_cache,
     };
     if !permit_inline(driver) {
         release_connection(connection);

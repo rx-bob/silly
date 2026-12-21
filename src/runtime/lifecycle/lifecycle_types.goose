@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.observability.access_log.telemetry;
 import src.observability.status.types;
 import src.runtime.execution.execution_types;
 import src.runtime.lifecycle.timeout_types;
@@ -104,6 +105,7 @@ enum ServerEvent {
 }
 const EMPTY_ACCESS_HEADER_FIELDS: HeaderField[0] = [];
 let EMPTY_ACCESS_RENDER_STORAGE: u8[0] = [];
+let EMPTY_ACCESS_TELEMETRY: AccessTelemetry[0] = [];
 
 struct HookState {
     status_source: StatusSource? = null,
@@ -118,6 +120,8 @@ struct HookState {
     access_header_fields: const HeaderField[:] = EMPTY_ACCESS_HEADER_FIELDS,
     access_header_stride: i64 = 0,
     access_render_bytes: u8[:] = EMPTY_ACCESS_RENDER_STORAGE,
+    access_telemetry: AccessTelemetry[:] = EMPTY_ACCESS_TELEMETRY,
+    next_connection_id: u64 = 0,
     failure: HookResult = HookResult.Ok,
     failure_stage: ServerStage = ServerStage.Service,
 }

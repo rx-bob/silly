@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.observability.access_log.telemetry;
+import src.observability.access_log.types;
 import.context;
 import.endpoint;
 
@@ -63,4 +65,34 @@ fn audit_response_payload<A, S>(ctx: Context<A, S> & , cap: i64) {
     sink.audit.response_payload.clear();
     sink.audit.response_payload.append(bytes[..min(cap, bytes.len)]);
     sink.audit.response_truncated = bytes.len > cap;
+}
+
+fn set_log_env<A, S>(ctx: Context<A, S>&, name: u8[:], value: u8[:]) {
+    if (ctx.request.access_telemetry_mask & ACCESS_CAP_ENV_VARS) == 0 {
+        return;
+    }
+    let env = ctx.access_env;
+    guard env else {
+        return;
+    }
+    if name.len == 0 || env.count >= ACCESS_ENV_CAP
+        || env.used_bytes + name.len + value.len > ACCESS_ENV_STORAGE_CAP {
+        return;
+    }
+    let name_start = env.used_bytes;
+    for i in name.len {
+        env.storage[name_start + i] = name[i];
+    }
+    let val_start = name_start + name.len;
+    for i in value.len {
+        env.storage[val_start + i] = value[i];
+    }
+    env.entries[env.count] = AccessEnvEntry {
+        name_start: name_start,
+        name_bytes: name.len,
+        val_start: val_start,
+        val_bytes: value.len,
+    };
+    env.count += 1;
+    env.used_bytes = val_start + value.len;
 }

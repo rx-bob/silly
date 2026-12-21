@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.server.access_log.capture;
+
 import quill from "./vendors/quill";
 
 import src.files.core.directory_html;

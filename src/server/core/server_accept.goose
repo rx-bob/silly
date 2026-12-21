@@ -5,6 +5,7 @@ import std;
 import src.observability.server_timing.timing;
 import src.observability.status.counters;
 import src.observability.status.snapshot;
+import src.runtime.lifecycle.lifecycle_types;
 import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_http2_options;
@@ -51,6 +52,42 @@ fn accept_connections(connections: Connection[:], listener: silly_transport::Des
                 now: now,
                 listener_id: listener_id,
             }, options, status);
+    }
+    return silly_transport::IoResult {
+        status: silly_transport::IoStatus.Ready,
+        count: accepted_count,
+        ..
+    };
+}
+
+fn accept_connections_with_hooks(connections: Connection[:], listener: silly_transport::Descriptor,
+    options: ServerOptions, now: i64, hooks: HookState&, listener_id: i64 = 0) -> silly_transport::IoResult {
+    var accepted_count: i64 = 0;
+    for attempt in options.accepts_per_turn {
+        let index = available_connection(connections);
+        if index < 0 {
+            break;
+        }
+        let result = silly_transport::accept(listener);
+        if result.status != silly_transport::IoStatus.Ready {
+            return silly_transport::IoResult {
+                status: result.status,
+                error: result.error,
+                count: accepted_count,
+                ..
+            };
+        }
+        accepted_count += 1;
+        hooks.next_connection_id += 1;
+        if index < hooks.access_telemetry.len {
+            hooks.access_telemetry[index].connection_id = hooks.next_connection_id as i64;
+        }
+        install_accepted_connection(connections, AcceptedSocket {
+                index: index,
+                descriptor: result.descriptor,
+                now: now,
+                listener_id: listener_id,
+            }, options, hooks.status_source);
     }
     return silly_transport::IoResult {
         status: silly_transport::IoStatus.Ready,

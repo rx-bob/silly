@@ -7,6 +7,7 @@ import src.http.parser.http_head_types;
 import src.http.parser.http_request_line;
 import src.http.response.wire_transfer;
 import src.observability.access_log.format;
+import src.observability.access_log.telemetry;
 import src.observability.access_log.types;
 import src.request.headers.header_index;
 import src.request.headers.headers;
@@ -212,6 +213,11 @@ fn render_access_record<Render>(scratch: u8[:], connection: Connection&, hooks: 
     capture_access_header_views(connection, hooks, head, fields);
     let authority_start = connection.access_authority_start;
     let authority_end = authority_start + connection.access_authority_bytes;
+    let telemetry: const AccessTelemetry? = if connection.slot >= 0 && connection.slot < hooks.access_telemetry.len {
+        hooks.access_telemetry[connection.slot]
+    } else {
+        null
+    };
     let data = AccessLogData {
         peer: connection.access_peer,
         authority: head[authority_start..authority_end],
@@ -223,6 +229,7 @@ fn render_access_record<Render>(scratch: u8[:], connection: Connection&, hooks: 
         duration_us: duration,
         error: connection.first_request_failure,
         headers: fields,
+        telemetry: telemetry,
         ..
     };
     return Render(scratch, access_log_format_text(plan, id),

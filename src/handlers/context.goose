@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.observability.access_log.telemetry;
 import src.observability.status.options;
 import src.observability.status.snapshot;
 import src.server.proxy_protocol.address;
@@ -22,6 +23,7 @@ struct Context<A, S> {
     informational_output: InformationalOffer? = null,
     stream_start: StreamStart<S>? = null,
     audit: CompletionData? = null,
+    access_env: AccessEnvVars? = null,
     logger: const quill::Logger? = null,
     route_captures: RouteCaptures = RouteCaptures {
     },

@@ -2,6 +2,8 @@ namespace silly;
 
 import std;
 
+import src.server.access_log.capture;
+
 import src.http2.session.upgrade.upgrade;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
@@ -80,6 +82,7 @@ fn consume_request_head<D, H, E, O>(connection: Connection&, buffers: Connection
                     connection.turn_ms
                 };
             }
+            reset_slot_access_telemetry(buffers.hooks, connection.slot);
             start_access_capture(connection, driver);
             share_access_timing(connection);
             status_timing_begin(buffers.hooks.status_source, connection.slot, false, connection.generation,
