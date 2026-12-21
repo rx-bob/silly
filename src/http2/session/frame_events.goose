@@ -150,6 +150,8 @@ fn h2_open_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionStat
     let request .= owner.requests[key.slot];
     reset_h2_request_slot(request);
     request.headers = decoded.fields;
+    h2_capture_request_start(turn.hooks, key.slot, key.connection_slot, id, request, connection,
+        driver_access_plan(driver).fields);
     h2_begin_timing(request, session, connection, key, turn, H2IngressTiming {
             enabled: server_timing_any(driver),
             bodyless: ended,
@@ -432,6 +434,8 @@ fn h2_handle_control_frame<D, O>(owner: H2OwnerStorage&, session: H2ConnectionSt
             h2_receive_rebase(stream.window, H2_INITIAL_CREDIT, initial);
             h2_update_stream_credit(session, stream, owner.requests[key.slot]);
         }
+    } else if header.kind == 2 {
+        h2_capture_priority_frame(turn.hooks, owner, session, header, frame.payload);
     } else if control.acknowledge_ping {
         if !h2_control(session, 6, 1, 0, control.ping_payload) {
             h2_fail(session, 2);

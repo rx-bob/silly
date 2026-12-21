@@ -165,7 +165,8 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
         status_transfer(hooks, outcome);
         status_timing_finish(hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64, outcome);
         h2_observe_terminal(owner, key, request, hooks);
-        h2_emit_access_records(request, key.connection_slot, driver, hooks);
+        h2_emit_access_records(request, key.slot, key.connection_slot, driver, hooks);
+        h2_reset_access_telemetry(hooks, key.slot);
         access_record(hooks.logger, request.completion, hooks.log_owner, request.response_started);
         observe_server(driver, hooks, ServerEvent.TransferFinished {
                 completion: request.completion,

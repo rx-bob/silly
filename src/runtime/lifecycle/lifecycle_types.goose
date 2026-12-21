@@ -121,6 +121,7 @@ struct HookState {
     access_header_stride: i64 = 0,
     access_render_bytes: u8[:] = EMPTY_ACCESS_RENDER_STORAGE,
     access_telemetry: AccessTelemetry[:] = EMPTY_ACCESS_TELEMETRY,
+    h2_access_telemetry: AccessTelemetry[:] = EMPTY_ACCESS_TELEMETRY,
     next_connection_id: u64 = 0,
     failure: HookResult = HookResult.Ok,
     failure_stage: ServerStage = ServerStage.Service,

@@ -426,19 +426,23 @@ fn h2_capture_access<D>(request: H2RequestSlot&, connection: Connection&, driver
     }
 }
 
-fn h2_emit_access_records<D>(request: H2RequestSlot&, connection_slot: i64, driver: D&, hooks: HookState&) {
+fn h2_emit_access_records<D>(request: H2RequestSlot&, request_slot: i64, connection_slot: i64,
+    driver: D&, hooks: HookState&) {
     if request.access_selection.ids.len == 0 || hooks.access_log_registry == 0 {
         return;
     }
     let plan = driver_access_plan(driver);
+    h2_capture_emit_telemetry(hooks, request_slot, connection_slot, request, request.access_selection.fields);
     let parsed = h2_request_head(request.headers).parsed;
     var cookie: u8[>..] = [];
     var fields: HeaderView[>..] = [];
     h2_request_views(request.headers, parsed, cookie, fields);
     let line = str(parsed.method, " ", parsed.target, " HTTP/2");
     let duration = access_duration_us(request.access_started_us, silly_transport::silly_native_access_clock());
-    let telemetry: const AccessTelemetry? = if connection_slot >= 0
-        && connection_slot < hooks.access_telemetry.len {
+    let telemetry: const AccessTelemetry? = if request_slot >= 0
+        && request_slot < hooks.h2_access_telemetry.len {
+        hooks.h2_access_telemetry[request_slot]
+    } else if connection_slot >= 0 && connection_slot < hooks.access_telemetry.len {
         hooks.access_telemetry[connection_slot]
     } else {
         null

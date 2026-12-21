@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.server.access_log.capture;
+import src.server.access_log.h2_capture;
 
 import quill from "./vendors/quill";
 
