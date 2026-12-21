@@ -18,11 +18,18 @@ fn h3_submit_store_request(
     sess_id: i64,
     options: RequestOptions,
     req_hdrs: u8[:],
+    capture_proxy_timing: bool = false,
+    capture_proxy_bytes: bool = false,
+    capture_proxy_tls: bool = false,
 ) {
     var rslot = h3_session_pool::H3RequestSlot {
         active: true,
         session_id: sess_id,
-        upload_stream_mode: options.body_mode == ClientBodyMode.Stream
+        upload_stream_mode: options.body_mode == ClientBodyMode.Stream,
+        capture_proxy_timing: capture_proxy_timing,
+        capture_proxy_bytes: capture_proxy_bytes,
+        capture_proxy_tls: capture_proxy_tls,
+        timing_start_ms: if capture_proxy_timing { silly::timing_clock() } else { -1 },
     };
     if req_hdrs.len <= 16384 {
         rslot.req_headers.append(req_hdrs);
@@ -159,7 +166,9 @@ fn h3_submit(
     var req_hdrs: u8[>..] = [];
     let _ = h3_session_pool::h3_encode_request_headers(
         options.method, target.authority[..], target.path[..], headers, req_hdrs);
-    h3_submit_store_request(idx, slot_idx, acq.slot_id, options, req_hdrs[..]);
+    h3_submit_store_request(idx, slot_idx, acq.slot_id, options, req_hdrs[..],
+        admission.capture_proxy_timing, admission.capture_proxy_bytes,
+        admission.capture_proxy_tls);
     h3_save_meta(
         g_h3_clients[idx].meta[slot_idx], client, target_url[..], options,
         H3SaveMetaAdmission {
@@ -217,7 +226,17 @@ recursive fn h3_snapshot(request: ClientRequest, capture_timing: bool) -> Client
             ..
         };
     }
-    let snap = h3_snapshot_from_slot(g_h3_clients[idx].rt.reqs[slot_idx]);
+    var snap = h3_snapshot_from_slot(g_h3_clients[idx].rt.reqs[slot_idx]);
+    if capture_timing {
+        let r .= g_h3_clients[idx].rt.reqs[slot_idx];
+        snap.proxy_timing = silly::ProxyTimingFacts {
+            start_ms: r.timing_start_ms,
+            ready_ms: r.timing_ready_ms,
+            sent_ms: r.timing_sent_ms,
+            response_ms: r.timing_response_ms,
+            complete_ms: r.timing_complete_ms,
+        };
+    }
     silly_client_quic_unlock();
     return snap;
 }
@@ -471,6 +490,63 @@ recursive fn h3_release(request: ClientRequest&) -> ClientOperation {
         return res;
     }
     return h3_finish_local(request);
+}
+
+recursive fn h3_proxy_telemetry(request: ClientRequest, out_text: u8[:]) -> ClientProxyTelemetry {
+    let delegated = h3_delegated_request(request);
+    if delegated.token != 0 {
+        return proxy_telemetry(delegated, out_text);
+    }
+    silly_client_quic_lock();
+    let idx = h3_find_client(request.epoch);
+    let slot_idx = h3_slot_index(request.token);
+    if idx < 0 || slot_idx < 0 || slot_idx >= H3_MAX_REQUESTS || !g_h3_clients[idx].rt.reqs[slot_idx].active {
+        silly_client_quic_unlock();
+        return ClientProxyTelemetry {
+            ok: false,
+            ..
+        };
+    }
+    let r .= g_h3_clients[idx].rt.reqs[slot_idx];
+    let want_bytes = r.capture_proxy_bytes;
+    let want_tls = r.capture_proxy_tls;
+    if !want_bytes && !want_tls {
+        silly_client_quic_unlock();
+        return ClientProxyTelemetry {
+            ok: false,
+            ..
+        };
+    }
+    var res = ClientProxyTelemetry {
+        ok: true,
+        capture_bytes: want_bytes,
+        capture_tls: want_tls,
+        req_header_bytes: if want_bytes { r.req_header_bytes } else { 0 },
+        req_body_bytes: if want_bytes { r.req_body_bytes } else { 0 },
+        resp_header_bytes: if want_bytes { r.resp_header_bytes } else { 0 },
+        resp_body_bytes: if want_bytes { r.resp_body_bytes } else { 0 },
+        ..
+    };
+    if want_tls && r.session_id >= 0 {
+        let eng = g_h3_clients[idx].rt.sess_engines[r.session_id];
+        let conn_id = g_h3_clients[idx].rt.sess_conns[r.session_id];
+        var out_i64: i64[8] = [0; 8];
+        let rc = silly_quic::c_client_conn_telemetry(eng, conn_id, out_i64, out_text);
+        if rc >= 0 {
+            let cap = out_text.len;
+            let proto_len = if out_i64[0] >= 0 && out_i64[0] <= cap { out_i64[0] } else { 0 };
+            let rem = cap - proto_len;
+            let cipher_len = if out_i64[1] >= 0 && out_i64[1] <= rem { out_i64[1] } else { 0 };
+            let proto = out_text[0..proto_len];
+            let cipher = out_text[proto_len..(proto_len + cipher_len)];
+            res.tls_session_reused = out_i64[2] != 0;
+            res.tls_protocol = proto;
+            res.tls_cipher = cipher;
+            res.tls_cipher_bits = if out_i64[3] > 0 { out_i64[3] } else { resolve_cipher_bits(cipher) };
+        }
+    }
+    silly_client_quic_unlock();
+    return res;
 }
 
 recursive fn h3_abandon(request: ClientRequest&) -> ClientOperation {

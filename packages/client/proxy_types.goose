@@ -80,7 +80,11 @@ struct ProxyTransfer {
     poll_interval_ms: i64 = 1,
     inspection_bytes_max: i64 = 0,
     capture_timing: bool = false,
+    capture_proxy_bytes: bool = false,
+    capture_proxy_tls: bool = false,
     proxy_timing: silly::ProxyTimingFacts = silly::ProxyTimingFacts {
+    },
+    proxy_telemetry: silly::AccessProxyTelemetry = silly::AccessProxyTelemetry {
     },
     input_enabled: bool = false,
     input_ended: bool = true,

@@ -286,6 +286,10 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
                         finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled, F, O);
                         return true;
                     }
+                    if connection.slot >= 0 && connection.slot < buffers.hooks.access_telemetry.len
+                        && (connection.access_selection.fields & ACCESS_CAP_PROXY_ANY) != 0 {
+                        buffers.hooks.access_telemetry[connection.slot].proxy = metadata.proxy_telemetry;
+                    }
                     if connection.timing_pending && connection.timing.len > 0 {
                         connection.timing_pending = false;
                         connection.timing[0].terminal_ms = timing_clock();

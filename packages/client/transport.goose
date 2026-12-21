@@ -464,7 +464,10 @@ fn resolve_cipher_bits(cipher: const u8[:]) -> i64 {
     return 0;
 }
 
-fn proxy_telemetry(request: ClientRequest, out_text: u8[:]) -> ClientProxyTelemetry {
+recursive fn proxy_telemetry(request: ClientRequest, out_text: u8[:]) -> ClientProxyTelemetry {
+    if (request.token & H3_TOKEN_BIT) != 0 {
+        return h3_proxy_telemetry(request, out_text);
+    }
     var out_i64: i64[8] = [0; 8];
     let rc = silly_client_proxy_telemetry(request.epoch, request.token, out_i64, out_text);
     if rc <= 0 {

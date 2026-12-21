@@ -195,3 +195,7 @@ fn convert_error<A, S, E, F>(ctx: Context<A, S> & , error: E) -> HandlerOutcome 
     F(ctx, error);
     return handler_outcome(ctx.response, RouteSelection.Matched);
 }
+
+fn access_telemetry_mask<A, S>(ctx: Context<A, S> & ) -> i64 {
+    return ctx.request.access_telemetry_mask;
+}

@@ -41,6 +41,8 @@ struct H3SlotMeta {
     expect_timeout_ms: i64 = -1,
     hops: i64 = 0,
     capture_proxy_timing: bool = false,
+    capture_proxy_bytes: bool = false,
+    capture_proxy_tls: bool = false,
     pool: i64 = 0,
     lease: h3_session_pool::H3PoolLease = h3_session_pool::H3PoolLease {
     },
@@ -232,6 +234,8 @@ fn h3_save_meta(
         expect_timeout_ms: options.expect_timeout_ms,
         hops: extra.admission.hops,
         capture_proxy_timing: extra.admission.capture_proxy_timing,
+        capture_proxy_bytes: extra.admission.capture_proxy_bytes,
+        capture_proxy_tls: extra.admission.capture_proxy_tls,
         pool: extra.admission.pool,
         lease: extra.lease,
     };

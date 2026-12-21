@@ -267,7 +267,7 @@ fn h2_acknowledge_stream<S>(slot: StreamSlot<S>&, request: H2RequestSlot&) -> bo
 }
 
 fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session: H2ConnectionState&,
-    key: H2StreamKey, advance: H2StreamAdvance) -> bool {
+    key: H2StreamKey, advance: H2StreamAdvance, hooks: HookState&) -> bool {
     let request .= owner.requests[key.slot];
     let stream .= owner.streams.slots[key.slot];
     let producer .= slot.producer;
@@ -277,7 +277,7 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
     }
     if request.output_finished || (!slot.deferred && slot.fixed_remaining == 0 && !slot.trailers_eligible
         && request.response_sent == request.response_count) {
-        return h2_finish_stream_producer(slot, request, session, key, F);
+        return h2_finish_stream_producer(slot, request, session, key, hooks, F);
     }
     let body = h2_request_payload(owner, key.slot);
     var offer = InformationalOffer {
@@ -326,13 +326,13 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
         if slot.fixed_remaining > 0 {
             return false;
         }
-        return h2_finish_stream_producer(slot, request, session, key, F);
+        return h2_finish_stream_producer(slot, request, session, key, hooks, F);
     }
     return true;
 }
 
 fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&,
-    session: H2ConnectionState&, key: H2StreamKey) -> bool {
+    session: H2ConnectionState&, key: H2StreamKey, hooks: HookState&) -> bool {
     let producer .= slot.producer;
     if !terminal(producer.continuation) {
         stream_cancel(producer, producer.continuation.key, F);
@@ -342,6 +342,10 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
         h2_release_streaming_permit(session, request);
     }
     let metadata .= producer.continuation.metadata;
+    if key.slot >= 0 && key.slot < hooks.h2_access_telemetry.len
+        && (request.access_selection.fields & ACCESS_CAP_PROXY_ANY) != 0 {
+        hooks.h2_access_telemetry[key.slot].proxy = metadata.proxy_telemetry;
+    }
     if request.timing_pending && request.timing.len > 0 {
         request.timing[0].proxy = metadata.proxy_timing_completed;
         request.timing_suppressed = metadata.header_fields.len + (if request.timing_head_bytes > 0 {
@@ -427,7 +431,7 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 rewrite_early: header_rewrite_program(driver.lifecycle.plan, request.rewrite_leaf,
                 HeaderRewritePhase.Early),
                 response_policy: full_response_policy(request.policy, driver.lifecycle.plan, request.rewrite_leaf),
-            }, F) {
+            }, storage.hooks, F) {
             let before_final = slot.deferred && !request.response_started && !request.header_started;
             cancel_stream_slot(slot, F);
             h2_remove_producer(storage.http2.streams, index);

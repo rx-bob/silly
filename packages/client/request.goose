@@ -51,6 +51,8 @@ struct NativeSubmitOptions {
     capture_proxy_timing: bool,
     keepalive_timeout_ms: i64,
     pool: i64,
+    capture_proxy_bytes: bool = false,
+    capture_proxy_tls: bool = false,
 }
 
 fn request_token(value: u8[:]) -> bool {
@@ -124,12 +126,15 @@ fn submit_request(client: Client, url: u8[:], options: RequestOptions = RequestO
 
 fn submit_proxy_request(client: Client, url: u8[:], options: RequestOptions,
     capture_proxy_timing: bool, keepalive_timeout_ms: i64 = PROXY_KEEPALIVE_DEFAULT_MS,
-    pool: i64 = 0) -> ClientSubmitResult {
+    pool: i64 = 0, capture_proxy_bytes: bool = false,
+    capture_proxy_tls: bool = false) -> ClientSubmitResult {
         return submit_request_hop(client, url, options, NativeSubmitOptions {
             hops: 0,
             capture_proxy_timing: capture_proxy_timing,
             keepalive_timeout_ms: keepalive_timeout_ms,
-            pool: pool
+            pool: pool,
+            capture_proxy_bytes: capture_proxy_bytes,
+            capture_proxy_tls: capture_proxy_tls,
         });
     }
 
@@ -255,6 +260,12 @@ fn submit_native(client: Client, url: u8[:], options: RequestOptions, headers: u
         }
         if capture_proxy_timing {
             settings[4] += 8;
+        }
+        if admission.capture_proxy_bytes {
+            settings[4] += CLIENT_CAPTURE_PROXY_BYTES;
+        }
+        if admission.capture_proxy_tls {
+            settings[4] += CLIENT_CAPTURE_PROXY_TLS;
         }
         let has_tls_override = options.tls.verify_peer != UpstreamTlsVerify.Inherit
             || options.tls.ca_file.len > 0
