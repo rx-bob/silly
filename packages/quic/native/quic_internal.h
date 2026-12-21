@@ -33,6 +33,8 @@
 #define QUIC_EV_PATH_VALIDATED 9
 #define QUIC_EV_PATH_FAILED 10
 #define QUIC_EV_KEY_UPDATED 11
+#define QUIC_EV_MAX_STREAMS_BIDI 12
+#define QUIC_EV_ECN_CE 13
 
 #define QUIC_TICKET_KEY_CAP 8
 /* Packed ticket key slot: 16B name + 32B cipher + 32B mac + 3x8B LE ms timestamps. */
@@ -177,5 +179,33 @@ static inline size_t silly_quic_amp_clamp(const QuicConn *qc, size_t len) {
     uint64_t budget = limit > qc->bytes_sent ? (limit - qc->bytes_sent) : 0;
     return (uint64_t)len > budget ? (size_t)budget : len;
 }
+
+#define SILLY_QUIC_CLIENT_OPS_VERSION 1
+
+typedef struct {
+    int64_t version;
+    int64_t (*engine_new)(int64_t verify_peer, QuicConstBytes ca_file, int64_t max_conns);
+    void (*engine_free)(int64_t eng);
+    int64_t (*conn_open)(int64_t eng, QuicConstBytes sni_host, QuicConstBytes peer20,
+        QuicConstBytes local20, QuicI64Slice meta_i64);
+    int64_t (*conn_recv)(int64_t eng, int64_t conn_id, QuicConstBytes pkt,
+        QuicConstBytes peer20, QuicConstBytes local20, int64_t ecn, int64_t ecn_enabled);
+    int64_t (*conn_write_pkt)(
+        int64_t eng, int64_t conn_id, QuicBytes out_pkt, QuicI64Slice out_meta);
+    int64_t (*open_bidi_stream)(int64_t eng, int64_t conn_id);
+    int64_t (*open_uni_stream)(int64_t eng, int64_t conn_id);
+    int64_t (*write_stream)(int64_t eng, int64_t conn_id, int64_t stream_id,
+        QuicConstBytes data, int64_t fin, QuicBytes out_pkt, QuicI64Slice out_meta);
+    int64_t (*shutdown_stream)(int64_t eng, int64_t conn_id, int64_t stream_id, int64_t app_err);
+    int64_t (*close_conn)(int64_t eng, int64_t conn_id, int64_t app_err, QuicBytes out_pkt);
+    int64_t (*handle_expiry)(int64_t eng);
+    int64_t (*poll_event)(int64_t eng, QuicI64Slice meta_i64, QuicBytes out_data);
+} SillyQuicClientOps;
+
+int64_t silly_quic_udp_open_client(QuicConstBytes peer_addr20, int64_t ecn_enabled);
+int64_t silly_quic_udp_recv_ecn(int64_t fd, QuicBytes buf, QuicBytes peer20,
+    QuicBytes local20, QuicI64Slice out_ecn);
+int64_t silly_quic_udp_send_ecn(int64_t fd, QuicConstBytes buf, QuicConstBytes peer20,
+    int64_t ecn, QuicI64Slice last_ecn_io);
 
 #endif

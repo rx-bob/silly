@@ -255,3 +255,115 @@ int64_t silly_quic_udp_close(int64_t fd) {
     }
     return close((int)fd) == 0 ? QUIC_OK : QUIC_ERR_SYS;
 }
+
+int64_t silly_quic_udp_open_client(QuicConstBytes peer_addr20, int64_t ecn_enabled) {
+    QuicSockAddr peer;
+    if (quic_decode_addr(peer_addr20.data, peer_addr20.len, &peer) != QUIC_OK) {
+        return QUIC_ERR_INVAL;
+    }
+    int family = peer.ss.ss_family;
+    int fd = socket(family, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return QUIC_ERR_SYS;
+    }
+    if (quic_configure_udp_fd(fd, family) != QUIC_OK) {
+        close(fd);
+        return QUIC_ERR_SYS;
+    }
+    if (ecn_enabled != 0) {
+        int on = 1;
+        int rc = (family == AF_INET6)
+            ? setsockopt(fd, IPPROTO_IPV6, IPV6_RECVTCLASS, &on, sizeof(on))
+            : setsockopt(fd, IPPROTO_IP, IP_RECVTOS, &on, sizeof(on));
+        if (rc < 0) {
+            close(fd);
+            return QUIC_ERR_SYS;
+        }
+    }
+    QuicSockAddr bind_sa;
+    memset(&bind_sa, 0, sizeof(bind_sa));
+    bind_sa.ss.ss_family = (sa_family_t)family;
+    bind_sa.len = (family == AF_INET6) ? (socklen_t)sizeof(struct sockaddr_in6)
+                                       : (socklen_t)sizeof(struct sockaddr_in);
+    if (bind(fd, (struct sockaddr *)&bind_sa.ss, bind_sa.len) < 0) {
+        close(fd);
+        return QUIC_ERR_SYS;
+    }
+    return (int64_t)fd;
+}
+
+static int64_t quic_extract_ecn(const struct msghdr *msg) {
+    for (struct cmsghdr *cmsg = CMSG_FIRSTHDR((struct msghdr *)msg); cmsg != NULL;
+         cmsg = CMSG_NXTHDR((struct msghdr *)msg, cmsg)) {
+        if ((cmsg->cmsg_level == IPPROTO_IP &&
+                (cmsg->cmsg_type == IP_RECVTOS || cmsg->cmsg_type == IP_TOS)) ||
+            (cmsg->cmsg_level == IPPROTO_IPV6 && cmsg->cmsg_type == IPV6_TCLASS)) {
+            if (cmsg->cmsg_len >= CMSG_LEN(sizeof(int))) {
+                int val = 0;
+                memcpy(&val, CMSG_DATA(cmsg), sizeof(int));
+                return (int64_t)(val & 0x03);
+            }
+            if (cmsg->cmsg_len >= CMSG_LEN(1)) {
+                return (int64_t)(*(const uint8_t *)CMSG_DATA(cmsg) & 0x03);
+            }
+        }
+    }
+    return 0;
+}
+
+int64_t silly_quic_udp_recv_ecn(int64_t fd, QuicBytes buf, QuicBytes peer20,
+    QuicBytes local20, QuicI64Slice out_ecn) {
+    if (fd < 0 || !buf.data || buf.len <= 0) {
+        return QUIC_ERR_INVAL;
+    }
+    struct sockaddr_storage peer_ss;
+    struct iovec iov = { .iov_base = buf.data, .iov_len = (size_t)buf.len };
+    uint8_t cbuf[128];
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_name = &peer_ss;
+    msg.msg_namelen = sizeof(peer_ss);
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf;
+    msg.msg_controllen = sizeof(cbuf);
+
+    ssize_t n = recvmsg((int)fd, &msg, 0);
+    if (n < 0) {
+        return (errno == EAGAIN || errno == EWOULDBLOCK) ? QUIC_ERR_WOULDBLOCK : QUIC_ERR_SYS;
+    }
+    (void)silly_quic_encode_addr((struct sockaddr *)&peer_ss, peer20.data, peer20.len);
+    quic_extract_pktinfo(&msg, local20.data, local20.len);
+    if (out_ecn.data && out_ecn.len >= 1) {
+        out_ecn.data[0] = quic_extract_ecn(&msg);
+    }
+    return (int64_t)n;
+}
+
+int64_t silly_quic_udp_send_ecn(int64_t fd, QuicConstBytes buf, QuicConstBytes peer20,
+    int64_t ecn, QuicI64Slice last_ecn_io) {
+    if (fd < 0 || !buf.data || buf.len < 0) {
+        return QUIC_ERR_INVAL;
+    }
+    QuicSockAddr peer_sa;
+    if (quic_decode_addr(peer20.data, peer20.len, &peer_sa) != QUIC_OK) {
+        return QUIC_ERR_INVAL;
+    }
+    int64_t masked = ecn & 0x03;
+    if (last_ecn_io.data && last_ecn_io.len >= 1 && last_ecn_io.data[0] != masked) {
+        int tos = (int)masked;
+        int rc = (peer_sa.ss.ss_family == AF_INET6)
+            ? setsockopt((int)fd, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof(tos))
+            : setsockopt((int)fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+        if (rc < 0) {
+            return QUIC_ERR_SYS;
+        }
+        last_ecn_io.data[0] = masked;
+    }
+    ssize_t n = sendto((int)fd, buf.data, (size_t)buf.len, 0,
+        (struct sockaddr *)&peer_sa.ss, peer_sa.len);
+    if (n < 0) {
+        return (errno == EAGAIN || errno == EWOULDBLOCK) ? QUIC_ERR_WOULDBLOCK : QUIC_ERR_SYS;
+    }
+    return (int64_t)n;
+}
