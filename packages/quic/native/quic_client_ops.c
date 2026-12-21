@@ -1,4 +1,5 @@
 #include "quic_internal.h"
+#include "telemetry/quic_telemetry.h"
 #include <string.h>
 
 int64_t silly_quic_client_conn_recv(int64_t handle, int64_t conn_id, QuicConstBytes pkt,
@@ -169,4 +170,14 @@ int64_t silly_quic_client_poll_event(int64_t handle, QuicI64Slice meta_i64, Quic
         copy_len = 0;
     }
     return copy_len + 1;
+}
+
+int64_t silly_quic_client_conn_telemetry(
+    int64_t handle, int64_t conn_id, QuicI64Slice out_i64, QuicBytes out_text) {
+    QuicClientEngine *ce = (QuicClientEngine *)(intptr_t)handle;
+    if (!ce) {
+        return QUIC_ERR_INVAL;
+    }
+    return silly_quic_conn_telemetry_fill(
+        silly_quic_find_conn_by_id(&ce->base, conn_id), out_i64, out_text);
 }
