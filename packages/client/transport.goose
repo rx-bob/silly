@@ -433,3 +433,63 @@ fn upstream_http2_stats(client: Client) -> UpstreamHttp2StatsResult {
         error: ClientError.None,
     };
 }
+
+fn contains_bytes(haystack: const u8[:], needle: const u8[:]) -> bool {
+    if needle.len == 0 || haystack.len < needle.len {
+        return false;
+    }
+    var i: i64 = 0;
+    while i <= haystack.len - needle.len {
+        if haystack[i..(i + needle.len)] == needle {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn resolve_cipher_bits(cipher: const u8[:]) -> i64 {
+    if cipher.len == 0 {
+        return 0;
+    }
+    if contains_bytes(cipher, "256") || contains_bytes(cipher, "CHACHA20") {
+        return 256;
+    }
+    if contains_bytes(cipher, "128") {
+        return 128;
+    }
+    if contains_bytes(cipher, "3DES") || contains_bytes(cipher, "DES-CBC3") {
+        return 168;
+    }
+    return 0;
+}
+
+fn proxy_telemetry(request: ClientRequest, out_text: u8[:]) -> ClientProxyTelemetry {
+    var out_i64: i64[8] = [0; 8];
+    let rc = silly_client_proxy_telemetry(request.epoch, request.token, out_i64, out_text);
+    if rc <= 0 {
+        return ClientProxyTelemetry {
+            ok: false,
+            ..
+        };
+    }
+    let cap = out_text.len;
+    let proto_len = if out_i64[5] >= 0 && out_i64[5] <= cap { out_i64[5] } else { 0 };
+    let rem = cap - proto_len;
+    let cipher_len = if out_i64[6] >= 0 && out_i64[6] <= rem { out_i64[6] } else { 0 };
+    let proto = out_text[0..proto_len];
+    let cipher = out_text[proto_len..(proto_len + cipher_len)];
+    return ClientProxyTelemetry {
+        ok: true,
+        capture_bytes: (out_i64[7] & 1) != 0,
+        capture_tls: (out_i64[7] & 2) != 0,
+        req_header_bytes: out_i64[0],
+        req_body_bytes: out_i64[1],
+        resp_header_bytes: out_i64[2],
+        resp_body_bytes: out_i64[3],
+        tls_session_reused: out_i64[4] != 0,
+        tls_protocol: proto,
+        tls_cipher: cipher,
+        tls_cipher_bits: resolve_cipher_bits(cipher),
+    };
+}

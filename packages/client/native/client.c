@@ -70,7 +70,9 @@ enum {
     CLIENT_LOG_MODES = 4,
     CLIENT_LOG_RECEIPT = 2,
     CLIENT_CAPTURE_INFORMATIONAL = 4,
-    CLIENT_CAPTURE_TIMING = 8
+    CLIENT_CAPTURE_TIMING = 8,
+    CLIENT_CAPTURE_PROXY_BYTES = 16,
+    CLIENT_CAPTURE_PROXY_TLS = 32
 };
 
 struct client_receipt {
@@ -263,6 +265,7 @@ struct client_pool {
     char ca_file[CLIENT_URL + 1];
     struct client_tls_policy_table tls_policies;
     struct client_tls_session_cache *tls_cache;
+    struct client_telemetry_slot *telemetry;
     int http2_supported;
     int64_t root_h2_ratio;
     int root_h2_force_cleartext;
@@ -375,6 +378,8 @@ static struct client_slot *client_find(int64_t epoch, int64_t token) {
     }
     return NULL;
 }
+
+#include "../native_telemetry/proxy_telemetry.inc"
 
 static struct client_slot *client_log_unclaimed(void) {
     for (int i = 0; i < client_pool.capacity; i++) {
@@ -945,9 +950,10 @@ static size_t client_upload_read(char *out, size_t size, size_t count, void *opa
 
 static int client_debug(CURL *easy, curl_infotype type, char *data, size_t length, void *opaque) {
     (void)easy;
-    (void)data;
-    (void)length;
     struct client_slot *slot = opaque;
+    if (type == CURLINFO_TEXT) {
+        telemetry_debug_text(&client_pool, slot, data, length);
+    }
     if (!slot->capture_timing || (type != CURLINFO_HEADER_OUT && type != CURLINFO_DATA_OUT)) {
         return 0;
     }
@@ -1394,7 +1400,9 @@ static CURLcode client_configure_transport(struct client_slot *slot) {
 }
 
 static CURLcode client_configure_timing(struct client_slot *slot) {
-    if (!slot->capture_timing) {
+    struct client_telemetry_slot *t = telemetry_slot_for(&client_pool, slot);
+    int need_debug = slot->capture_timing || (t && t->capture_tls);
+    if (!need_debug) {
         return CURLE_OK;
     }
     CURLcode code = curl_easy_setopt(slot->easy, CURLOPT_VERBOSE, 1L);
@@ -1629,6 +1637,7 @@ static void client_complete(struct client_slot *slot, int error, CURLcode code) 
     if (slot->easy) {
         curl_easy_getinfo(slot->easy, CURLINFO_RESPONSE_CODE, &status);
         curl_easy_getinfo(slot->easy, CURLINFO_NUM_CONNECTS, &connects);
+        telemetry_record_complete(&client_pool, slot, connects);
         client_h2_record_version(slot, !error && !slot->cancelled && !slot->error);
         pthread_mutex_lock(&client_lock);
         int remember = !error && !slot->cancelled && !slot->error && slot->backend;
@@ -2377,7 +2386,8 @@ static int64_t client_request_metadata(client_ints options) {
         options.data[0] > 2 || options.data[1] < -1 || options.data[2] < 0 || options.data[2] > 1 ||
         options.data[4] < 0 ||
         options.data[4] >
-            CLIENT_CAPTURE_TIMING + CLIENT_CAPTURE_INFORMATIONAL + CLIENT_LOG_RECEIPT ||
+            CLIENT_CAPTURE_PROXY_TLS + CLIENT_CAPTURE_PROXY_BYTES + CLIENT_CAPTURE_TIMING +
+                CLIENT_CAPTURE_INFORMATIONAL + CLIENT_LOG_RECEIPT ||
         options.data[4] % CLIENT_LOG_MODES == CLIENT_LOG_MODES - 1) {
         return -C_INVALID;
     }
@@ -2459,6 +2469,7 @@ static void client_prepare_slot(struct client_slot *slot, int64_t pool_id, const
     slot->capture_informational =
         ((uint64_t)options.data[4] & (uint64_t)CLIENT_CAPTURE_INFORMATIONAL) != 0;
     slot->capture_timing = ((uint64_t)options.data[4] & (uint64_t)CLIENT_CAPTURE_TIMING) != 0;
+    telemetry_prepare_slot(&client_pool, slot, (uint64_t)options.data[4]);
     if (options.len >= 6) {
         slot->keepalive_timeout_ms = options.data[5];
     }
@@ -3353,6 +3364,7 @@ int64_t silly_client_finish(int64_t epoch) {
         backend_destroy(client_pool.direct_backends[i]);
     }
     free(client_pool.suffix_storage);
+    telemetry_free_pool(&client_pool);
     client_tls_cache_destroy(&client_pool.tls_cache);
     client_tls_policy_destroy(&client_pool.tls_policies);
     close(client_pool.notification[0]);

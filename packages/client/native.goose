@@ -136,3 +136,5 @@ extern fn silly_client_quic_udp_close(fd: i64) -> i64;
 extern fn silly_client_quic_lock();
 
 extern fn silly_client_quic_unlock();
+
+extern fn silly_client_proxy_telemetry(epoch: i64, token: i64, out_i64: i64[:], out_text: u8[:]) -> i64;
