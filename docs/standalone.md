@@ -840,6 +840,25 @@ host, and path scopes with standard child-scope inheritance. Because each
 session per worker. Like other `proxy.*` directives, `proxy.http2.*` is
 rejected inside `file.custom-handler` `extension` blocks.
 
+`proxy.http3.ratio` (`0..100`, default `0`), `proxy.http3.ecn` (`ON` or `OFF`,
+default `OFF`), and `proxy.http3.max-concurrent-streams` (`1..2147483647`,
+default `100`) configure upstream HTTP/3 across `Global`, `Host`, and `Path`
+scopes with standard child-scope inheritance. Only `https://` backends without
+`proxy_protocol` (and non-Unix-domain sockets) are eligible for HTTP/3;
+`proxy.http3.max-concurrent-streams` bounds concurrent streams per upstream
+session per worker and overflows excess concurrency onto additional sessions.
+`proxy.http3.ecn` enables or disables ECN on the QUIC transport, and pre-commit
+HTTP/3 failures fall back to HTTP/2 (when configured) or HTTP/1.1. Like other
+`proxy.*` directives, `proxy.http3.*` is rejected inside
+`file.custom-handler` `extension` blocks. Rank 47/48 complete Phase 5
+telemetry/Prometheus export.
+
+```yaml
+proxy.http3.ratio: 50
+proxy.http3.ecn: ON
+proxy.http3.max-concurrent-streams: 100
+```
+
 Standalone `proxy.reverse.url` routes automatically rewrite matching final-response
 `Location` headers back to the client-facing scheme, public authority, and
 mounted path prefix (including `proxy.preserve-host: ON` behind TLS termination,
