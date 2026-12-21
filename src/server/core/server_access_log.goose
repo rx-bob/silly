@@ -18,6 +18,7 @@ import src.runtime.core.runtime_routes;
 import src.runtime.lifecycle.lifecycle_driver;
 import src.runtime.lifecycle.lifecycle_types;
 import src.server.access_log.capture;
+import src.server.access_log.tls_capture;
 import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_options;
@@ -190,6 +191,7 @@ fn emit_access_records_with_clock<D, Q, Render, Clock>(connection: Connection&, 
         return;
     }
     capture_http1_completion_telemetry(hooks, connection);
+    capture_tls_telemetry(hooks, connection, connection.access_selection.fields);
     var duration: i64 = -1;
     if (connection.access_selection.fields & ACCESS_FIELD_DURATION) != 0 && connection.access_started_us >= 0 {
         duration = access_duration_us(connection.access_started_us, Clock());
@@ -424,7 +426,7 @@ fn h2_capture_access<D>(request: H2RequestSlot&, connection: Connection&, driver
     }
 }
 
-fn h2_emit_access_records<D>(request: H2RequestSlot&, driver: D&, hooks: HookState&) {
+fn h2_emit_access_records<D>(request: H2RequestSlot&, connection_slot: i64, driver: D&, hooks: HookState&) {
     if request.access_selection.ids.len == 0 || hooks.access_log_registry == 0 {
         return;
     }
@@ -435,6 +437,12 @@ fn h2_emit_access_records<D>(request: H2RequestSlot&, driver: D&, hooks: HookSta
     h2_request_views(request.headers, parsed, cookie, fields);
     let line = str(parsed.method, " ", parsed.target, " HTTP/2");
     let duration = access_duration_us(request.access_started_us, silly_transport::silly_native_access_clock());
+    let telemetry: const AccessTelemetry? = if connection_slot >= 0
+        && connection_slot < hooks.access_telemetry.len {
+        hooks.access_telemetry[connection_slot]
+    } else {
+        null
+    };
     let data = AccessLogData {
         peer: request.access_peer,
         authority: parsed.host,
@@ -454,6 +462,7 @@ fn h2_emit_access_records<D>(request: H2RequestSlot&, driver: D&, hooks: HookSta
             ""
         },
         headers: fields,
+        telemetry: telemetry,
     };
     var lengths: i64[ACCESS_LOG_SELECTION_MAX] = [-2; ACCESS_LOG_SELECTION_MAX];
     for id in request.access_selection.ids {

@@ -81,6 +81,7 @@ fn accept_connections_with_hooks(connections: Connection[:], listener: silly_tra
         hooks.next_connection_id += 1;
         if index < hooks.access_telemetry.len {
             hooks.access_telemetry[index].connection_id = hooks.next_connection_id as i64;
+            hooks.access_telemetry[index].tls = AccessTlsTelemetry {};
         }
         install_accepted_connection(connections, AcceptedSocket {
                 index: index,

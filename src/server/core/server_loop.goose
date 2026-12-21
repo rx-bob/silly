@@ -317,6 +317,7 @@ fn service_protocol_connection<D, H, E, O>(storage: ServerStorage&, options: Ser
             now: now,
             tunnel_events: storage.events[2 + storage.connections.len..],
         };
+        capture_tls_telemetry(storage.hooks, connection, driver_access_plan(driver).fields);
         service_h2_connection(storage.http2, connection, turn, driver, H, E, O);
         return true;
     }

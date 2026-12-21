@@ -19,8 +19,10 @@ fn reset_slot_access_telemetry(hooks: HookState&, slot: i64) {
         return;
     }
     let conn_id = hooks.access_telemetry[slot].connection_id;
+    let tls = hooks.access_telemetry[slot].tls;
     reset_access_telemetry(hooks.access_telemetry[slot]);
     hooks.access_telemetry[slot].connection_id = conn_id;
+    hooks.access_telemetry[slot].tls = tls;
 }
 
 fn b64_val(c: u8) -> i64 {
