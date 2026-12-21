@@ -293,6 +293,19 @@ const TLS_SCOPE_GUARD_BIT = 4;
 
 extern fn silly_native_tls_protocol(provider: i64, session: i64) -> i64;
 
+struct TlsTelemetry {
+    version: u8[16],
+    cipher: u8[64],
+    cipher_bits: i64 = 0,
+    session_reused: i64 = 0,
+    session_id_hex: u8[65],
+    server_name: u8[256],
+    alpn: u8[32],
+    ech_present: i64 = 0,
+}
+
+extern fn silly_native_tls_telemetry(provider: i64, session: i64, out: TlsTelemetry&) -> i64;
+
 extern fn silly_native_tls_scope_guard(provider: i64, session: i64, listener: i64, scope: const u8[:]) -> i64;
 
 extern fn silly_native_tls_inventory_fits(provider: i64, slots: i64) -> i32;

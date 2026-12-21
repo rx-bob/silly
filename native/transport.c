@@ -316,6 +316,14 @@ int64_t silly_native_tls_protocol(int64_t p, int64_t s) {
     return tls_provider(p)->protocol(s);
 }
 
+int64_t silly_native_tls_telemetry(int64_t p, int64_t s, struct silly_tls_telemetry *out) {
+    if (!p || !s || !out) {
+        return 0;
+    }
+    const struct silly_tls_dispatch *provider = tls_provider(p);
+    return provider->telemetry ? provider->telemetry(s, out) : 0;
+}
+
 int64_t silly_native_tls_scope_guard(int64_t p, int64_t s, int64_t listener, silly_bytes scope) {
     const struct silly_tls_dispatch *provider = tls_provider(p);
     return provider->scope_guard && provider->scope_guard(s, listener, scope.data, scope.len);
