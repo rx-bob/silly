@@ -15,24 +15,15 @@ fn test_default_resolution() {
 }
 
 fn test_invalid_bounds() {
-    let bad_ratio_low = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options {
-        ratio: -2,
-        ..
-    });
+    let bad_ratio_low = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options { ratio: -2, .. });
     assert(!bad_ratio_low.ok);
     assert(bad_ratio_low.error == silly_client::ClientError.Invalid);
 
-    let bad_ratio_high = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options {
-        ratio: 101,
-        ..
-    });
+    let bad_ratio_high = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options { ratio: 101, .. });
     assert(!bad_ratio_high.ok);
     assert(bad_ratio_high.error == silly_client::ClientError.Invalid);
 
-    let bad_streams_low = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options {
-        max_concurrent_streams: -1,
-        ..
-    });
+    let bad_streams_low = silly_client::resolve_client_http3_options(silly_client::UpstreamHttp3Options { max_concurrent_streams: -1, .. });
     assert(!bad_streams_low.ok);
     assert(bad_streams_low.error == silly_client::ClientError.Invalid);
 

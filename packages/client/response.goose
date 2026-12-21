@@ -1,9 +1,7 @@
 namespace silly_client;
 
 import silly from "../..";
-
 import std;
-
 import .decoding;
 import .errors;
 import .forward_tokens;
@@ -111,12 +109,7 @@ recursive fn response(request: ClientRequest) -> ClientResponse {
 }
 
 fn response_error(error: ClientError, informational_pending: i64 = 0) -> ClientResponse {
-    return ClientResponse {
-        ok: false,
-        error: error,
-        informational_pending: informational_pending,
-        ..
-    };
+    return ClientResponse { ok: false, error: error, informational_pending: informational_pending, .. };
 }
 
 fn response_header_value(value: u8[:]) -> bool {
@@ -280,8 +273,7 @@ fn get_header(head: ClientResponse&, name: u8[:]) -> HeaderValue {
             };
         }
     }
-    return HeaderValue {
-    };
+    return HeaderValue {};
 }
 
 fn parse_client_trailers(raw: u8[:]) -> ClientTrailers {
@@ -472,8 +464,7 @@ fn get_trailer(head: ClientTrailers&, name: u8[:]) -> HeaderValue {
             };
         }
     }
-    return HeaderValue {
-    };
+    return HeaderValue {};
 }
 
 fn content_type(head: ClientResponse&) -> HeaderValue {
@@ -490,8 +481,7 @@ recursive fn take_informational(request: ClientRequest) -> ClientResponse {
         return response_error(client_error(-copied));
     }
     if copied == 0 {
-        return ClientResponse {
-        };
+        return ClientResponse {};
     }
     let end = find(raw[..copied], "\r\n");
     if end < 10 {

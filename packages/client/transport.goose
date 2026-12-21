@@ -96,7 +96,7 @@ fn start_client(options: ClientOptions = ClientOptions {
             ClientError.None
         },
     };
-    if result > 0 && resolved_http3.policy.ratio > 0 {
+    if result > 0 {
         h3_start_client(result, resolved_http3.policy, if resolved.policy.verify_peer != UpstreamTlsVerify.Skip {
             1
         } else {

@@ -38,3 +38,7 @@ do
         exit 1
     fi
 done
+
+python3 "$root/tests/saul/proxy/upstream-http3/layout.py"
+python3 "$root/tests/saul/proxy/upstream-http3/wire.py"
+python3 "$root/tests/saul/proxy/upstream-http3/cost.py"

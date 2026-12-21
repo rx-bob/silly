@@ -200,7 +200,13 @@ typedef struct {
     int64_t (*close_conn)(int64_t eng, int64_t conn_id, int64_t app_err, QuicBytes out_pkt);
     int64_t (*handle_expiry)(int64_t eng);
     int64_t (*poll_event)(int64_t eng, QuicI64Slice meta_i64, QuicBytes out_data);
+    int64_t (*udp_open_client)(QuicConstBytes peer_addr20, int64_t ecn_enabled);
+    int64_t (*udp_recv_ecn)(int64_t fd, QuicBytes buf, QuicBytes peer20, QuicBytes local20, QuicI64Slice out_ecn);
+    int64_t (*udp_send_ecn)(int64_t fd, QuicConstBytes buf, QuicConstBytes peer20, int64_t ecn, QuicI64Slice last_ecn_io);
+    int64_t (*udp_close)(int64_t fd);
 } SillyQuicClientOps;
+
+int64_t silly_quic_udp_close(int64_t fd);
 
 int64_t silly_quic_udp_open_client(QuicConstBytes peer_addr20, int64_t ecn_enabled);
 int64_t silly_quic_udp_recv_ecn(int64_t fd, QuicBytes buf, QuicBytes peer20,

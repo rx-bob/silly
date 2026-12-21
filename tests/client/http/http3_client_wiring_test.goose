@@ -1,4 +1,5 @@
 import client from "../../../packages/client";
+import h3 from "../../../packages/client/h3";
 import quill from "../../../vendors/quill";
 import silly from "../../../";
 

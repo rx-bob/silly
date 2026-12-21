@@ -121,8 +121,18 @@ fn h3_parse_target(url: const u8[:]) -> H3ResolvedTarget {
     if !plan.ready || plan.endpoints.len == 0 {
         return out;
     }
-    for i in 0..20 {
-        out.peer20[i] = plan.endpoints[0].address[i];
+    let ep = plan.endpoints[0];
+    out.peer20[0] = ep.family as u8;
+    out.peer20[1] = ((out.port >> 8) & 255) as u8;
+    out.peer20[2] = (out.port & 255) as u8;
+    out.peer20[3] = 0;
+    let alen: i64 = if ep.family == 6 {
+        16
+    } else {
+        4
+    };
+    for i in 0..alen {
+        out.peer20[4 + i] = ep.address[i];
     }
     out.ok = true;
     return out;
@@ -223,4 +233,160 @@ fn h3_pool_finish(lease: H3PoolLease&, event: i64) {
     if lease.epoch != 0 && lease.pool_id > 0 && lease.fields[4] == 0 {
         let _ = silly_client_tunnel_pool_finish(lease.epoch, lease.pool_id, lease.fields, event);
     }
+}
+
+fn h3_ca_hash(ca_file: const u8[:]) -> u64 {
+    var h: u64 = 14695981039346656037;
+    for b in ca_file {
+        h = (h ^ b) * 1099511628211;
+    }
+    return h;
+}
+
+fn h3_get_engine(rt: H3Runtime&, verify_peer: i64, ca_file: const u8[:]) -> i64 {
+    for i in 0..rt.engine_count {
+        if rt.engines[i].verify_peer == verify_peer && rt.engines[i].ca_file[..] == ca_file {
+            return rt.engines[i].engine;
+        }
+    }
+    if rt.engine_count >= 8 {
+        return 0;
+    }
+    let eng = silly_client_quic_engine_new(verify_peer, ca_file, H3_MAX_SESSIONS);
+    if eng <= 0 {
+        return 0;
+    }
+    let idx = rt.engine_count;
+    rt.engines[idx] = H3EngineEntry {
+        engine: eng,
+        verify_peer: verify_peer
+    };
+    if ca_file.len > 0 && ca_file.len <= 512 {
+        rt.engines[idx].ca_file.append(ca_file);
+    }
+    rt.engine_count += 1;
+    return eng;
+}
+
+fn h3_close_session(rt: H3Runtime&, sess_id: i64) {
+    if sess_id < 0 || sess_id >= H3_MAX_SESSIONS {
+        return;
+    }
+    let eng = rt.sess_engines[sess_id];
+    let conn_id = rt.sess_conns[sess_id];
+    let fd = rt.sess_fds[sess_id];
+    if eng > 0 && conn_id >= 0 && fd >= 0 {
+        var pkt: u8[1500] = [0; 1500];
+        let n = silly_client_quic_close_conn(eng, conn_id, 0, pkt);
+        if n > 0 {
+            var peer20: u8[20] = [0; 20];
+            let base = sess_id * 20;
+            for i in 0..20 {
+                peer20[i] = rt.sess_peer20[base + i];
+            }
+            var last_ecn: i64[1] = [rt.sess_last_ecn[sess_id]];
+            let _ = silly_client_quic_udp_send_ecn(fd, pkt[..n], peer20, 0, last_ecn);
+        }
+    }
+    if fd >= 0 {
+        let _ = silly_client_quic_udp_close(fd);
+    }
+    rt.sess_engines[sess_id] = 0;
+    rt.sess_conns[sess_id] = -1;
+    rt.sess_fds[sess_id] = -1;
+}
+
+fn h3_find_or_alloc_uni(rt: H3Runtime&, sess_id: i64, sid: u64) -> i64 {
+    let base = sess_id * 3;
+    for k in 0..3 {
+        if rt.sess_uni[base + k].stream_id == sid && rt.sess_uni[base + k].has_type {
+            return base + k;
+        }
+    }
+    for k in 0..3 {
+        if rt.sess_uni[base + k].stream_id == 0 {
+            rt.sess_uni[base + k] = h3_peer_uni_stream_new(sid, 65536);
+            return base + k;
+        }
+    }
+    return -1;
+}
+
+fn h3_open_session(rt: H3Runtime&, sess_id: i64, target: H3ResolvedTarget,
+    verify_peer: i64, ca_file: const u8[:], ecn: bool, now_ms: i64) -> bool {
+        if rt.sess_fds[sess_id] >= 0 {
+            h3_close_session(rt, sess_id);
+        }
+        let eng = h3_get_engine(rt, verify_peer, ca_file);
+        if eng <= 0 {
+            return false;
+        }
+        let ecn_flag: i64 = if ecn {
+            1
+        } else {
+            0
+        };
+        let fd = silly_client_quic_udp_open_client(target.peer20, ecn_flag);
+        if fd < 0 {
+            return false;
+        }
+        var local20: u8[20] = [0; 20];
+        local20[0] = target.peer20[0];
+        var conn_meta: i64[1] = [ecn_flag];
+        let conn_id = silly_client_quic_conn_open(eng, target.host[..], target.peer20, local20, conn_meta);
+        if conn_id < 0 {
+            let _ = silly_client_quic_udp_close(fd);
+            return false;
+        }
+        rt.table.slots[sess_id].state = H3SessionState.Connecting;
+        rt.sess_engines[sess_id] = eng;
+        rt.sess_conns[sess_id] = conn_id;
+        rt.sess_fds[sess_id] = fd;
+        rt.sess_last_ecn[sess_id] = 0;
+        rt.sess_created_ms[sess_id] = now_ms;
+        let base = sess_id * 20;
+        for i in 0..20 {
+            rt.sess_peer20[base + i] = target.peer20[i];
+        }
+        rt.sess_ctrl[sess_id] = http3_wire::Http3ControlState {
+        };
+        for k in 0..3 {
+            rt.sess_uni[sess_id * 3 + k] = h3_peer_uni_stream_new(0, 65536);
+        }
+        rt.stats.sessions_opened += 1;
+        return true;
+    }
+
+fn h3_join_pool_url(target_url: u8[..2048]&, url: const u8[:]) {
+    if url.len > 0 && target_url.len + url.len + 1 <= 2048 {
+        let has_slash = target_url.len > 0 && target_url[target_url.len - 1] == '/';
+        if has_slash && url[0] == '/' {
+            target_url.append(url[1..]);
+        } else if !has_slash && url[0] != '/' && url[0] != '?' {
+            target_url.push('/');
+            target_url.append(url);
+        } else {
+            target_url.append(url);
+        }
+    }
+}
+
+fn h3_take_info_chunk(resp_info: const u8[:], info_offset: i64&, raw: u8[:]) -> i64 {
+    let off = info_offset;
+    let total = resp_info.len;
+    var end = off;
+    while end + 3 < total {
+        if resp_info[end] == '\r' && resp_info[end + 1] == '\n'
+            && resp_info[end + 2] == '\r' && resp_info[end + 3] == '\n' {
+                end += 4;
+                break;
+        }
+        end += 1;
+    }
+    let n = end - off;
+    for i in 0..n {
+        raw[i] = resp_info[off + i];
+    }
+    info_offset = end;
+    return n;
 }

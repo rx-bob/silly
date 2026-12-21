@@ -130,3 +130,9 @@ extern fn silly_client_quic_udp_recv_ecn(fd: i64, buf: u8[:], peer20: u8[:],
 
 extern fn silly_client_quic_udp_send_ecn(fd: i64, buf: const u8[:], peer20: const u8[:],
     ecn: i64, last_ecn_io: i64[:]) -> i64;
+
+extern fn silly_client_quic_udp_close(fd: i64) -> i64;
+
+extern fn silly_client_quic_lock();
+
+extern fn silly_client_quic_unlock();

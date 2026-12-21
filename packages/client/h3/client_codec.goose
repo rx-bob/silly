@@ -284,6 +284,7 @@ fn handle_resp_headers(
     payload: u8[:],
     out: H3ResponseOutput&,
 ) -> bool {
+    dec.section = http3_qpack::qpack_field_section_init(16384);
     let qst = http3_qpack::qpack_decoder_decode_section(
         qpack_dec,
         qpack_tbl,

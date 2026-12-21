@@ -245,11 +245,10 @@ fn submit_http3_or_native(client: Client, url: u8[:], options: RequestOptions, h
         if eff_ratio <= 0 {
             return submit_native(client, url, options, headers, admission);
         }
-        let is_https = url_is_https(url);
+        let is_https = admission.pool != 0 || url_is_https(url);
         let is_unix = url_is_unix(url);
-        var roll = h3_next_roll(client.epoch);
         if is_https && !is_unix && !options.proxy_protocol
-            && select_upstream_http3(is_https, is_unix, options.proxy_protocol, eff_ratio, roll) {
+            && h3_select_ratio(client.epoch, is_https, is_unix, options.proxy_protocol, eff_ratio) {
                 let h3_res = h3_submit(client, url, options, headers, admission);
                 if h3_res.ok {
                     return h3_res;

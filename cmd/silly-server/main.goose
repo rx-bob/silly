@@ -1,8 +1,9 @@
 namespace standalone;
 
 import client from "../../packages/client";
-import quill from "../../vendors/quill";
+import h3 from "../../packages/client/h3";
 import quic from "../../packages/quic";
+import quill from "../../vendors/quill";
 import silly from "../..";
 import tls from "../../packages/tls";
 
@@ -187,10 +188,10 @@ fn managed_gate_descriptor(listeners: i32, tickets: bool, ocsp: bool) -> i32 {
         return -1;
     }
     let fd = listeners + 4 + (if tickets {
-            1
-        } else {
-            0
-        });
+        1
+    } else {
+        0
+    });
     if standalone::silly_managed_validate_control(fd) != 0 || standalone::silly_managed_cloexec(fd) != 0 {
         return -2;
     }
@@ -199,74 +200,74 @@ fn managed_gate_descriptor(listeners: i32, tickets: bool, ocsp: bool) -> i32 {
 
 fn internal_managed_worker(path: const u8[:], count_text: const u8[:],
     tickets: bool = false, ocsp: bool = false) -> bool {
-    if count_text.len != 1 || count_text[0] < '1' || count_text[0] > '4'
-        || standalone::silly_managed_validate_control(3) != 0 || standalone::silly_managed_cloexec(3) != 0 {
-        write_stderr("silly-server: invalid private worker control or listener count\n");
-        return false;
-    }
-    var entries: silly::RouteEntry<standalone::Route>[>..] = [];
-    var segments: silly::RouteSegment[>..] = [];
-    var bytes: u8[>..] = [];
-    var router = silly::Router<standalone::Route> {
-        entries: entries,
-        segments: segments,
-        bytes: bytes,
-        ..
-    };
-    var control = silly_transport::Descriptor {
-        fd: 3
-    };
-    let ticket_fd: i32 = if tickets {
-        count_text[0] - '0' + 4
-    } else {
-        -1
-    };
-    var ticket_descriptor = silly_transport::Descriptor {
-        fd: ticket_fd
-    };
-    if tickets && standalone::silly_managed_cloexec(ticket_fd) != 0 {
-        return false;
-    }
-    let gate_fd = managed_gate_descriptor(count_text[0] - '0', tickets, ocsp);
-    if gate_fd == -2 {
-        return false;
-    }
-    var prepared = standalone::PreparedSite {
-        ocsp_gate: silly_transport::Descriptor {
-            fd: gate_fd
-        },
-        ticket_inherited: tickets,
-    };
-    let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0', control);
-    if !result.ok {
+        if count_text.len != 1 || count_text[0] < '1' || count_text[0] > '4'
+            || standalone::silly_managed_validate_control(3) != 0 || standalone::silly_managed_cloexec(3) != 0 {
+                write_stderr("silly-server: invalid private worker control or listener count\n");
+                return false;
+        }
+        var entries: silly::RouteEntry<standalone::Route>[>..] = [];
+        var segments: silly::RouteSegment[>..] = [];
+        var bytes: u8[>..] = [];
+        var router = silly::Router<standalone::Route> {
+            entries: entries,
+            segments: segments,
+            bytes: bytes,
+            ..
+        };
+        var control = silly_transport::Descriptor {
+            fd: 3
+        };
+        let ticket_fd: i32 = if tickets {
+            count_text[0] - '0' + 4
+        } else {
+            -1
+        };
+        var ticket_descriptor = silly_transport::Descriptor {
+            fd: ticket_fd
+        };
+        if tickets && standalone::silly_managed_cloexec(ticket_fd) != 0 {
+            return false;
+        }
+        let gate_fd = managed_gate_descriptor(count_text[0] - '0', tickets, ocsp);
+        if gate_fd == -2 {
+            return false;
+        }
+        var prepared = standalone::PreparedSite {
+            ocsp_gate: silly_transport::Descriptor {
+                fd: gate_fd
+            },
+            ticket_inherited: tickets,
+        };
+        let plan, result = standalone::prepare_site(path, prepared, router, true, count_text[0] - '0', control);
+        if !result.ok {
+            if tickets {
+                silly_transport::close(ticket_descriptor);
+            }
+            standalone::report_prepare_error(path, result);
+            return false;
+        }
+        var activation = standalone::SiteActivation {
+        };
+        var ok = false;
+        let matched = standalone::managed_listener_match(prepared, count_text[0] - '0', activation);
+        if !matched {
+            write_stderr("silly-server: listener mismatch\n");
+        }
+        let settings_match = matched && standalone::managed_candidate_settings(prepared, control);
+        var ticket_match = tickets == prepared.ticket_enabled;
         if tickets {
+            ticket_match = ticket_match && settings_match
+                && standalone::managed_ticket_worker_attach(path, prepared, ticket_fd);
             silly_transport::close(ticket_descriptor);
         }
-        standalone::report_prepare_error(path, result);
-        return false;
+        if settings_match && ticket_match && (prepared.ocsp_count == 0 || ocsp) {
+            ok = standalone::managed_worker(path, prepared, plan, activation, control);
+        } else {
+            write_stderr("silly-server: inherited listener or master settings mismatch; restart required\n");
+        }
+        let closed = standalone::close_prepared_site(prepared);
+        return ok && closed;
     }
-    var activation = standalone::SiteActivation {
-    };
-    var ok = false;
-    let matched = standalone::managed_listener_match(prepared, count_text[0] - '0', activation);
-    if !matched {
-        write_stderr("silly-server: listener mismatch\n");
-    }
-    let settings_match = matched && standalone::managed_candidate_settings(prepared, control);
-    var ticket_match = tickets == prepared.ticket_enabled;
-    if tickets {
-        ticket_match = ticket_match && settings_match
-            && standalone::managed_ticket_worker_attach(path, prepared, ticket_fd);
-        silly_transport::close(ticket_descriptor);
-    }
-    if settings_match && ticket_match && (prepared.ocsp_count == 0 || ocsp) {
-        ok = standalone::managed_worker(path, prepared, plan, activation, control);
-    } else {
-        write_stderr("silly-server: inherited listener or master settings mismatch; restart required\n");
-    }
-    let closed = standalone::close_prepared_site(prepared);
-    return ok && closed;
-}
 
 fn internal_acme_loader(path: const u8[:], config: standalone::Config&) -> bool {
     var prepared = standalone::PreparedSite {
@@ -302,7 +303,7 @@ fn dispatch_internal<A>(argv: A) -> bool {
             || standalone::silly_managed_validate_control(3) != 0
             || standalone::silly_managed_cloexec(3) != 0 || !standalone::load_config(argv[2], config).ok
             || !config.acme.enabled || !standalone::internal_acme_loader(argv[2], config) {
-            exit(1);
+                exit(1);
         }
         return true;
     }
@@ -314,17 +315,17 @@ fn dispatch_internal<A>(argv: A) -> bool {
             silly_transport::Descriptor {
                 fd: 3
             }) {
-            exit(1);
-        }
+                exit(1);
+            }
         return true;
     }
     if argv.len == 4 && (argv[1] == "--internal-managed-worker-ocsp-v3" ||
         argv[1] == "--internal-managed-worker-ticket-ocsp-v3") {
-        let tickets = argv[1] == "--internal-managed-worker-ticket-ocsp-v3";
-        if !standalone::internal_managed_worker(argv[2], argv[3], tickets, true) {
-            exit(1);
-        }
-        return true;
+            let tickets = argv[1] == "--internal-managed-worker-ticket-ocsp-v3";
+            if !standalone::internal_managed_worker(argv[2], argv[3], tickets, true) {
+                exit(1);
+            }
+            return true;
     }
     if argv.len == 4 && argv[1] == "--internal-managed-worker-ticket-v2" {
         if !standalone::internal_managed_worker(argv[2], argv[3], true) {
@@ -345,7 +346,7 @@ fn dispatch_internal<A>(argv: A) -> bool {
         if standalone::silly_managed_validate_control(3) != 0
             || standalone::silly_managed_cloexec(3) != 0 || standalone::silly_managed_detach() != 0
             || !standalone::managed_supervisor(argv[0], argv[2], startup) {
-            exit(1);
+                exit(1);
         }
         return true;
     }

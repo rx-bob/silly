@@ -94,6 +94,7 @@ static void client_fill_callbacks(ngtcp2_callbacks *cb) {
 }
 static int64_t quic_client_engine_new(
     int64_t verify_peer, QuicConstBytes ca_file, int64_t max_conns) {
+    if (ngtcp2_crypto_ossl_init() != 0) { return QUIC_ERR_SYS; }
     QuicClientEngine *ce = (QuicClientEngine *)calloc(1, sizeof(*ce));
     if (!ce) { return QUIC_ERR_SYS; }
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
@@ -200,6 +201,7 @@ static int64_t quic_client_conn_open(int64_t handle, QuicConstBytes sni_host,
     ngtcp2_settings settings;
     ngtcp2_settings_default(&settings);
     settings.initial_ts = silly_quic_timestamp();
+    settings.handshake_timeout = 500 * NGTCP2_MILLISECONDS;
     ngtcp2_transport_params params;
     ngtcp2_transport_params_default(&params);
     params.initial_max_streams_bidi = 64;
@@ -237,7 +239,7 @@ static int64_t quic_client_conn_recv(int64_t handle, int64_t conn_id, QuicConstB
         silly_quic_push_event(&ce->base, QUIC_EV_ECN_CE, conn_id, -1, 0, NULL, 0);
     }
     ngtcp2_path path = {
-        { (struct sockaddr *)&local.ss, local.len },
+        { (struct sockaddr *)&qc->local_addr.ss, qc->local_addr.len },
         { (struct sockaddr *)&peer.ss, peer.len },
         NULL,
     };
@@ -371,6 +373,10 @@ static const SillyQuicClientOps SILLY_QUIC_CLIENT_OPS = {
     .close_conn = quic_client_close_conn,
     .handle_expiry = quic_client_handle_expiry,
     .poll_event = quic_client_poll_event,
+    .udp_open_client = silly_quic_udp_open_client,
+    .udp_recv_ecn = silly_quic_udp_recv_ecn,
+    .udp_send_ecn = silly_quic_udp_send_ecn,
+    .udp_close = silly_quic_udp_close,
 };
 int64_t silly_quic_client_dispatch(void) {
     return (int64_t)(intptr_t)&SILLY_QUIC_CLIENT_OPS;
