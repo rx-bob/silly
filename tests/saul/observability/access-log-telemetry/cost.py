@@ -154,6 +154,7 @@ def main() -> None:
         proc = subprocess.Popen([str(silly_bin), "-c", str(cfg_full)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             wait_tcp(p_full)
+            run_bench(p_full, 30)
             rss_before = get_rss_kib(proc.pid)
             run_bench(p_full, 500)
             rss_after = get_rss_kib(proc.pid)
@@ -177,8 +178,8 @@ def main() -> None:
             assert drain_ms < 200.0, f"SIGTERM drain {drain_ms:.1f}ms >= 200ms"
 
             flushed = [ln for ln in full_log.read_text().splitlines() if ln.strip()]
-            assert len(flushed) == 500, f"expected 500 flushed records, got {len(flushed)}"
-            print(f"flushed records: {len(flushed)}/500")
+            assert len(flushed) == 530, f"expected 530 flushed records, got {len(flushed)}"
+            print(f"flushed records: {len(flushed)}/530")
         finally:
             if proc.poll() is None:
                 proc.kill()
