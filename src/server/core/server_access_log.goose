@@ -17,6 +17,7 @@ import src.routing.types.route_types;
 import src.runtime.core.runtime_routes;
 import src.runtime.lifecycle.lifecycle_driver;
 import src.runtime.lifecycle.lifecycle_types;
+import src.server.access_log.capture;
 import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_options;
@@ -43,6 +44,30 @@ fn driver_access_plan<R, A>(driver: LifecycleDriver<R, A> & ) -> AccessLogPlan {
 
 fn driver_access_plan<R, A, S>(driver: StreamDriver<R, A, S> & ) -> AccessLogPlan {
     return driver_access_plan(driver.lifecycle);
+}
+
+fn driver_canonical_host(driver: NoState&, selection: HostSelection) -> const u8[:] {
+    return "";
+}
+
+fn driver_canonical_host<R>(driver: RoutePlan<R>&, selection: HostSelection) -> const u8[:] {
+    if selection.binding_id >= 0 && selection.binding_id < driver.host_bindings.len {
+        let binding = driver.host_bindings[selection.binding_id];
+        return driver.bytes[binding.key_start..binding.key_start + binding.key_bytes];
+    }
+    return "";
+}
+
+fn driver_canonical_host<R, A>(driver: RouteDriver<R, A>&, selection: HostSelection) -> const u8[:] {
+    return driver_canonical_host(driver.plan, selection);
+}
+
+fn driver_canonical_host<R, A>(driver: LifecycleDriver<R, A>&, selection: HostSelection) -> const u8[:] {
+    return driver_canonical_host(driver.plan, selection);
+}
+
+fn driver_canonical_host<R, A, S>(driver: StreamDriver<R, A, S>&, selection: HostSelection) -> const u8[:] {
+    return driver_canonical_host(driver.lifecycle, selection);
 }
 
 fn start_access_capture<D>(connection: Connection&, driver: D&) {
@@ -164,6 +189,7 @@ fn emit_access_records_with_clock<D, Q, Render, Clock>(connection: Connection&, 
     if connection.access_selection.ids.len == 0 || hooks.access_log_registry == 0 {
         return;
     }
+    capture_http1_completion_telemetry(hooks, connection);
     var duration: i64 = -1;
     if (connection.access_selection.fields & ACCESS_FIELD_DURATION) != 0 && connection.access_started_us >= 0 {
         duration = access_duration_us(connection.access_started_us, Clock());

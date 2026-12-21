@@ -2,11 +2,16 @@ namespace silly;
 
 import std;
 
+import src.http.parser.http_head_types;
 import src.observability.access_log.telemetry;
 import src.observability.access_log.types;
+import src.request.headers.header_index;
 import src.request.headers.headers;
 import src.runtime.lifecycle.lifecycle_types;
 import src.server.connection.connection;
+import src.server.proxy_protocol.address;
+import src.server.proxy_protocol.types;
+import src.transport.transport;
 
 fn reset_slot_access_telemetry(hooks: HookState&, slot: i64) {
     if slot < 0 || slot >= hooks.access_telemetry.len {
@@ -108,16 +113,93 @@ fn decode_basic_auth_user(headers: const HeaderView[:], out: u8[:]) -> i64 {
     return 0;
 }
 
+fn copy_telemetry_bytes(dst: u8[:], src: const u8[:]) -> i64 {
+    let n = if src.len < dst.len { src.len } else { dst.len };
+    for i in n {
+        dst[i] = src[i];
+    }
+    return n;
+}
+
 fn capture_http1_request_telemetry(hooks: HookState&, connection: Connection&,
-    headers: const HeaderView[:]) {
+    parsed: const ParsedHead&, index: HeaderIndexEntry[:], headers: const HeaderView[:],
+    canonical_host: const u8[:]) {
     if connection.slot < 0 || connection.slot >= hooks.access_telemetry.len {
         return;
     }
     let t .= hooks.access_telemetry[connection.slot];
-    t.capture_mask = connection.access_selection.fields;
+    let mask = connection.access_selection.fields;
+    t.capture_mask = mask;
     t.http1_request_index = connection.request_generation as i64;
     t.request_id = connection.request_generation as i64;
-    if (t.capture_mask & ACCESS_FIELD_U) != 0 {
+    if (mask & ACCESS_FIELD_U) != 0 {
         t.remote_user_bytes = decode_basic_auth_user(headers, t.remote_user);
+    }
+    if (mask & (ACCESS_CAP_LOCAL_ADDR | ACCESS_CAP_PORTS)) != 0 {
+        let local_addr = if connection.dst_addr.origin != PeerOrigin.None {
+            connection.dst_addr
+        } else {
+            capture_os_local(connection.socket)
+        };
+        if (mask & ACCESS_CAP_LOCAL_ADDR) != 0 && local_addr.text.len > 0 {
+            t.local_addr_bytes = copy_telemetry_bytes(t.local_addr, local_addr.text);
+        }
+        if (mask & ACCESS_CAP_PORTS) != 0 {
+            t.local_port = local_addr.port;
+            let remote_addr = if connection.client_addr.origin != PeerOrigin.None {
+                connection.client_addr
+            } else {
+                capture_os_peer(connection.socket)
+            };
+            t.remote_port = remote_addr.port;
+        }
+    }
+    if (mask & ACCESS_CAP_PROTOCOL) != 0 {
+        let proto = if connection.http_minor == 0 { "HTTP/1.0" } else { "HTTP/1.1" };
+        t.protocol_bytes = copy_telemetry_bytes(t.protocol, proto);
+    }
+    if (mask & ACCESS_CAP_HOST_NAME) != 0 && canonical_host.len > 0 {
+        t.host_name_bytes = copy_telemetry_bytes(t.host_name, canonical_host);
+    }
+    if (mask & ACCESS_CAP_URI_PARTS) != 0 {
+        var q_idx: i64 = -1;
+        for i in parsed.target.len {
+            if parsed.target[i] == '?' {
+                q_idx = i;
+                break;
+            }
+        }
+        if q_idx >= 0 {
+            t.url_path_bytes = copy_telemetry_bytes(t.url_path, parsed.target[..q_idx]);
+            t.query_bytes = copy_telemetry_bytes(t.query, parsed.target[q_idx..]);
+        } else {
+            t.url_path_bytes = copy_telemetry_bytes(t.url_path, parsed.target);
+            t.query_bytes = 0;
+        }
+    }
+    if (mask & ACCESS_CAP_HDR_BYTES) != 0 {
+        t.request_header_bytes = parsed.head_bytes;
+        t.request_header_count = index.len;
+        var text_bytes: i64 = 0;
+        for h in headers {
+            text_bytes += h.name.len + h.value.len;
+        }
+        t.request_header_text_bytes = text_bytes;
+        t.request_body_bytes = connection.received_bytes;
+    }
+}
+
+fn capture_http1_completion_telemetry(hooks: HookState&, connection: Connection&) {
+    if connection.slot < 0 || connection.slot >= hooks.access_telemetry.len {
+        return;
+    }
+    let t .= hooks.access_telemetry[connection.slot];
+    if (t.capture_mask & ACCESS_CAP_HDR_BYTES) != 0 {
+        t.request_body_bytes = connection.received_bytes;
+    }
+    if (t.capture_mask & ACCESS_CAP_TCP_INFO) != 0 {
+        var stats: i64[1] = [-1];
+        t.cc_name_bytes = silly_transport::access_tcp_info(connection.socket.fd, t.cc_name, stats);
+        t.delivery_rate = stats[0];
     }
 }

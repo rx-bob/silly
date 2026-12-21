@@ -59,7 +59,8 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
     connection.completion.selection = admission.selection;
     connection.host_selection = admission.host;
     select_access_capture(connection, driver, parsed, index, buffers, admission);
-    capture_http1_request_telemetry(buffers.hooks, connection, fields);
+    capture_http1_request_telemetry(buffers.hooks, connection, parsed, index, fields,
+        driver_canonical_host(driver, connection.host_selection));
     if begin_http1_body_select_policy(connection, driver, parsed, fields, admission, auth_denied) {
         request_error(connection, buffers, options, ResponseFailure {
                 kind: ResponseFailureKind.Admission,

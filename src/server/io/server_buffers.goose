@@ -6,6 +6,7 @@ import src.http.response.response_identity;
 import src.http3.session.options;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
+import src.server.access_log.response_capture;
 import src.server.connection.connection;
 import src.server.core.server_executor;
 import src.server.core.server_loop;
@@ -350,6 +351,7 @@ fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Re
     }
     copy_server_bytes(buffers.body, response.output[..plan.body_bytes]);
     connection.completion.status = response.status;
+    capture_http1_response_head_telemetry(buffers.hooks, connection, response, wire.len);
     connection.close_after_reply = plan.close;
     connection.head_bytes = wire.len;
     connection.body_bytes = plan.body_bytes;
