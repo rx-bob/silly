@@ -252,8 +252,8 @@ fn create_tls_session(provider: i64, context: i64, fd: i32) -> i64 {
         let window = silly_ticket_rotation::next_window(state);
         if !window.due || silly_native_tls_ticket_rotate(provider, context, state.start, window.start,
             window.issue_end, window.accept_end) == 0 {
-            break;
-        }
+                break;
+            }
     }
     return silly_native_tls_create(provider, context, fd);
 }
@@ -271,8 +271,8 @@ fn create_tls_session_buffered(provider: i64, context: i64, fd: i32, prefix: con
         let window = silly_ticket_rotation::next_window(state);
         if !window.due || silly_native_tls_ticket_rotate(provider, context, state.start, window.start,
             window.issue_end, window.accept_end) == 0 {
-            break;
-        }
+                break;
+            }
     }
     return silly_native_tls_create_buffered(provider, context, fd, prefix);
 }
@@ -293,6 +293,19 @@ const TLS_SCOPE_GUARD_BIT = 4;
 
 extern fn silly_native_tls_protocol(provider: i64, session: i64) -> i64;
 
+struct TlsTelemetry {
+    version: u8[16],
+    cipher: u8[64],
+    cipher_bits: i64 = 0,
+    session_reused: i64 = 0,
+    session_id_hex: u8[65],
+    server_name: u8[256],
+    alpn: u8[32],
+    ech_present: i64 = 0,
+}
+
+extern fn silly_native_tls_telemetry(provider: i64, session: i64, out: TlsTelemetry&) -> i64;
+
 extern fn silly_native_tls_scope_guard(provider: i64, session: i64, listener: i64, scope: const u8[:]) -> i64;
 
 extern fn silly_native_tls_inventory_fits(provider: i64, slots: i64) -> i32;
@@ -310,6 +323,24 @@ extern fn silly_native_access_clock() -> i64;
 extern fn silly_native_access_timestamp(output: u8[:]) -> i64;
 
 extern fn silly_native_access_peer(fd: i32, output: u8[:]) -> i64;
+
+extern fn silly_native_access_wall_us() -> i64;
+
+extern fn silly_native_access_strftime(wall_sec: i64, fmt: const u8[:], output: u8[:]) -> i64;
+
+extern fn silly_native_access_tcp_info(fd: i32, cc_out: u8[:], stats: i64[:]) -> i64;
+
+fn access_wall_us() -> i64 {
+    return silly_native_access_wall_us();
+}
+
+fn access_strftime(wall_sec: i64, fmt: const u8[:], output: u8[:]) -> i64 {
+    return silly_native_access_strftime(wall_sec, fmt, output);
+}
+
+fn access_tcp_info(fd: i32, cc_out: u8[:], stats: i64[:]) -> i64 {
+    return silly_native_access_tcp_info(fd, cc_out, stats);
+}
 
 extern fn silly_native_peer_endpoint(fd: i32, fields: i32[:], bytes: u8[:]) -> i64;
 

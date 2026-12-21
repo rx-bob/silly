@@ -161,6 +161,22 @@ int64_t silly_client_quic_udp_close(int64_t fd) {
     return (o && o->udp_close) ? o->udp_close(fd) : -C_INVALID;
 }
 
+typedef int64_t (*silly_quic_conn_telemetry_fn)(
+    int64_t eng, int64_t conn_id, client_ints out_i64, client_bytes out_text);
+
+int64_t silly_client_quic_conn_telemetry(
+    int64_t eng, int64_t conn_id, client_ints out_i64, client_bytes out_text) {
+    static silly_quic_conn_telemetry_fn cached = NULL;
+    silly_quic_conn_telemetry_fn fn = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (silly_quic_conn_telemetry_fn)quic_dlsym("silly_quic_client_conn_telemetry");
+        if (fn) {
+            __atomic_store_n(&cached, fn, __ATOMIC_RELEASE);
+        }
+    }
+    return fn ? fn(eng, conn_id, out_i64, out_text) : -C_INVALID;
+}
+
 static pthread_mutex_t g_h3_client_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void silly_client_quic_lock(void) {

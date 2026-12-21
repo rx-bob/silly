@@ -8,32 +8,36 @@ import .h3_slot_meta;
 import .native;
 import .request;
 import .response;
+import .telemetry.proxy_telemetry;
 import .transport;
 import .types;
 import transport;
 
-fn h3_submit_store_request(
-    idx: i64,
-    slot_idx: i64,
-    sess_id: i64,
-    options: RequestOptions,
-    req_hdrs: u8[:],
-) {
-    var rslot = h3_session_pool::H3RequestSlot {
-        active: true,
-        session_id: sess_id,
-        upload_stream_mode: options.body_mode == ClientBodyMode.Stream
-    };
-    if req_hdrs.len <= 16384 {
-        rslot.req_headers.append(req_hdrs);
+fn h3_submit_store_request(idx: i64, slot_idx: i64, sess_id: i64,
+    options: RequestOptions, req_hdrs: u8[:], admission: NativeSubmitOptions) {
+        var rslot = h3_session_pool::H3RequestSlot {
+            active: true,
+            session_id: sess_id,
+            upload_stream_mode: options.body_mode == ClientBodyMode.Stream,
+            capture_proxy_timing: admission.capture_proxy_timing,
+            capture_proxy_bytes: admission.capture_proxy_bytes,
+            capture_proxy_tls: admission.capture_proxy_tls,
+            timing_start_ms: if admission.capture_proxy_timing {
+                silly::timing_clock()
+            } else {
+                -1
+            },
+        };
+        if req_hdrs.len <= 16384 {
+            rslot.req_headers.append(req_hdrs);
+        }
+        if options.body_mode == ClientBodyMode.Buffered
+            && options.body.len > 0
+            && options.body.len <= 16384 {
+                rslot.req_body.append(options.body);
+        }
+        g_h3_clients[idx].rt.reqs[slot_idx] = rslot;
     }
-    if options.body_mode == ClientBodyMode.Buffered
-        && options.body.len > 0
-        && options.body.len <= 16384 {
-            rslot.req_body.append(options.body);
-    }
-    g_h3_clients[idx].rt.reqs[slot_idx] = rslot;
-}
 
 fn h3_submit_open_or_reuse(
     idx: i64,
@@ -159,7 +163,7 @@ fn h3_submit(
     var req_hdrs: u8[>..] = [];
     let _ = h3_session_pool::h3_encode_request_headers(
         options.method, target.authority[..], target.path[..], headers, req_hdrs);
-    h3_submit_store_request(idx, slot_idx, acq.slot_id, options, req_hdrs[..]);
+    h3_submit_store_request(idx, slot_idx, acq.slot_id, options, req_hdrs[..], admission);
     h3_save_meta(
         g_h3_clients[idx].meta[slot_idx], client, target_url[..], options,
         H3SaveMetaAdmission {
@@ -217,7 +221,10 @@ recursive fn h3_snapshot(request: ClientRequest, capture_timing: bool) -> Client
             ..
         };
     }
-    let snap = h3_snapshot_from_slot(g_h3_clients[idx].rt.reqs[slot_idx]);
+    var snap = h3_snapshot_from_slot(g_h3_clients[idx].rt.reqs[slot_idx]);
+    if capture_timing {
+        snap.proxy_timing = h3_slot_proxy_timing(g_h3_clients[idx].rt.reqs[slot_idx]);
+    }
     silly_client_quic_unlock();
     return snap;
 }

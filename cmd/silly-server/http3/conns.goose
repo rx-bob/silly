@@ -3,6 +3,7 @@ namespace standalone;
 import quic from "../../../packages/quic";
 import silly from "../../..";
 
+import access_log.h3_access;
 import quic.provider;
 import silly.src.http3.qpack.decoder;
 import silly.src.http3.qpack.encoder;
@@ -123,6 +124,8 @@ root struct H3ConnTable {
     },
     key_update_policy: http3::Http3KeyUpdatePolicy = http3::Http3KeyUpdatePolicy {
     },
+    access: H3AccessState = H3AccessState {
+    },
 }
 
 /// Initialize H3ConnTable preallocated to conn_quota with an O(1) free list.
@@ -223,6 +226,7 @@ fn h3_conn_open_stream(table: H3ConnTable&, conn_slot: i64, stream_id: i64) -> h
             active: true,
         },
     };
+    h3_access_reset_slot(table.access, idx, silly_transport::monotonic_ms().count * 1000);
     return http3::H3StreamKey {
         slot: idx,
         slot_generation: gen,
@@ -242,6 +246,7 @@ fn h3_conn_close_stream(table: H3ConnTable&, key: http3::H3StreamKey) {
     table.stream_slots[key.slot].occupied = false;
     table.stream_slots[key.slot].conn_slot = -1;
     table.stream_slots[key.slot].stream_id = -1;
+    h3_access_clear_slot(table.access, key.slot);
     if conn_slot >= 0 && conn_slot < table.slots.len
         && table.slots[conn_slot].open_bidi_count > 0 {
             table.slots[conn_slot].open_bidi_count = table.slots[conn_slot].open_bidi_count - 1;

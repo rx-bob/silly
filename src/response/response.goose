@@ -46,6 +46,7 @@ struct Response {
     mode: ResponseBodyMode = ResponseBodyMode.Buffered,
     trailer_count: i64 = 0,
     tunnel_accept: TunnelAccept? = null,
+    access_telemetry_mask: i64 = 0,
 }
 
 fn begin_response(response: Response&, status: i32) -> ResponseError {
@@ -54,7 +55,7 @@ fn begin_response(response: Response&, status: i32) -> ResponseError {
     }
     if response.header_fields.len != 0 || response.header_bytes.len != 0
         || response.output.len != 0 || response.sent_bytes != 0 {
-        return fail_response(response, ResponseError.InvalidState);
+            return fail_response(response, ResponseError.InvalidState);
     }
     if !valid(response.limits) {
         return fail_response(response, ResponseError.InvalidLimits);
@@ -73,7 +74,7 @@ fn append_body(response: Response&, bytes: u8[:]) -> ResponseError {
     }
     if response.output.len > response.limits.output_bytes_max
         || bytes.len > response.limits.output_bytes_max - response.output.len {
-        return fail_response(response, ResponseError.OutputLimit);
+            return fail_response(response, ResponseError.OutputLimit);
     }
     response.output.append(bytes);
     return ResponseError.None;
@@ -84,9 +85,9 @@ fn add_header(response: Response&, name: u8[:], value: u8[:]) -> ResponseError {
         return ResponseError.InvalidState;
     }
     let result = append_header(response.header_fields, response.header_bytes, name, value, HeaderLimits {
-            count_max: response.limits.header_count_max,
-            bytes_max: response.limits.header_bytes_max,
-        });
+        count_max: response.limits.header_count_max,
+        bytes_max: response.limits.header_bytes_max,
+    });
     match result {
         Ok => {
             if response.trailer_count > 0 {
@@ -179,10 +180,10 @@ fn response_trailer_allowed(name: u8[:]) -> bool {
         "Content-Disposition", "Vary", "Age", "Expires", "Retry-After", "Date",
         "Cookie", "Range", "Expect", "Max-Forwards", "If-Match", "If-None-Match",
         "If-Modified-Since", "If-Unmodified-Since", "If-Range", "Accept-Ranges", "Allow"] {
-        if header_name_equal(name, prohibited) {
-            return false;
+            if header_name_equal(name, prohibited) {
+                return false;
+            }
         }
-    }
     return true;
 }
 
@@ -239,9 +240,9 @@ fn response_trailer(response: Response&, name: u8[:], value: u8[:], declared: bo
         return ResponseError.None;
     }
     let result = append_header(response.header_fields, response.header_bytes, name, value, HeaderLimits {
-            count_max: response.limits.header_count_max,
-            bytes_max: response.limits.header_bytes_max,
-        });
+        count_max: response.limits.header_count_max,
+        bytes_max: response.limits.header_bytes_max,
+    });
     match result {
         Ok => {
             response.trailer_count += 1;
@@ -270,7 +271,7 @@ fn next_response_trailer_name(fields: HeaderField[:], previous: i64) -> i64 {
     for index in fields.len {
         if fields[index].name_start > previous
             && (next < 0 || fields[index].name_start < fields[next].name_start) {
-            next = index;
+                next = index;
         }
     }
     return next;
@@ -292,8 +293,8 @@ fn response_trailer_names(fields: HeaderField[:], storage: u8[:]) -> u8[>..] {
         for index in fields.len {
             if fields[index].name_start < previous
                 && header_name_equal(response_trailer_name(storage, fields[index]), name) {
-                seen = true;
-                break;
+                    seen = true;
+                    break;
             }
         }
         if !seen {

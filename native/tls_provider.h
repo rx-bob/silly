@@ -15,6 +15,17 @@ struct silly_ticket_rotation {
     int64_t lifetime;
 };
 
+struct silly_tls_telemetry {
+    char version[16];
+    char cipher[64];
+    int64_t cipher_bits;
+    int64_t session_reused;
+    char session_id_hex[65];
+    char server_name[256];
+    char alpn[32];
+    int64_t ech_present;
+};
+
 struct silly_tls_dispatch {
     int64_t (*create)(int64_t context, int32_t fd);
     void (*release)(int64_t session);
@@ -33,6 +44,7 @@ struct silly_tls_dispatch {
         int64_t context, int64_t expected, int64_t start, int64_t issue_end, int64_t accept_end);
     int64_t (*create_buffered)(
         int64_t context, int32_t fd, const uint8_t *prefix, int64_t prefix_len);
+    int64_t (*telemetry)(int64_t session, struct silly_tls_telemetry *out);
 };
 
 typedef struct {

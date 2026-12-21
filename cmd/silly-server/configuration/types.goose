@@ -150,6 +150,8 @@ struct HostConfig {
     header_count: i64 = 0,
     proxy_header_start: i64 = 0,
     proxy_header_count: i64 = 0,
+    access_log_start: i64 = 0,
+    access_log_count: i64 = 0,
 }
 
 struct PathConfig {
@@ -162,6 +164,19 @@ struct PathConfig {
     header_count: i64 = 0,
     proxy_header_start: i64 = 0,
     proxy_header_count: i64 = 0,
+    access_log_start: i64 = 0,
+    access_log_count: i64 = 0,
+}
+
+struct AccessLogRuleConfig {
+    path_start: i64 = 0,
+    path_bytes: i64 = 0,
+    format_start: i64 = 0,
+    format_bytes: i64 = 0,
+    has_format: bool = false,
+    escape: silly::AccessLogEscape = silly::AccessLogEscape.Apache,
+    mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct HeaderNameConfig {

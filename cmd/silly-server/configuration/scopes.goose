@@ -5,6 +5,7 @@ import silly from "../../..";
 
 import std;
 
+import access_log.config;
 import backends.configuration;
 import backends.tls_policy;
 import client.request;
@@ -12,13 +13,13 @@ import config;
 import configuration.acme;
 import configuration.extensions;
 import configuration.header_rewrites;
-import http3.config;
 import configuration.listen;
 import configuration.members;
 import configuration.ocsp;
 import configuration.tickets;
 import configuration.types;
 import directives;
+import http3.config;
 import yaml.reader;
 
 fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
@@ -239,6 +240,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
             action_start: config.actions.len,
             header_start: config.header_rewrites.len,
             proxy_header_start: config.proxy_header_rewrites.len,
+            access_log_start: config.access_logs.len,
         };
         if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
             return compile_error(result, doc, key, "invalid path prefix");
@@ -262,6 +264,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         }
         path.action_count = config.actions.len - path.action_start;
         end_path_header_scope(path, config);
+        end_path_access_log_scope(path, config);
         if path.action_count == 0 {
             return compile_error(result, doc, id, "path requires at least one action");
         }
@@ -280,8 +283,12 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             path_start: config.paths.len,
             header_start: config.header_rewrites.len,
             proxy_header_start: config.proxy_header_rewrites.len,
+            access_log_start: config.access_logs.len,
         };
         if !read_header_rules(doc, id, config, result) {
+            return false;
+        }
+        if !read_access_log_rules(doc, id, config, result) {
             return false;
         }
         let listen = member(doc, id, "listen");
@@ -305,6 +312,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             return compile_error(result, doc, id, "host requires nonempty paths");
         }
         end_host_header_scope(host, config);
+        end_host_access_log_scope(host, config);
         var edge = doc.nodes[paths].first;
         while edge >= 0 {
             if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
@@ -357,6 +365,7 @@ fn clear_config(config: Config&) {
     config.actions.clear();
     clear_backend_config(config);
     clear_header_rewrites(config);
+    clear_access_logs(config);
     config.extensions.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
@@ -419,6 +428,10 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_header_rules(doc, doc.root, config, result) {
         return result;
     }
+    if !read_access_log_rules(doc, doc.root, config, result) {
+        return result;
+    }
+    config.global_access_log_count = config.access_logs.len - config.global_access_log_start;
     end_global_header_scope(config);
     if !read_named_pools(doc, config, result)
         || !read_response_identity(doc, config, result)

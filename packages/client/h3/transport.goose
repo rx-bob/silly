@@ -1,8 +1,9 @@
 namespace h3_session_pool;
 
+import h3.transport_types;
+
 const H3_TOKEN_BIT: i64 = 1 << 60;
 const H3_MAX_REQUESTS: i64 = 128;
-
 const QUIC_EV_CONN_OPEN: i64 = 1;
 const QUIC_EV_STREAM_DATA: i64 = 2;
 const QUIC_EV_STREAM_FIN: i64 = 3;
@@ -10,7 +11,6 @@ const QUIC_EV_STREAM_RESET: i64 = 4;
 const QUIC_EV_CONN_CLOSE: i64 = 6;
 const QUIC_EV_MAX_STREAMS_BIDI: i64 = 12;
 const QUIC_EV_ECN_CE: i64 = 13;
-
 extern fn silly_client_quic_engine_new(verify_peer: i64, ca_file: const u8[:], max_conns: i64) -> i64;
 
 extern fn silly_client_quic_engine_free(eng: i64);
@@ -49,46 +49,8 @@ extern fn silly_client_quic_udp_send_ecn(fd: i64, buf: const u8[:], peer20: cons
 
 extern fn silly_client_quic_udp_close(fd: i64) -> i64;
 
-struct H3RuntimeStats {
-    fallback_requests: i64 = 0,
-    ecn_ce_events: i64 = 0,
-    sessions_opened: i64 = 0,
-    requests_started: i64 = 0,
-}
-
-struct H3EngineEntry {
-    engine: i64 = 0,
-    verify_peer: i64 = 1,
-    ca_file: u8[..512] = [],
-}
-
-struct H3RequestSlot {
-    active: bool = false,
-    session_id: i64 = -1,
-    stream_id: i64 = -1,
-    headers_sent: bool = false,
-    body_fin_sent: bool = false,
-    upload_stream_mode: bool = false,
-    upload_eof: bool = false,
-    pre_commit_safe: bool = true,
-    body_bytes_sent: i64 = 0,
-    fail_reason: H3FallbackReason = H3FallbackReason.None,
-    needs_fallback: bool = false,
-    delegated_native_token: i64 = 0,
-    headers_ready: bool = false,
-    status: i64 = 0,
-    req_headers: u8[..16384] = [],
-    req_body: u8[..16384] = [],
-    resp_info: u8[..8192] = [],
-    info_pending_count: i64 = 0,
-    resp_headers: u8[..16384] = [],
-    resp_body: u8[..65536] = [],
-    resp_trailers: u8[..8192] = [],
-    has_trailers: bool = false,
-    decoder: H3ResponseStreamDecoder = h3_resp_decoder_new(-1, 65536),
-    read_offset: i64 = 0,
-}
-
+extern fn silly_client_quic_conn_telemetry(
+    eng: i64, conn_id: i64, out_i64: i64[:], out_text: u8[:]) -> i64;
 struct H3Runtime {
     epoch: i64 = 0,
     verify_peer: i64 = 1,
@@ -266,6 +228,12 @@ fn h3_recv_udp(rt: H3Runtime&) {
 
 fn h3_on_conn_open(rt: H3Runtime&, sess_id: i64) {
     rt.table.slots[sess_id].state = H3SessionState.Ready;
+    for i in rt.reqs.len {
+        let r .= rt.reqs[i];
+        if r.active && r.session_id == sess_id && r.capture_proxy_timing && r.timing_ready_ms < 0 {
+            r.timing_ready_ms = silly::timing_clock();
+        }
+    }
     let eng = rt.sess_engines[sess_id];
     let conn_id = rt.sess_conns[sess_id];
     let ctrl_sid = silly_client_quic_open_uni_stream(eng, conn_id);
@@ -310,10 +278,20 @@ fn h3_on_stream_data(rt: H3Runtime&, sess_id: i64, sid: i64, data: u8[:], fin: b
     if ridx < 0 {
         return;
     }
+    if rt.reqs[ridx].capture_proxy_timing && rt.reqs[ridx].timing_response_ms < 0 {
+        rt.reqs[ridx].timing_response_ms = silly::timing_clock();
+    }
+    if fin && rt.reqs[ridx].capture_proxy_timing && rt.reqs[ridx].timing_complete_ms < 0 {
+        rt.reqs[ridx].timing_complete_ms = silly::timing_clock();
+    }
     var out = H3ResponseOutput {
     };
     if data.len > 0 {
         let ok = h3_resp_decoder_feed(rt.reqs[ridx].decoder, qpack, qtbl, data, out);
+        if rt.reqs[ridx].capture_proxy_bytes {
+            rt.reqs[ridx].resp_header_bytes += out.final_headers.len;
+            rt.reqs[ridx].resp_body_bytes += out.body.len;
+        }
         if out.info_headers.len > 0 {
             rt.reqs[ridx].resp_info.append(out.info_headers[..]);
             rt.reqs[ridx].info_pending_count += 1;
@@ -391,6 +369,9 @@ fn h3_flush_requests(rt: H3Runtime&) {
         if sid < 0 || rt.table.slots[sid].state != H3SessionState.Ready {
             continue;
         }
+        if rt.reqs[i].capture_proxy_timing && rt.reqs[i].timing_ready_ms < 0 {
+            rt.reqs[i].timing_ready_ms = silly::timing_clock();
+        }
         let eng = rt.sess_engines[sid];
         let conn_id = rt.sess_conns[sid];
         if rt.reqs[i].stream_id < 0 {
@@ -408,8 +389,14 @@ fn h3_flush_requests(rt: H3Runtime&) {
                 0
             };
             let _ = h3_write_and_send(rt, sid, rt.reqs[i].stream_id, rt.reqs[i].req_headers[..], fin);
+            if rt.reqs[i].capture_proxy_bytes {
+                rt.reqs[i].req_header_bytes += rt.reqs[i].req_headers.len;
+            }
             rt.reqs[i].headers_sent = true;
             rt.reqs[i].body_fin_sent = fin == 1;
+            if rt.reqs[i].body_fin_sent && rt.reqs[i].capture_proxy_timing && rt.reqs[i].timing_sent_ms < 0 {
+                rt.reqs[i].timing_sent_ms = silly::timing_clock();
+            }
         }
         if rt.reqs[i].headers_sent && !rt.reqs[i].body_fin_sent {
             if rt.reqs[i].req_body.len > 0 {
@@ -421,9 +408,15 @@ fn h3_flush_requests(rt: H3Runtime&) {
                     0
                 };
                 let _ = h3_write_and_send(rt, sid, rt.reqs[i].stream_id, df, fin);
+                if rt.reqs[i].capture_proxy_bytes {
+                    rt.reqs[i].req_body_bytes += rt.reqs[i].req_body.len;
+                }
                 rt.reqs[i].body_bytes_sent += rt.reqs[i].req_body.len;
                 rt.reqs[i].req_body.clear();
                 rt.reqs[i].body_fin_sent = fin == 1;
+                if rt.reqs[i].body_fin_sent && rt.reqs[i].capture_proxy_timing && rt.reqs[i].timing_sent_ms < 0 {
+                    rt.reqs[i].timing_sent_ms = silly::timing_clock();
+                }
             } else if can_fin {
                 let _ = h3_write_and_send(rt, sid, rt.reqs[i].stream_id, "", 1);
                 rt.reqs[i].body_fin_sent = true;

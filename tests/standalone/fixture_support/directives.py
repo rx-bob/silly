@@ -3,6 +3,7 @@ import sys
 
 def expected_directives():
     names = [
+        "access-log",
         "acme",
         "crash-handler",
         "crash-handler.wait-pipe-close",
@@ -84,5 +85,5 @@ def expected_directives():
         "user",
     ]
     if sys.platform.startswith("linux"):
-        names.insert(1, "capabilities")
+        names.insert(2, "capabilities")
     return names

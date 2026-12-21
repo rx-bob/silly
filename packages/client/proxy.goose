@@ -36,11 +36,18 @@ fn prepare_proxy_transfer<A>(ctx: silly::Context<A, ProxyTransfer> & , options: 
             route_header_rules: ctx.upstream_headers,
             header_rules: options.header_rules,
         });
+        let telemetry_mask = silly::access_telemetry_mask(ctx);
+        let capture_timing = silly::server_timing_enabled(ctx)
+            || (telemetry_mask & silly::ACCESS_CAP_PROXY_TIMING) != 0;
+        let capture_proxy_bytes = (telemetry_mask & silly::ACCESS_CAP_PROXY_BYTES) != 0;
+        let capture_proxy_tls = (telemetry_mask & silly::ACCESS_CAP_PROXY_TLS) != 0;
         var state = ProxyTransfer {
             tag: options.tag,
             poll_interval_ms: options.poll_interval_ms,
             inspection_bytes_max: options.inspection_bytes_max,
-            capture_timing: silly::server_timing_enabled(ctx),
+            capture_timing: capture_timing,
+            capture_proxy_bytes: capture_proxy_bytes,
+            capture_proxy_tls: capture_proxy_tls,
             forward_close_connection: options.forward_close_connection,
             ..
         };
@@ -259,15 +266,25 @@ fn admit_proxy_request(state: ProxyTransfer&, request: silly::Request,
             outgoing.body.len, outgoing.body_length);
         state.expect_active = expect_on;
         state.awaiting_continue = expect_on;
-        let admitted = proxy_destination(client, request, options, outgoing, state.capture_timing);
+        let admitted = proxy_destination(client, request, options, outgoing, ProxyCaptureFlags {
+            timing: state.capture_timing,
+            bytes: state.capture_proxy_bytes,
+            tls: state.capture_proxy_tls,
+        });
         if admitted.ok {
             state.upstream = admitted.request;
         }
         return admitted.error;
     }
 
+struct ProxyCaptureFlags {
+    timing: bool = false,
+    bytes: bool = false,
+    tls: bool = false,
+}
+
 fn proxy_destination(client: Client, request: silly::Request, options: ProxyOptions,
-    outgoing: RequestOptions, capture_timing: bool) -> ClientSubmitResult {
+    outgoing: RequestOptions, capture: ProxyCaptureFlags) -> ClientSubmitResult {
         let pool = options.pool;
         if pool {
             if options.target_url.len > 0 || pool.epoch != client.epoch || pool.id <= 0 {
@@ -294,8 +311,14 @@ fn proxy_destination(client: Client, request: silly::Request, options: ProxyOpti
                     ..
                 };
             }
-            return submit_proxy_request(client, request.target[start..], outgoing, capture_timing,
-                options.keepalive_timeout_ms, pool.id);
+            return submit_request_hop(client, request.target[start..], outgoing, NativeSubmitOptions {
+                hops: 0,
+                capture_proxy_timing: capture.timing,
+                keepalive_timeout_ms: options.keepalive_timeout_ms,
+                pool: pool.id,
+                capture_proxy_bytes: capture.bytes,
+                capture_proxy_tls: capture.tls,
+            });
         }
         if options.target_url.len == 0 {
             return ClientSubmitResult {
@@ -304,6 +327,12 @@ fn proxy_destination(client: Client, request: silly::Request, options: ProxyOpti
                 ..
             };
         }
-        return submit_proxy_request(client, options.target_url, outgoing, capture_timing,
-            options.keepalive_timeout_ms);
+        return submit_request_hop(client, options.target_url, outgoing, NativeSubmitOptions {
+            hops: 0,
+            capture_proxy_timing: capture.timing,
+            keepalive_timeout_ms: options.keepalive_timeout_ms,
+            pool: 0,
+            capture_proxy_bytes: capture.bytes,
+            capture_proxy_tls: capture.tls,
+        });
     }

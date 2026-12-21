@@ -13,6 +13,7 @@ import .proxy_step;
 import .proxy_types;
 import .request;
 import .response;
+import .telemetry.proxy_telemetry;
 import .transport;
 import .types;
 import silly;
@@ -311,6 +312,7 @@ fn proxy_finish_trailers(state: ProxyTransfer&, out: silly::ChunkWriter&) -> Cli
     if state.capture_timing {
         metadata.proxy_timing_completed = state.proxy_timing;
     }
+    proxy_capture_telemetry(state, metadata);
     let tail = trailers(state.upstream);
     if !tail.ok {
         return tail.error;
@@ -435,6 +437,7 @@ fn proxy_error_step(state: ProxyTransfer&, out: silly::ChunkWriter&) -> silly::S
             metadata.proxy_timing_early = state.proxy_timing;
             metadata.proxy_timing_completed = state.proxy_timing;
         }
+        proxy_capture_telemetry(state, metadata);
         metadata.content_type = state.error_response.content_type;
         metadata.replace_headers = true;
         metadata.close = !state.input_ended;

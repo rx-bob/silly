@@ -1,4 +1,5 @@
 #include <openssl/ssl.h>
+#include "telemetry/tls_telemetry.h"
 #include "session_budget.h"
 #include "session_internal.h"
 #include "tickets.h"
@@ -2975,12 +2976,16 @@ static int64_t context_retain(int64_t context) {
     return context;
 }
 
+static int64_t table_telemetry(int64_t h, struct silly_tls_telemetry *out) {
+    return silly_tls_fill_telemetry(tls_session_ssl(h), out);
+}
+
 int64_t silly_tls_dispatch(void) {
     static const struct silly_tls_dispatch table = { silly_tls_session_create,
         silly_tls_session_free, silly_tls_handshake, table_read, table_write, silly_tls_pending,
         table_protocol, silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
         silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate,
-        session_create_buffered };
+        session_create_buffered, table_telemetry };
     return (int64_t)(intptr_t)&table;
 }
 
@@ -2989,6 +2994,6 @@ int64_t silly_tls_dispatch_http2(void) {
         silly_tls_handshake, table_read, table_write, silly_tls_pending, table_protocol,
         silly_tls_close, context_retain, silly_tls_context_free, tls_inventory_fits,
         silly_tls_session_scope_guard, tls_ticket_rotation_state, tls_ticket_rotate,
-        session_create_buffered_http2 };
+        session_create_buffered_http2, table_telemetry };
     return (int64_t)(intptr_t)&table;
 }

@@ -26,4 +26,6 @@ struct StreamMetadata {
     accept_ranges: bool = false,
     etag: u8[..256] = [],
     last_modified: u8[..29] = [],
+    proxy_telemetry: AccessProxyTelemetry = AccessProxyTelemetry {
+    },
 }

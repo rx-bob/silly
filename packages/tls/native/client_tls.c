@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../../native/tls_provider.h"
+#include "telemetry/tls_telemetry.h"
 
 #define CLIENT_LRU_CAP 16
 
@@ -187,9 +188,14 @@ int64_t silly_tls_client_context_create(tls_bytes sni_host, tls_bytes ca_file, i
     return (int64_t)(intptr_t)c;
 }
 
+static int64_t client_telemetry(int64_t session, struct silly_tls_telemetry *out) {
+    return silly_tls_fill_telemetry((SSL *)(intptr_t)session, out);
+}
+
 int64_t silly_tls_client_dispatch(void) {
     static const struct silly_tls_dispatch table = { client_create, client_release, client_handshake,
         client_read, client_write, client_pending, client_protocol, client_close,
-        client_context_retain, client_context_release, NULL, NULL, NULL, NULL, NULL };
+        client_context_retain, client_context_release, NULL, NULL, NULL, NULL, NULL,
+        client_telemetry };
     return (int64_t)(intptr_t)&table;
 }

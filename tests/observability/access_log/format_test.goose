@@ -16,9 +16,9 @@ fn render(text: const u8[:], escape: silly::AccessLogEscape, data: silly::Access
 fn escape_goldens() {
     let bytes: u8[8] = [0x01, '"', '\\', '}', '~', 0x7f, 0x80, 'A'];
     let fields: silly::HeaderView[1] = [silly::HeaderView {
-            name: "X-Test",
-            value: bytes
-        }];
+        name: "X-Test",
+        value: bytes
+    }];
     let data = silly::AccessLogData {
         headers: fields,
         ..
@@ -100,7 +100,7 @@ fn compile_and_bounds() {
     let combined = silly::access_log_compile(silly::ACCESS_LOG_COMBINED, silly::AccessLogEscape.Apache);
     assert(combined.valid);
     assert((combined.required_fields & silly::ACCESS_FIELD_HEADERS) == silly::ACCESS_FIELD_HEADERS);
-    for error in["%", "%z", "%{broken", "%{}i", "%{protocol}x", "%{name}o"] {
+    for error in["%", "%z", "%{broken", "%{}i", "%{protocol}x", "%{bad name}o"] {
         let compiled = silly::access_log_compile(error, silly::AccessLogEscape.Apache);
         assert(!compiled.valid);
         assert(compiled.error_token.len > 0);

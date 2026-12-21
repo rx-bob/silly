@@ -1,0 +1,83 @@
+# AccessLogTelemetry formal state machine: demand-gated capture, protocol
+# isolation, original-vs-final immutability, phase-timing monotonicity,
+# proxy byte conservation, and clean slot reset.
+machine AccessLogTelemetry
+  field generation: Nat
+  field active: Bool
+  field proto: Nat
+  field capture_mask: Nat
+  field captured_bits: Nat
+  field orig_frozen: Bool
+  field orig_status: Nat
+  field final_status: Nat
+  field orig_hdr: Nat
+  field final_hdr: Nat
+  field t_req: Nat
+  field t_head: Nat
+  field t_body: Nat
+  field t_final: Nat
+  field t_term: Nat
+  field d_req_hdr: Nat
+  field d_req_body: Nat
+  field d_req_total: Nat
+  field d_process: Nat
+  field d_resp: Nat
+  field d_total: Nat
+  field proxy_req_hdr: Nat
+  field proxy_req_body: Nat
+  field proxy_req_total: Nat
+  field proxy_resp_hdr: Nat
+  field proxy_resp_body: Nat
+  field proxy_resp_total: Nat
+  field h3_req_stream: Nat
+  field h3_resp_stream: Nat
+  field h1_emitted: Bool
+  field h2_emitted: Bool
+  field h3_emitted: Bool
+
+  init()
+  action start(proto: Nat, capture_mask: Nat)
+  action capture(bit: Nat)
+  action freeze_original(status: Nat, hdr: Nat)
+  action rewrite_response(status: Nat, hdr: Nat)
+  action record_timings(t_req: Nat, t_head: Nat, t_body: Nat, t_final: Nat, t_term: Nat)
+  action record_proxy_bytes(req_hdr: Nat, req_body: Nat, resp_hdr: Nat, resp_body: Nat)
+  action emit_proto(h3_req_stream: Nat, h3_resp_stream: Nat)
+  action reset()
+
+  invariant :narrow_format_zero_capture do |s: AccessLogTelemetry|
+    s.capture_mask != 0 or s.captured_bits == 0
+  end
+
+  invariant :protocol_field_isolation do |s: AccessLogTelemetry|
+    (s.proto != 0 or (not s.h1_emitted and not s.h2_emitted and not s.h3_emitted and s.h3_req_stream == 0 and s.h3_resp_stream == 0)) and (s.proto != 1 or (not s.h2_emitted and not s.h3_emitted and s.h3_req_stream == 0 and s.h3_resp_stream == 0)) and (s.proto != 2 or (not s.h1_emitted and not s.h3_emitted and s.h3_req_stream == 0 and s.h3_resp_stream == 0)) and (s.proto != 3 or (not s.h1_emitted and not s.h2_emitted))
+  end
+
+  law :original_frozen_before_rewrite do |s: AccessLogTelemetry, status: Nat, hdr: Nat|
+    case s.rewrite_response(status, hdr)
+    when StepResult.accepted(n) then s.orig_frozen and n.orig_frozen and n.orig_status == s.orig_status and n.orig_hdr == s.orig_hdr and n.final_status == status and n.final_hdr == hdr
+    when StepResult.rejected(_) then not s.active or not s.orig_frozen
+    end
+  end
+
+  law :phase_timings_monotonic do |s: AccessLogTelemetry, t_req: Nat, t_head: Nat, t_body: Nat, t_final: Nat, t_term: Nat|
+    case s.record_timings(t_req, t_head, t_body, t_final, t_term)
+    when StepResult.accepted(n) then n.t_req <= n.t_head and n.t_head <= n.t_body and n.t_body <= n.t_final and n.t_final <= n.t_term and n.d_req_total == n.d_req_hdr + n.d_req_body and n.d_total == n.d_req_total + n.d_process + n.d_resp
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :byte_count_conservation do |s: AccessLogTelemetry, req_hdr: Nat, req_body: Nat, resp_hdr: Nat, resp_body: Nat|
+    case s.record_proxy_bytes(req_hdr, req_body, resp_hdr, resp_body)
+    when StepResult.accepted(n) then n.proxy_req_total == n.proxy_req_hdr + n.proxy_req_body and n.proxy_resp_total == n.proxy_resp_hdr + n.proxy_resp_body
+    when StepResult.rejected(_) then not s.active
+    end
+  end
+
+  law :clean_slot_reset do |s: AccessLogTelemetry|
+    case s.reset()
+    when StepResult.accepted(n) then n.generation == s.generation + 1 and not n.active and n.proto == 0 and n.capture_mask == 0 and n.captured_bits == 0 and not n.orig_frozen and n.orig_status == 0 and n.final_status == 0 and n.orig_hdr == 0 and n.final_hdr == 0 and n.t_req == 0 and n.t_head == 0 and n.t_body == 0 and n.t_final == 0 and n.t_term == 0 and n.d_req_hdr == 0 and n.d_req_body == 0 and n.d_req_total == 0 and n.d_process == 0 and n.d_resp == 0 and n.d_total == 0 and n.proxy_req_hdr == 0 and n.proxy_req_body == 0 and n.proxy_req_total == 0 and n.proxy_resp_hdr == 0 and n.proxy_resp_body == 0 and n.proxy_resp_total == 0 and n.h3_req_stream == 0 and n.h3_resp_stream == 0 and not n.h1_emitted and not n.h2_emitted and not n.h3_emitted
+    when StepResult.rejected(_) then false
+    end
+  end
+end

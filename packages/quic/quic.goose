@@ -130,6 +130,20 @@ extern fn c_engine_conn_addrs(
     out_local: u8[:],
 ) -> i64 = "silly_quic_engine_conn_addrs";
 
+extern fn c_engine_conn_telemetry(
+    handle: i64,
+    conn_id: i64,
+    out_i64: i64[:],
+    out_text: u8[:],
+) -> i64 = "silly_quic_engine_conn_telemetry";
+
+extern fn c_client_conn_telemetry(
+    handle: i64,
+    conn_id: i64,
+    out_i64: i64[:],
+    out_text: u8[:],
+) -> i64 = "silly_quic_client_conn_telemetry";
+
 fn udp_open(addr: const u8[:]) -> i64 {
     return c_udp_open(addr);
 }

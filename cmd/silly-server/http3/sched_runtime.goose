@@ -1,5 +1,7 @@
 namespace standalone;
 
+import access_log.h3_access;
+
 let H3_MAX_BODY_BYTES: i64 = 65536;
 let H3_DEFAULT_BODY_BYTES: i64 = 1024;
 let H3_PUMP_MAX_PKTS: i64 = 16;
@@ -245,6 +247,39 @@ fn h3_finish_staged_stream(
     sched_key: i64,
 ) {
     let key = table.resp_bufs[buf_idx].key;
+    let status: i64 = if table.stream_slots[key.slot].early_rejected_425 {
+        425
+    } else {
+        200
+    };
+    let now_us = silly_transport::monotonic_ms().count * 1000;
+    h3_access_record_resp_head(table.access, key.slot, H3RespHeadTelemetry {
+        status: status,
+        body_len: table.resp_bufs[buf_idx].len,
+        now_us: now_us,
+    });
+    h3_access_record_terminal(table.access, key.slot, now_us);
+    var ci64: i64[16] = [0; 16];
+    var ctxt: u8[256] = [0; 256];
+    if table.access.enabled && table.access.provider_handle != 0 && table.slots[slot_idx].conn_id != 0 {
+        let _ = silly_quic_provider::provider_conn_telemetry(silly_quic_provider::QuicEngineVtable {
+            handle: table.access.provider_handle
+        }, table.slots[slot_idx].conn_id, ci64[..], ctxt[..]);
+    }
+    h3_access_emit_stream(table.access,
+        H3AccessEmitConn {
+            conn_i64: ci64[..],
+            conn_text: ctxt[..],
+            peer20: table.slots[slot_idx].peer[..],
+            local20: table.slots[slot_idx].local[..],
+        },
+        H3AccessEmitStream {
+            slot_idx: key.slot,
+            stream_id: table.stream_slots[key.slot].stream_id,
+            req_path: table.stream_slots[key.slot].req_path[..],
+            status: status,
+            err: "",
+        });
     h3_slot_release_permits(table, slot_idx, key);
     h3_conn_close_stream(table, key);
     http3::h3_sched_remove(sched, sched_key);
@@ -280,6 +315,8 @@ fn h3_sched_send_chunk(
         table.resp_bufs[buf_idx].data[table.resp_bufs[buf_idx].offset..end_off],
         target.out_pkt, out_meta, out_path);
     if n > 0 {
+        h3_access_add_resp_stream_bytes(
+            table.access, table.resp_bufs[buf_idx].key.slot, end_off - table.resp_bufs[buf_idx].offset);
         let _ = silly_quic::udp_send(
             target.udp_fd, target.out_pkt[..n], out_path[0..20], out_path[20..40]);
         h3_tick_key_update_on_send(

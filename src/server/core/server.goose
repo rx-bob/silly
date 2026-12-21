@@ -23,245 +23,298 @@ import src.tunnel.tunnel_types;
 
 fn run_server<H>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor) -> ServerResult {
-    return run_server_with_errors(options, listener, wake, H, default_response_error);
-}
+        return run_server_with_errors(options, listener, wake, H, default_response_error);
+    }
 
 fn run_server_with_errors<H, E>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor) -> ServerResult {
-    var driver = NoState {
-    };
-    return run_server_state_with_errors(options, listener, wake, driver, E) {
-        state,
-        ctx =>
-        if ctx.request.method != "GET" {
-            empty_reply(ctx, 501);
-        } else {
-            H(ctx);
-        }
-    };
-}
+        var driver = NoState {
+        };
+        return run_server_state_with_errors(options, listener, wake, driver, E) {
+            state,
+            ctx =>
+                if ctx.request.method != "GET" {
+                    empty_reply(ctx, 501);
+            } else {
+                H(ctx);
+            }
+        };
+    }
 
 fn run_server_state<D, H>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
-    return run_server_state_with_errors(options, listener, wake, driver, default_response_error, H);
-}
+        return run_server_state_with_errors(options, listener, wake, driver, default_response_error, H);
+    }
 
 fn run_server_state_with_errors<D, E, H>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
-    return run_server_state_with_observer(options, listener, wake, driver, E, H, no_server_observer);
-}
+        return run_server_state_with_observer(options, listener, wake, driver, E, H, no_server_observer);
+    }
 
 fn run_server_state_with_observer<D, E, H, O>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
-    var resolved = options;
-    let outer = !resolved.log_resolved;
-    let owned = resolve_server_log(resolved);
-    let result = run_server_resolved_state_with_observer(resolved, listener, wake, driver, E, H, O);
-    finish_server_log(resolved, result, outer, owned);
-    return result;
-}
+        var resolved = options;
+        let outer = !resolved.log_resolved;
+        let owned = resolve_server_log(resolved);
+        let result = run_server_resolved_state_with_observer(resolved, listener, wake, driver, E, H, O);
+        finish_server_log(resolved, result, outer, owned);
+        return result;
+    }
 
 fn run_server_resolved_state_with_observer<D, E, H, O>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
-    var owned_listener = listener;
-    var owned_wake = wake;
-    if options.error_log_system_error != 0 || !valid_server_options(options)
-        || silly_transport::silly_native_tls_inventory_fits(server_tls_provider(options), options.connections_max) == 0
-        || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd {
-        silly_transport::close(owned_listener);
-        if owned_wake.fd != listener.fd {
-            silly_transport::close(owned_wake);
+        var owned_listener = listener;
+        var owned_wake = wake;
+        let tls_fit = silly_transport::silly_native_tls_inventory_fits(
+            server_tls_provider(options), options.connections_max);
+        if options.error_log_system_error != 0 || !valid_server_options(options)
+            || tls_fit == 0 || listener.fd < 0 || wake.fd < 0 || listener.fd == wake.fd {
+                silly_transport::close(owned_listener);
+                if owned_wake.fd != listener.fd {
+                    silly_transport::close(owned_wake);
+                }
+                return startup_server_options_failure(options);
         }
-        return startup_server_options_failure(options);
+        var resolved = options;
+        let access = prepare_direct_access(resolved, driver);
+        defer close_local_access_registry(options.access_log_registry == 0, resolved.access_log_registry);
+        if !access.ok {
+            silly_transport::close(owned_listener);
+            silly_transport::close(owned_wake);
+            return access;
+        }
+        var hooks = HookState {
+        };
+        observe_server(driver, hooks, ServerEvent.Start, O);
+        if hooks.failure != HookResult.Ok {
+            observe_server(driver, hooks, ServerEvent.Stop, O);
+            silly_transport::close(owned_listener);
+            silly_transport::close(owned_wake);
+            return hook_server_result(hooks);
+        }
+        return run_server_storage(resolved, owned_listener, owned_wake, driver, hooks, E, H, O);
     }
-    var resolved = options;
-    let access = prepare_direct_access(resolved, driver);
-    defer close_local_access_registry(options.access_log_registry == 0, resolved.access_log_registry);
-    if !access.ok {
-        silly_transport::close(owned_listener);
-        silly_transport::close(owned_wake);
-        return access;
-    }
-    var hooks = HookState {
-    };
-    observe_server(driver, hooks, ServerEvent.Start, O);
-    if hooks.failure != HookResult.Ok {
-        observe_server(driver, hooks, ServerEvent.Stop, O);
-        silly_transport::close(owned_listener);
-        silly_transport::close(owned_wake);
-        return hook_server_result(hooks);
-    }
-    return run_server_storage(resolved, owned_listener, owned_wake, driver, hooks, E, H, O);
-}
 
 fn run_server_storage<D, E, H, O>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
-    fn drive_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor,
-        control: silly_transport::Descriptor, state: D&) -> ServerResult {
-        return server_loop(storage, settings, incoming, control, state, H, E, O);
+        fn drive_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor,
+            control: silly_transport::Descriptor, state: D&) -> ServerResult {
+                return server_loop(storage, settings, incoming, control, state, H, E, O);
+            }
+        return run_server_storage_loop(options, listener, wake, driver, hooks, E, H, O, drive_loop);
     }
-    return run_server_storage_loop(options, listener, wake, driver, hooks, E, H, O, drive_loop);
-}
 
 fn run_server_storage_loop<D, E, H, O, Loop>(options: ServerOptions, listener: silly_transport::Descriptor,
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
-    var listeners: silly_transport::Descriptor[1] = [listener];
-    fn single_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor[:],
-        control: silly_transport::Descriptor, state: D&) -> ServerResult {
-        return Loop(storage, settings, incoming[0], control, state);
+        var listeners: silly_transport::Descriptor[1] = [listener];
+        fn single_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor[:],
+            control: silly_transport::Descriptor, state: D&) -> ServerResult {
+                return Loop(storage, settings, incoming[0], control, state);
+            }
+        return run_server_storage_set_loop(options, listeners, wake, driver, hooks, E, H, O, single_loop);
     }
-    return run_server_storage_set_loop(options, listeners, wake, driver, hooks, E, H, O, single_loop);
-}
 
 fn run_server_storage_set_loop<D, E, H, O, Loop>(options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor,
     driver: D&, hooks: HookState&) -> ServerResult {
-    return run_owned_server_storage_set_loop(options, listeners, wake, driver, hooks, O, Loop);
-}
+        return run_owned_server_storage_set_loop(options, listeners, wake, driver, hooks, O, Loop);
+    }
 
 fn run_owned_server_storage_set_loop<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&) -> ServerResult {
-    if !server_http2_enabled(options) {
-        h2_observe_storage(options, 0, 0, 0, 0);
-        var empty = H2OwnerStorage {
-        };
-        return run_owner_status_storage(options, listeners, wake, driver, hooks, empty, O, Loop);
-    }
-    let h2_connections_count = options.connections_max;
-    let h2_stream_count = server_http2_stream_capacity(options);
-    var h2_connections: H2ConnectionState[..] = [..h2_connections_count];
-    h2_connections.resize(h2_connections_count, H2ConnectionState {
+        if !server_http2_enabled(options) {
+            h2_observe_storage(options, 0, 0, 0, 0);
+            var empty = H2OwnerStorage {
+            };
+            return run_owner_status_storage(options, listeners, wake, driver, hooks, empty, O, Loop);
+        }
+        let h2_connections_count = options.connections_max;
+        let h2_stream_count = server_http2_stream_capacity(options);
+        var h2_connections: H2ConnectionState[..] = [..h2_connections_count];
+        h2_connections.resize(h2_connections_count, H2ConnectionState {
         });
-    var h2_requests: H2RequestSlot[..] = [..h2_stream_count];
-    h2_requests.resize(h2_stream_count, H2RequestSlot {
+        var h2_requests: H2RequestSlot[..] = [..h2_stream_count];
+        h2_requests.resize(h2_stream_count, H2RequestSlot {
         });
-    let timing_count = if options.server_timing_enabled {
-        h2_stream_count
-    } else {
-        0
-    };
-    var timing: TimingFacts[..] = [..timing_count];
-    timing.resize(timing_count, TimingFacts {
-        });
-    observe_timing_storage(options, true, timing.len);
-    for index in timing_count {
-        h2_requests[index].timing = timing[index..index + 1];
-    }
-    let h2_request_count = h2_stream_count * server_http2_request_bytes(options);
-    var h2_request: u8[..] = [..h2_request_count];
-    h2_request.resize(h2_request_count, 0);
-    let h2_response_count = h2_stream_count * max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES);
-    var h2_response: u8[..] = [..h2_response_count];
-    h2_response.resize(h2_response_count, 0);
-    let h2_informational_count = h2_stream_count * server_h2_informational_capacity(options);
-    var h2_informational: u8[..] = [..h2_informational_count];
-    h2_informational.resize(h2_informational_count, 0);
-    var h2_stream_slots: H2StreamSlot[..] = [..h2_stream_count];
-    h2_stream_slots.resize(h2_stream_count, H2StreamSlot {
-        });
-    var h2_stream_owner = H2StreamOwner {
-    };
-    h2_stream_owner_init(h2_stream_owner, h2_stream_slots);
-    h2_observe_storage(options, h2_connections_count, h2_stream_count, h2_request_count, h2_response_count);
-    var http2 = H2OwnerStorage {
-        connections: h2_connections,
-        requests: h2_requests,
-        request_payload: h2_request,
-        response_payload: h2_response,
-        informational_payload: h2_informational,
-        test_observations: if options.http2_test_observations {
-            128
+        let timing_count = if options.server_timing_enabled {
+            h2_stream_count
         } else {
             0
-        },
-        streams: copy(h2_stream_owner),
-        ..
-    };
-    return run_owner_status_storage(options, listeners, wake, driver, hooks, http2, O, Loop);
-}
+        };
+        var timing: TimingFacts[..] = [..timing_count];
+        timing.resize(timing_count, TimingFacts {
+        });
+        observe_timing_storage(options, true, timing.len);
+        for index in timing_count {
+            h2_requests[index].timing = timing[index..index + 1];
+        }
+        let h2_request_count = h2_stream_count * server_http2_request_bytes(options);
+        var h2_request: u8[..] = [..h2_request_count];
+        h2_request.resize(h2_request_count, 0);
+        let h2_response_count = h2_stream_count * max(options.limits.output_bytes_max, CONTINUATION_CHUNK_BYTES);
+        var h2_response: u8[..] = [..h2_response_count];
+        h2_response.resize(h2_response_count, 0);
+        let h2_informational_count = h2_stream_count * server_h2_informational_capacity(options);
+        var h2_informational: u8[..] = [..h2_informational_count];
+        h2_informational.resize(h2_informational_count, 0);
+        var h2_stream_slots: H2StreamSlot[..] = [..h2_stream_count];
+        h2_stream_slots.resize(h2_stream_count, H2StreamSlot {
+        });
+        var h2_stream_owner = H2StreamOwner {
+        };
+        h2_stream_owner_init(h2_stream_owner, h2_stream_slots);
+        h2_observe_storage(options, h2_connections_count, h2_stream_count, h2_request_count, h2_response_count);
+        var http2 = H2OwnerStorage {
+            connections: h2_connections,
+            requests: h2_requests,
+            request_payload: h2_request,
+            response_payload: h2_response,
+            informational_payload: h2_informational,
+            test_observations: if options.http2_test_observations {
+                128
+            } else {
+                0
+            },
+            streams: copy(h2_stream_owner),
+            ..
+        };
+        return run_owner_status_storage(options, listeners, wake, driver, hooks, http2, O, Loop);
+    }
 
 fn init_owned_tunnels(tunnels: TunnelStorage&, tunnel_slots: TunnelSlot[:], tunnel_rings: u8[:],
     io_timeout_ms: i64) {
-    tunnel_bind_storage(tunnel_slots, tunnel_rings);
-    tunnels = TunnelStorage {
-        slots: tunnel_slots,
-        ring_bytes: tunnel_rings,
-        io_timeout_ms: io_timeout_ms,
-    };
-}
+        tunnel_bind_storage(tunnel_slots, tunnel_rings);
+        tunnels = TunnelStorage {
+            slots: tunnel_slots,
+            ring_bytes: tunnel_rings,
+            io_timeout_ms: io_timeout_ms,
+        };
+    }
 
 fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage) -> ServerResult {
-    let access = driver_access_plan(driver);
-    let access_render_count = access.formats.len * ACCESS_LOG_RECORD_MAX;
-    var access_render_bytes: u8[..] = [..access_render_count];
-    access_render_bytes.resize(access_render_count, 0);
-    let header_slots = access_header_slots(options, access.fields);
-    let header_count = options.connections_max * header_slots;
-    var access_headers: HeaderField[..] = [..header_count];
-    access_headers.resize(header_count, HeaderField { .. });
-    let connection_count = options.connections_max;
-    var connections: Connection[..] = [..connection_count];
-    connections.resize(connection_count, Connection { .. });
-    let timing_count = owner_timing_count(options);
-    var timing: TimingFacts[..] = [..timing_count];
-    timing.resize(timing_count, TimingFacts { .. });
-    bind_owner_timing(connections, timing, options);
-    let input_count = connection_count * options.limits.head_bytes_max;
-    var input: u8[..] = [..input_count];
-    input.resize(input_count, 0);
-    let informational_count = connection_count * server_h1_informational_capacity(options);
-    var informational: u8[..] = [..informational_count];
-    informational.resize(informational_count, 0);
-    let head_count = connection_count * options.response_head_bytes_max;
-    var head: u8[..] = [..head_count];
-    head.resize(head_count, 0);
-    let body_count = connection_count * options.limits.output_bytes_max;
-    var body: u8[..] = [..body_count];
-    body.resize(body_count, 0);
-    let request_count = connection_count * options.limits.body_bytes_max;
-    var request: u8[..] = [..request_count];
-    request.resize(request_count, 0);
-    let staging_count = connection_count * server_read_bytes(options);
-    var staging: u8[..] = [..staging_count];
-    staging.resize(staging_count, 0);
-    let tunnel_slots_count = tunnel_poll_slots(options.tunnel);
-    var tunnel_slots: TunnelSlot[..] = [..tunnel_slots_count];
-    tunnel_slots.resize(tunnel_slots_count, TunnelSlot { .. });
-    let tunnel_ring_count = tunnel_slots_count * 2 * TUNNEL_RING_CAP;
-    var tunnel_rings: u8[..] = [..tunnel_ring_count];
-    tunnel_rings.resize(tunnel_ring_count, 0);
-    var tunnels = TunnelStorage { .. };
-    init_owned_tunnels(tunnels, tunnel_slots, tunnel_rings, options.tunnel.io_timeout_ms);
-    let poll_count = connection_count + listeners.len + 1 + tunnel_slots_count;
-    var fds: i32[..] = [..poll_count];
-    fds.resize(poll_count, -1);
-    var interests: i32[..] = [..poll_count];
-    interests.resize(poll_count, 0);
-    var events: i32[..] = [..poll_count];
-    events.resize(poll_count, 0);
-    var serving_hooks = hooks;
-    bind_access_storage(serving_hooks, input, access_headers, access_render_bytes, options.limits.head_bytes_max,
-        header_slots);
-    var storage = ServerStorage {
-        connections: connections, informational: informational, input: input, head: head,
-        body: body, request: request, staging: staging, fds: fds,
-        interests: interests, events: events, hooks: serving_hooks,
-        access_headers: access_headers, access_header_slots: header_slots,
-        tunnels: tunnels, http2: copy(http2), ..
+        let access = driver_access_plan(driver);
+        let has_telem = access.declarations.len > 0 && (access.fields & ACCESS_CAP_ANY_TELEMETRY) != 0;
+        var access_telemetry: AccessTelemetry[..] = [..owner_telemetry_count(has_telem, options.connections_max)];
+        access_telemetry.resize(access_telemetry.cap, default_access_telemetry());
+        var h2_access_telemetry: AccessTelemetry[..] = [..owner_telemetry_count(has_telem, http2.requests.len)];
+        h2_access_telemetry.resize(h2_access_telemetry.cap, default_access_telemetry());
+        var access_render_bytes: u8[..] = [..access.formats.len * ACCESS_LOG_RECORD_MAX];
+        access_render_bytes.resize(access_render_bytes.cap, 0);
+        let header_slots = access_header_slots(options, access.fields);
+        var access_headers: HeaderField[..] = [..options.connections_max * header_slots];
+        access_headers.resize(access_headers.cap, default_header_field());
+        let connection_count = options.connections_max;
+        var connections: Connection[..] = [..connection_count];
+        connections.resize(connection_count, default_connection());
+        let timing_count = owner_timing_count(options);
+        var timing: TimingFacts[..] = [..timing_count];
+        timing.resize(timing_count, default_timing_facts());
+        bind_owner_timing(connections, timing, options);
+        var input: u8[..] = [..connection_count * options.limits.head_bytes_max];
+        input.resize(input.cap, 0);
+        var informational: u8[..] = [..connection_count * server_h1_informational_capacity(options)];
+        informational.resize(informational.cap, 0);
+        var head: u8[..] = [..connection_count * options.response_head_bytes_max];
+        head.resize(head.cap, 0);
+        var body: u8[..] = [..connection_count * options.limits.output_bytes_max];
+        body.resize(body.cap, 0);
+        var request: u8[..] = [..connection_count * options.limits.body_bytes_max];
+        request.resize(request.cap, 0);
+        var staging: u8[..] = [..connection_count * server_read_bytes(options)];
+        staging.resize(staging.cap, 0);
+        let tunnel_slots_count = tunnel_poll_slots(options.tunnel);
+        var tunnel_slots: TunnelSlot[..] = [..tunnel_slots_count];
+        tunnel_slots.resize(tunnel_slots_count, default_tunnel_slot());
+        var tunnel_rings: u8[..] = [..tunnel_slots_count * 2 * TUNNEL_RING_CAP];
+        tunnel_rings.resize(tunnel_rings.cap, 0);
+        var tunnels = default_tunnel_storage();
+        init_owned_tunnels(tunnels, tunnel_slots, tunnel_rings, options.tunnel.io_timeout_ms);
+        var fds: i32[..] = [..connection_count + listeners.len + 1 + tunnel_slots_count];
+        fds.resize(fds.cap, -1);
+        var interests: i32[..] = [..fds.cap];
+        interests.resize(fds.cap, 0);
+        var events: i32[..] = [..fds.cap];
+        events.resize(fds.cap, 0);
+        var serving_hooks = hooks;
+        bind_access_hooks(serving_hooks, input, access_headers, access_render_bytes, access_telemetry,
+            h2_access_telemetry);
+        serving_hooks.access_head_stride = options.limits.head_bytes_max;
+        serving_hooks.access_header_stride = header_slots;
+        var storage = ServerStorage {
+            connections: connections,
+            informational: informational,
+            input: input,
+            head: head,
+            body: body,
+            request: request,
+            staging: staging,
+            fds: fds,
+            interests: interests,
+            events: events,
+            hooks: serving_hooks,
+            access_headers: access_headers,
+            access_header_slots: header_slots,
+            tunnels: tunnels,
+            http2: copy(http2),
+            ..
+        };
+        storage.http2.tunnels .= storage.tunnels;
+        return run_owner_loop(storage, options, listeners, wake, driver, O, Loop);
+    }
+
+fn owner_telemetry_count(enabled: bool, count: i64) -> i64 {
+    return if enabled {
+        count
+    } else {
+        0
     };
-    storage.http2.tunnels .= storage.tunnels;
-    return run_owner_loop(storage, options, listeners, wake, driver, O, Loop);
 }
 
-fn bind_access_storage(serving_hooks: HookState&, input: u8[:], access_headers: HeaderField[:],
-    access_render_bytes: u8[:], head_stride: i64, header_slots: i64) {
-    serving_hooks.access_input = input;
-    serving_hooks.access_head_stride = head_stride;
-    serving_hooks.access_header_fields = access_headers;
-    serving_hooks.access_header_stride = header_slots;
-    serving_hooks.access_render_bytes = access_render_bytes;
+fn default_access_telemetry() -> AccessTelemetry {
+    return AccessTelemetry {
+        ..
+    };
 }
+
+fn default_header_field() -> HeaderField {
+    return HeaderField {
+        ..
+    };
+}
+
+fn default_connection() -> Connection {
+    return Connection {
+        ..
+    };
+}
+
+fn default_timing_facts() -> TimingFacts {
+    return TimingFacts {
+        ..
+    };
+}
+
+fn default_tunnel_slot() -> TunnelSlot {
+    return TunnelSlot {
+        ..
+    };
+}
+
+fn default_tunnel_storage() -> TunnelStorage {
+    return TunnelStorage {
+        ..
+    };
+}
+
+fn bind_access_hooks(serving_hooks: HookState&, input: u8[:], access_headers: HeaderField[:],
+    access_render_bytes: u8[:], access_telemetry: AccessTelemetry[:], h2_access_telemetry: AccessTelemetry[:]) {
+        serving_hooks.access_input = input;
+        serving_hooks.access_header_fields = access_headers;
+        serving_hooks.access_render_bytes = access_render_bytes;
+        serving_hooks.access_telemetry = access_telemetry;
+        serving_hooks.h2_access_telemetry = h2_access_telemetry;
+    }
 
 fn owner_timing_count(options: ServerOptions) -> i64 {
     return if options.server_timing_enabled {
@@ -280,83 +333,83 @@ fn bind_owner_timing(connections: Connection[:], timing: TimingFacts[:], options
 
 fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage&) -> ServerResult {
-    var date_cache: ResponseDateCache[1] = [ResponseDateCache {
+        var date_cache: ResponseDateCache[1] = [ResponseDateCache {
         }];
-    var owner = copy(http2);
-    owner.date_cache = date_cache;
-    owner.identity = options.response_identity;
-    let demand = status_storage_demand(options, owner.requests.len);
-    if demand.sources == 0 {
-        return run_owned_http1_storage(options, listeners, wake, driver, hooks, copy(owner), O, Loop);
+        var owner = copy(http2);
+        owner.date_cache = date_cache;
+        owner.identity = options.response_identity;
+        let demand = status_storage_demand(options, owner.requests.len);
+        if demand.sources == 0 {
+            return run_owned_http1_storage(options, listeners, wake, driver, hooks, copy(owner), O, Loop);
+        }
+        var status: StatusSource[..] = [..demand.sources];
+        status.resize(demand.sources, StatusSource {
+        });
+        var h1_timing: StatusTiming[..] = [..demand.h1_ages];
+        h1_timing.resize(demand.h1_ages, StatusTiming {
+        });
+        var h2_timing: StatusTiming[..] = [..demand.h2_ages];
+        h2_timing.resize(demand.h2_ages, StatusTiming {
+        });
+        var h1_phases: StatusPhaseTimes[..] = [..demand.h1_phases];
+        h1_phases.resize(demand.h1_phases, StatusPhaseTimes {
+        });
+        var h2_phases: StatusPhaseTimes[..] = [..demand.h2_phases];
+        h2_phases.resize(demand.h2_phases, StatusPhaseTimes {
+        });
+        var serving_hooks = hooks;
+        {
+            let source .= status[0];
+            source.modules = options.status_modules;
+            source.duration_stats = options.status_duration_stats;
+            source.owner = options.status_owner;
+            source.expected = options.status_expected;
+            source.listener_count = options.status_listener_count;
+            source.epoch = options.status_epoch;
+            source.started = if options.status_started >= 0 {
+                options.status_started
+            } else {
+                status_clock()
+            };
+            source.h1_timing = h1_timing;
+            source.h2_timing = h2_timing;
+            source.h1_phases = h1_phases;
+            source.h2_phases = h2_phases;
+            serving_hooks.status_source .= source;
+        }
+        return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(owner), O, Loop);
     }
-    var status: StatusSource[..] = [..demand.sources];
-    status.resize(demand.sources, StatusSource {
-        });
-    var h1_timing: StatusTiming[..] = [..demand.h1_ages];
-    h1_timing.resize(demand.h1_ages, StatusTiming {
-        });
-    var h2_timing: StatusTiming[..] = [..demand.h2_ages];
-    h2_timing.resize(demand.h2_ages, StatusTiming {
-        });
-    var h1_phases: StatusPhaseTimes[..] = [..demand.h1_phases];
-    h1_phases.resize(demand.h1_phases, StatusPhaseTimes {
-        });
-    var h2_phases: StatusPhaseTimes[..] = [..demand.h2_phases];
-    h2_phases.resize(demand.h2_phases, StatusPhaseTimes {
-        });
-    var serving_hooks = hooks;
-    {
-        let source .= status[0];
-        source.modules = options.status_modules;
-        source.duration_stats = options.status_duration_stats;
-        source.owner = options.status_owner;
-        source.expected = options.status_expected;
-        source.listener_count = options.status_listener_count;
-        source.epoch = options.status_epoch;
-        source.started = if options.status_started >= 0 {
-            options.status_started
-        } else {
-            status_clock()
-        };
-        source.h1_timing = h1_timing;
-        source.h2_timing = h2_timing;
-        source.h1_phases = h1_phases;
-        source.h2_phases = h2_phases;
-        serving_hooks.status_source .= source;
-    }
-    return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(owner), O, Loop);
-}
 
 fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, driver: D&) -> ServerResult {
-    var owned_listeners = listeners;
-    var owned_wake = wake;
-    let serving_hooks .= storage.hooks;
-    serving_hooks.logger = options.resolved_logger;
-    serving_hooks.error_logger = options.resolved_error_logger;
-    serving_hooks.log_owner = log_driver_routes(options.resolved_logger, driver);
-    serving_hooks.access_log_registry = options.access_log_registry;
-    serving_hooks.access_sink_ids = options.access_sink_ids;
-    serving_hooks.error_log_sink = options.error_log_sink;
-    if serving_hooks.status_source != null {
-        status_tick(storage, options, status_clock());
+        var owned_listeners = listeners;
+        var owned_wake = wake;
+        let serving_hooks .= storage.hooks;
+        serving_hooks.logger = options.resolved_logger;
+        serving_hooks.error_logger = options.resolved_error_logger;
+        serving_hooks.log_owner = log_driver_routes(options.resolved_logger, driver);
+        serving_hooks.access_log_registry = options.access_log_registry;
+        serving_hooks.access_sink_ids = options.access_sink_ids;
+        serving_hooks.error_log_sink = options.error_log_sink;
+        if serving_hooks.status_source != null {
+            status_tick(storage, options, status_clock());
+        }
+        let result = Loop(storage, options, owned_listeners, owned_wake, driver);
+        for index in storage.connections.len {
+            h2_cancel_connection(storage.http2, index, driver, serving_hooks, O);
+            let connection .= storage.connections[index];
+            finish_transfer(connection, driver, serving_hooks, TransferOutcome.Cancelled, O);
+            tunnel_close_connection(storage.tunnels, connection);
+        }
+        observe_server(driver, serving_hooks, ServerEvent.Stop, O);
+        close_server_listener_set(owned_listeners);
+        silly_transport::close(owned_wake);
+        return if serving_hooks.failure == HookResult.Ok {
+            result
+        } else {
+            hook_server_result(serving_hooks)
+        };
     }
-    let result = Loop(storage, options, owned_listeners, owned_wake, driver);
-    for index in storage.connections.len {
-        h2_cancel_connection(storage.http2, index, driver, serving_hooks, O);
-        let connection .= storage.connections[index];
-        finish_transfer(connection, driver, serving_hooks, TransferOutcome.Cancelled, O);
-        tunnel_close_connection(storage.tunnels, connection);
-    }
-    observe_server(driver, serving_hooks, ServerEvent.Stop, O);
-    close_server_listener_set(owned_listeners);
-    silly_transport::close(owned_wake);
-    return if serving_hooks.failure == HookResult.Ok {
-        result
-    } else {
-        hook_server_result(serving_hooks)
-    };
-}
 
 fn close_server_listener_set(listeners: silly_transport::Descriptor[:]) {
     for index in listeners.len {

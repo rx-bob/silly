@@ -9,92 +9,96 @@ import src.streaming.core.stream_driver;
 import src.streaming.metadata.stream_metadata;
 
 fn stage_application_reply(driver: NoState&, connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
-}
+    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
+        return stage_reply(connection, buffers, response, wire_options, cap);
+    }
 
 fn stage_application_reply<R>(driver: RoutePlan<R>&, connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
-}
+    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
+        return stage_reply(connection, buffers, response, wire_options, cap);
+    }
 
 fn stage_application_reply<R, A>(driver: RouteDriver<R, A> & , connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
-}
+    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
+        return stage_reply(connection, buffers, response, wire_options, cap);
+    }
 
 fn stage_application_reply<R, A>(driver: LifecycleDriver<R, A> & , connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&, wire_options: ResponseWireOptions, cap: i64, http3_config: i64 = 0) -> ResponseError {
-    return stage_reply(connection, buffers, response, wire_options, cap, -1, http3_config);
-}
+    response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
+        return stage_reply(connection, buffers, response, wire_options, cap);
+    }
 
 fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Connection&,
-    buffers: ConnectionBuffers, response: Response&, wire_options: ResponseWireOptions, cap: i64,
-    http3_config: i64 = 0) -> ResponseError {
-    let slot .= driver.slots[driver.current];
-    if response.mode == ResponseBodyMode.Stream && !slot.start.selected {
-        return ResponseError.InvalidState;
-    }
-    if response.mode != ResponseBodyMode.Stream {
-        var buffered_wire = wire_options;
-        if connection.streamed_input && connection.reader.status != BodyStatus.Complete {
-            buffered_wire.close = true;
+    buffers: ConnectionBuffers, response: Response&, wire_options: ResponseWireOptions, cap: i64) -> ResponseError {
+        let http3_config = wire_options.http3_config;
+        let slot .= driver.slots[driver.current];
+        if response.mode == ResponseBodyMode.Stream && !slot.start.selected {
+            return ResponseError.InvalidState;
         }
-        return stage_reply(connection, buffers, response, buffered_wire, cap, -1, http3_config);
-    }
-    if !completion_metadata_fits(response) {
-        return ResponseError.HeaderBytesLimit;
-    }
-    var wire: u8[>..] = [];
-    var stream_wire = wire_options;
-    if connection.streamed_input && connection.reader.status != BodyStatus.Complete
-        && (!slot.start.input || wire_options.request_method == "HEAD" || response.status == 204
-        || response.status == 205 || response.status == 304) {
-        stream_wire.close = true;
-    }
-    var plan = ResponseWirePlan {
-        close: stream_wire.close,
-        ..
-    };
-    if http3_config != 0 && connection.tls_session != 0 {
-        var alt_val: u8[>..] = [];
-        if http3::http3_alt_svc_header_value(http3::http3_config_from_handle(http3_config), alt_val) {
-            let _ = add_header(response, "Alt-Svc", alt_val);
+        if response.mode != ResponseBodyMode.Stream {
+            var buffered_wire = wire_options;
+            if connection.streamed_input && connection.reader.status != BodyStatus.Complete {
+                buffered_wire.close = true;
+            }
+            return stage_reply(connection, buffers, response, buffered_wire, cap);
         }
+        if !completion_metadata_fits(response) {
+            return ResponseError.HeaderBytesLimit;
+        }
+        var wire: u8[>..] = [];
+        var stream_wire = wire_options;
+        if connection.streamed_input && connection.reader.status != BodyStatus.Complete
+            && (!slot.start.input || wire_options.request_method == "HEAD" || response.status == 204
+            || response.status == 205 || response.status == 304) {
+                stream_wire.close = true;
+        }
+        var plan = ResponseWirePlan {
+            close: stream_wire.close,
+            ..
+        };
+        if http3_config != 0 && connection.tls_session != 0 {
+            var alt_val: u8[>..] = [];
+            if http3::http3_alt_svc_header_value(http3::http3_config_from_handle(http3_config), alt_val) {
+                let _ = add_header(response, "Alt-Svc", alt_val);
+            }
+        }
+        slot.deferred = slot.start.defer_headers;
+        if slot.deferred {
+            plan.error = retain_stream_head(slot, response, stream_wire, min(cap, buffers.head.len));
+        } else {
+            plan = prepare_timed_h1_head(wire, response, stream_wire, min(cap, buffers.head.len), connection);
+        }
+        if plan.error != ResponseError.None {
+            return plan.error;
+        }
+        if !slot.deferred && http3_config != 0 {
+            let cfg = http3::http3_config_from_handle(http3_config);
+            let _ = append_h1_alt_svc_if_enabled(wire, cfg, connection.tls_session != 0);
+        }
+        copy_server_bytes(buffers.head, wire);
+        initialize_stream_slot(slot, connection);
+        slot.producer.continuation.metadata.trailer_limit_count = response.limits.header_count_max;
+        slot.producer.continuation.metadata.trailer_limit_bytes = response.limits.header_bytes_max;
+        if !slot.deferred && !retain_completion_metadata(slot, response) {
+            return ResponseError.HeaderBytesLimit;
+        }
+        slot.framing = plan.framing;
+        slot.fixed_remaining = if slot.deferred {
+            -1
+        } else {
+            plan.body_bytes
+        };
+        connection.close_after_reply = plan.close;
+        connection.head_bytes = wire.len;
+        if !slot.deferred {
+            capture_http1_response_head_telemetry(buffers.hooks, connection, response, wire.len);
+        }
+        connection.body_bytes = 0;
+        connection.head_sent = 0;
+        connection.body_sent = 0;
+        connection.phase = ConnectionPhase.Writing;
+        return ResponseError.None;
     }
-    slot.deferred = slot.start.defer_headers;
-    if slot.deferred {
-        plan.error = retain_stream_head(slot, response, stream_wire, min(cap, buffers.head.len));
-    } else {
-        plan = prepare_timed_h1_head(wire, response, stream_wire, min(cap, buffers.head.len), connection);
-    }
-    if plan.error != ResponseError.None {
-        return plan.error;
-    }
-    if !slot.deferred && http3_config != 0 {
-        let _ = append_h1_alt_svc_if_enabled(wire, http3::http3_config_from_handle(http3_config), connection.tls_session != 0);
-    }
-    copy_server_bytes(buffers.head, wire);
-    initialize_stream_slot(slot, connection);
-    slot.producer.continuation.metadata.trailer_limit_count = response.limits.header_count_max;
-    slot.producer.continuation.metadata.trailer_limit_bytes = response.limits.header_bytes_max;
-    if !slot.deferred && !retain_completion_metadata(slot, response) {
-        return ResponseError.HeaderBytesLimit;
-    }
-    slot.framing = plan.framing;
-    slot.fixed_remaining = if slot.deferred {
-        -1
-    } else {
-        plan.body_bytes
-    };
-    connection.close_after_reply = plan.close;
-    connection.head_bytes = wire.len;
-    connection.body_bytes = 0;
-    connection.head_sent = 0;
-    connection.body_sent = 0;
-    connection.phase = ConnectionPhase.Writing;
-    return ResponseError.None;
-}
 
 fn initialize_stream_slot<S>(slot: StreamSlot<S>&, connection: Connection&) {
     slot.producer = StreamProducer<S> {

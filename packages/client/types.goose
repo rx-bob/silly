@@ -110,6 +110,22 @@ struct ClientOptions {
     http3: UpstreamHttp3Options = UpstreamHttp3Options {
     },
 }
+const CLIENT_CAPTURE_PROXY_BYTES: i64 = 16;
+const CLIENT_CAPTURE_PROXY_TLS: i64 = 32;
+
+struct ClientProxyTelemetry {
+    ok: bool = false,
+    capture_bytes: bool = false,
+    capture_tls: bool = false,
+    req_header_bytes: i64 = 0,
+    req_body_bytes: i64 = 0,
+    resp_header_bytes: i64 = 0,
+    resp_body_bytes: i64 = 0,
+    tls_session_reused: bool = false,
+    tls_protocol: const u8[:] = "",
+    tls_cipher: const u8[:] = "",
+    tls_cipher_bits: i64 = 0,
+}
 struct Client {
     epoch: i64 = 0,
     logger: quill::Logger = default<quill::Logger>(),

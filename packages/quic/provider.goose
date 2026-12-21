@@ -283,3 +283,16 @@ fn provider_write_stream_chunk_path(
         out_path,
     );
 }
+
+/// Query QUIC/TLS connection telemetry into `out_i64[16]` and NUL-delimited `out_text`.
+fn provider_conn_telemetry(
+    v: QuicEngineVtable,
+    conn_id: i64,
+    out_i64: i64[:],
+    out_text: u8[:],
+) -> i64 {
+    if v.handle == 0 {
+        return -22;
+    }
+    return silly_quic::c_engine_conn_telemetry(v.handle, conn_id, out_i64, out_text);
+}

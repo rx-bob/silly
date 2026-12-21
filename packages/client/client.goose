@@ -13,5 +13,6 @@ import .location_rewrite;
 import .redirect;
 import .request;
 import .response;
+import .telemetry.proxy_telemetry;
 import .transport;
 import .types;

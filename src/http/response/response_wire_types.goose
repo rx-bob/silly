@@ -15,6 +15,7 @@ struct ResponseWireOptions {
     stream_length: i64 = -1,
     timing_trailer: bool = false,
     timing_value: const u8[:] = "",
+    http3_config: i64 = 0,
 }
 
 struct ResponseWirePlan {
