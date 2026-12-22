@@ -56,3 +56,6 @@ for fault in \
     fi
 done
 cp "$work/subject.goose.orig" "$subj"
+
+python3 "$root/tests/saul/observability/prometheus/layout.py"
+python3 "$root/tests/saul/observability/prometheus/wire.py"

@@ -126,6 +126,9 @@ fn select_access_capture<D>(connection: Connection&, driver: D&, parsed: const P
     index: HeaderIndexEntry[:], buffers: const ConnectionBuffers&, admission: BodyAdmission) {
         let plan = driver_access_plan(driver);
         if plan.declarations.len == 0 {
+            if status_prometheus_active(buffers.hooks.status_source) {
+                capture_access_authority(connection, parsed, index, buffers.input);
+            }
             return;
         }
         let route_id = if admission.selection == CompletionSelection.Generated {
@@ -160,7 +163,8 @@ fn select_access_capture<D>(connection: Connection&, driver: D&, parsed: const P
                 connection.access_peer.append(peer[..count]);
             }
         }
-        if (connection.access_selection.fields & ACCESS_FIELD_V) != 0 {
+        if (connection.access_selection.fields & ACCESS_FIELD_V) != 0
+            || status_prometheus_active(buffers.hooks.status_source) {
             capture_access_authority(connection, parsed, index, buffers.input);
         }
         if (connection.access_selection.fields & ACCESS_FIELD_HEADERS) != 0 {
