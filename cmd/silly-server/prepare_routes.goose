@@ -41,6 +41,33 @@ fn apply_header_rewrites(router: silly::Router<Route>&, config: Config&, start: 
 
 fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: PathConfig,
     failing: ConfigMark&) -> bool {
+        if path.action_count == 1 {
+            let act = config.actions[path.action_start];
+            if act.kind == ActionKind.Status {
+                scope.status(path.prefix, path.action_start, silly::StatusOptions {
+                    modules: act.status_modules,
+                    duration_stats: act.status_duration_stats || config.duration_stats,
+                });
+                if scope.issue.error != silly::RouteError.None {
+                    failing = path.mark;
+                    return false;
+                }
+                return true;
+            }
+            if act.kind == ActionKind.Prometheus {
+                scope.prometheus(path.prefix, path.action_start, silly::PrometheusOptions {
+                    modules: act.status_modules,
+                    duration_stats: act.status_duration_stats || config.duration_stats,
+                    max_hosts: act.prom_max_hosts,
+                    max_routes: act.prom_max_routes,
+                });
+                if scope.issue.error != silly::RouteError.None {
+                    failing = path.mark;
+                    return false;
+                }
+                return true;
+            }
+        }
         var actions: Route[..64] = [];
         var options = silly::RouteOptions {
         };

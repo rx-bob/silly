@@ -29,7 +29,34 @@ fn file_request(request: silly::Request) -> bool {
         && framing.length == 0;
 }
 
+fn publish_site_upstream_stats(app: SiteApp&) {
+    if app.pools.len == 0 {
+        return;
+    }
+    let h2 = silly_client::upstream_http2_stats(app.client);
+    let h3 = silly_client::upstream_http3_stats(app.client);
+    let tls = silly_client::upstream_tls_stats(app.client);
+    silly::upstream_stats_publish(silly::UpstreamStatsSnapshot {
+        active: true,
+        h2_sessions_live: h2.stats.sessions_live,
+        h2_requests_total: h2.stats.h2_requests,
+        h3_sessions_live: h3.stats.sessions_live,
+        h3_requests_total: h3.stats.h3_requests,
+        tls_cache_hits: tls.stats.cache_hits,
+        tls_cache_misses: tls.stats.cache_misses,
+    });
+}
+
 fn handle_mixed_site(ctx: silly::Context<SiteApp, SiteTransfer> & , route: Route) {
+    if ctx.status_view == silly::StatusView.Prometheus {
+        publish_site_upstream_stats(ctx.app);
+        let _ = silly::serve_prometheus(ctx);
+        return;
+    }
+    if ctx.status_view != silly::StatusView.None {
+        let _ = silly::serve_status(ctx);
+        return;
+    }
     let action = ctx.app.actions[route];
     if action.pool >= 0 {
         start_site_proxy(ctx, action);
@@ -83,6 +110,15 @@ fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAc
 }
 
 fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & , route: Route) {
+    if ctx.status_view == silly::StatusView.Prometheus {
+        publish_site_upstream_stats(ctx.app);
+        let _ = silly::serve_prometheus(ctx);
+        return;
+    }
+    if ctx.status_view != silly::StatusView.None {
+        let _ = silly::serve_status(ctx);
+        return;
+    }
     prepare_pool_response(ctx, ctx.app.actions[route]);
 }
 

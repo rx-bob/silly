@@ -456,6 +456,8 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
             return false;
         }
         var options = site_options(prepared, quic_port);
+        options.status_modules = plan.status_modules & silly::ROUTE_STATUS_MODULES_MASK;
+        options.status_duration_stats = plan.status_duration_stats;
         apply_worker_access_log_options(options, access_log);
         fn site_media(state: silly::StaticTransfer&) {
             if state.mount.extension_count == 0 {

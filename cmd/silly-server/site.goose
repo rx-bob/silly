@@ -55,6 +55,14 @@ struct SiteApp {
 }
 
 fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route) {
+    if ctx.status_view == silly::StatusView.Prometheus {
+        let _ = silly::serve_prometheus(ctx);
+        return;
+    }
+    if ctx.status_view != silly::StatusView.None {
+        let _ = silly::serve_status(ctx);
+        return;
+    }
     if ctx.request.method == "OPTIONS" {
         silly::begin_response(ctx.response, 204);
         silly::add_header(ctx.response, "Allow", "GET, HEAD, OPTIONS");
