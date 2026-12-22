@@ -5,6 +5,8 @@ def expected_directives():
     names = [
         "access-log",
         "acme",
+        "compress",
+        "compress-minimum-size",
         "crash-handler",
         "crash-handler.wait-pipe-close",
         "duration-stats",
@@ -20,6 +22,7 @@ def expected_directives():
         "file.mime.settypes",
         "file.send-compressed",
         "file.send-gzip",
+        "gzip",
         "header.add",
         "header.append",
         "header.merge",

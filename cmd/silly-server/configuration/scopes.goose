@@ -14,6 +14,7 @@ import configuration.acme;
 import configuration.extensions;
 import configuration.header_rewrites;
 import configuration.index.compile;
+import configuration.compression.parse;
 import configuration.listen;
 import configuration.members;
 import configuration.mime.compile;
@@ -212,13 +213,26 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
         return true;
     }
 
-fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config&, result: ConfigResult&) -> bool {
-    var settings = Settings {
-    };
-    inherit_settings(parent, settings);
-    if !read_settings(doc, id, DirectiveScope.Path, settings, config, result) {
-        return false;
-    }
+fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConfig&,
+    config: Config&, result: ConfigResult&) -> bool {
+        var settings = Settings {
+        };
+        inherit_settings(parent, settings);
+        if !read_settings(doc, id, DirectiveScope.Path, settings, config, result) {
+            return false;
+        }
+        var declared_compress = false;
+        var declared_min_size = false;
+        if !read_compression_directives(doc, id, settings, declared_compress, declared_min_size, result) {
+            return false;
+        }
+        if declared_compress {
+            path.compression_declared = true;
+        }
+        if declared_min_size {
+            path.min_size_declared = true;
+        }
+        path.compression = settings.compression;
     if !read_header_rules(doc, id, config, result) {
         return false;
     }
@@ -270,6 +284,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
             header_start: config.header_rewrites.len,
             proxy_header_start: config.proxy_header_rewrites.len,
             access_log_start: config.access_logs.len,
+            compression: settings.compression,
         };
         if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
             return compile_error(result, doc, key, "invalid path prefix");
@@ -283,12 +298,12 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
                 if config.actions.len - path.action_start >= 64 {
                     return compile_error(result, doc, id, "path action chain budget exceeded");
                 }
-                if !compile_action(doc, doc.edges[edge].value, settings, config, result) {
+                if !compile_action(doc, doc.edges[edge].value, settings, path, config, result) {
                     return false;
                 }
                 edge = doc.edges[edge].next;
             }
-        } else if !compile_action(doc, id, settings, config, result) {
+        } else if !compile_action(doc, id, settings, path, config, result) {
             return false;
         }
         path.action_count = config.actions.len - path.action_start;
@@ -309,12 +324,20 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
         if !read_settings(doc, id, DirectiveScope.Host, settings, config, result) {
             return false;
         }
+        var host_compress_declared = false;
+        var host_min_size_declared = false;
+        if !read_compression_directives(doc, id, settings, host_compress_declared, host_min_size_declared, result) {
+            return false;
+        }
         var host = HostConfig {
             mark: config_mark(doc, key),
             path_start: config.paths.len,
             header_start: config.header_rewrites.len,
             proxy_header_start: config.proxy_header_rewrites.len,
             access_log_start: config.access_logs.len,
+            compression: settings.compression,
+            compression_declared: host_compress_declared,
+            min_size_declared: host_min_size_declared,
         };
         if !read_header_rules(doc, id, config, result) {
             return false;
@@ -444,6 +467,11 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_settings(doc, doc.root, DirectiveScope.Global, global, config, result) {
         return result;
     }
+    if !read_compression_directives(doc, doc.root, global, config.compression_declared,
+        config.min_size_declared, result) {
+            return result;
+    }
+    config.compression = global.compression;
     if !read_header_rules(doc, doc.root, config, result) {
         return result;
     }
