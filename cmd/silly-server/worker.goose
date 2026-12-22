@@ -373,6 +373,9 @@ fn spawn_quic_runtime_thread(
         access_log_registry: access_log.registry,
         access_sink_ids: access_log.sink_ids,
         access_plan: 0,
+        status_enabled: false,
+        status_epoch: 0,
+        duration_stats: false,
     };
     return thread_spawn(quic_runtime_loop, cfg);
 }

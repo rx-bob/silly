@@ -89,6 +89,7 @@ import src.observability.prometheus.cardinality;
 import src.observability.prometheus.endpoint;
 import src.observability.prometheus.endpoint_ufcs;
 import src.observability.prometheus.escape;
+import src.observability.prometheus.h3_bridge;
 import src.observability.prometheus.options;
 import src.observability.prometheus.render;
 import src.observability.prometheus.render_histograms;

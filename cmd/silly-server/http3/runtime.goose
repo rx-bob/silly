@@ -162,6 +162,9 @@ struct QuicLoopConfig {
     access_log_registry: i64 = 0,
     access_sink_ids: i64[256] = [0; 256],
     access_plan: i64 = 0,
+    status_enabled: bool = false,
+    status_epoch: i64 = 0,
+    duration_stats: bool = false,
 }
 
 /// Advance two-phase graceful drain; returns true when all connections are closed.
@@ -248,8 +251,6 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var last_conn_id: i64 = 0;
     var conn_table = H3ConnTable {
     };
-    h3_access_init(conn_table.access, cfg.access_log_registry, cfg.access_sink_ids,
-        cfg.access_plan, cfg.provider_handle);
     var sched = http3::H3PriorityScheduler {
     };
     var qdec0 = http3_qpack::QpackDecoder {
@@ -285,6 +286,8 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var qenc_t3 = http3_qpack::QpackDynamicTable {
     };
     h3_conn_table_init(conn_table, quota);
+    h3_access_init(conn_table.access, cfg.access_log_registry, cfg.access_sink_ids,
+        cfg.access_plan, cfg.provider_handle);
     conn_table.resumption_policy = res_state.policy;
     conn_table.key_update_policy = http3::Http3KeyUpdatePolicy {
         packet_threshold: cfg.key_update_packets,
@@ -309,7 +312,36 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var draining = false;
     var drain_deadline_ms: i64 = 0;
     let has_drain_timeout = cfg.graceful_shutdown_timeout_ms > 0;
+    var h3_status_seq: i64 = 0;
+    var h3_status_last_ms: i64 = -1;
     while true {
+        if cfg.status_enabled {
+            let status_now = silly::status_clock();
+            if h3_status_last_ms < 0 || status_now - h3_status_last_ms >= silly::STATUS_PERIOD_MS {
+                h3_status_seq += 1;
+                h3_status_last_ms = status_now;
+                var frame = silly::H3StatusFrame {
+                    epoch: cfg.status_epoch,
+                    worker_idx: cfg.worker_idx,
+                    sequence: h3_status_seq,
+                    sampled_ms: status_now,
+                    ..
+                };
+                for ci in conn_table.slots.len {
+                    if conn_table.slots[ci].active {
+                        frame.connections += 1;
+                        frame.established += 1;
+                        frame.open_streams += conn_table.slots[ci].open_bidi_count;
+                        frame.running_streams += conn_table.slots[ci].running_requests;
+                        frame.streaming_streams += conn_table.slots[ci].streaming_requests;
+                        if draining {
+                            frame.draining += 1;
+                        }
+                    }
+                }
+                silly::h3_status_publish(frame);
+            }
+        }
         let target = H3DispatchTarget {
             provider: provider,
             udp_fd: cfg.udp_fd,

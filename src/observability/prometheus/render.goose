@@ -4,6 +4,7 @@ import std;
 
 import src.observability.prometheus.cardinality;
 import src.observability.prometheus.escape;
+import src.observability.prometheus.h3_bridge;
 import src.observability.prometheus.options;
 import src.observability.prometheus.render_histograms;
 import src.observability.status.json;
@@ -92,7 +93,8 @@ fn prom_render_coverage(out: u8[>..]&, cap: i64, source: StatusSource&, aggregat
     return true;
 }
 
-fn prom_render_main(out: u8[>..]&, cap: i64, aggregate: StatusFrame&, source: StatusSource&) -> bool {
+fn prom_render_main(out: u8[>..]&, cap: i64, aggregate: StatusFrame&, source: StatusSource&,
+    h3: const H3StatusFrame&) -> bool {
     let uptime_ms = max(0, status_age(source.now, source.started));
     return prom_header(out, cap, "silly_uptime_seconds", "Server uptime in seconds.", "gauge")
         && prom_sample_ms(out, cap, "silly_uptime_seconds", uptime_ms)
@@ -103,12 +105,12 @@ fn prom_render_main(out: u8[>..]&, cap: i64, aggregate: StatusFrame&, source: St
         && prom_header(out, cap, "silly_connections", "Active connections by protocol.", "gauge")
         && prom_sample_label1(out, cap, "silly_connections", "protocol", "http1", aggregate.h1)
         && prom_sample_label1(out, cap, "silly_connections", "protocol", "http2", aggregate.h2)
-        && prom_sample_label1(out, cap, "silly_connections", "protocol", "http3", 0)
+        && prom_sample_label1(out, cap, "silly_connections", "protocol", "http3", h3.connections)
         && prom_sample_label1(out, cap, "silly_connections", "protocol", "detecting", aggregate.detecting)
         && prom_header(out, cap, "silly_connections_state", "Active connections by lifecycle state.", "gauge")
-        && prom_sample_label1(out, cap, "silly_connections_state", "state", "handshaking", aggregate.handshaking)
-        && prom_sample_label1(out, cap, "silly_connections_state", "state", "established", aggregate.established)
-        && prom_sample_label1(out, cap, "silly_connections_state", "state", "closing", aggregate.closing)
+        && prom_sample_label1(out, cap, "silly_connections_state", "state", "handshaking", status_add(aggregate.handshaking, h3.handshaking))
+        && prom_sample_label1(out, cap, "silly_connections_state", "state", "established", status_add(aggregate.established, h3.established))
+        && prom_sample_label1(out, cap, "silly_connections_state", "state", "closing", status_add(aggregate.closing, h3.closing))
         && prom_header(out, cap, "silly_connection_limit", "Configured connection limit.", "gauge")
         && prom_sample_i64(out, cap, "silly_connection_limit", aggregate.connection_limit)
         && prom_header(out, cap, "silly_handshake_limit", "Configured concurrent handshake limit.", "gauge")
@@ -129,14 +131,14 @@ fn prom_render_main(out: u8[>..]&, cap: i64, aggregate: StatusFrame&, source: St
         && prom_sample_label1(out, cap, "silly_http2_connections_at_limit", "limit", "running", aggregate.h2_at_running_limit)
         && prom_sample_label1(out, cap, "silly_http2_connections_at_limit", "limit", "streaming", aggregate.h2_at_streaming_limit)
         && prom_header(out, cap, "silly_http3_connections", "Active HTTP/3 connections.", "gauge")
-        && prom_sample_i64(out, cap, "silly_http3_connections", 0)
+        && prom_sample_i64(out, cap, "silly_http3_connections", h3.connections)
         && prom_header(out, cap, "silly_http3_streams", "Active HTTP/3 streams by state.", "gauge")
-        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "open", 0)
-        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "running", 0)
-        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "streaming", 0)
-        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "pending", 0)
+        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "open", h3.open_streams)
+        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "running", h3.running_streams)
+        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "streaming", h3.streaming_streams)
+        && prom_sample_label1(out, cap, "silly_http3_streams", "state", "pending", h3.pending_streams)
         && prom_header(out, cap, "silly_drain_connections", "Draining connections by phase.", "gauge")
-        && prom_sample_label1(out, cap, "silly_drain_connections", "phase", "announcement", aggregate.drain_announcement)
+        && prom_sample_label1(out, cap, "silly_drain_connections", "phase", "announcement", status_add(aggregate.drain_announcement, h3.draining))
         && prom_sample_label1(out, cap, "silly_drain_connections", "phase", "final", aggregate.drain_final)
         && prom_sample_label1(out, cap, "silly_drain_connections", "phase", "half_closed", aggregate.drain_half_closed)
         && prom_header(out, cap, "silly_drain_outstanding_streams", "Outstanding streams on draining connections.", "gauge")
@@ -145,7 +147,7 @@ fn prom_render_main(out: u8[>..]&, cap: i64, aggregate: StatusFrame&, source: St
         && prom_sample_ms(out, cap, "silly_drain_oldest_seconds", aggregate.drain_oldest_ms);
 }
 
-fn prom_render_requests(out: u8[>..]&, cap: i64, aggregate: StatusFrame&) -> bool {
+fn prom_render_requests(out: u8[>..]&, cap: i64, aggregate: StatusFrame&, h3: const H3StatusFrame&) -> bool {
     var h1_inflight = 0;
     var h2_inflight = 0;
     for row in aggregate.rows {
@@ -156,11 +158,11 @@ fn prom_render_requests(out: u8[>..]&, cap: i64, aggregate: StatusFrame&) -> boo
         }
     }
     return prom_header(out, cap, "silly_inflight_requests", "In-flight requests.", "gauge")
-        && prom_sample_i64(out, cap, "silly_inflight_requests", aggregate.total_rows)
+        && prom_sample_i64(out, cap, "silly_inflight_requests", status_add(aggregate.total_rows, h3.open_streams))
         && prom_header(out, cap, "silly_inflight_requests_by_protocol", "In-flight requests by protocol.", "gauge")
         && prom_sample_label1(out, cap, "silly_inflight_requests_by_protocol", "protocol", "http1", h1_inflight)
         && prom_sample_label1(out, cap, "silly_inflight_requests_by_protocol", "protocol", "http2", h2_inflight)
-        && prom_sample_label1(out, cap, "silly_inflight_requests_by_protocol", "protocol", "http3", 0);
+        && prom_sample_label1(out, cap, "silly_inflight_requests_by_protocol", "protocol", "http3", h3.open_streams);
 }
 
 fn prom_render_series_line(out: u8[>..]&, cap: i64, fe: i64, be: i64, host: const u8[:],
@@ -267,27 +269,44 @@ fn prom_render_memory(out: u8[>..]&, cap: i64, aggregate: StatusFrame&) -> bool 
         && prom_sample_i64(out, cap, "silly_memory_used_payload_bytes", aggregate.used_payload_bytes);
 }
 
-fn prom_render_ssl(out: u8[>..]&, cap: i64, aggregate: StatusFrame&) -> bool {
-    return prom_header(out, cap, "silly_tls_handshakes_in_progress", "TLS handshakes currently in progress.", "gauge")
-        && prom_sample_i64(out, cap, "silly_tls_handshakes_in_progress", aggregate.handshaking)
-        && prom_header(out, cap, "silly_tls_sessions_established", "Established TLS sessions.", "gauge")
-        && prom_sample_i64(out, cap, "silly_tls_sessions_established", aggregate.established)
-        && prom_header(out, cap, "silly_tls_alpn_selected_total", "ALPN protocol selections.", "counter")
-        && prom_sample_label1(out, cap, "silly_tls_alpn_selected_total", "protocol", "http1", aggregate.counters.h1_selected)
-        && prom_sample_label1(out, cap, "silly_tls_alpn_selected_total", "protocol", "http2", aggregate.counters.h2_selected)
-        && prom_sample_label1(out, cap, "silly_tls_alpn_selected_total", "protocol", "http3", 0)
-        && prom_header(out, cap, "silly_tls_handshakes_failed_total", "Failed TLS handshakes.", "counter")
-        && prom_sample_i64(out, cap, "silly_tls_handshakes_failed_total", aggregate.counters.failed)
-        && prom_header(out, cap, "silly_http3_resumptions_total", "HTTP/3 resumed sessions.", "counter")
-        && prom_sample_i64(out, cap, "silly_http3_resumptions_total", 0)
-        && prom_header(out, cap, "silly_http3_key_updates_total", "HTTP/3 QUIC key updates.", "counter")
-        && prom_sample_i64(out, cap, "silly_http3_key_updates_total", 0)
-        && prom_header(out, cap, "silly_http3_migrations_total", "HTTP/3 connection migrations by outcome.", "counter")
-        && prom_sample_label1(out, cap, "silly_http3_migrations_total", "outcome", "succeeded", 0)
-        && prom_sample_label1(out, cap, "silly_http3_migrations_total", "outcome", "failed", 0)
-        && prom_header(out, cap, "silly_http3_retries_total", "HTTP/3 Retry packets by outcome.", "counter")
-        && prom_sample_label1(out, cap, "silly_http3_retries_total", "outcome", "issued", 0)
-        && prom_sample_label1(out, cap, "silly_http3_retries_total", "outcome", "rejected", 0);
+fn prom_render_ssl(out: u8[>..]&, cap: i64, aggregate: StatusFrame&, h3: const H3StatusFrame&,
+    upstream: const UpstreamStatsSnapshot&) -> bool {
+    if !prom_header(out, cap, "silly_tls_handshakes_in_progress", "TLS handshakes currently in progress.", "gauge")
+        || !prom_sample_i64(out, cap, "silly_tls_handshakes_in_progress", status_add(aggregate.handshaking, h3.handshaking))
+        || !prom_header(out, cap, "silly_tls_sessions_established", "Established TLS sessions.", "gauge")
+        || !prom_sample_i64(out, cap, "silly_tls_sessions_established", status_add(aggregate.established, h3.established))
+        || !prom_header(out, cap, "silly_tls_alpn_selected_total", "ALPN protocol selections.", "counter")
+        || !prom_sample_label1(out, cap, "silly_tls_alpn_selected_total", "protocol", "http1", aggregate.counters.h1_selected)
+        || !prom_sample_label1(out, cap, "silly_tls_alpn_selected_total", "protocol", "http2", aggregate.counters.h2_selected)
+        || !prom_sample_label1(out, cap, "silly_tls_alpn_selected_total", "protocol", "http3", h3.h3_selected)
+        || !prom_header(out, cap, "silly_tls_handshakes_failed_total", "Failed TLS handshakes.", "counter")
+        || !prom_sample_i64(out, cap, "silly_tls_handshakes_failed_total", status_add(aggregate.counters.failed, h3.failed_handshakes))
+        || !prom_header(out, cap, "silly_http3_resumptions_total", "HTTP/3 resumed sessions.", "counter")
+        || !prom_sample_i64(out, cap, "silly_http3_resumptions_total", h3.resumed_sessions)
+        || !prom_header(out, cap, "silly_http3_key_updates_total", "HTTP/3 QUIC key updates.", "counter")
+        || !prom_sample_i64(out, cap, "silly_http3_key_updates_total", h3.key_updates)
+        || !prom_header(out, cap, "silly_http3_migrations_total", "HTTP/3 connection migrations by outcome.", "counter")
+        || !prom_sample_label1(out, cap, "silly_http3_migrations_total", "outcome", "succeeded", h3.migrations_succeeded)
+        || !prom_sample_label1(out, cap, "silly_http3_migrations_total", "outcome", "failed", h3.migrations_failed)
+        || !prom_header(out, cap, "silly_http3_retries_total", "HTTP/3 Retry packets by outcome.", "counter")
+        || !prom_sample_label1(out, cap, "silly_http3_retries_total", "outcome", "issued", h3.retry_issued)
+        || !prom_sample_label1(out, cap, "silly_http3_retries_total", "outcome", "rejected", h3.retry_rejected) {
+        return false;
+    }
+    if upstream.active {
+        if !prom_header(out, cap, "silly_upstream_sessions_live", "Live upstream HTTP/2 and HTTP/3 sessions.", "gauge")
+            || !prom_sample_label1(out, cap, "silly_upstream_sessions_live", "protocol", "http2", upstream.h2_sessions_live)
+            || !prom_sample_label1(out, cap, "silly_upstream_sessions_live", "protocol", "http3", upstream.h3_sessions_live)
+            || !prom_header(out, cap, "silly_upstream_requests_total", "Upstream requests by protocol.", "counter")
+            || !prom_sample_label1(out, cap, "silly_upstream_requests_total", "protocol", "http2", upstream.h2_requests_total)
+            || !prom_sample_label1(out, cap, "silly_upstream_requests_total", "protocol", "http3", upstream.h3_requests_total)
+            || !prom_header(out, cap, "silly_upstream_tls_session_cache_total", "Upstream TLS session cache outcomes.", "counter")
+            || !prom_sample_label1(out, cap, "silly_upstream_tls_session_cache_total", "outcome", "hit", upstream.tls_cache_hits)
+            || !prom_sample_label1(out, cap, "silly_upstream_tls_session_cache_total", "outcome", "miss", upstream.tls_cache_misses) {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn status_prometheus(source: StatusSource&, modules: i64, out: u8[>..]&, cap: i64) -> bool {
@@ -298,18 +317,27 @@ fn status_prometheus(source: StatusSource&, modules: i64, out: u8[>..]&, cap: i6
     source.work.encodes = status_add(source.work.encodes, 1);
     var aggregate = StatusFrame {
     };
+    var h3 = H3StatusFrame {
+    };
+    h3_status_aggregate(source.epoch, source.now, h3);
+    let upstream = upstream_stats_get();
     var breakdown = PrometheusBreakdown {
     };
     if source.prom_breakdown.len > 0 {
         breakdown = source.prom_breakdown[0];
     }
+    prom_merge_breakdown(breakdown, h3.breakdown);
     if !prom_render_coverage(out, limit, source, aggregate, modules, breakdown) {
         return false;
     }
-    if (modules & STATUS_MAIN) != 0 && !prom_render_main(out, limit, aggregate, source) {
+    aggregate.counters.delivered = status_add(aggregate.counters.delivered, h3.delivered);
+    aggregate.counters.cancelled = status_add(aggregate.counters.cancelled, h3.cancelled);
+    aggregate.counters.generated_client_errors = status_add(aggregate.counters.generated_client_errors, h3.generated_4xx);
+    aggregate.counters.generated_server_errors = status_add(aggregate.counters.generated_server_errors, h3.generated_5xx);
+    if (modules & STATUS_MAIN) != 0 && !prom_render_main(out, limit, aggregate, source, h3) {
         return false;
     }
-    if (modules & STATUS_REQUESTS) != 0 && !prom_render_requests(out, limit, aggregate) {
+    if (modules & STATUS_REQUESTS) != 0 && !prom_render_requests(out, limit, aggregate, h3) {
         return false;
     }
     if (modules & STATUS_EVENTS) != 0 && !prom_render_events(out, limit, aggregate, breakdown) {
@@ -321,7 +349,7 @@ fn status_prometheus(source: StatusSource&, modules: i64, out: u8[>..]&, cap: i6
     if (modules & STATUS_MEMORY) != 0 && !prom_render_memory(out, limit, aggregate) {
         return false;
     }
-    if (modules & STATUS_SSL) != 0 && !prom_render_ssl(out, limit, aggregate) {
+    if (modules & STATUS_SSL) != 0 && !prom_render_ssl(out, limit, aggregate, h3, upstream) {
         return false;
     }
     return out.len <= limit;
