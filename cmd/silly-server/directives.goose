@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[81] = [
+const DIRECTIVES: DirectiveEntry[84] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -46,6 +46,11 @@ const DIRECTIVES: DirectiveEntry[81] = [
     },
     DirectiveEntry {
         name: "crash-handler.wait-pipe-close",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "duration-stats",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },
@@ -245,6 +250,11 @@ const DIRECTIVES: DirectiveEntry[81] = [
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
+        name: "prometheus",
+        scopes: [DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
         name: "proxy.emit-missing-date-header",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
@@ -423,6 +433,11 @@ const DIRECTIVES: DirectiveEntry[81] = [
         name: "stash",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
         shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "status",
+        scopes: [DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "user",

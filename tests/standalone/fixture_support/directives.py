@@ -7,6 +7,7 @@ def expected_directives():
         "acme",
         "crash-handler",
         "crash-handler.wait-pipe-close",
+        "duration-stats",
         "error-log",
         "extension",
         "file.custom-handler",
@@ -46,6 +47,7 @@ def expected_directives():
         "num-quic-threads",
         "paths",
         "pid-file",
+        "prometheus",
         "proxy.emit-missing-date-header",
         "proxy.emit-via-header",
         "proxy.emit-x-forwarded-headers",
@@ -82,6 +84,7 @@ def expected_directives():
         "silly.file",
         "ssl-session-resumption",
         "stash",
+        "status",
         "user",
     ]
     if sys.platform.startswith("linux"):
