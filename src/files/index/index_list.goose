@@ -98,12 +98,14 @@ fn index_list_add(list: IndexList&, name: const u8[:]) -> IndexError {
 }
 
 fn index_list_compile(list: const IndexList&) -> CompiledIndexList {
-    if (list.entries.len == 0) {
-        return EMPTY_COMPILED_INDEX_LIST;
-    }
-    return CompiledIndexList {
-        entries: list.entries
+    var out = CompiledIndexList {
     };
+    var i: i64 = 0;
+    while (i < list.entries.len && i < INDEX_ENTRIES_MAX) {
+        out.entries.push(list.entries[i]);
+        i += 1;
+    }
+    return out;
 }
 
 fn index_list_equal(a: const IndexEntry[:], b: const IndexEntry[:]) -> bool {

@@ -6,6 +6,8 @@ import src.files.core.directory_html;
 import src.files.core.file_metadata;
 import src.files.core.file_types;
 import src.files.core.files;
+import src.files.index.index_probe;
+import src.files.index.index_types;
 import src.files.mime.mime_lookup;
 import src.files.mime.mime_types;
 import src.files.static.static_file_response;
@@ -50,6 +52,9 @@ fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEve
         if state.phase == StaticPhase.Retry {
             return retry_static_lookup(state);
         }
+        if state.phase == StaticPhase.IndexRetry {
+            return retry_static_index_probe(state);
+        }
         let result = file_status(state.transfer.file);
         if result.status == FileStatus.Pending {
             return file_wait(state.transfer);
@@ -59,6 +64,17 @@ fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEve
                 return static_reject(state, 500);
             }
             return complete_static_listing(state);
+        }
+        if state.phase == StaticPhase.IndexProbe {
+            if result.status == FileStatus.Open {
+                let probe_info = static_file_info(state.transfer.file);
+                if probe_info.ok && !probe_info.directory {
+                    return start_static_regular_file(state, event, out, probe_info, V, M);
+                }
+            }
+            close_file(state.transfer.file);
+            state.index_cursor += 1;
+            return advance_static_index_probe(state);
         }
         if result.status == FileStatus.Failed {
             return apply_static_policy(state, StaticLookupKind.Missing, result.error, P);
@@ -71,8 +87,19 @@ fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEve
             if state.hops == 0 && state.path[state.path.len - 1] != '/' {
                 return static_slash_redirect(state);
             }
+            if !state.index_exhausted && state.mount.index_files.entries.len > 0 {
+                state.index_dir_len = state.path.len;
+                state.index_cursor = 0;
+                close_file(state.transfer.file);
+                return advance_static_index_probe(state);
+            }
             return apply_static_policy(state, StaticLookupKind.Directory, 0, P);
         }
+        return start_static_regular_file(state, event, out, info, V, M);
+    }
+
+fn start_static_regular_file<V, M>(state: StaticTransfer&, event: StreamEvent,
+    out: ChunkWriter&, info: StaticFileInfo) -> StreamStep {
         if !info.gzip && !state.identity_allowed {
             return static_reject(state, 406);
         }
@@ -99,6 +126,59 @@ fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEve
         state.phase = StaticPhase.File;
         return file_step_with_validator(state.transfer, event, out, V);
     }
+
+fn advance_static_index_probe(state: StaticTransfer&) -> StreamStep {
+    var dir_copy: u8[..4096] = [];
+    dir_copy.append(state.path[..state.index_dir_len]);
+    while state.index_cursor < state.mount.index_files.entries.len {
+        var cand: u8[..4096] = [];
+        let name = state.mount.index_files.entries[state.index_cursor].name;
+        if !index_build_candidate_path(cand, dir_copy, name) {
+            state.index_cursor += 1;
+            continue;
+        }
+        state.path.clear();
+        state.path.append(cand);
+        let opened = open_static_file(state.mount.executor, state.mount.root, static_relative_path(state.path),
+            StaticLookupOptions {
+                gzip: state.gzip_allowed,
+                freshness_ms: state.mount.gzip_freshness_ms
+            });
+        if opened.ok {
+            state.transfer.file = opened.file;
+            state.phase = StaticPhase.IndexProbe;
+            return file_wait(state.transfer);
+        }
+        if static_file_retryable(opened.error) {
+            state.phase = StaticPhase.IndexRetry;
+            return file_wait(state.transfer);
+        }
+        state.index_cursor += 1;
+    }
+    state.path.clear();
+    state.path.append(dir_copy);
+    state.index_exhausted = true;
+    state.phase = StaticPhase.Retry;
+    return file_wait(state.transfer);
+}
+
+fn retry_static_index_probe(state: StaticTransfer&) -> StreamStep {
+    let opened = open_static_file(state.mount.executor, state.mount.root, static_relative_path(state.path),
+        StaticLookupOptions {
+            gzip: state.gzip_allowed,
+            freshness_ms: state.mount.gzip_freshness_ms
+        });
+    if opened.ok {
+        state.transfer.file = opened.file;
+        state.phase = StaticPhase.IndexProbe;
+        return file_wait(state.transfer);
+    }
+    if static_file_retryable(opened.error) {
+        return file_wait(state.transfer);
+    }
+    state.index_cursor += 1;
+    return advance_static_index_probe(state);
+}
 
 fn apply_static_policy<P>(state: StaticTransfer&, kind: StaticLookupKind, error: i32) -> StreamStep {
     let action = P(StaticLookupEvent {

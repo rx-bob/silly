@@ -21,13 +21,13 @@ struct IndexList {
 }
 
 struct CompiledIndexList {
-    entries: const IndexEntry[:] = EMPTY_INDEX_ENTRIES
+    entries: IndexEntry[..64] = []
 }
 
 const EMPTY_INDEX_ENTRIES: const IndexEntry[0] = [];
 
 const EMPTY_COMPILED_INDEX_LIST: CompiledIndexList = CompiledIndexList {
-    entries: EMPTY_INDEX_ENTRIES
+    entries: []
 };
 
 const DEFAULT_INDEX_ENTRIES: const IndexEntry[3] = [
@@ -37,5 +37,9 @@ const DEFAULT_INDEX_ENTRIES: const IndexEntry[3] = [
 ];
 
 const DEFAULT_COMPILED_INDEX_LIST: CompiledIndexList = CompiledIndexList {
-    entries: DEFAULT_INDEX_ENTRIES
+    entries: [
+        IndexEntry { name: "index.html" },
+        IndexEntry { name: "index.htm" },
+        IndexEntry { name: "index.txt" },
+    ]
 };
