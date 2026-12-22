@@ -86,18 +86,24 @@ fn finish_transfer_with<D, O, Q>(connection: Connection&, driver: D&, hooks: Hoo
             ""
         };
         let matched = connection.completion.selection == CompletionSelection.Matched;
-        status_record_prometheus_request(hooks.status_source, host,
-            if matched {
+        status_record_prometheus_request(hooks.status_source, PromRequestSample {
+            host: host,
+            route_template: if matched {
                 connection.completion.target
             } else {
                 ""
-            }, matched, PromFrontendProto.Http1, backend, connection.completion.status as i64);
+            },
+            matched: matched,
+            frontend: PromFrontendProto.Http1,
+            backend: backend,
+            status_code: connection.completion.status as i64,
+        });
     }
     emit_access_records(connection, driver, hooks, Q);
     access_record(hooks.logger, connection.completion, hooks.log_owner, connection.response_started);
     observe_server(driver, hooks, ServerEvent.TransferFinished {
-            completion: connection.completion,
-        }, O);
+        completion: connection.completion,
+    }, O);
 }
 
 fn access_record(logger: const quill::Logger&, data: const CompletionData&, owner: i64, started: bool) {
@@ -106,7 +112,7 @@ fn access_record(logger: const quill::Logger&, data: const CompletionData&, owne
     }
     logger.info("http access") {
         event =>
-        event.text("method", data.method);
+            event.text("method", data.method);
         if data.http2 {
             event.text("protocol", "HTTP/2");
         }
@@ -124,16 +130,16 @@ fn access_record(logger: const quill::Logger&, data: const CompletionData&, owne
             event.text("selection", category);
         }
         event.int("status", if started {
-                data.status as i64
-            } else {
-                0
-            });
+            data.status as i64
+        } else {
+            0
+        });
         event.int("wire_bytes", data.wire_bytes);
         event.text("outcome", if data.transfer == TransferOutcome.Delivered {
-                "delivered"
-            } else {
-                "cancelled"
-            });
+            "delivered"
+        } else {
+            "cancelled"
+        });
         if data.audit.request_id.len > 0 {
             event.text("request_id", data.audit.request_id);
         }
@@ -147,8 +153,8 @@ fn route_inventory<R>(logger: const quill::Logger&, plan: RoutePlan<R>&, owner: 
     for id in plan.entries.len {
         logger.info("http route") {
             event =>
-            if owner >= 0 {
-                event.int("inventory_id", owner);
+                if owner >= 0 {
+                    event.int("inventory_id", owner);
             }
             event.int("route_id", id);
             event.text("method", route_method(plan, id));

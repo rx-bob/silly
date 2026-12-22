@@ -44,46 +44,46 @@ fn status_insert_row(frame: StatusFrame&, row: StatusRow) {
 
 fn status_project(frame: StatusFrame&, storage: ServerStorage&, options: ServerOptions,
     source: StatusSource&, now: i64) {
-    source.work.samples = status_add(source.work.samples, 1);
-    let sequence = status_add(frame.sequence, 1);
-    frame = StatusFrame {
-        epoch: source.epoch,
-        owner: source.owner,
-        sequence: sequence,
-        sampled: now,
-        ..
-    };
-    let main = (source.modules & STATUS_MAIN) != 0;
-    let rows = (source.modules & STATUS_REQUESTS) != 0;
-    let memory = (source.modules & STATUS_MEMORY) != 0;
-    let ssl = (source.modules & STATUS_SSL) != 0;
-    frame.counters = source.counters;
-    if source.duration_stats && (source.modules & STATUS_DURATIONS) != 0 {
-        frame.durations = source.durations;
+        source.work.samples = status_add(source.work.samples, 1);
+        let sequence = status_add(frame.sequence, 1);
+        frame = StatusFrame {
+            epoch: source.epoch,
+            owner: source.owner,
+            sequence: sequence,
+            sampled: now,
+            ..
+        };
+        let main = (source.modules & STATUS_MAIN) != 0;
+        let rows = (source.modules & STATUS_REQUESTS) != 0;
+        let memory = (source.modules & STATUS_MEMORY) != 0;
+        let ssl = (source.modules & STATUS_SSL) != 0;
+        frame.counters = source.counters;
+        if source.duration_stats && (source.modules & STATUS_DURATIONS) != 0 {
+            frame.durations = source.durations;
+        }
+        if main {
+            frame.connection_limit = options.connections_max;
+            frame.handshake_limit = options.handshakes_max;
+            frame.h2_pool_capacity = storage.http2.streams.slots.len;
+            frame.h2_pool_used = storage.http2.streams.active;
+            source.h2_pool_peak_sampled = max(source.h2_pool_peak_sampled, frame.h2_pool_used);
+            frame.h2_pool_peak_sampled = source.h2_pool_peak_sampled;
+        }
+        if memory {
+            let size = server_required_buffer_bytes(options);
+            frame.server_owned_bytes = size.bytes;
+            frame.payload_capacity_bytes = storage.input.len + storage.head.len + storage.body.len
+                + storage.request.len + storage.staging.len + storage.informational.len
+                + storage.http2.request_payload.len + storage.http2.response_payload.len
+                + storage.http2.informational_payload.len;
+        }
+        if main || rows || memory || ssl {
+            status_project_connections(frame, storage, source, now);
+        }
+        if main || rows || memory {
+            status_project_streams(frame, storage, source, now);
+        }
     }
-    if main {
-        frame.connection_limit = options.connections_max;
-        frame.handshake_limit = options.handshakes_max;
-        frame.h2_pool_capacity = storage.http2.streams.slots.len;
-        frame.h2_pool_used = storage.http2.streams.active;
-        source.h2_pool_peak_sampled = max(source.h2_pool_peak_sampled, frame.h2_pool_used);
-        frame.h2_pool_peak_sampled = source.h2_pool_peak_sampled;
-    }
-    if memory {
-        let size = server_required_buffer_bytes(options);
-        frame.server_owned_bytes = size.bytes;
-        frame.payload_capacity_bytes = storage.input.len + storage.head.len + storage.body.len
-            + storage.request.len + storage.staging.len + storage.informational.len
-            + storage.http2.request_payload.len + storage.http2.response_payload.len
-            + storage.http2.informational_payload.len;
-    }
-    if main || rows || memory || ssl {
-        status_project_connections(frame, storage, source, now);
-    }
-    if main || rows || memory {
-        status_project_streams(frame, storage, source, now);
-    }
-}
 
 fn status_project_connections(frame: StatusFrame&, storage: ServerStorage&, source: StatusSource&, now: i64) {
     source.work.scanned_connections = status_add(source.work.scanned_connections, storage.connections.len);
@@ -181,12 +181,12 @@ fn status_project_streams(frame: StatusFrame&, storage: ServerStorage&, source: 
         let key = stream.key;
         if !h2_stream_current(storage.http2.streams, key) || key.connection_slot < 0
             || key.connection_slot >= storage.connections.len {
-            continue;
+                continue;
         }
         let connection .= storage.connections[key.connection_slot];
         if connection.phase == ConnectionPhase.Free || (!connection.h2_active && !connection.h2_upgrading)
             || connection.generation != key.connection_generation {
-            continue;
+                continue;
         }
         let session .= storage.http2.connections[key.connection_slot];
         if session.generation != key.connection_generation {
@@ -213,25 +213,25 @@ fn status_project_streams(frame: StatusFrame&, storage: ServerStorage&, source: 
         }
         if rows {
             status_insert_row(frame, StatusRow {
-                    owner: source.owner,
-                    listener: connection.listener_id,
-                    connection: key.connection_slot,
-                    generation: key.connection_generation,
-                    request: key.stream_id as u64,
-                    route: request.completion.route_id,
-                    protocol: 2,
-                    phase: if request.pending {
-                        3
-                    } else if request.streaming_permit {
-                        2
-                    } else if request.running_permit {
-                        1
-                    } else {
-                        0
-                    },
-                    age: status_request_age(source, slot, true, key.slot_generation, key.stream_id as u64, now),
-                    ..
-                });
+                owner: source.owner,
+                listener: connection.listener_id,
+                connection: key.connection_slot,
+                generation: key.connection_generation,
+                request: key.stream_id as u64,
+                route: request.completion.route_id,
+                protocol: 2,
+                phase: if request.pending {
+                    3
+                } else if request.streaming_permit {
+                    2
+                } else if request.running_permit {
+                    1
+                } else {
+                    0
+                },
+                age: status_request_age(source, slot, true, key.slot_generation, key.stream_id as u64, now),
+                ..
+            });
         }
     }
 }

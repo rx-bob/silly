@@ -60,7 +60,7 @@ struct UpstreamStatsMessage {
 }
 
 var g_h3_status_frames: H3StatusFrame[H3_STATUS_WORKERS_MAX] = [H3StatusFrame {
-    }; H3_STATUS_WORKERS_MAX];
+}; H3_STATUS_WORKERS_MAX];
 var g_upstream_stats: UpstreamStatsSnapshot = UpstreamStatsSnapshot {
 };
 
@@ -73,7 +73,8 @@ fn h3_status_publish(frame: H3StatusFrame) {
     if !qput(H3StatusMessage {
         frame: frame,
     }) {
-        let _, _ = qpoll<H3StatusMessage>();
+        let _,
+        _ = qpoll<H3StatusMessage>();
         let _ = qput(H3StatusMessage {
             frame: frame,
         });
@@ -157,7 +158,8 @@ fn upstream_stats_publish(snap: UpstreamStatsSnapshot) {
     if !qput(UpstreamStatsMessage {
         snapshot: snap,
     }) {
-        let _, _ = qpoll<UpstreamStatsMessage>();
+        let _,
+        _ = qpoll<UpstreamStatsMessage>();
         let _ = qput(UpstreamStatsMessage {
             snapshot: snap,
         });

@@ -40,9 +40,10 @@ fn prom_append_ms_as_seconds(out: u8[>..]&, cap: i64, value_ms: i64) -> bool {
 }
 
 fn prom_render_duration_histograms(out: u8[>..]&, cap: i64, durations: StatusHistogram[STATUS_PHASE_COUNT]&) -> bool {
-    if !prom_append_text(out, cap, "# HELP silly_request_duration_seconds Request phase duration histogram in seconds.\n") {
-        return false;
-    }
+    if !prom_append_text(out, cap,
+        "# HELP silly_request_duration_seconds Request phase duration histogram in seconds.\n") {
+            return false;
+        }
     if !prom_append_text(out, cap, "# TYPE silly_request_duration_seconds histogram\n") {
         return false;
     }
@@ -59,7 +60,7 @@ fn prom_render_duration_histograms(out: u8[>..]&, cap: i64, durations: StatusHis
                     || !prom_append_text(out, cap, "\",le=\"")
                     || !prom_append_ms_as_seconds(out, cap, upper)
                     || !prom_append_text(out, cap, "\"} ") {
-                    return false;
+                        return false;
                 }
                 var num: u8[>..] = [];
                 format(num, cumulative);
@@ -76,7 +77,7 @@ fn prom_render_duration_histograms(out: u8[>..]&, cap: i64, durations: StatusHis
         if !prom_append_text(out, cap, "silly_request_duration_seconds_bucket{phase=\"")
             || !prom_append_text(out, cap, phase)
             || !prom_append_text(out, cap, "\",le=\"+Inf\"} ") {
-            return false;
+                return false;
         }
         var count_buf: u8[>..] = [];
         format(count_buf, hist.count);
@@ -88,14 +89,14 @@ fn prom_render_duration_histograms(out: u8[>..]&, cap: i64, durations: StatusHis
             || !prom_append_text(out, cap, "\"} ")
             || !prom_append_ms_as_seconds(out, cap, hist.sum_ms)
             || !prom_append_byte(out, cap, '\n') {
-            return false;
+                return false;
         }
         if !prom_append_text(out, cap, "silly_request_duration_seconds_count{phase=\"")
             || !prom_append_text(out, cap, phase)
             || !prom_append_text(out, cap, "\"} ")
             || !prom_append_text(out, cap, count_buf)
             || !prom_append_byte(out, cap, '\n') {
-            return false;
+                return false;
         }
     }
     return true;

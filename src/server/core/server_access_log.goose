@@ -165,7 +165,7 @@ fn select_access_capture<D>(connection: Connection&, driver: D&, parsed: const P
         }
         if (connection.access_selection.fields & ACCESS_FIELD_V) != 0
             || status_prometheus_active(buffers.hooks.status_source) {
-            capture_access_authority(connection, parsed, index, buffers.input);
+                capture_access_authority(connection, parsed, index, buffers.input);
         }
         if (connection.access_selection.fields & ACCESS_FIELD_HEADERS) != 0 {
             let retained = buffers.access_headers;

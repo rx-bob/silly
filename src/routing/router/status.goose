@@ -7,9 +7,9 @@ import src.observability.status.options;
 import src.routing.router.router;
 
 fn status<R>(router: Router<R>&, path: u8[:], action: R, options: StatusOptions = StatusOptions {
-    }) {
+}) {
     if !route_registration_ready(router, "GET", path, RouteOptions {
-        }) {
+    }) {
         return;
     }
     if !route_path_syntax(path) {
@@ -57,9 +57,9 @@ fn add_status_route<R>(router: Router<R>&, path: u8[:], action: R, modules: i64,
 }
 
 fn prometheus<R>(router: Router<R>&, path: u8[:], action: R, options: PrometheusOptions = PrometheusOptions {
-    }) {
+}) {
     if !route_registration_ready(router, "GET", path, RouteOptions {
-        }) {
+    }) {
         return;
     }
     if !route_path_syntax(path) {
@@ -74,7 +74,5 @@ fn prometheus<R>(router: Router<R>&, path: u8[:], action: R, options: Prometheus
     if router.issue.error == RouteError.None {
         router.status_modules |= options.modules | STATUS_PROMETHEUS;
         router.status_duration_stats = router.status_duration_stats || options.duration_stats;
-        router.prom_max_hosts = options.max_hosts;
-        router.prom_max_routes = options.max_routes;
     }
 }

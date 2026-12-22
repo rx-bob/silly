@@ -175,12 +175,18 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
                 }
                 let h2_host = h2_request_head(request.headers).parsed.host;
                 let matched = request.completion.selection == CompletionSelection.Matched;
-                status_record_prometheus_request(hooks.status_source, h2_host,
-                    if matched {
+                status_record_prometheus_request(hooks.status_source, PromRequestSample {
+                    host: h2_host,
+                    route_template: if matched {
                         request.completion.target
                     } else {
                         ""
-                    }, matched, PromFrontendProto.Http2, backend, request.completion.status as i64);
+                    },
+                    matched: matched,
+                    frontend: PromFrontendProto.Http2,
+                    backend: backend,
+                    status_code: request.completion.status as i64,
+                });
             }
             h2_observe_terminal(owner, key, request, hooks);
             h2_emit_access_records(request, key.slot, key.connection_slot, driver, hooks);

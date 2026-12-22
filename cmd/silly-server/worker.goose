@@ -373,9 +373,7 @@ fn spawn_quic_runtime_thread(
         access_log_registry: access_log.registry,
         access_sink_ids: access_log.sink_ids,
         access_plan: 0,
-        status_enabled: false,
-        status_epoch: 0,
-        duration_stats: false,
+        ..
     };
     return thread_spawn(quic_runtime_loop, cfg);
 }
@@ -483,16 +481,13 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_pool_site, silly_client::proxy_step, site_lifecycle)
         } else {
-            fn mixed_step(
-                state: SiteTransfer&,
-                event: silly::StreamEvent,
-                out: silly::ChunkWriter&,
-            ) -> silly::StreamStep {
-                if state.proxy {
-                    return silly_client::proxy_step(state.upstream, event, out);
+            fn mixed_step(state: SiteTransfer&, event: silly::StreamEvent,
+                out: silly::ChunkWriter&) -> silly::StreamStep {
+                    if state.proxy {
+                        return silly_client::proxy_step(state.upstream, event, out);
+                    }
+                    return site_file_step(state.file, event, out);
                 }
-                return site_file_step(state.file, event, out);
-            }
             silly::run_controlled_stream_server_set<Route, SiteApp, SiteTransfer>(
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_mixed_site, mixed_step, site_lifecycle)

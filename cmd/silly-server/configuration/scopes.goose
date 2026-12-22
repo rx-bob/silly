@@ -16,7 +16,7 @@ import configuration.header_rewrites;
 import configuration.listen;
 import configuration.members;
 import configuration.ocsp;
-import configuration.status;
+import configuration.status.compile;
 import configuration.tickets;
 import configuration.types;
 import directives;

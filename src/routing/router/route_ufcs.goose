@@ -7,50 +7,50 @@ import src.routing.types.route_types;
 fn get<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::get(router, path, action, options);
-}
+        silly::get(router, path, action, options);
+    }
 
 fn post<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::post(router, path, action, options);
-}
+        silly::post(router, path, action, options);
+    }
 
 fn put<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::put(router, path, action, options);
-}
+        silly::put(router, path, action, options);
+    }
 
 fn patch<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::patch(router, path, action, options);
-}
+        silly::patch(router, path, action, options);
+    }
 
 fn delete<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::delete(router, path, action, options);
-}
+        silly::delete(router, path, action, options);
+    }
 
 fn head<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::head(router, path, action, options);
-}
+        silly::head(router, path, action, options);
+    }
 
 fn options<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::options(router, path, action, options);
-}
+        silly::options(router, path, action, options);
+    }
 
 fn connect<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::connect(router, path, action, options);
-}
+        silly::connect(router, path, action, options);
+    }
 
 fn allow_connect<R>(router: silly::Router<R>&, enabled: bool = true) {
     silly::allow_connect(router, enabled);
@@ -59,14 +59,14 @@ fn allow_connect<R>(router: silly::Router<R>&, enabled: bool = true) {
 fn any<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::any(router, path, action, options);
-}
+        silly::any(router, path, action, options);
+    }
 
 fn prefix<R>(router: silly::Router<R>&, path: u8[:], actions: R[:],
     options: silly::RouteOptions = silly::RouteOptions {
     }) {
-    silly::prefix(router, path, actions, options);
-}
+        silly::prefix(router, path, actions, options);
+    }
 
 fn scope<R, F>(router: silly::Router<R>&, prefix: u8[:]) {
     silly::scope(router, prefix, F);
@@ -115,11 +115,11 @@ fn configure_early_hints<R>(router: silly::Router<R>&, fields: silly::HeaderView
 fn status<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::StatusOptions = silly::StatusOptions {
     }) {
-    silly::status(router, path, action, options);
-}
+        silly::status(router, path, action, options);
+    }
 
 fn prometheus<R>(router: silly::Router<R>&, path: u8[:], action: R,
     options: silly::PrometheusOptions = silly::PrometheusOptions {
     }) {
-    silly::prometheus(router, path, action, options);
-}
+        silly::prometheus(router, path, action, options);
+    }

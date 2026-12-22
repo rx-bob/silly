@@ -49,6 +49,15 @@ struct PromSeriesEntry {
     count: i64 = 0,
 }
 
+struct PromRequestSample {
+    host: const u8[:] = "",
+    route_template: const u8[:] = "",
+    matched: bool = false,
+    frontend: PromFrontendProto = PromFrontendProto.Unknown,
+    backend: PromBackendProto = PromBackendProto.None,
+    status_code: i64 = 0,
+}
+
 struct PrometheusBreakdown {
     max_hosts: i64 = PROMETHEUS_DEFAULT_MAX_HOSTS,
     max_routes: i64 = PROMETHEUS_DEFAULT_MAX_ROUTES,
@@ -59,13 +68,13 @@ struct PrometheusBreakdown {
     route_overflow: i64 = 0,
     series_overflow: i64 = 0,
     hosts: PromLabelSlot[PROMETHEUS_HARD_MAX_HOSTS] = [PromLabelSlot {
-        }; PROMETHEUS_HARD_MAX_HOSTS],
+    }; PROMETHEUS_HARD_MAX_HOSTS],
     routes: PromLabelSlot[PROMETHEUS_HARD_MAX_ROUTES] = [PromLabelSlot {
-        }; PROMETHEUS_HARD_MAX_ROUTES],
+    }; PROMETHEUS_HARD_MAX_ROUTES],
     frontend_totals: i64[PROM_PROTO_COUNT] = [0; PROM_PROTO_COUNT],
     backend_totals: i64[PROM_PROTO_COUNT] = [0; PROM_PROTO_COUNT],
     series: PromSeriesEntry[PROMETHEUS_SERIES_MAX] = [PromSeriesEntry {
-        }; PROMETHEUS_SERIES_MAX],
+    }; PROMETHEUS_SERIES_MAX],
     overflow_matrix: i64[PROM_OVERFLOW_MATRIX_LEN] = [0; PROM_OVERFLOW_MATRIX_LEN],
 }
 
@@ -226,56 +235,57 @@ fn prom_intern_route_buf(table: PrometheusBreakdown&, buf: u8[PROM_LABEL_BYTES_M
     return PROM_ROUTE_OTHER;
 }
 
-fn prom_add_series(table: PrometheusBreakdown&, host_idx: i64, route_idx: i64, fe: i64, be: i64,
-    sc: i64, delta: i64) {
-    if delta <= 0 {
+fn prom_add_series(table: PrometheusBreakdown&, entry: PromSeriesEntry) {
+    if entry.count <= 0 {
         return;
     }
     for index in table.series_count {
-        let entry .= table.series[index];
-        if entry.host_idx == host_idx && entry.route_idx == route_idx && entry.frontend == fe
-            && entry.backend == be && entry.status_class == sc {
-            entry.count += delta;
-            return;
+        let existing .= table.series[index];
+        if existing.host_idx == entry.host_idx
+            && existing.route_idx == entry.route_idx
+            && existing.frontend == entry.frontend
+            && existing.backend == entry.backend
+            && existing.status_class == entry.status_class {
+                existing.count += entry.count;
+                return;
         }
     }
     if table.series_count < PROMETHEUS_SERIES_MAX {
         let idx = table.series_count;
         table.series_count += 1;
-        table.series[idx] = PromSeriesEntry {
-            host_idx: host_idx,
-            route_idx: route_idx,
-            frontend: fe,
-            backend: be,
-            status_class: sc,
-            count: delta,
-        };
+        table.series[idx] = entry;
         return;
     }
     table.series_overflow += 1;
-    let slot = prom_overflow_slot(fe, be, sc);
-    table.overflow_matrix[slot] += delta;
+    let slot = prom_overflow_slot(entry.frontend, entry.backend, entry.status_class);
+    table.overflow_matrix[slot] += entry.count;
 }
 
-fn prom_record_request(table: PrometheusBreakdown&, host: const u8[:], route_template: const u8[:],
-    matched: bool, frontend: PromFrontendProto, backend: PromBackendProto, status_code: i64) {
-    let fe = prom_frontend_index(frontend);
-    let be = prom_backend_index(backend);
-    let sc = prom_status_class_index(prom_status_class(status_code));
+fn prom_record_request(table: PrometheusBreakdown&, sample: PromRequestSample) {
+    let fe = prom_frontend_index(sample.frontend);
+    let be = prom_backend_index(sample.backend);
+    let sc = prom_status_class_index(prom_status_class(sample.status_code));
     table.frontend_totals[fe] += 1;
     if be != 0 {
         table.backend_totals[be] += 1;
     }
     var host_buf: u8[PROM_LABEL_BYTES_MAX] = [0; PROM_LABEL_BYTES_MAX];
-    let host_len = prom_normalize_host(host, host_buf);
+    let host_len = prom_normalize_host(sample.host, host_buf);
     let host_idx = prom_intern_host_buf(table, host_buf, host_len);
     var route_idx = PROM_ROUTE_UNMATCHED;
-    if matched {
+    if sample.matched {
         var route_buf: u8[PROM_LABEL_BYTES_MAX] = [0; PROM_LABEL_BYTES_MAX];
-        let route_len = prom_normalize_route(route_template, route_buf);
+        let route_len = prom_normalize_route(sample.route_template, route_buf);
         route_idx = prom_intern_route_buf(table, route_buf, route_len);
     }
-    prom_add_series(table, host_idx, route_idx, fe, be, sc, 1);
+    prom_add_series(table, PromSeriesEntry {
+        host_idx: host_idx,
+        route_idx: route_idx,
+        frontend: fe,
+        backend: be,
+        status_class: sc,
+        count: 1,
+    });
 }
 
 fn prom_merge_breakdown(target: PrometheusBreakdown&, frame: PrometheusBreakdown&) {
@@ -311,7 +321,13 @@ fn prom_merge_breakdown(target: PrometheusBreakdown&, frame: PrometheusBreakdown
         } else {
             PROM_ROUTE_OTHER
         };
-        prom_add_series(target, mapped_host, mapped_route, entry.frontend, entry.backend,
-            entry.status_class, entry.count);
+        prom_add_series(target, PromSeriesEntry {
+            host_idx: mapped_host,
+            route_idx: mapped_route,
+            frontend: entry.frontend,
+            backend: entry.backend,
+            status_class: entry.status_class,
+            count: entry.count,
+        });
     }
 }

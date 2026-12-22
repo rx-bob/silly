@@ -9,7 +9,7 @@ import src.observability.status.options;
 import src.observability.status.view.selection;
 import src.response.response;
 
-fn serve_prometheus<A, S>(ctx: Context<A, S>&) -> ResponseError {
+fn serve_prometheus<A, S>(ctx: Context<A, S> & ) -> ResponseError {
     let source = ctx.status_source;
     if ctx.status_view != StatusView.Prometheus || !source {
         return ResponseError.InvalidState;

@@ -102,10 +102,10 @@ const TIMING_SIDECAR_BYTES = 96;
 
 fn timing_owner_bytes(options: ServerOptions) -> i64 {
     return TIMING_OWNER_DESCRIPTOR_BYTES + (if options.server_timing_enabled {
-            TIMING_SIDECAR_BYTES
-        } else {
-            0
-        });
+        TIMING_SIDECAR_BYTES
+    } else {
+        0
+    });
 }
 
 fn server_h1_informational_capacity(options: ServerOptions) -> i64 {
@@ -241,10 +241,10 @@ fn status_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
         return slots;
     }
     let sidecars = checked_buffer_mul(slots.bytes, if options.status_duration_stats {
-            64
-        } else {
-            32
-        });
+        64
+    } else {
+        32
+    });
     if !sidecars.ok {
         return sidecars;
     }

@@ -135,8 +135,6 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         host_scopes: router.host_scopes[..router.host_scopes.len],
         host_bindings: router.host_bindings[..router.host_bindings.len],
         host_listeners: host_listeners,
-        prom_max_hosts: router.prom_max_hosts,
-        prom_max_routes: router.prom_max_routes,
     };
     for index in router.entries.len {
         router.entries[index].server_timing = selected_server_timing(plan,

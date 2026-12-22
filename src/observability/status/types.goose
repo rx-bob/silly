@@ -81,7 +81,7 @@ struct StatusFrame {
     counters: StatusCounters = StatusCounters {
     },
     durations: StatusHistogram[STATUS_PHASE_COUNT] = [StatusHistogram {
-        }; STATUS_PHASE_COUNT],
+    }; STATUS_PHASE_COUNT],
 }
 
 struct StatusTiming {
@@ -134,11 +134,11 @@ struct StatusSource {
     now: i64 = -1,
     draining: bool = false,
     frames: StatusFrame[4] = [StatusFrame {
-        }; 4],
+    }; 4],
     counters: StatusCounters = StatusCounters {
     },
     durations: StatusHistogram[STATUS_PHASE_COUNT] = [StatusHistogram {
-        }; STATUS_PHASE_COUNT],
+    }; STATUS_PHASE_COUNT],
     h1_timing: StatusTiming[:] = EMPTY_STATUS_TIMINGS,
     h2_timing: StatusTiming[:] = EMPTY_STATUS_TIMINGS,
     h1_phases: StatusPhaseTimes[:] = EMPTY_STATUS_PHASE_TIMES,

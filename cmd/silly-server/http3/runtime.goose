@@ -12,6 +12,7 @@ import http3.handshake;
 import http3.migration_runtime;
 import http3.resumption_runtime;
 import http3.sched_runtime;
+import http3.status_publish;
 import prepare;
 import quic.provider;
 import silly.src.http3.qpack.decoder;
@@ -167,24 +168,6 @@ struct QuicLoopConfig {
     duration_stats: bool = false,
 }
 
-/// Advance two-phase graceful drain; returns true when all connections are closed.
-fn quic_drain_step(conn_table: H3ConnTable&, sched: http3::H3PriorityScheduler&, target: H3DispatchTarget,
-    now_ms: i64, drain_deadline_ms: i64, has_timeout: bool) -> bool {
-        let expired = has_timeout && now_ms >= drain_deadline_ms;
-        for i in conn_table.slots.len {
-            if conn_table.slots[i].active {
-                let idle = conn_table.slots[i].conn.active == 0
-                    && conn_table.slots[i].running_requests == 0
-                    && conn_table.slots[i].streaming_requests == 0
-                    && sched.active_count == 0;
-                if idle || expired {
-                    h3_close_with_err(conn_table, i, target, http3_wire::H3_NO_ERROR);
-                }
-            }
-        }
-        return (conn_table.active_count == 0 && sched.active_count == 0) || expired;
-    }
-
 /// Wait on stop_fd (until draining) and udp_fd using poll with clamped timeout.
 fn quic_poll_wait(stop_fd: i64, udp_fd: i64, draining: bool,
     drain_deadline_ms: i64, has_timeout: bool, has_pending_sched: bool) {
@@ -316,31 +299,8 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var h3_status_last_ms: i64 = -1;
     while true {
         if cfg.status_enabled {
-            let status_now = silly::status_clock();
-            if h3_status_last_ms < 0 || status_now - h3_status_last_ms >= silly::STATUS_PERIOD_MS {
-                h3_status_seq += 1;
-                h3_status_last_ms = status_now;
-                var frame = silly::H3StatusFrame {
-                    epoch: cfg.status_epoch,
-                    worker_idx: cfg.worker_idx,
-                    sequence: h3_status_seq,
-                    sampled_ms: status_now,
-                    ..
-                };
-                for ci in conn_table.slots.len {
-                    if conn_table.slots[ci].active {
-                        frame.connections += 1;
-                        frame.established += 1;
-                        frame.open_streams += conn_table.slots[ci].open_bidi_count;
-                        frame.running_streams += conn_table.slots[ci].running_requests;
-                        frame.streaming_streams += conn_table.slots[ci].streaming_requests;
-                        if draining {
-                            frame.draining += 1;
-                        }
-                    }
-                }
-                silly::h3_status_publish(frame);
-            }
+            maybe_publish_h3_status(cfg.status_epoch, cfg.worker_idx, conn_table, draining,
+                h3_status_seq, h3_status_last_ms);
         }
         let target = H3DispatchTarget {
             provider: provider,

@@ -63,10 +63,16 @@ fn trace_full(bundle: i64, fault: i64) {
     defer saul::replay_free(replay);
 
     begin(replay, "{\"name\":\"configure\",\"args\":[true,7,2,2,2,1]}");
-    let cfg_ok = prometheus_export_subject::configure(s, true, 7, 2, 2, 2, 1);
+    let cfg_ok = prometheus_export_subject::configure(s, prometheus_export_subject::PromSubjectConfig {
+        enabled: true,
+        allowed_modules: 7,
+        max_hosts: 2,
+        max_routes: 2,
+        series_cap: 2,
+        epoch: 1,
+    });
     finish(replay, "configure", s, cfg_ok);
 
-    // Host overflow (cap=2, insert 3)
     begin(replay, "{\"name\":\"record_host\",\"args\":[true]}");
     finish(replay, "host1", s, prometheus_export_subject::record_host(s, "a.local", true));
     begin(replay, "{\"name\":\"record_host\",\"args\":[true]}");
@@ -74,7 +80,6 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"record_host\",\"args\":[true]}");
     finish(replay, "host3 overflow", s, prometheus_export_subject::record_host(s, "c.local", true));
 
-    // Route overflow (cap=2, insert 3)
     begin(replay, "{\"name\":\"record_route\",\"args\":[true]}");
     finish(replay, "route1", s, prometheus_export_subject::record_route(s, "/r1", true));
     begin(replay, "{\"name\":\"record_route\",\"args\":[true]}");
@@ -82,7 +87,6 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"record_route\",\"args\":[true]}");
     finish(replay, "route3 overflow", s, prometheus_export_subject::record_route(s, "/r3", true));
 
-    // Series overflow (cap=2, insert 3)
     begin(replay, "{\"name\":\"record_series\",\"args\":[true]}");
     finish(replay, "series1", s, prometheus_export_subject::record_series(s, true));
     begin(replay, "{\"name\":\"record_series\",\"args\":[true]}");
@@ -90,7 +94,6 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"record_series\",\"args\":[true]}");
     finish(replay, "series3 overflow", s, prometheus_export_subject::record_series(s, true));
 
-    // Protocol attribution: H1->H3, H2->H3, H3->none
     begin(replay, "{\"name\":\"record_proto\",\"args\":[1,3]}");
     finish(replay, "h1->h3", s, prometheus_export_subject::record_proto(s, 1, 3));
     begin(replay, "{\"name\":\"record_proto\",\"args\":[2,3]}");
@@ -98,7 +101,6 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"record_proto\",\"args\":[3,0]}");
     finish(replay, "h3->none", s, prometheus_export_subject::record_proto(s, 3, 0));
 
-    // Cumulative histogram buckets
     begin(replay, "{\"name\":\"record_hist\",\"args\":[0]}");
     finish(replay, "hist b0", s, prometheus_export_subject::record_hist(s, 0));
     begin(replay, "{\"name\":\"record_hist\",\"args\":[1]}");
@@ -106,7 +108,6 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"record_hist\",\"args\":[2]}");
     finish(replay, "hist b2", s, prometheus_export_subject::record_hist(s, 2));
 
-    // Module disclosure (allowed=7, requested=63 -> clamped to 7)
     begin(replay, "{\"name\":\"scrape\",\"args\":[63]}");
     finish(replay, "scrape restricted", s, prometheus_export_subject::scrape(s, 63));
 

@@ -54,18 +54,26 @@ struct PromSubject {
     now_ms: i64 = 1000,
 }
 
-fn configure(s: PromSubject&, enabled: bool, allowed_modules: i64, max_hosts: i64,
-    max_routes: i64, series_cap: i64, epoch: i64) -> bool {
-    if allowed_modules > 63 || max_hosts < 1 || max_hosts > 64 || max_routes < 1
-        || max_routes > 128 || series_cap < 1 || series_cap > 256 {
-        return false;
+struct PromSubjectConfig {
+    enabled: bool = false,
+    allowed_modules: i64 = 63,
+    max_hosts: i64 = 32,
+    max_routes: i64 = 64,
+    series_cap: i64 = 256,
+    epoch: i64 = 1,
+}
+
+fn configure(s: PromSubject&, cfg: PromSubjectConfig) -> bool {
+    if cfg.allowed_modules > 63 || cfg.max_hosts < 1 || cfg.max_hosts > 64 || cfg.max_routes < 1
+        || cfg.max_routes > 128 || cfg.series_cap < 1 || cfg.series_cap > 256 {
+            return false;
     }
     silly::h3_status_reset();
-    s.enabled = enabled;
-    s.allowed_modules = allowed_modules;
-    s.max_hosts = max_hosts;
-    s.max_routes = max_routes;
-    s.series_cap = series_cap;
+    s.enabled = cfg.enabled;
+    s.allowed_modules = cfg.allowed_modules;
+    s.max_hosts = cfg.max_hosts;
+    s.max_routes = cfg.max_routes;
+    s.series_cap = cfg.series_cap;
     s.hosts = 0;
     s.routes = 0;
     s.series = 0;
@@ -84,15 +92,15 @@ fn configure(s: PromSubject&, enabled: bool, allowed_modules: i64, max_hosts: i6
     s.hist_b0 = 0;
     s.hist_b1 = 0;
     s.hist_inf = 0;
-    s.h3_epoch = epoch;
+    s.h3_epoch = cfg.epoch;
     s.h3_seq = 0;
     s.h3_fresh = false;
     s.h3_requests = 0;
     s.last_scrape_ok = false;
     s.last_emitted_mask = 0;
     s.breakdown = silly::PrometheusBreakdown {
-        max_hosts: max_hosts,
-        max_routes: max_routes,
+        max_hosts: cfg.max_hosts,
+        max_routes: cfg.max_routes,
         ..
     };
     s.hist = silly::StatusHistogram {
@@ -174,7 +182,14 @@ fn record_proto(s: PromSubject&, fe: i64, be: i64) -> bool {
     } else {
         silly::PromBackendProto.Http3
     };
-    silly::prom_record_request(s.breakdown, "app.local", "/api", true, fe_p, be_p, 200);
+    silly::prom_record_request(s.breakdown, silly::PromRequestSample {
+        host: "app.local",
+        route_template: "/api",
+        matched: true,
+        frontend: fe_p,
+        backend: be_p,
+        status_code: 200,
+    });
     s.total_requests += 1;
     s.fe_h1 = s.breakdown.frontend_totals[1];
     s.fe_h2 = s.breakdown.frontend_totals[2];
@@ -273,10 +288,10 @@ fn scrape(s: PromSubject&, requested_mask: i64) -> bool {
 fn snapshot(s: PromSubject&, accepted: bool) -> u8[>..] {
     var out: u8[>..] = [];
     format(out, "{\"status\":\"", if accepted {
-            "accepted"
-        } else {
-            "rejected"
-        },
+        "accepted"
+    } else {
+        "rejected"
+    },
         "\",\"state\":{\"enabled\":", if s.enabled {
             "true"
         } else {
