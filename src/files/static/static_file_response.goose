@@ -27,52 +27,52 @@ struct StaticFileOptions {
 fn static_file_response<A>(ctx: Context<A, FileTransfer> & , file: OwnedFile&, path: u8[:],
     options: StaticFileOptions = StaticFileOptions {
     }) -> ResponseError {
-    if options.ranges_max < 1 || options.ranges_max > 16 {
-        return ResponseError.InvalidLimits;
-    }
-    if options.etag.len > 256 || (options.etag.len != 0 && !valid_etag(options.etag)) {
-        return ResponseError.InvalidHeader;
-    }
-    let lookup = resolve_static_file_mime(options, path);
-    let mime = lookup.media_type;
-    let charset = if mime.len >= 5 && mime[..5] == "text/" && find(mime, ";") < 0 {
-        options.charset
-    } else {
-        ""
-    };
-    if mime.len > 512 || (charset.len > 0 && (mime.len > 502 || charset.len > 502 - mime.len)) {
-        return ResponseError.HeaderBytesLimit;
-    }
-    let error = file_response(ctx, file, FileOptions {
+        if options.ranges_max < 1 || options.ranges_max > 16 {
+            return ResponseError.InvalidLimits;
+        }
+        if options.etag.len > 256 || (options.etag.len != 0 && !valid_etag(options.etag)) {
+            return ResponseError.InvalidHeader;
+        }
+        let lookup = resolve_static_file_mime(options, path);
+        let mime = lookup.media_type;
+        let charset = if mime.len >= 5 && mime[..5] == "text/" && find(mime, ";") < 0 {
+            options.charset
+        } else {
+            ""
+        };
+        if mime.len > 512 || (charset.len > 0 && (mime.len > 502 || charset.len > 502 - mime.len)) {
+            return ResponseError.HeaderBytesLimit;
+        }
+        let error = file_response(ctx, file, FileOptions {
             content_type: mime,
             charset: charset,
             pending_bytes_max: options.pending_bytes_max,
             poll_interval_ms: options.poll_interval_ms,
             ..
         });
-    if error != ResponseError.None {
-        return error;
+        if error != ResponseError.None {
+            return error;
+        }
+        let sink = ctx.stream_start;
+        guard sink else {
+            return ResponseError.InvalidState;
+        }
+        sink.defer_headers = true;
+        sink.state.static_metadata = true;
+        sink.state.configured_etag.append(options.etag);
+        sink.state.conditional = options.conditions && (ctx.request.method == "GET" || ctx.request.method == "HEAD");
+        capture_file_conditions(sink.state, ctx.request);
+        sink.state.range_enabled = options.ranges;
+        sink.state.ranges_max = options.ranges_max;
+        sink.state.mime_compressible = lookup.attributes.is_compressible;
+        sink.state.mime_priority = lookup.attributes.priority;
+        sink.state.content_type.append(mime);
+        if charset.len != 0 {
+            sink.state.content_type.append(str("; charset=", charset));
+        }
+        capture_file_ranges(sink.state, ctx.request);
+        return ResponseError.None;
     }
-    let sink = ctx.stream_start;
-    guard sink else {
-        return ResponseError.InvalidState;
-    }
-    sink.defer_headers = true;
-    sink.state.static_metadata = true;
-    sink.state.configured_etag.append(options.etag);
-    sink.state.conditional = options.conditions && (ctx.request.method == "GET" || ctx.request.method == "HEAD");
-    capture_file_conditions(sink.state, ctx.request);
-    sink.state.range_enabled = options.ranges;
-    sink.state.ranges_max = options.ranges_max;
-    sink.state.mime_compressible = lookup.attributes.is_compressible;
-    sink.state.mime_priority = lookup.attributes.priority;
-    sink.state.content_type.append(mime);
-    if charset.len != 0 {
-        sink.state.content_type.append(str("; charset=", charset));
-    }
-    capture_file_ranges(sink.state, ctx.request);
-    return ResponseError.None;
-}
 
 fn capture_file_conditions(state: FileTransfer&, request: Request) {
     var values = header_values(request, "If-None-Match");

@@ -35,60 +35,102 @@ root struct MimeSubject {
 
 fn slot_ext(slot: i64, upper: bool) -> const u8[:] {
     if slot == 0 {
-        if upper { return "HTML"; }
+        if upper {
+            return "HTML";
+        }
         return "html";
     }
-    if upper { return "TXT"; }
+    if upper {
+        return "TXT";
+    }
     return "txt";
 }
 
 fn slot_path(slot: i64, upper: bool) -> const u8[:] {
     if slot == 0 {
-        if upper { return "/index.HTML"; }
+        if upper {
+            return "/index.HTML";
+        }
         return "/index.html";
     }
-    if upper { return "/note.TXT"; }
+    if upper {
+        return "/note.TXT";
+    }
     return "/note.txt";
 }
 
 fn media_str(media: i64) -> const u8[:] {
-    if media == 1 { return "text/html"; }
-    if media == 2 { return "text/plain"; }
-    if media == 3 { return "application/json"; }
-    if media == 4 { return "text/css"; }
-    if media == 5 { return "application/javascript"; }
-    if media == 10 { return "application/octet-stream"; }
+    if media == 1 {
+        return "text/html";
+    }
+    if media == 2 {
+        return "text/plain";
+    }
+    if media == 3 {
+        return "application/json";
+    }
+    if media == 4 {
+        return "text/css";
+    }
+    if media == 5 {
+        return "application/javascript";
+    }
+    if media == 10 {
+        return "application/octet-stream";
+    }
     return "";
 }
 
 fn media_id(mt: const u8[:]) -> i64 {
-    if mt == "text/html" { return 1; }
-    if mt == "text/plain" { return 2; }
-    if mt == "application/json" { return 3; }
-    if mt == "text/css" { return 4; }
-    if mt == "application/javascript" { return 5; }
-    if mt == "application/octet-stream" { return 10; }
+    if mt == "text/html" {
+        return 1;
+    }
+    if mt == "text/plain" {
+        return 2;
+    }
+    if mt == "application/json" {
+        return 3;
+    }
+    if mt == "text/css" {
+        return 4;
+    }
+    if mt == "application/javascript" {
+        return 5;
+    }
+    if mt == "application/octet-stream" {
+        return 10;
+    }
     return 0;
 }
 
 fn pri_str(pri: i64) -> const u8[:] {
-    if pri == 0 { return "normal"; }
-    if pri == 1 { return "highest"; }
+    if pri == 0 {
+        return "normal";
+    }
+    if pri == 1 {
+        return "highest";
+    }
     return "normal";
 }
 
 fn comp_str(comp: bool) -> const u8[:] {
-    if comp { return "ON"; }
+    if comp {
+        return "ON";
+    }
     return "OFF";
 }
 
 fn bstr(b: bool) -> const u8[:] {
-    if b { return "true"; }
+    if b {
+        return "true";
+    }
     return "false";
 }
 
 fn pri_id(p: silly::MimePriority) -> i64 {
-    if p == silly::MimePriority.Highest { return 1; }
+    if p == silly::MimePriority.Highest {
+        return 1;
+    }
     return 0;
 }
 
@@ -136,7 +178,8 @@ fn verify_standalone_parity(s: MimeSubject&) {
     append_yaml(yaml, "      \"/\":\n");
     append_yaml(yaml, "        file.dir: .\n");
 
-    var cfg = standalone::Config {};
+    var cfg = standalone::Config {
+    };
     let res = standalone::parse_config("saul.yaml", yaml[..], cfg);
     assert(res.ok);
     assert(cfg.hosts.len == 2);
@@ -145,18 +188,20 @@ fn verify_standalone_parity(s: MimeSubject&) {
     let s_act = cfg.paths[cfg.hosts[1].path_start].action_start;
     let c_id = cfg.actions[c_act].mime_map_id;
     let s_id = cfg.actions[s_act].mime_map_id;
-    assert(c_id >= 0 && c_id < cfg.mime_maps.len);
-    assert(s_id >= 0 && s_id < cfg.mime_maps.len);
+    assert(c_id >= 0);
+    assert(c_id < cfg.mime_maps.len);
+    assert(s_id >= 0);
+    assert(s_id < cfg.mime_maps.len);
 
     let c_span = cfg.mime_maps[c_id];
     let s_span = cfg.mime_maps[s_id];
     let cfg_c = silly::CompiledMimeMap {
-        entries: cfg.mime_entries[c_span.entry_start .. c_span.entry_start + c_span.entry_count],
+        entries: cfg.mime_entries[c_span.entry_start..c_span.entry_start + c_span.entry_count],
         default_type: c_span.default_type[..],
         default_attributes: c_span.default_attributes,
     };
     let cfg_s = silly::CompiledMimeMap {
-        entries: cfg.mime_entries[s_span.entry_start .. s_span.entry_start + s_span.entry_count],
+        entries: cfg.mime_entries[s_span.entry_start..s_span.entry_start + s_span.entry_count],
         default_type: s_span.default_type[..],
         default_attributes: s_span.default_attributes,
     };
@@ -178,7 +223,8 @@ fn global_add(s: MimeSubject&, slot: i64, media: i64, comp: bool, pri: i64) -> b
     assert(silly::mime_map_add_with_attributes(s.global_map, ext, mt, attrs) == silly::MimeError.None);
     assert(silly::mime_map_add_with_attributes(s.child_map, ext, mt, attrs) == silly::MimeError.None);
     assert(silly::mime_map_add_with_attributes(s.sibling_map, ext, mt, attrs) == silly::MimeError.None);
-    append_yaml(s.global_yaml, str("file.mime.addtypes: { \"", mt, "\": { extensions: [", ext, "], is_compressible: ", comp_str(comp), ", priority: ", pri_str(pri), " } }\n"));
+    append_yaml(s.global_yaml, str("file.mime.addtypes: { \"", mt, "\": { extensions: [", ext,
+        "], is_compressible: ", comp_str(comp), ", priority: ", pri_str(pri), " } }\n"));
     verify_standalone_parity(s);
     return true;
 }
@@ -194,7 +240,8 @@ fn child_add(s: MimeSubject&, slot: i64, media: i64, comp: bool, pri: i64) -> bo
     if s.fault == FAULT_CHILD_LEAKS_TO_SIBLING {
         assert(silly::mime_map_add_with_attributes(s.sibling_map, ext, mt, attrs) == silly::MimeError.None);
     }
-    append_yaml(s.child_yaml, str("    file.mime.addtypes: { \"", mt, "\": { extensions: [", ext, "], is_compressible: ", comp_str(comp), ", priority: ", pri_str(pri), " } }\n"));
+    append_yaml(s.child_yaml, str("    file.mime.addtypes: { \"", mt, "\": { extensions: [", ext,
+        "], is_compressible: ", comp_str(comp), ", priority: ", pri_str(pri), " } }\n"));
     verify_standalone_parity(s);
     return true;
 }
@@ -229,7 +276,8 @@ fn child_settypes(s: MimeSubject&, slot: i64, media: i64, comp: bool, pri: i64) 
         let _ = silly::mime_map_set_default_type(s.child_map, "application/octet-stream");
     }
     assert(silly::mime_map_add_with_attributes(s.child_map, ext, mt, attrs) == silly::MimeError.None);
-    append_yaml(s.child_yaml, str("    file.mime.settypes: { \"", mt, "\": { extensions: [", ext, "], is_compressible: ", comp_str(comp), ", priority: ", pri_str(pri), " } }\n"));
+    append_yaml(s.child_yaml, str("    file.mime.settypes: { \"", mt, "\": { extensions: [", ext,
+        "], is_compressible: ", comp_str(comp), ", priority: ", pri_str(pri), " } }\n"));
     verify_standalone_parity(s);
     return true;
 }
@@ -244,8 +292,6 @@ fn child_setdefault(s: MimeSubject&, media: i64, comp: bool, pri: i64) -> bool {
         assert(silly::mime_map_set_default_type_with_attributes(s.child_map, mt, attrs) == silly::MimeError.None);
     }
     append_yaml(s.child_yaml, str("    file.mime.setdefaulttype: \"", mt, "\"\n"));
-    // Note: standalone setdefaulttype infers default attributes from media_type;
-    // only verify standalone parity when attributes match default_mime_attributes.
     return true;
 }
 
@@ -291,7 +337,8 @@ struct SlotSnap {
 fn snap_slot(compiled: silly::CompiledMimeMap, slot: i64) -> SlotSnap {
     let res = silly::mime_lookup_ext(compiled, slot_ext(slot, false));
     if !res.matched {
-        return SlotSnap {};
+        return SlotSnap {
+        };
     }
     return SlotSnap {
         media: media_id(res.media_type),

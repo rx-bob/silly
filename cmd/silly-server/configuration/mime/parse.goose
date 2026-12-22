@@ -47,13 +47,17 @@ fn seen_mime_extension(seen: const u8[..64][:], ext: const u8[:]) -> bool {
     return false;
 }
 
-fn add_mime_extension_node(
-    doc: YamlDocument&,
-    node: i64,
+struct MimeEntryTarget {
     media_type: const u8[:],
     attrs: silly::MimeAttributes,
     map: silly::MimeMap&,
     seen: u8[..64][>..]&,
+}
+
+fn add_mime_extension_node(
+    doc: YamlDocument&,
+    node: i64,
+    target: MimeEntryTarget&,
     result: ConfigResult&,
 ) -> bool {
     if !is_scalar(doc, node) {
@@ -64,11 +68,11 @@ fn add_mime_extension_node(
     if !silly::mime_normalize_extension(raw, norm) {
         return compile_error(result, doc, node, "invalid mime extension");
     }
-    if seen_mime_extension(seen[..], norm[..]) {
+    if seen_mime_extension(target.seen[..], norm[..]) {
         return compile_error(result, doc, node, "duplicate extension in mime directive");
     }
-    seen.push(norm);
-    let err = silly::mime_map_add_with_attributes(map, norm[..], media_type, attrs);
+    target.seen.push(norm);
+    let err = silly::mime_map_add_with_attributes(target.map, norm[..], target.media_type, target.attrs);
     if err != silly::MimeError.None {
         return compile_error(result, doc, node, "mime map entry limit exceeded");
     }
@@ -78,14 +82,11 @@ fn add_mime_extension_node(
 fn parse_mime_extensions_value(
     doc: YamlDocument&,
     node: i64,
-    media_type: const u8[:],
-    attrs: silly::MimeAttributes,
-    map: silly::MimeMap&,
-    seen: u8[..64][>..]&,
+    target: MimeEntryTarget&,
     result: ConfigResult&,
 ) -> bool {
     if is_scalar(doc, node) {
-        return add_mime_extension_node(doc, node, media_type, attrs, map, seen, result);
+        return add_mime_extension_node(doc, node, target, result);
     }
     if doc.nodes[node].kind == YamlKind.Sequence {
         var edge = doc.nodes[node].first;
@@ -93,7 +94,7 @@ fn parse_mime_extensions_value(
             return compile_error(result, doc, node, "mime extensions sequence must not be empty");
         }
         while edge >= 0 {
-            if !add_mime_extension_node(doc, doc.edges[edge].value, media_type, attrs, map, seen, result) {
+            if !add_mime_extension_node(doc, doc.edges[edge].value, target, result) {
                 return false;
             }
             edge = doc.edges[edge].next;
@@ -120,7 +121,13 @@ fn parse_mime_type_entry(
     }
     var attrs = silly::default_mime_attributes(media_type);
     if is_scalar(doc, val_node) || doc.nodes[val_node].kind == YamlKind.Sequence {
-        return parse_mime_extensions_value(doc, val_node, media_type, attrs, map, seen, result);
+        var target = MimeEntryTarget {
+            media_type: media_type,
+            attrs: attrs,
+            map: map,
+            seen: seen,
+        };
+        return parse_mime_extensions_value(doc, val_node, target, result);
     }
     if !is_mapping(doc, val_node) {
         return compile_error(result, doc, val_node, "mime type value must be an extension, sequence, or mapping");
@@ -149,7 +156,13 @@ fn parse_mime_type_entry(
     if ext_node < 0 {
         return compile_error(result, doc, val_node, "mime type mapping requires extensions");
     }
-    return parse_mime_extensions_value(doc, ext_node, media_type, attrs, map, seen, result);
+    var target = MimeEntryTarget {
+        media_type: media_type,
+        attrs: attrs,
+        map: map,
+        seen: seen,
+    };
+    return parse_mime_extensions_value(doc, ext_node, target, result);
 }
 
 fn parse_mime_types_mapping(doc: YamlDocument&, node: i64, map: silly::MimeMap&, result: ConfigResult&) -> bool {

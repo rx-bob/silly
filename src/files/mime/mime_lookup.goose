@@ -1,25 +1,41 @@
 namespace silly;
 
-import.mime_types;
-import.mime_defaults;
-import.mime_map;
+import .mime_defaults;
+import .mime_map;
+import .mime_types;
 
 fn mime_hex_nibble(byte: u8) -> i32 {
-    if byte >= '0' && byte <= '9' { return byte - '0'; }
-    if byte >= 'a' && byte <= 'f' { return byte - 'a' + 10; }
-    if byte >= 'A' && byte <= 'F' { return byte - 'A' + 10; }
+    if byte >= '0' && byte <= '9' {
+        return byte - '0';
+    }
+    if byte >= 'a' && byte <= 'f' {
+        return byte - 'a' + 10;
+    }
+    if byte >= 'A' && byte <= 'F' {
+        return byte - 'A' + 10;
+    }
     return -1;
 }
 
 fn mime_cmp_bytes(a: const u8[:], b: const u8[:]) -> i32 {
     var min_len = a.len;
-    if b.len < min_len { min_len = b.len; }
-    for i in min_len {
-        if a[i] < b[i] { return -1; }
-        if a[i] > b[i] { return 1; }
+    if b.len < min_len {
+        min_len = b.len;
     }
-    if a.len < b.len { return -1; }
-    if a.len > b.len { return 1; }
+    for i in min_len {
+        if a[i] < b[i] {
+            return -1;
+        }
+        if a[i] > b[i] {
+            return 1;
+        }
+    }
+    if a.len < b.len {
+        return -1;
+    }
+    if a.len > b.len {
+        return 1;
+    }
     return 0;
 }
 
@@ -30,7 +46,9 @@ fn mime_extract_extension(path: const u8[:], out: u8[..64]&) -> bool {
     var i: i64 = 0;
     while i < path.len {
         var ch = path[i];
-        if ch == '?' { break; }
+        if ch == '?' {
+            break;
+        }
         if ch == '%' && i + 2 < path.len {
             let hi = mime_hex_nibble(path[i + 1]);
             let lo = mime_hex_nibble(path[i + 2]);
@@ -71,14 +89,36 @@ fn mime_extract_extension(path: const u8[:], out: u8[..64]&) -> bool {
 
 fn mime_bsearch_defaults(ext: const u8[:]) -> i64 {
     var lo: i64 = 0;
-    var hi: i64 = DEFAULT_MIME_ENTRIES.len;
+    var hi: i64 = DEFAULT_MIME_COUNT;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        let cmp = mime_cmp_bytes(ext, DEFAULT_MIME_ENTRIES[mid].extension);
-        if cmp == 0 { return mid; }
-        if cmp < 0 { hi = mid; } else { lo = mid + 1; }
+        let cmp = mime_cmp_bytes(ext, default_mime_entry(mid).extension);
+        if cmp == 0 {
+            return mid;
+        }
+        if cmp < 0 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
     }
     return -1;
+}
+
+fn mime_lookup_default_at(idx: i64) -> MimeLookupResult {
+    if idx < DEFAULT_MIME_ENTRIES_HEAD.len {
+        return MimeLookupResult {
+            media_type: DEFAULT_MIME_ENTRIES_HEAD[idx].media_type,
+            attributes: DEFAULT_MIME_ENTRIES_HEAD[idx].attributes,
+            matched: true,
+        };
+    }
+    let tail_idx = idx - DEFAULT_MIME_ENTRIES_HEAD.len;
+    return MimeLookupResult {
+        media_type: DEFAULT_MIME_ENTRIES_TAIL[tail_idx].media_type,
+        attributes: DEFAULT_MIME_ENTRIES_TAIL[tail_idx].attributes,
+        matched: true,
+    };
 }
 
 fn mime_lookup_default_ext(ext: const u8[:]) -> MimeLookupResult {
@@ -86,16 +126,15 @@ fn mime_lookup_default_ext(ext: const u8[:]) -> MimeLookupResult {
     if mime_normalize_extension(ext, norm) {
         let idx = mime_bsearch_defaults(norm[..]);
         if idx >= 0 {
-            return MimeLookupResult {
-                media_type: DEFAULT_MIME_ENTRIES[idx].media_type,
-                attributes: DEFAULT_MIME_ENTRIES[idx].attributes,
-                matched: true,
-            };
+            return mime_lookup_default_at(idx);
         }
     }
     return MimeLookupResult {
         media_type: DEFAULT_MIME_TYPE,
-        attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal },
+        attributes: MimeAttributes {
+            is_compressible: false,
+            priority: MimePriority.Normal
+        },
         matched: false,
     };
 }
@@ -105,16 +144,15 @@ fn mime_lookup_default_path(path: const u8[:]) -> MimeLookupResult {
     if mime_extract_extension(path, ext) {
         let idx = mime_bsearch_defaults(ext[..]);
         if idx >= 0 {
-            return MimeLookupResult {
-                media_type: DEFAULT_MIME_ENTRIES[idx].media_type,
-                attributes: DEFAULT_MIME_ENTRIES[idx].attributes,
-                matched: true,
-            };
+            return mime_lookup_default_at(idx);
         }
     }
     return MimeLookupResult {
         media_type: DEFAULT_MIME_TYPE,
-        attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal },
+        attributes: MimeAttributes {
+            is_compressible: false,
+            priority: MimePriority.Normal
+        },
         matched: false,
     };
 }
@@ -125,8 +163,14 @@ fn mime_bsearch_compiled(compiled: CompiledMimeMap, ext: const u8[:]) -> i64 {
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
         let cmp = mime_cmp_bytes(ext, compiled.entries[mid].extension[..]);
-        if cmp == 0 { return mid; }
-        if cmp < 0 { hi = mid; } else { lo = mid + 1; }
+        if cmp == 0 {
+            return mid;
+        }
+        if cmp < 0 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
     }
     return -1;
 }

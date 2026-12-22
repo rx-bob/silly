@@ -206,15 +206,6 @@ fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::Serve
     return options;
 }
 
-fn configured_descriptor_budget(options: silly::ServerOptions, roots: i64, listeners: i64,
-    unix: bool, executor: silly::FileExecutorOptions, process: i64 = 0) -> DescriptorBudget {
-        if !server_options_valid_for_listeners(options, listeners) {
-            return DescriptorBudget {
-            };
-        }
-        return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process);
-    }
-
 fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool,
     inherited: i64 = 0) -> PrepareResult {
         let unix = config.listen_kind == ListenKind.Unix;

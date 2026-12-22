@@ -1,11 +1,13 @@
 namespace silly;
 
-import.mime_types;
-import.mime_defaults;
+import .mime_defaults;
+import .mime_types;
 
 fn mime_bytes_less(a: const u8[:], b: const u8[:]) -> bool {
     var min_len = a.len;
-    if b.len < min_len { min_len = b.len; }
+    if b.len < min_len {
+        min_len = b.len;
+    }
     for i in min_len {
         if a[i] != b[i] {
             return a[i] < b[i];
@@ -15,9 +17,13 @@ fn mime_bytes_less(a: const u8[:], b: const u8[:]) -> bool {
 }
 
 fn mime_bytes_eq(a: const u8[:], b: const u8[:]) -> bool {
-    if a.len != b.len { return false; }
+    if a.len != b.len {
+        return false;
+    }
     for i in a.len {
-        if a[i] != b[i] { return false; }
+        if a[i] != b[i] {
+            return false;
+        }
     }
     return true;
 }
@@ -40,8 +46,12 @@ fn mime_map_empty(default_type: const u8[:] = DEFAULT_MIME_TYPE) -> MimeMap {
     var map = MimeMap {
         entries: [],
         default_type: [],
-        default_attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal },
-        limits: MimeMapLimits {},
+        default_attributes: MimeAttributes {
+            is_compressible: false,
+            priority: MimePriority.Normal
+        },
+        limits: MimeMapLimits {
+        },
         sorted: true,
     };
     if mime_valid_media_type(default_type) {
@@ -55,7 +65,8 @@ fn mime_map_empty(default_type: const u8[:] = DEFAULT_MIME_TYPE) -> MimeMap {
 
 fn mime_map_default() -> MimeMap {
     var map = mime_map_empty(DEFAULT_MIME_TYPE);
-    for def in DEFAULT_MIME_ENTRIES {
+    for i in DEFAULT_MIME_COUNT {
+        let def = default_mime_entry(i);
         var entry = MimeEntry {
             extension: [],
             media_type: [],
@@ -200,15 +211,31 @@ fn mime_map_compile(map: MimeMap&) -> CompiledMimeMap {
 }
 
 fn mime_map_equal(a: CompiledMimeMap, b: CompiledMimeMap) -> bool {
-    if a.entries.len != b.entries.len { return false; }
-    if !mime_bytes_eq(a.default_type, b.default_type) { return false; }
-    if a.default_attributes.is_compressible != b.default_attributes.is_compressible { return false; }
-    if a.default_attributes.priority != b.default_attributes.priority { return false; }
+    if a.entries.len != b.entries.len {
+        return false;
+    }
+    if !mime_bytes_eq(a.default_type, b.default_type) {
+        return false;
+    }
+    if a.default_attributes.is_compressible != b.default_attributes.is_compressible {
+        return false;
+    }
+    if a.default_attributes.priority != b.default_attributes.priority {
+        return false;
+    }
     for i in a.entries.len {
-        if !mime_bytes_eq(a.entries[i].extension[..], b.entries[i].extension[..]) { return false; }
-        if !mime_bytes_eq(a.entries[i].media_type[..], b.entries[i].media_type[..]) { return false; }
-        if a.entries[i].attributes.is_compressible != b.entries[i].attributes.is_compressible { return false; }
-        if a.entries[i].attributes.priority != b.entries[i].attributes.priority { return false; }
+        if !mime_bytes_eq(a.entries[i].extension[..], b.entries[i].extension[..]) {
+            return false;
+        }
+        if !mime_bytes_eq(a.entries[i].media_type[..], b.entries[i].media_type[..]) {
+            return false;
+        }
+        if a.entries[i].attributes.is_compressible != b.entries[i].attributes.is_compressible {
+            return false;
+        }
+        if a.entries[i].attributes.priority != b.entries[i].attributes.priority {
+            return false;
+        }
     }
     return true;
 }

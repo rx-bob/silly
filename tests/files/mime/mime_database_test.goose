@@ -2,12 +2,13 @@ namespace silly;
 
 import quill from "../../../vendors/quill";
 import silly from "../../..";
+
 import std;
 
 fn test_default_entries_sorted() {
-    assert(DEFAULT_MIME_ENTRIES.len >= 100);
-    for i in DEFAULT_MIME_ENTRIES.len - 1 {
-        assert(mime_bytes_less(DEFAULT_MIME_ENTRIES[i].extension, DEFAULT_MIME_ENTRIES[i + 1].extension));
+    assert(DEFAULT_MIME_COUNT >= 100);
+    for i in DEFAULT_MIME_COUNT - 1 {
+        assert(mime_bytes_less(default_mime_entry(i).extension, default_mime_entry(i + 1).extension));
     }
 }
 
@@ -45,7 +46,7 @@ fn test_normalize_extension() {
 fn test_mime_map_lifecycle() {
     var map = mime_map_default();
     let compiled_default = mime_map_compile(map);
-    assert(compiled_default.entries.len == DEFAULT_MIME_ENTRIES.len);
+    assert(compiled_default.entries.len == DEFAULT_MIME_COUNT);
 
     var child = mime_map_clone(map);
     assert(mime_map_equal(compiled_default, mime_map_compile(child)));
@@ -95,7 +96,8 @@ fn test_extract_extension() {
 }
 
 fn test_lookup_vs_linear_scan() {
-    for entry in DEFAULT_MIME_ENTRIES {
+    for i in DEFAULT_MIME_COUNT {
+        let entry = default_mime_entry(i);
         let res = mime_lookup_default_ext(entry.extension);
         assert(res.matched);
         assert(res.media_type == entry.media_type);
@@ -143,13 +145,13 @@ fn test_validator(meta: FileMetadata) -> FileValidator {
 
 fn run_static_mime_case(path: u8[:], options: StaticFileOptions, expected_ct: u8[:],
     expected_comp: bool, expected_prio: MimePriority) {
-    let lookup = resolve_static_file_mime(options, path);
-    var ct_buf: u8[..320] = [];
-    let _ = mime_format_content_type(ct_buf, lookup.media_type, options.charset);
-    assert(ct_buf[..] == expected_ct);
-    assert(lookup.attributes.is_compressible == expected_comp);
-    assert(lookup.attributes.priority == expected_prio);
-}
+        let lookup = resolve_static_file_mime(options, path);
+        var ct_buf: u8[..320] = [];
+        let _ = mime_format_content_type(ct_buf, lookup.media_type, options.charset);
+        assert(ct_buf[..] == expected_ct);
+        assert(lookup.attributes.is_compressible == expected_comp);
+        assert(lookup.attributes.priority == expected_prio);
+    }
 
 fn test_static_file_default_db() {
     assert(static_mime("/a/style.css") == "text/css");

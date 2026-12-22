@@ -48,41 +48,33 @@ fn trace_full(bundle: i64, fault: i64) {
     let replay = start_trace(bundle, s);
     defer saul::replay_free(replay);
 
-    // 1. Shipped defaults lookup (uppercase + lowercase)
     begin(replay, "{\"name\":\"lookup_child\",\"args\":[0,true]}");
     finish(replay, "default upper html", s, mime_database_subject::lookup_child(s, 0, true));
 
-    // 2. Global add overrides slot 0 in all scopes
     begin(replay, "{\"name\":\"global_add\",\"args\":[0,3,true,1]}");
     finish(replay, "global_add s0", s, mime_database_subject::global_add(s, 0, 3, true, 1));
 
-    // 3. Child add overrides metadata on slot 1, isolated from sibling
     begin(replay, "{\"name\":\"child_add\",\"args\":[1,4,false,1]}");
     finish(replay, "child_add s1", s, mime_database_subject::child_add(s, 1, 4, false, 1));
 
-    // 4. Sibling lookup remains isolated
     begin(replay, "{\"name\":\"lookup_sibling\",\"args\":[1]}");
     finish(replay, "sibling s1 isolated", s, mime_database_subject::lookup_sibling(s, 1));
 
-    // 5. Child setdefault updates fallback only
     begin(replay, "{\"name\":\"child_setdefault\",\"args\":[3,true,0]}");
     finish(replay, "child_setdefault", s, mime_database_subject::child_setdefault(s, 3, true, 0));
 
-    // 6. Child remove slot 0 + fallback lookup
     begin(replay, "{\"name\":\"child_remove\",\"args\":[0]}");
     finish(replay, "child_remove s0", s, mime_database_subject::child_remove(s, 0));
 
     begin(replay, "{\"name\":\"lookup_child\",\"args\":[0,false]}");
     finish(replay, "fallback after remove", s, mime_database_subject::lookup_child(s, 0, false));
 
-    // 7. Child settypes replaces inherited map while preserving default_type
     begin(replay, "{\"name\":\"child_settypes\",\"args\":[0,1,true,0]}");
     finish(replay, "child_settypes s0", s, mime_database_subject::child_settypes(s, 0, 1, true, 0));
 
     begin(replay, "{\"name\":\"lookup_child\",\"args\":[1,false]}");
     finish(replay, "fallback on cleared s1", s, mime_database_subject::lookup_child(s, 1, false));
 
-    // 8. Rejected invalid inputs
     begin(replay, "{\"name\":\"child_add\",\"args\":[2,1,true,0]}");
     finish(replay, "reject slot > 1", s, mime_database_subject::child_add(s, 2, 1, true, 0));
 

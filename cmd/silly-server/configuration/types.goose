@@ -228,7 +228,8 @@ struct CompiledMimeSpan {
     entry_start: i64 = 0,
     entry_count: i64 = 0,
     default_type: u8[..256] = [],
-    default_attributes: silly::MimeAttributes = silly::MimeAttributes {},
+    default_attributes: silly::MimeAttributes = silly::MimeAttributes {
+    },
 }
 
 struct ActionConfig {
@@ -294,6 +295,7 @@ root struct Settings {
     http3_ecn: bool = false,
     http3_max_concurrent_streams: i64 = 100,
     mime_customized: bool = false,
-    mime_map: silly::MimeMap = silly::MimeMap {},
+    mime_map: silly::MimeMap = silly::MimeMap {
+    },
     extensions: silly::StaticExtension[>..] = [],
 }

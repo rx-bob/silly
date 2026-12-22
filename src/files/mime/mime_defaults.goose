@@ -1,130 +1,339 @@
 namespace silly;
 
-import.mime_types;
+import .mime_defaults_tail;
+import .mime_types;
 
-const DEFAULT_MIME_ENTRIES: DefaultMimeEntry[124] = [
-    DefaultMimeEntry { extension: "3gp", media_type: "video/3gpp", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "3gpp", media_type: "video/3gpp", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "7z", media_type: "application/x-7z-compressed", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ai", media_type: "application/postscript", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "asf", media_type: "video/x-ms-asf", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "asx", media_type: "video/x-ms-asf", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "atom", media_type: "application/atom+xml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "avi", media_type: "video/x-msvideo", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "avif", media_type: "image/avif", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "bin", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "bmp", media_type: "image/x-ms-bmp", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "br", media_type: "application/brotli", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "bz2", media_type: "application/x-bzip2", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "cco", media_type: "application/x-cocoa", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "crt", media_type: "application/x-x509-ca-cert", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "css", media_type: "text/css", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Highest } },
-    DefaultMimeEntry { extension: "csv", media_type: "text/csv", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "deb", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "der", media_type: "application/x-x509-ca-cert", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "dll", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "dmg", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "doc", media_type: "application/msword", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "docx", media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ear", media_type: "application/java-archive", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "eot", media_type: "application/vnd.ms-fontobject", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "eps", media_type: "application/postscript", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "epub", media_type: "application/epub+zip", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "exe", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "flac", media_type: "audio/flac", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "flv", media_type: "video/x-flv", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "gif", media_type: "image/gif", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "gz", media_type: "application/gzip", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "htm", media_type: "text/html", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "html", media_type: "text/html", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ico", media_type: "image/x-icon", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ics", media_type: "text/calendar", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "img", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "iso", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "jad", media_type: "text/vnd.sun.j2me.app-descriptor", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "jar", media_type: "application/java-archive", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "jardiff", media_type: "application/x-java-archive-diff", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "jng", media_type: "image/x-jng", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "jpeg", media_type: "image/jpeg", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "jpg", media_type: "image/jpeg", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "js", media_type: "text/javascript", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Highest } },
-    DefaultMimeEntry { extension: "json", media_type: "application/json", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "jsonld", media_type: "application/ld+json", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "kar", media_type: "audio/midi", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "kml", media_type: "application/vnd.google-earth.kml+xml", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "kmz", media_type: "application/vnd.google-earth.kmz", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "m3u8", media_type: "application/vnd.apple.mpegurl", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "m4a", media_type: "audio/x-m4a", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "m4v", media_type: "video/x-m4v", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "md", media_type: "text/markdown", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mid", media_type: "audio/midi", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "midi", media_type: "audio/midi", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mjs", media_type: "text/javascript", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Highest } },
-    DefaultMimeEntry { extension: "mkv", media_type: "video/x-matroska", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mml", media_type: "text/mathml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mng", media_type: "video/x-mng", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mov", media_type: "video/quicktime", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mp3", media_type: "audio/mpeg", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mp4", media_type: "video/mp4", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mpeg", media_type: "video/mpeg", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "mpg", media_type: "video/mpeg", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "msi", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "msm", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "msp", media_type: "application/octet-stream", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ogg", media_type: "audio/ogg", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ogv", media_type: "video/ogg", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "opus", media_type: "audio/opus", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "otf", media_type: "font/otf", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "pdf", media_type: "application/pdf", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "pem", media_type: "application/x-x509-ca-cert", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "pl", media_type: "application/x-perl", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "pm", media_type: "application/x-perl", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "png", media_type: "image/png", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ppt", media_type: "application/vnd.ms-powerpoint", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "pptx", media_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "prc", media_type: "application/x-pilot", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ps", media_type: "application/postscript", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ra", media_type: "audio/x-realaudio", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "rar", media_type: "application/x-rar-compressed", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "rpm", media_type: "application/x-redhat-package-manager", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "rss", media_type: "application/rss+xml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "rtf", media_type: "application/rtf", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "run", media_type: "application/x-makeself", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "sea", media_type: "application/x-sea", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "shtml", media_type: "text/html", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "sit", media_type: "application/x-stuffit", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "svg", media_type: "image/svg+xml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "svgz", media_type: "image/svg+xml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "swf", media_type: "application/x-shockwave-flash", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "tar", media_type: "application/x-tar", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "tcl", media_type: "application/x-tcl", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "tif", media_type: "image/tiff", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "tiff", media_type: "image/tiff", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "tk", media_type: "application/x-tcl", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "toml", media_type: "application/toml", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ts", media_type: "video/mp2t", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "ttf", media_type: "font/ttf", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "txt", media_type: "text/plain", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "war", media_type: "application/java-archive", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "wasm", media_type: "application/wasm", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "wav", media_type: "audio/wav", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "webm", media_type: "video/webm", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "webmanifest", media_type: "application/manifest+json", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "webp", media_type: "image/webp", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "wml", media_type: "text/vnd.wap.wml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "wmlc", media_type: "application/vnd.wap.wmlc", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "wmv", media_type: "video/x-ms-wmv", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "woff", media_type: "font/woff", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "woff2", media_type: "font/woff2", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "xhtml", media_type: "application/xhtml+xml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "xls", media_type: "application/vnd.ms-excel", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "xlsx", media_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "xml", media_type: "text/xml", attributes: MimeAttributes { is_compressible: true, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "xpi", media_type: "application/x-xpinstall", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "xspf", media_type: "application/xspf+xml", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "xz", media_type: "application/x-xz", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "yaml", media_type: "application/yaml", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "yml", media_type: "application/yaml", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "zip", media_type: "application/zip", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
-    DefaultMimeEntry { extension: "zst", media_type: "application/zstd", attributes: MimeAttributes { is_compressible: false, priority: MimePriority.Normal } },
+const MIME_ATTR_NORMAL = MimeAttributes {
+    is_compressible: false,
+    priority: MimePriority.Normal
+};
+const MIME_ATTR_COMPRESSIBLE = MimeAttributes {
+    is_compressible: true,
+    priority: MimePriority.Normal
+};
+const MIME_ATTR_HIGHEST = MimeAttributes {
+    is_compressible: true,
+    priority: MimePriority.Highest
+};
+
+const DEFAULT_MIME_ENTRIES_HEAD: DefaultMimeEntry[62] = [
+    DefaultMimeEntry {
+        "3gp",
+        "video/3gpp",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "3gpp",
+        "video/3gpp",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "7z",
+        "application/x-7z-compressed",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "ai",
+        "application/postscript",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "asf",
+        "video/x-ms-asf",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "asx",
+        "video/x-ms-asf",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "atom",
+        "application/atom+xml",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "avi",
+        "video/x-msvideo",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "avif",
+        "image/avif",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "bin",
+        "application/octet-stream",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "bmp",
+        "image/x-ms-bmp",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "br",
+        "application/brotli",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "bz2",
+        "application/x-bzip2",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "cco",
+        "application/x-cocoa",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "crt",
+        "application/x-x509-ca-cert",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "css",
+        "text/css",
+        MIME_ATTR_HIGHEST
+    },
+    DefaultMimeEntry {
+        "csv",
+        "text/csv",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "deb",
+        "application/octet-stream",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "der",
+        "application/x-x509-ca-cert",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "dll",
+        "application/octet-stream",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "dmg",
+        "application/octet-stream",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "doc",
+        "application/msword",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "ear",
+        "application/java-archive",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "eot",
+        "application/vnd.ms-fontobject",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "eps",
+        "application/postscript",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "epub",
+        "application/epub+zip",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "exe",
+        "application/octet-stream",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "flac",
+        "audio/flac",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "flv",
+        "video/x-flv",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "gif",
+        "image/gif",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "gz",
+        "application/gzip",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "htm",
+        "text/html",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "html",
+        "text/html",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "ico",
+        "image/x-icon",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "ics",
+        "text/calendar",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "img",
+        "application/octet-stream",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "iso",
+        "application/octet-stream",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "jad",
+        "text/vnd.sun.j2me.app-descriptor",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "jar",
+        "application/java-archive",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "jardiff",
+        "application/x-java-archive-diff",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "jng",
+        "image/x-jng",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "jpeg",
+        "image/jpeg",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "jpg",
+        "image/jpeg",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "js",
+        "text/javascript",
+        MIME_ATTR_HIGHEST
+    },
+    DefaultMimeEntry {
+        "json",
+        "application/json",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "jsonld",
+        "application/ld+json",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "kar",
+        "audio/midi",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "kml",
+        "application/vnd.google-earth.kml+xml",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "kmz",
+        "application/vnd.google-earth.kmz",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "m3u8",
+        "application/vnd.apple.mpegurl",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "m4a",
+        "audio/x-m4a",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "m4v",
+        "video/x-m4v",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "md",
+        "text/markdown",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "mid",
+        "audio/midi",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "midi",
+        "audio/midi",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "mjs",
+        "text/javascript",
+        MIME_ATTR_HIGHEST
+    },
+    DefaultMimeEntry {
+        "mkv",
+        "video/x-matroska",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "mml",
+        "text/mathml",
+        MIME_ATTR_COMPRESSIBLE
+    },
+    DefaultMimeEntry {
+        "mng",
+        "video/x-mng",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "mov",
+        "video/quicktime",
+        MIME_ATTR_NORMAL
+    },
+    DefaultMimeEntry {
+        "mp3",
+        "audio/mpeg",
+        MIME_ATTR_NORMAL
+    },
 ];
+
+const DEFAULT_MIME_COUNT: i64 = DEFAULT_MIME_ENTRIES_HEAD.len + DEFAULT_MIME_ENTRIES_TAIL.len;
+
+fn default_mime_entry(index: i64) -> DefaultMimeEntry {
+    if index < DEFAULT_MIME_ENTRIES_HEAD.len {
+        return DEFAULT_MIME_ENTRIES_HEAD[index];
+    }
+    return DEFAULT_MIME_ENTRIES_TAIL[index - DEFAULT_MIME_ENTRIES_HEAD.len];
+}

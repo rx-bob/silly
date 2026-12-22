@@ -43,8 +43,8 @@ fn file_step_with_validator<V>(state: FileTransfer&, event: StreamEvent, out: Ch
     }
     if state.multipart.enabled && prepare_file_part(state.multipart, state.position, state.remaining, state.size,
         state.content_type) {
-        return emit_file_part(state.multipart, out);
-    }
+            return emit_file_part(state.multipart, out);
+        }
     if state.remaining == 0 {
         finish_file_transfer(state);
         return StreamStep.Done;
@@ -71,7 +71,7 @@ fn file_step_with_validator<V>(state: FileTransfer&, event: StreamEvent, out: Ch
 fn initialize_file_transfer(state: FileTransfer&, size: i64) -> bool {
     if state.offset < 0 || state.offset > size || state.length < - 1
         || (state.length >= 0 && state.length > size - state.offset) {
-        return false;
+            return false;
     }
     state.size = size;
     state.position = state.offset;
