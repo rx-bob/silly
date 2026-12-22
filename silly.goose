@@ -107,6 +107,8 @@ import src.observability.status.options;
 import src.observability.status.snapshot;
 import src.observability.status.view.endpoint;
 import src.observability.status.view.endpoint_ufcs;
+import src.policy.compression.compression_negotiate;
+import src.policy.compression.compression_types;
 import src.policy.cors;
 import src.policy.cors_config;
 import src.policy.cors_metadata;
