@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.files.core.file_types;
+import src.files.index.index_types;
 import src.files.mime.mime_types;
 import src.files.transfer.file_transfer_types;
 
@@ -26,7 +27,9 @@ enum StaticPhase {
     Retry,
     Listing,
     File,
-    Inline
+    Inline,
+    IndexProbe,
+    IndexRetry
 }
 
 struct StaticExtension {
@@ -53,6 +56,8 @@ struct FileMount {
     ranges: bool = true,
     ranges_max: i64 = 16,
     mime_map_id: i64 = -1,
+    index_list_id: i64 = -1,
+    index_files: CompiledIndexList = EMPTY_COMPILED_INDEX_LIST,
 }
 struct StaticLookupEvent {
     kind: StaticLookupKind,
@@ -83,6 +88,19 @@ struct StaticTransfer {
     sent: i64 = 0,
     published: bool = false,
     location: u8[..8192] = [],
+    index_cursor: i64 = 0,
+    index_dir_len: i64 = 0,
+    index_exhausted: bool = false,
+}
+
+fn file_mount_with_index(mount: FileMount, index_files: CompiledIndexList) -> FileMount {
+    var out = mount;
+    out.index_files = index_files;
+    return out;
+}
+
+fn file_mount_with_default_index(mount: FileMount) -> FileMount {
+    return file_mount_with_index(mount, DEFAULT_COMPILED_INDEX_LIST);
 }
 
 fn default_static_policy(event: StaticLookupEvent) -> StaticAction {

@@ -1,0 +1,96 @@
+# IndexSearch formal state machine: scoped file.index inheritance (Global, Child, Sibling),
+# ordered candidate resolution, redirect-before-probe, symlink/directory skipping,
+# empty-list disable, dirlisting/declined fallback, HEAD parity, and input validation.
+#
+# Candidate IDs: 1 = index.html, 2 = index.htm, 3 = index.txt, 0 = unused/invalid
+# Disk kinds (fs_1..fs_3): 0 = Missing, 1 = Regular, 2 = Directory, 3 = Symlink
+# Outcomes: 0 = None, 1 = Redirect, 2 = ServedIndex, 3 = ServedListing, 4 = DeclinedOr404, 5 = ServedRegular
+machine IndexSearch
+  # Global scope
+  field g_len: Nat
+  field g_c0: Nat
+  field g_c1: Nat
+
+  # Child scope (Host / Path)
+  field c_len: Nat
+  field c_c0: Nat
+  field c_c1: Nat
+  field c_dirlist: Bool
+
+  # Sibling scope
+  field s_len: Nat
+  field s_c0: Nat
+  field s_c1: Nat
+
+  # Disk fixture for candidate IDs 1, 2, 3
+  field fs_1: Nat
+  field fs_2: Nat
+  field fs_3: Nat
+
+  # Last request observation
+  field last_outcome: Nat
+  field last_served: Nat
+  field last_probes: Nat
+  field last_head: Bool
+
+  init()
+  action set_global_index(len: Nat, c0: Nat, c1: Nat)
+  action set_child_index(len: Nat, c0: Nat, c1: Nat)
+  action set_child_dirlist(enabled: Bool)
+  action set_fs(k1: Nat, k2: Nat, k3: Nat)
+  action request_child(is_dir: Bool, has_slash: Bool, is_head: Bool)
+  action request_sibling_dir()
+
+  invariant :lengths_bounded do |s: IndexSearch|
+    not (s.g_len > 2 or s.c_len > 2 or s.s_len > 2 or s.fs_1 > 3 or s.fs_2 > 3 or s.fs_3 > 3)
+  end
+
+  law :regular_file_zero_index_probes do |s: IndexSearch, has_slash: Bool, is_head: Bool|
+    case s.request_child(false, has_slash, is_head)
+    when StepResult.accepted(n) then n.last_outcome == 5 and n.last_served == 0 and n.last_probes == 0 and n.last_head == is_head
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :redirect_before_index_probe do |s: IndexSearch, is_head: Bool|
+    case s.request_child(true, false, is_head)
+    when StepResult.accepted(n) then n.last_outcome == 1 and n.last_served == 0 and n.last_probes == 0 and n.last_head == is_head
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ordered_candidate_first_regular_wins do |s: IndexSearch, is_head: Bool|
+    case s.request_child(true, true, is_head)
+    when StepResult.accepted(n) then ((s.c_len == 0 and n.last_probes == 0 and n.last_served == 0 and ((s.c_dirlist and n.last_outcome == 3) or (not s.c_dirlist and n.last_outcome == 4))) or (s.c_len >= 1 and n.last_probes == 1 and ((n.last_outcome == 2 and n.last_served == s.c_c0) or (s.c_len == 1 and n.last_served == 0 and ((s.c_dirlist and n.last_outcome == 3) or (not s.c_dirlist and n.last_outcome == 4))))) or (s.c_len >= 2 and n.last_probes == 2 and ((n.last_outcome == 2 and n.last_served == s.c_c1) or (n.last_served == 0 and ((s.c_dirlist and n.last_outcome == 3) or (not s.c_dirlist and n.last_outcome == 4))))))
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :empty_list_disables_index_search do |s: IndexSearch, is_head: Bool|
+    case s.request_child(true, true, is_head)
+    when StepResult.accepted(n) then s.c_len > 0 or (n.last_probes == 0 and n.last_served == 0 and ((s.c_dirlist and n.last_outcome == 3) or (not s.c_dirlist and n.last_outcome == 4)))
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :child_override_isolates_sibling_and_global do |s: IndexSearch, len: Nat, c0: Nat, c1: Nat|
+    case s.set_child_index(len, c0, c1)
+    when StepResult.accepted(n) then n.g_len == s.g_len and n.g_c0 == s.g_c0 and n.g_c1 == s.g_c1 and n.s_len == s.s_len and n.s_c0 == s.s_c0 and n.s_c1 == s.s_c1 and n.c_len == len
+    when StepResult.rejected(_) then len > 2 or (len >= 1 and (c0 == 0 or c0 > 3)) or (len == 2 and (c1 == 0 or c1 > 3))
+    end
+  end
+
+  law :head_preserves_resolution_and_status do |s: IndexSearch, is_dir: Bool, has_slash: Bool|
+    case s.request_child(is_dir, has_slash, true)
+    when StepResult.accepted(nh) then nh.last_head and ((not is_dir and nh.last_outcome == 5 and nh.last_served == 0 and nh.last_probes == 0) or (is_dir and not has_slash and nh.last_outcome == 1 and nh.last_served == 0 and nh.last_probes == 0) or (is_dir and has_slash and nh.last_outcome >= 2 and nh.last_outcome <= 4 and nh.last_probes <= 2))
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :reject_invalid_candidate_names do |s: IndexSearch, len: Nat, c0: Nat, c1: Nat|
+    case s.set_child_index(len, c0, c1)
+    when StepResult.accepted(_) then len <= 2 and (len == 0 or (c0 >= 1 and c0 <= 3)) and (len < 2 or (c1 >= 1 and c1 <= 3))
+    when StepResult.rejected(_) then len > 2 or (len >= 1 and (c0 == 0 or c0 > 3)) or (len == 2 and (c1 == 0 or c1 > 3))
+    end
+  end
+end

@@ -1,0 +1,160 @@
+require "LAWS"
+
+implement IndexSearch
+  def init() : StepResult(IndexSearch)
+    StepResult.accepted(IndexSearch.new(
+      g_len: 2,
+      g_c0: 1,
+      g_c1: 2,
+      c_len: 2,
+      c_c0: 1,
+      c_c1: 2,
+      c_dirlist: false,
+      s_len: 2,
+      s_c0: 1,
+      s_c1: 2,
+      fs_1: 0,
+      fs_2: 0,
+      fs_3: 0,
+      last_outcome: 0,
+      last_served: 0,
+      last_probes: 0,
+      last_head: false
+    ))
+  end
+
+  on set_global_index(len: Nat, c0: Nat, c1: Nat) do
+    guard len <= 2 and (len == 0 or (c0 >= 1 and c0 <= 3)) and (len < 2 or (c1 >= 1 and c1 <= 3)), :invalid_input
+    if len == 0
+      self.with(
+        g_len: 0, g_c0: 0, g_c1: 0,
+        c_len: 0, c_c0: 0, c_c1: 0,
+        s_len: 0, s_c0: 0, s_c1: 0
+      )
+    else
+      if len == 1
+        self.with(
+          g_len: 1, g_c0: c0, g_c1: 0,
+          c_len: 1, c_c0: c0, c_c1: 0,
+          s_len: 1, s_c0: c0, s_c1: 0
+        )
+      else
+        self.with(
+          g_len: 2, g_c0: c0, g_c1: c1,
+          c_len: 2, c_c0: c0, c_c1: c1,
+          s_len: 2, s_c0: c0, s_c1: c1
+        )
+      end
+    end
+  end
+
+  on set_child_index(len: Nat, c0: Nat, c1: Nat) do
+    guard len <= 2 and (len == 0 or (c0 >= 1 and c0 <= 3)) and (len < 2 or (c1 >= 1 and c1 <= 3)), :invalid_input
+    if len == 0
+      self.with(c_len: 0, c_c0: 0, c_c1: 0)
+    else
+      if len == 1
+        self.with(c_len: 1, c_c0: c0, c_c1: 0)
+      else
+        self.with(c_len: 2, c_c0: c0, c_c1: c1)
+      end
+    end
+  end
+
+  on set_child_dirlist(enabled: Bool) do
+    self.with(c_dirlist: enabled)
+  end
+
+  on set_fs(k1: Nat, k2: Nat, k3: Nat) do
+    guard k1 <= 3 and k2 <= 3 and k3 <= 3, :invalid_fs_kind
+    self.with(fs_1: k1, fs_2: k2, fs_3: k3)
+  end
+
+  on request_child(is_dir: Bool, has_slash: Bool, is_head: Bool) do
+    if not is_dir
+      self.with(last_outcome: 5, last_served: 0, last_probes: 0, last_head: is_head)
+    else
+      if not has_slash
+        self.with(last_outcome: 1, last_served: 0, last_probes: 0, last_head: is_head)
+      else
+        if self.c_len >= 1 and ((self.c_c0 == 1 and self.fs_1 == 1) or (self.c_c0 == 2 and self.fs_2 == 1) or (self.c_c0 == 3 and self.fs_3 == 1))
+          self.with(last_outcome: 2, last_served: self.c_c0, last_probes: 1, last_head: is_head)
+        else
+          if self.c_len >= 2 and ((self.c_c1 == 1 and self.fs_1 == 1) or (self.c_c1 == 2 and self.fs_2 == 1) or (self.c_c1 == 3 and self.fs_3 == 1))
+            self.with(last_outcome: 2, last_served: self.c_c1, last_probes: 2, last_head: is_head)
+          else
+            if self.c_len == 0
+              if self.c_dirlist
+                self.with(last_outcome: 3, last_served: 0, last_probes: 0, last_head: is_head)
+              else
+                self.with(last_outcome: 4, last_served: 0, last_probes: 0, last_head: is_head)
+              end
+            else
+              if self.c_len == 1
+                if self.c_dirlist
+                  self.with(last_outcome: 3, last_served: 0, last_probes: 1, last_head: is_head)
+                else
+                  self.with(last_outcome: 4, last_served: 0, last_probes: 1, last_head: is_head)
+                end
+              else
+                if self.c_dirlist
+                  self.with(last_outcome: 3, last_served: 0, last_probes: 2, last_head: is_head)
+                else
+                  self.with(last_outcome: 4, last_served: 0, last_probes: 2, last_head: is_head)
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  on request_sibling_dir() do
+    if self.s_len >= 1 and ((self.s_c0 == 1 and self.fs_1 == 1) or (self.s_c0 == 2 and self.fs_2 == 1) or (self.s_c0 == 3 and self.fs_3 == 1))
+      self.with(last_outcome: 2, last_served: self.s_c0, last_probes: 1, last_head: false)
+    else
+      if self.s_len >= 2 and ((self.s_c1 == 1 and self.fs_1 == 1) or (self.s_c1 == 2 and self.fs_2 == 1) or (self.s_c1 == 3 and self.fs_3 == 1))
+        self.with(last_outcome: 2, last_served: self.s_c1, last_probes: 2, last_head: false)
+      else
+        if self.s_len == 0
+          self.with(last_outcome: 4, last_served: 0, last_probes: 0, last_head: false)
+        else
+          if self.s_len == 1
+            self.with(last_outcome: 4, last_served: 0, last_probes: 1, last_head: false)
+          else
+            self.with(last_outcome: 4, last_served: 0, last_probes: 2, last_head: false)
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :lengths_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when IndexSearchAction.set_global_index(len, c0, c1) then qed
+    when IndexSearchAction.set_child_index(len, c0, c1) then qed
+    when IndexSearchAction.set_child_dirlist(enabled) then qed
+    when IndexSearchAction.set_fs(k1, k2, k3) then qed
+    when IndexSearchAction.request_child(is_dir, has_slash, is_head) then qed
+    when IndexSearchAction.request_sibling_dir() then qed
+    end
+  end
+end
+
+proof :regular_file_zero_index_probes do |s, has_slash, is_head| qed end
+
+proof :redirect_before_index_probe do |s, is_head| qed end
+
+proof :ordered_candidate_first_regular_wins do |s, is_head| qed end
+
+proof :empty_list_disables_index_search do |s, is_head| qed end
+
+proof :child_override_isolates_sibling_and_global do |s, len, c0, c1| qed end
+
+proof :head_preserves_resolution_and_status do |s, is_dir, has_slash| qed end
+
+proof :reject_invalid_candidate_names do |s, len, c0, c1| qed end

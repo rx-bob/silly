@@ -115,6 +115,8 @@ root struct PreparedSite {
     extensions: silly::StaticExtension[>..] = [],
     mime_maps: CompiledMimeSpan[>..] = [],
     mime_entries: silly::MimeEntry[>..] = [],
+    index_lists: CompiledIndexSpan[>..] = [],
+    index_entries: silly::IndexEntry[>..] = [],
 }
 
 struct PrepareResult {
@@ -270,6 +272,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
             extension_start: action.extension_start,
             extension_count: action.extension_count,
             mime_map_id: action.mime_map_id,
+            index_list_id: action.index_list_id,
             root: opened.root,
             directory_policy: action.directory_policy,
         };
@@ -445,14 +448,13 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                     prepared.extensions.append(config.extensions);
                     prepared.mime_maps.append(config.mime_maps);
                     prepared.mime_entries.append(config.mime_entries);
+                    prepared.index_lists.append(config.index_lists);
+                    prepared.index_entries.append(config.index_entries);
                 }
             }
         }
-        if !result.ok {
-            let closed = close_prepared_site(prepared);
-            if !closed {
-                result = prepare_failure("failed to release partially prepared site");
-            }
+        if !result.ok && !close_prepared_site(prepared) {
+            result = prepare_failure("failed to release partially prepared site");
         }
         return plan,
         result;

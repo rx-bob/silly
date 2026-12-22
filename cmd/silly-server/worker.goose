@@ -15,6 +15,7 @@ import backends.resources;
 import backends.transfer;
 import client.proxy_step;
 import client.proxy_types;
+import configuration.index.compile;
 import crash_report;
 import http3.resumption_runtime;
 import http3.runtime;
@@ -189,6 +190,7 @@ fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         }
         for index in prepared.app.mounts.len {
             prepared.app.mounts[index].executor = started.executor;
+            apply_mount_index_list(prepared.app.mounts[index], prepared.index_lists[..], prepared.index_entries[..]);
         }
         if !start_proxy_client(prepared) {
             worker_error(path, "backend client startup failed");

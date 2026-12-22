@@ -83,6 +83,10 @@ fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAc
     }
     var pending = silly::StreamStart<silly::StaticTransfer> {
     };
+    if sink.prefix_index.resolved {
+        pending.prefix_index = sink.prefix_index;
+        pending.prefix_file = sink.prefix_file;
+    }
     var leaf = silly::Context<SiteApp, silly::StaticTransfer> {
         request: request,
         response: ctx.response,
@@ -102,10 +106,21 @@ fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAc
     ctx.attempt_disposition = leaf.attempt_disposition;
     if pending.prefix_pending {
         sink.prefix_file = pending.prefix_file;
+        sink.prefix_index = pending.prefix_index;
         sink.prefix_pending = true;
         sink.pending_bytes_max = pending.pending_bytes_max;
         sink.state.file = pending.state;
         sink.state.proxy = false;
+    } else if pending.selected {
+        sink.state.file = pending.state;
+        sink.state.proxy = false;
+        sink.selected = true;
+        sink.defer_headers = pending.defer_headers;
+        sink.pending_bytes_max = pending.pending_bytes_max;
+        sink.prefix_file = silly::OwnedFile {
+        };
+        sink.prefix_index = silly::PrefixIndexProbe {
+        };
     }
 }
 

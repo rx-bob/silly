@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.files.core.file_types;
+import src.files.index.index_types;
 import src.streaming.metadata.stream_metadata_types;
 
 enum StreamError {
@@ -65,6 +66,25 @@ struct ChunkWriter {
     informational_offer: InformationalOffer? = null,
 }
 
+struct PrefixIndexProbe {
+    active: bool = false,
+    probing: bool = false,
+    retrying: bool = false,
+    reopening_dir: bool = false,
+    resolved: bool = false,
+    cursor: i64 = 0,
+    resolved_index: i64 = -1,
+    executor: FileExecutor = FileExecutor {
+    },
+    root: FileRoot = FileRoot {
+    },
+    dir_list: bool = false,
+    gzip: bool = false,
+    gzip_freshness_ms: i64 = 0,
+    dir_path: u8[..4096] = [],
+    index_list: CompiledIndexList = EMPTY_COMPILED_INDEX_LIST,
+}
+
 struct StreamStart<S> {
     prefix_pending: bool = false,
     prefix_resume: bool = false,
@@ -77,6 +97,8 @@ struct StreamStart<S> {
     duplex: bool = false,
     defer_headers: bool = false,
     state: S = default<S>(),
+    prefix_index: PrefixIndexProbe = PrefixIndexProbe {
+    },
 }
 
 fn append(out: ChunkWriter&, bytes: u8[:]) -> bool {
@@ -171,18 +193,18 @@ fn store_stream_trailer(metadata: StreamMetadata&, name: u8[:], value: u8[:], de
     }
     if metadata.header_fields.len >= min(metadata.header_fields.cap, metadata.trailer_limit_count)
         || remaining < name.len || value.len > remaining - name.len {
-        return false;
+            return false;
     }
     metadata.header_fields.push(HeaderField {
-            name_start: metadata.header_bytes.len,
-            name_bytes: name.len,
-            value_start: metadata.header_bytes.len + name.len,
-            value_bytes: if declared {
-                -1
-            } else {
-                value.len
-            },
-        });
+        name_start: metadata.header_bytes.len,
+        name_bytes: name.len,
+        value_start: metadata.header_bytes.len + name.len,
+        value_bytes: if declared {
+            -1
+        } else {
+            value.len
+        },
+    });
     metadata.header_bytes.append(name);
     metadata.header_bytes.append(value);
     metadata.trailer_count += 1;

@@ -13,6 +13,7 @@ import config;
 import configuration.acme;
 import configuration.extensions;
 import configuration.header_rewrites;
+import configuration.index.compile;
 import configuration.listen;
 import configuration.members;
 import configuration.mime.compile;
@@ -203,7 +204,7 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
         if !read_extensions(doc, handler, settings) {
             return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
         }
-        if !read_mime_directives(doc, id, settings, result) {
+        if !read_mime_directives(doc, id, settings, result) || !read_index_directive(doc, id, settings, result) {
             return false;
         }
         return true;
@@ -250,8 +251,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
         return compile_error(result, doc, id, "compiled action or extension budget exceeded");
     }
-    if !retain_mime_map(config, action, settings, doc, id, result) {
-        return false;
+    if !retain_mime_map(config, action, settings, doc, id, result)
+        || !retain_index_list(config, action, settings, doc, id, result) {
+            return false;
     }
     config.actions.push(action);
     return true;
@@ -395,6 +397,8 @@ fn clear_config(config: Config&) {
     config.extensions.clear();
     config.mime_maps.clear();
     config.mime_entries.clear();
+    config.index_lists.clear();
+    config.index_entries.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
     config.proxy_protocol = false;

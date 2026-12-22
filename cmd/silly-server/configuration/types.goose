@@ -16,6 +16,8 @@ const CONFIG_HEADER_REWRITE_BYTES_MAX = 65536;
 const CONFIG_MIME_MAPS_MAX = 256;
 const CONFIG_MIME_ENTRIES_PER_MAP_MAX = 512;
 const CONFIG_MIME_ENTRIES_TOTAL_MAX = 16384;
+const CONFIG_INDEX_LISTS_MAX = 256;
+const CONFIG_INDEX_ENTRIES_TOTAL_MAX = 4096;
 
 const UNIX_PATH_STORAGE = 255;
 const ACCOUNT_NAME_BYTES_MAX = 255;
@@ -232,6 +234,11 @@ struct CompiledMimeSpan {
     },
 }
 
+struct CompiledIndexSpan {
+    entry_start: i64 = 0,
+    entry_count: i64 = 0,
+}
+
 struct ActionConfig {
     pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
@@ -266,6 +273,7 @@ struct ActionConfig {
     prom_max_hosts: i64 = 32,
     prom_max_routes: i64 = 64,
     mime_map_id: i64 = -1,
+    index_list_id: i64 = -1,
 }
 
 root struct Settings {
@@ -296,6 +304,9 @@ root struct Settings {
     http3_max_concurrent_streams: i64 = 100,
     mime_customized: bool = false,
     mime_map: silly::MimeMap = silly::MimeMap {
+    },
+    index_customized: bool = false,
+    index_list: silly::IndexList = silly::IndexList {
     },
     extensions: silly::StaticExtension[>..] = [],
 }

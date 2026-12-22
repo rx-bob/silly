@@ -13,6 +13,7 @@ def expected_directives():
         "file.custom-handler",
         "file.dir",
         "file.dirlisting",
+        "file.index",
         "file.mime.addtypes",
         "file.mime.removetypes",
         "file.mime.setdefaulttype",
