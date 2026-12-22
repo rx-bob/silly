@@ -464,9 +464,8 @@ static void write_file_ts(const char *full_path, const char *content, time_t sec
     assert(close(fd) == 0);
 }
 
-static void check_sidecar_open(
-    int64_t epoch, int32_t root, const char *rel, int32_t mask, int64_t freshness,
-    int64_t expected_info, const char *expected_body) {
+static void check_sidecar_open(int64_t epoch, int32_t root, const char *rel, int32_t mask,
+    int64_t freshness, int64_t expected_info, const char *expected_body) {
     int64_t token = silly_files_static_open(epoch, root, bytes(rel), mask, freshness);
     assert(token > 0 && settled(epoch, token) == 1);
     assert(silly_files_static_info(epoch, token) == expected_info);
@@ -500,26 +499,21 @@ static void sidecars(int64_t epoch, int32_t root) {
     write_file_ts(p_zstd, "ZSTD-DATA", 1700000100, 0);
     write_file_ts(p_gz, "GZ-DATA", 1700000100, 0);
 
-    // mask = 0 returns identity even when all sidecars exist
     check_sidecar_open(epoch, root, "sc.txt", 0, 0, 1, "ORIG");
-    // br > .zst > .zstd > .gz
     check_sidecar_open(epoch, root, "sc.txt", 7, 0, 5, "BR-DATA");
     check_sidecar_open(epoch, root, "sc.txt", 3, 0, 4, "ZST-DATA");
     check_sidecar_open(epoch, root, "sc.txt", 1, 0, 3, "GZ-DATA");
 
-    // stale .br cascades to fresh .zst; stale .zst cascades to fresh .zstd
     write_file_ts(p_br, "BR-STALE", 1700000000, 0);
     check_sidecar_open(epoch, root, "sc.txt", 7, 0, 4, "ZST-DATA");
     write_file_ts(p_zst, "ZST-STALE", 1700000000, 0);
     check_sidecar_open(epoch, root, "sc.txt", 7, 0, 4, "ZSTD-DATA");
 
-    // freshness_ms boundary: lag = 50ms -> fresh with 100ms, stale with 50ms
     write_file_ts(p_orig, "ORIG", 1700000100, 50000000);
     write_file_ts(p_br, "BR-BOUND", 1700000100, 0);
     check_sidecar_open(epoch, root, "sc.txt", 4, 100, 5, "BR-BOUND");
     check_sidecar_open(epoch, root, "sc.txt", 4, 50, 1, "ORIG");
 
-    // symlink .br and directory .zst are rejected, cascading to .zstd
     assert(unlink(p_br) == 0);
     assert(symlink(p_orig, p_br) == 0);
     assert(unlink(p_zst) == 0);

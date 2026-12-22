@@ -17,18 +17,23 @@ fn test_sidecar_unit() {
     assert(silly::select_sidecar_mask(ae_all, silly::SidecarPolicy.GzipOnly, true, false) == silly::SIDECAR_GZIP);
     assert(silly::select_sidecar_mask(ae_all, silly::SidecarPolicy.On, true, true) == silly::SIDECAR_NONE);
 
-    assert(silly::sidecar_mask_for_path(silly::SIDECAR_ALL, "/app.js", false, silly::EMPTY_COMPILED_MIME_MAP) == silly::SIDECAR_ALL);
-    assert(silly::sidecar_mask_for_path(silly::SIDECAR_ALL, "/pic.png", false, silly::EMPTY_COMPILED_MIME_MAP) == silly::SIDECAR_NONE);
-    assert(silly::sidecar_mask_for_path(silly::SIDECAR_NONE, "/app.js", false, silly::EMPTY_COMPILED_MIME_MAP) == silly::SIDECAR_NONE);
+    let all = silly::SIDECAR_ALL;
+    let none = silly::SIDECAR_NONE;
+    let empty_mime = silly::EMPTY_COMPILED_MIME_MAP;
+    assert(silly::sidecar_mask_for_path(all, "/app.js", false, empty_mime) == all);
+    assert(silly::sidecar_mask_for_path(all, "/pic.png", false, empty_mime) == none);
+    assert(silly::sidecar_mask_for_path(none, "/app.js", false, empty_mime) == none);
 
     var custom_map = silly::mime_map_default();
-    assert(silly::mime_map_add_with_attributes(custom_map, "foo", "application/x-foo", silly::MimeAttributes {
+    let foo_attrs = silly::MimeAttributes {
         is_compressible: true,
         priority: silly::MimePriority.Normal,
-    }) == silly::MimeError.None);
+    };
+    let add_err = silly::mime_map_add_with_attributes(custom_map, "foo", "application/x-foo", foo_attrs);
+    assert(add_err == silly::MimeError.None);
     let compiled = silly::mime_map_compile(custom_map);
-    assert(silly::sidecar_mask_for_path(silly::SIDECAR_ALL, "/data.foo", true, compiled) == silly::SIDECAR_ALL);
-    assert(silly::sidecar_mask_for_path(silly::SIDECAR_ALL, "/data.foo", false, silly::EMPTY_COMPILED_MIME_MAP) == silly::SIDECAR_NONE);
+    assert(silly::sidecar_mask_for_path(all, "/data.foo", true, compiled) == all);
+    assert(silly::sidecar_mask_for_path(all, "/data.foo", false, empty_mime) == none);
 
     assert(silly::sidecar_header_value(silly::SidecarEncoding.Brotli) == "br");
     assert(silly::sidecar_header_value(silly::SidecarEncoding.Zstd) == "zstd");
@@ -243,32 +248,42 @@ fn cleanup_docroot() {
     let _ = delete_dir("/tmp/silly_sidecars_test_docroot");
 }
 
-fn verify_live_requests(port: i32) {
-    // 1. Preference order: br > zstd > gzip
-    let r_br = exchange_raw(port, "GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, zstd, br\r\nConnection: close\r\n\r\n");
+fn raw_get(port: i32, path: u8[:], extra_headers: u8[:]) -> u8[>..] {
+    let req = str("GET ", path, " HTTP/1.1\r\nHost: localhost\r\n", extra_headers, "Connection: close\r\n\r\n");
+    return exchange_raw(port, req);
+}
+
+fn raw_head(port: i32, path: u8[:], extra_headers: u8[:]) -> u8[>..] {
+    let req = str("HEAD ", path, " HTTP/1.1\r\nHost: localhost\r\n", extra_headers, "Connection: close\r\n\r\n");
+    return exchange_raw(port, req);
+}
+
+fn verify_encoding_selection(port: i32) {
+    let r_br = raw_get(port, "/on/app.txt", "Accept-Encoding: gzip, zstd, br\r\n");
     assert(find(r_br, "200 OK") >= 0);
     assert(find(r_br, "Content-Encoding: br") >= 0);
     assert(find(r_br, "Vary: Accept-Encoding") >= 0);
     assert(find(r_br, "BROTLI-BODY") >= 0);
 
-    // 2. br;q=0 exclusion falls through to zstd (.zst preferred over .zstd)
-    let r_zst = exchange_raw(port, "GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br;q=0, zstd, gzip\r\nConnection: close\r\n\r\n");
+    let r_zst = raw_get(port, "/on/app.txt", "Accept-Encoding: br;q=0, zstd, gzip\r\n");
     assert(find(r_zst, "200 OK") >= 0);
     assert(find(r_zst, "Content-Encoding: zstd") >= 0);
     assert(find(r_zst, "ZST-BODY") >= 0);
 
-    // 3. .zstd fallback when .zst absent
-    let r_zstd = exchange_raw(port, "GET /on/zonly.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: zstd\r\nConnection: close\r\n\r\n");
+    let r_zstd = raw_get(port, "/on/zonly.txt", "Accept-Encoding: zstd\r\n");
     assert(find(r_zstd, "Content-Encoding: zstd") >= 0);
     assert(find(r_zstd, "ZONLY-ZSTD") >= 0);
 
-    // 4. gzip fallback
-    let r_gz = exchange_raw(port, "GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
+    let r_gz = raw_get(port, "/on/app.txt", "Accept-Encoding: gzip\r\n");
     assert(find(r_gz, "Content-Encoding: gzip") >= 0);
     assert(find(r_gz, "GZIP-BODY") >= 0);
+}
 
-    // 5. Identity + distinct ETags + If-None-Match
-    let r_id = exchange_raw(port, "GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+fn verify_etag_and_range(port: i32) {
+    let r_br = raw_get(port, "/on/app.txt", "Accept-Encoding: br\r\n");
+    let r_zst = raw_get(port, "/on/app.txt", "Accept-Encoding: zstd\r\n");
+    let r_gz = raw_get(port, "/on/app.txt", "Accept-Encoding: gzip\r\n");
+    let r_id = raw_get(port, "/on/app.txt", "");
     assert(find(r_id, "Content-Encoding:") < 0);
     assert(find(r_id, "Vary: Accept-Encoding") >= 0);
     assert(find(r_id, "PLAIN-BODY") >= 0);
@@ -276,67 +291,75 @@ fn verify_live_requests(port: i32) {
     let etag_br = extract_etag(r_br);
     let etag_zst = extract_etag(r_zst);
     let etag_gz = extract_etag(r_gz);
-    assert(etag_id != etag_br && etag_br != etag_zst && etag_zst != etag_gz);
+    assert(etag_id != etag_br);
+    assert(etag_br != etag_zst);
+    assert(etag_zst != etag_gz);
 
-    let r_inm_miss = exchange_raw(port, str("GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nIf-None-Match: ", etag_id, "\r\nConnection: close\r\n\r\n"));
+    let inm_miss_hdr = str("Accept-Encoding: br\r\nIf-None-Match: ", etag_id, "\r\n");
+    let r_inm_miss = raw_get(port, "/on/app.txt", inm_miss_hdr);
     assert(find(r_inm_miss, "200 OK") >= 0);
     assert(find(r_inm_miss, "Content-Encoding: br") >= 0);
 
-    let r_inm_hit = exchange_raw(port, str("GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nIf-None-Match: ", etag_br, "\r\nConnection: close\r\n\r\n"));
+    let inm_hit_hdr = str("Accept-Encoding: br\r\nIf-None-Match: ", etag_br, "\r\n");
+    let r_inm_hit = raw_get(port, "/on/app.txt", inm_hit_hdr);
     assert(find(r_inm_hit, "304 Not Modified") >= 0);
     assert(find(r_inm_hit, "Content-Encoding: br") >= 0);
     assert(find(r_inm_hit, "Vary: Accept-Encoding") >= 0);
 
-    // 6. Range single, multipart, 416, If-Range, HEAD
-    let r_rng = exchange_raw(port, "GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nRange: bytes=0-3\r\nConnection: close\r\n\r\n");
+    let r_rng = raw_get(port, "/on/app.txt", "Accept-Encoding: br\r\nRange: bytes=0-3\r\n");
     assert(find(r_rng, "206 Partial Content") >= 0);
     assert(find(r_rng, "Content-Encoding: br") >= 0);
     assert(find(r_rng, "Content-Range: bytes 0-3/11") >= 0);
     assert(find(r_rng, "BROT") >= 0);
 
-    let r_mp = exchange_raw(port, "GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: zstd\r\nRange: bytes=0-1,2-3\r\nConnection: close\r\n\r\n");
+    let r_mp = raw_get(port, "/on/app.txt", "Accept-Encoding: zstd\r\nRange: bytes=0-1,2-3\r\n");
     assert(find(r_mp, "206 Partial Content") >= 0);
     assert(find(r_mp, "multipart/byteranges") >= 0);
     assert(find(r_mp, "Content-Encoding: zstd") >= 0);
 
-    let r_416 = exchange_raw(port, "GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nRange: bytes=999-1000\r\nConnection: close\r\n\r\n");
+    let r_416 = raw_get(port, "/on/app.txt", "Accept-Encoding: br\r\nRange: bytes=999-1000\r\n");
     assert(find(r_416, "416 Range Not Satisfiable") >= 0);
 
-    let r_ifr = exchange_raw(port, str("GET /on/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nRange: bytes=0-3\r\nIf-Range: ", etag_id, "\r\nConnection: close\r\n\r\n"));
+    let ifr_hdr = str("Accept-Encoding: br\r\nRange: bytes=0-3\r\nIf-Range: ", etag_id, "\r\n");
+    let r_ifr = raw_get(port, "/on/app.txt", ifr_hdr);
     assert(find(r_ifr, "200 OK") >= 0);
     assert(find(r_ifr, "BROTLI-BODY") >= 0);
 
-    let r_head = exchange_raw(port, "HEAD /direct/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nConnection: close\r\n\r\n");
+    let r_head = raw_head(port, "/direct/app.txt", "Accept-Encoding: br\r\n");
     assert(find(r_head, "200 OK") >= 0);
     assert(find(r_head, "Content-Encoding: br") >= 0);
     assert(find(r_head, "Content-Length: 11") >= 0);
     assert(find(r_head, "BROTLI-BODY") < 0);
+}
 
-    // 7. 406 when identity;q=0 and no sidecar exists
-    let r_406 = exchange_raw(port, "GET /on/plain.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br, identity;q=0\r\nConnection: close\r\n\r\n");
+fn verify_policy_and_mime(port: i32) {
+    let r_406 = raw_get(port, "/on/plain.txt", "Accept-Encoding: br, identity;q=0\r\n");
     assert(find(r_406, "HTTP/1.1 406") >= 0);
 
-    // 8. Non-compressible .png and SidecarPolicy.Off omit Vary and serve identity
-    let r_png = exchange_raw(port, "GET /on/pic.png HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nConnection: close\r\n\r\n");
+    let r_png = raw_get(port, "/on/pic.png", "Accept-Encoding: br\r\n");
     assert(find(r_png, "Content-Encoding:") < 0);
     assert(find(r_png, "Vary: Accept-Encoding") < 0);
     assert(find(r_png, "PNG-BYTES") >= 0);
 
-    let r_off = exchange_raw(port, "GET /off/app.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br, zstd, gzip\r\nConnection: close\r\n\r\n");
+    let r_off = raw_get(port, "/off/app.txt", "Accept-Encoding: br, zstd, gzip\r\n");
     assert(find(r_off, "Content-Encoding:") < 0);
     assert(find(r_off, "Vary: Accept-Encoding") < 0);
     assert(find(r_off, "PLAIN-BODY") >= 0);
 
-    // 9. Custom CompiledMimeMap enables .foo compressibility
-    let r_custom = exchange_raw(port, "GET /custom/data.foo HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nConnection: close\r\n\r\n");
+    let r_custom = raw_get(port, "/custom/data.foo", "Accept-Encoding: br\r\n");
     assert(find(r_custom, "Content-Encoding: br") >= 0);
     assert(find(r_custom, "FOO-BR") >= 0);
 
-    // 10. Rank 50 file.index serving index.html.br
-    let r_idx = exchange_raw(port, "GET /on/idx/ HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nConnection: close\r\n\r\n");
+    let r_idx = raw_get(port, "/on/idx/", "Accept-Encoding: br\r\n");
     assert(find(r_idx, "200 OK") >= 0);
     assert(find(r_idx, "Content-Encoding: br") >= 0);
     assert(find(r_idx, "INDEX-BR") >= 0);
+}
+
+fn verify_live_requests(port: i32) {
+    verify_encoding_selection(port);
+    verify_etag_and_range(port);
+    verify_policy_and_mime(port);
 }
 
 fn test_live_sidecars() {

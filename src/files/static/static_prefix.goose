@@ -151,95 +151,95 @@ fn finish_resolved_prefix_index<A>(ctx: Context<A, StaticTransfer> & , sink: Str
 
 fn init_prefix_index_probe(sink: StreamStart<StaticTransfer>&, mount: FileMount, state: StaticTransfer&,
     has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) {
-    if index_path_ends_with_slash(state.path) {
-        var comp_mask: u64 = 0;
-        for i in mount.index_files.entries.len {
-            if sidecar_path_compressible(mount.index_files.entries[i].name, has_mime_map, mime_map) {
-                comp_mask |= (1 as u64) << (i as u64);
+        if index_path_ends_with_slash(state.path) {
+            var comp_mask: u64 = 0;
+            for i in mount.index_files.entries.len {
+                if sidecar_path_compressible(mount.index_files.entries[i].name, has_mime_map, mime_map) {
+                    comp_mask |= (1 as u64) << (i as u64);
+                }
             }
+            var probe = PrefixIndexProbe {
+                active: true,
+                executor: mount.executor,
+                root: mount.root,
+                dir_list: mount.directory_policy == DirectoryPolicy.List,
+                gzip: state.gzip_allowed,
+                gzip_freshness_ms: mount.gzip_freshness_ms,
+                index_list: mount.index_files,
+                sidecar_mask: state.sidecar_mask,
+                index_compressible_mask: comp_mask,
+                ..
+            };
+            probe.dir_path.append(state.path);
+            sink.prefix_index = probe;
+        } else {
+            sink.prefix_index = PrefixIndexProbe {
+            };
         }
-        var probe = PrefixIndexProbe {
-            active: true,
-            executor: mount.executor,
-            root: mount.root,
-            dir_list: mount.directory_policy == DirectoryPolicy.List,
-            gzip: state.gzip_allowed,
-            gzip_freshness_ms: mount.gzip_freshness_ms,
-            index_list: mount.index_files,
-            sidecar_mask: state.sidecar_mask,
-            index_compressible_mask: comp_mask,
-            ..
-        };
-        probe.dir_path.append(state.path);
-        sink.prefix_index = probe;
-    } else {
-        sink.prefix_index = PrefixIndexProbe {
-        };
     }
-}
 
 fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
     has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) {
-    let sink = ctx.stream_start;
-    if !sink || !clean_prefix_attempt(ctx) || !valid_file_mount(mount)
-        || !static_prefix_buffered(ctx.request.body_state) {
-            fail_response(ctx.response, ResponseError.InvalidState);
+        let sink = ctx.stream_start;
+        if !sink || !clean_prefix_attempt(ctx) || !valid_file_mount(mount)
+            || !static_prefix_buffered(ctx.request.body_state) {
+                fail_response(ctx.response, ResponseError.InvalidState);
+                return from silly::endpoint;
+        }
+        if sink.prefix_index.resolved {
+            finish_resolved_prefix_index(ctx, sink, mount);
             return from silly::endpoint;
-    }
-    if sink.prefix_index.resolved {
-        finish_resolved_prefix_index(ctx, sink, mount);
-        return from silly::endpoint;
-    }
-    let path = route_request_path(ctx.request.target);
-    let offset = ctx.prefix_suffix_start;
-    if !valid_mount_raw_path(path) || !mount_suffix_boundary(path, offset)
-        || ctx.request.target.len > 8192 {
-            respond_empty(ctx, 400);
+        }
+        let path = route_request_path(ctx.request.target);
+        let offset = ctx.prefix_suffix_start;
+        if !valid_mount_raw_path(path) || !mount_suffix_boundary(path, offset)
+            || ctx.request.target.len > 8192 {
+                respond_empty(ctx, 400);
+                return from silly::endpoint;
+        }
+        let suffix = path[offset..];
+        var state = StaticTransfer {
+            mount: mount,
+            ..
+        };
+        if suffix.len == 0 || suffix[0] != '/' {
+            state.path.push('/');
+        }
+        state.path.append(suffix);
+        state.target.append(ctx.request.target);
+        capture_static_encoding(state, ctx);
+        let effective_mask = sidecar_mask_for_path(
+            state.sidecar_mask,
+            state.path,
+            has_mime_map,
+            mime_map,
+        );
+        var opened = open_static_file(mount.executor, mount.root, static_relative_path(state.path),
+            StaticLookupOptions {
+                gzip: false,
+                freshness_ms: mount.gzip_freshness_ms,
+                sidecar_mask: effective_mask,
+            });
+        if !opened.ok {
+            fail_response(ctx.response, ResponseError.Application);
             return from silly::endpoint;
-    }
-    let suffix = path[offset..];
-    var state = StaticTransfer {
-        mount: mount,
-        ..
-    };
-    if suffix.len == 0 || suffix[0] != '/' {
-        state.path.push('/');
-    }
-    state.path.append(suffix);
-    state.target.append(ctx.request.target);
-    capture_static_encoding(state, ctx);
-    let effective_mask = sidecar_mask_for_path(
-        state.sidecar_mask,
-        state.path,
-        has_mime_map,
-        mime_map,
-    );
-    var opened = open_static_file(mount.executor, mount.root, static_relative_path(state.path),
-        StaticLookupOptions {
-            gzip: false,
-            freshness_ms: mount.gzip_freshness_ms,
-            sidecar_mask: effective_mask,
-        });
-    if !opened.ok {
-        fail_response(ctx.response, ResponseError.Application);
+        }
+        let lookup = opened.file;
+        var staged = StreamStart<StaticTransfer> {
+        };
+        let error = stage_static_file_stream(ctx, state, opened.file, staged);
+        if error != ResponseError.None {
+            fail_response(ctx.response, error);
+            return from silly::endpoint;
+        }
+        init_prefix_index_probe(sink, mount, state, has_mime_map, mime_map);
+        sink.prefix_file = lookup;
+        sink.state = staged.state;
+        sink.pending_bytes_max = staged.pending_bytes_max;
+        sink.prefix_pending = true;
+        ctx.attempt_disposition = AttemptDisposition.Pending;
         return from silly::endpoint;
     }
-    let lookup = opened.file;
-    var staged = StreamStart<StaticTransfer> {
-    };
-    let error = stage_static_file_stream(ctx, state, opened.file, staged);
-    if error != ResponseError.None {
-        fail_response(ctx.response, error);
-        return from silly::endpoint;
-    }
-    init_prefix_index_probe(sink, mount, state, has_mime_map, mime_map);
-    sink.prefix_file = lookup;
-    sink.state = staged.state;
-    sink.pending_bytes_max = staged.pending_bytes_max;
-    sink.prefix_pending = true;
-    ctx.attempt_disposition = AttemptDisposition.Pending;
-    return from silly::endpoint;
-}
 
 fn advance_prefix_index_probe<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&) -> AttemptDisposition {
     while sink.prefix_index.cursor < sink.prefix_index.index_list.entries.len {

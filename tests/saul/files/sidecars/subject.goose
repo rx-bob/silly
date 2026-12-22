@@ -179,18 +179,169 @@ fn build_ae(ae_br: bool, ae_zstd: bool, ae_gz: bool, ae_identity: bool) -> u8[>.
     return out;
 }
 
-fn run_request(
-    s: SidecarSubject&,
-    enabled: bool,
-    ae_br: bool,
-    ae_zstd: bool,
-    ae_gz: bool,
-    ae_identity: bool,
-    inm_enc: i64,
-    is_range: bool,
-    if_range_enc: i64,
-) -> bool {
-    let ae = build_ae(ae_br, ae_zstd, ae_gz, ae_identity);
+struct RequestArgs {
+    ae_br: bool = false,
+    ae_zstd: bool = false,
+    ae_gz: bool = false,
+    ae_identity: bool = true,
+    inm_enc: i64 = 0,
+    is_range: bool = false,
+    if_range_enc: i64 = 0,
+}
+
+struct ProbeOutcome {
+    enc: i64 = 0,
+    src: i64 = 0,
+    probes: i64 = 0,
+}
+
+fn enc_from_rank(code: i64) -> silly::SidecarEncoding {
+    if code == 3 {
+        return silly::SidecarEncoding.Brotli;
+    }
+    if code == 2 {
+        return silly::SidecarEncoding.Zstd;
+    }
+    if code == 1 {
+        return silly::SidecarEncoding.Gzip;
+    }
+    return silly::SidecarEncoding.Identity;
+}
+
+fn enc_from_header_code(code: i64) -> silly::SidecarEncoding {
+    if code == 4 {
+        return silly::SidecarEncoding.Brotli;
+    }
+    if code == 3 {
+        return silly::SidecarEncoding.Zstd;
+    }
+    if code == 2 {
+        return silly::SidecarEncoding.Gzip;
+    }
+    return silly::SidecarEncoding.Identity;
+}
+
+fn probe_sidecar(s: SidecarSubject&, rel: const u8[:], eff_mask: u8) -> ProbeOutcome {
+    let opened = silly::open_static_file(s.executor, s.root, rel, silly::StaticLookupOptions {
+        gzip: false,
+        freshness_ms: 0,
+        sidecar_mask: eff_mask,
+    });
+    assert(opened.ok);
+    var st = silly::file_status(opened.file);
+    while st.status == silly::FileStatus.Pending {
+        sleep_ms(1);
+        st = silly::file_status(opened.file);
+    }
+    assert(st.status == silly::FileStatus.Open);
+    let info = silly::static_file_info(opened.file);
+    assert(info.ok);
+    silly::close_file(opened.file);
+
+    if info.encoding == silly::SidecarEncoding.Brotli {
+        return ProbeOutcome {
+            enc: 3,
+            src: 4,
+            probes: 1
+        };
+    }
+    if info.encoding == silly::SidecarEncoding.Zstd {
+        let is_short = s.fs_zst == 1;
+        return ProbeOutcome {
+            enc: 2,
+            src: if is_short {
+                2
+            } else {
+                3
+            },
+            probes: if is_short {
+                2
+            } else {
+                3
+            },
+        };
+    }
+    if info.encoding == silly::SidecarEncoding.Gzip {
+        return ProbeOutcome {
+            enc: 1,
+            src: 1,
+            probes: 4
+        };
+    }
+    return ProbeOutcome {
+    };
+}
+
+fn apply_fault_outcome(s: SidecarSubject&, enabled: bool, args: RequestArgs, out: ProbeOutcome&) {
+    if !enabled || !s.mime_compressible {
+        return;
+    }
+    if s.fault == 1 && args.ae_br && args.ae_gz && s.fs_br == 1 && s.fs_gz == 1 {
+        out.enc = 1;
+        out.src = 1;
+    }
+    if s.fault == 2 && args.ae_zstd && s.fs_zst == 1 && s.fs_zstd == 1 {
+        out.enc = 2;
+        out.src = 3;
+    }
+    if s.fault == 3 && args.ae_br && s.fs_br == 2 {
+        out.enc = 3;
+        out.src = 4;
+    }
+    if s.fault == 4 && args.ae_br && s.fs_br == 3 {
+        out.enc = 3;
+        out.src = 4;
+    }
+}
+
+fn eval_conditional_status(etag_enc: i64, args: RequestArgs) -> i64 {
+    let meta = silly::FileMetadata {
+        size: 8,
+        modified_seconds: 1700000000,
+        modified_nanoseconds: 0,
+        device: 1,
+        inode: 1,
+        observed_seconds: 1700000010,
+        encoding: enc_from_rank(etag_enc),
+    };
+    let val = silly::default_file_validator(meta);
+    let inm_meta = silly::FileMetadata {
+        size: 8,
+        modified_seconds: 1700000000,
+        modified_nanoseconds: 0,
+        device: 1,
+        inode: 1,
+        observed_seconds: 1700000010,
+        encoding: enc_from_header_code(args.inm_enc),
+    };
+    let inm_val = silly::default_file_validator(inm_meta);
+    if args.inm_enc > 0 && silly::if_none_match(inm_val.etag, val.etag).matched {
+        return 304;
+    }
+    if !args.is_range {
+        return 200;
+    }
+    if args.if_range_enc == 0 {
+        return 206;
+    }
+    let ifr_meta = silly::FileMetadata {
+        size: 8,
+        modified_seconds: 1700000000,
+        modified_nanoseconds: 0,
+        device: 1,
+        inode: 1,
+        observed_seconds: 1700000010,
+        encoding: enc_from_header_code(args.if_range_enc),
+    };
+    let ifr_val = silly::default_file_validator(ifr_meta);
+    if silly::if_range_matches(ifr_val.etag[2..], val.etag[2..], meta.modified_seconds, meta.observed_seconds) {
+        return 206;
+    }
+    return 200;
+}
+
+fn run_request(s: SidecarSubject&, enabled: bool, args: RequestArgs) -> bool {
+    let ae = build_ae(args.ae_br, args.ae_zstd, args.ae_gz, args.ae_identity);
     let pref = silly::parse_accept_encoding(ae, ae.len > 0);
     let policy = if enabled {
         silly::SidecarPolicy.On
@@ -211,166 +362,39 @@ fn run_request(
         eff_mask = client_mask;
     }
 
-    var enc: i64 = 0;
-    var src: i64 = 0;
-    var probes: i64 = 0;
-    if eff_mask != 0 {
-        let rel = path[1..];
-        let opened = silly::open_static_file(s.executor, s.root, rel, silly::StaticLookupOptions {
-            gzip: false,
-            freshness_ms: 0,
-            sidecar_mask: eff_mask,
-        });
-        assert(opened.ok);
-        var st = silly::file_status(opened.file);
-        while st.status == silly::FileStatus.Pending {
-            sleep_ms(1);
-            st = silly::file_status(opened.file);
+    var outcome = if eff_mask != 0 {
+        probe_sidecar(s, path[1..], eff_mask)
+    } else {
+        ProbeOutcome {
         }
-        assert(st.status == silly::FileStatus.Open);
-        let info = silly::static_file_info(opened.file);
-        assert(info.ok);
-        silly::close_file(opened.file);
-
-        if info.encoding == silly::SidecarEncoding.Brotli {
-            enc = 3;
-            src = 4;
-            probes = 1;
-        } else if info.encoding == silly::SidecarEncoding.Zstd {
-            enc = 2;
-            src = if s.fs_zst == 1 {
-                2
-            } else {
-                3
-            };
-            probes = if s.fs_zst == 1 {
-                2
-            } else {
-                3
-            };
-        } else if info.encoding == silly::SidecarEncoding.Gzip {
-            enc = 1;
-            src = 1;
-            probes = 4;
-        }
-    }
-
-    // Fault injections for negative controls
-    if s.fault == 1 && enabled && s.mime_compressible && ae_br && ae_gz && s.fs_br == 1 && s.fs_gz == 1 {
-        enc = 1;
-        src = 1;
-    }
-    if s.fault == 2 && enabled && s.mime_compressible && ae_zstd && s.fs_zst == 1 && s.fs_zstd == 1 {
-        enc = 2;
-        src = 3;
-    }
-    if s.fault == 3 && enabled && s.mime_compressible && ae_br && s.fs_br == 2 {
-        enc = 3;
-        src = 4;
-    }
-    if s.fault == 4 && enabled && s.mime_compressible && ae_br && s.fs_br == 3 {
-        enc = 3;
-        src = 4;
-    }
+    };
+    apply_fault_outcome(s, enabled, args, outcome);
 
     let etag_enc = if s.fault == 7 {
         0
     } else {
-        enc
+        outcome.enc
     };
-    let meta = silly::FileMetadata {
-        size: 8,
-        modified_seconds: 1700000000,
-        modified_nanoseconds: 0,
-        device: 1,
-        inode: 1,
-        observed_seconds: 1700000010,
-        encoding: if etag_enc == 3 {
-            silly::SidecarEncoding.Brotli
-        } else if etag_enc == 2 {
-            silly::SidecarEncoding.Zstd
-        } else if etag_enc == 1 {
-            silly::SidecarEncoding.Gzip
-        } else {
-            silly::SidecarEncoding.Identity
-        },
-    };
-    let val = silly::default_file_validator(meta);
-    let inm_meta = silly::FileMetadata {
-        size: 8,
-        modified_seconds: 1700000000,
-        modified_nanoseconds: 0,
-        device: 1,
-        inode: 1,
-        observed_seconds: 1700000010,
-        encoding: if inm_enc == 4 {
-            silly::SidecarEncoding.Brotli
-        } else if inm_enc == 3 {
-            silly::SidecarEncoding.Zstd
-        } else if inm_enc == 2 {
-            silly::SidecarEncoding.Gzip
-        } else {
-            silly::SidecarEncoding.Identity
-        },
-    };
-    let inm_val = silly::default_file_validator(inm_meta);
-    let inm_hit = inm_enc > 0 && silly::if_none_match(inm_val.etag, val.etag).matched;
-
-    var status: i64 = 200;
-    if inm_hit {
-        status = 304;
-    } else if is_range {
-        if if_range_enc == 0 {
-            status = 206;
-        } else {
-            let ifr_meta = silly::FileMetadata {
-                size: 8,
-                modified_seconds: 1700000000,
-                modified_nanoseconds: 0,
-                device: 1,
-                inode: 1,
-                observed_seconds: 1700000010,
-                encoding: if if_range_enc == 4 {
-                    silly::SidecarEncoding.Brotli
-                } else if if_range_enc == 3 {
-                    silly::SidecarEncoding.Zstd
-                } else if if_range_enc == 2 {
-                    silly::SidecarEncoding.Gzip
-                } else {
-                    silly::SidecarEncoding.Identity
-                },
-            };
-            let ifr_val = silly::default_file_validator(ifr_meta);
-            if silly::if_range_matches(ifr_val.etag[2..], val.etag[2..], meta.modified_seconds, meta.observed_seconds) {
-                status = 206;
-            }
-        }
-    }
-
-    s.last_status = status;
-    s.last_encoding = enc;
-    s.last_source = src;
-    s.last_probes = probes;
-    s.last_vary = enc != 0;
+    s.last_status = eval_conditional_status(etag_enc, args);
+    s.last_encoding = outcome.enc;
+    s.last_source = outcome.src;
+    s.last_probes = outcome.probes;
+    s.last_vary = outcome.enc != 0;
     s.last_etag_enc = etag_enc;
     return true;
 }
 
-fn request_child(
-    s: SidecarSubject&,
-    ae_br: bool,
-    ae_zstd: bool,
-    ae_gz: bool,
-    ae_identity: bool,
-    inm_enc: i64,
-    is_range: bool,
-    if_range_enc: i64,
-) -> bool {
-    return run_request(s, s.c_enabled, ae_br, ae_zstd, ae_gz, ae_identity, inm_enc, is_range, if_range_enc);
+fn request_child(s: SidecarSubject&, args: RequestArgs) -> bool {
+    return run_request(s, s.c_enabled, args);
 }
 
 fn request_sibling(s: SidecarSubject&, ae_br: bool, ae_zstd: bool, ae_gz: bool) -> bool {
-    return run_request(s, s.s_enabled, ae_br, ae_zstd, ae_gz, true, 0, false, 0);
+    return run_request(s, s.s_enabled, RequestArgs {
+        ae_br: ae_br,
+        ae_zstd: ae_zstd,
+        ae_gz: ae_gz,
+        ..
+    });
 }
 
 fn snapshot(s: SidecarSubject&, accepted: bool) -> u8[>..] {
@@ -422,6 +446,6 @@ fn snapshot(s: SidecarSubject&, accepted: bool) -> u8[>..] {
         ",\"last_vary\":", v_s,
         ",\"last_etag_enc\":", s.last_etag_enc,
         "}}"
-    ));
+        ));
     return out;
 }

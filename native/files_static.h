@@ -8,14 +8,10 @@ enum {
     FILES_SIDECAR_ALL = 7
 };
 
-enum {
-    FILES_ENC_IDENTITY = 0,
-    FILES_ENC_GZIP = 1,
-    FILES_ENC_ZSTD = 2,
-    FILES_ENC_BROTLI = 3
-};
+enum { FILES_ENC_IDENTITY = 0, FILES_ENC_GZIP = 1, FILES_ENC_ZSTD = 2, FILES_ENC_BROTLI = 3 };
 
-static int files_sidecar_fresh(const struct files_slot *original, const struct files_slot *sidecar) {
+static int files_sidecar_fresh(
+    const struct files_slot *original, const struct files_slot *sidecar) {
     if (sidecar->modified_seconds > original->modified_seconds) {
         return 1;
     }
@@ -44,6 +40,7 @@ static int files_open_job(int root, struct files_slot *slot, int64_t *size, int 
         files_close(root);
         return original;
     }
+
     static const struct {
         int flag;
         const char *suffix;
@@ -55,6 +52,7 @@ static int files_open_job(int root, struct files_slot *slot, int64_t *size, int 
         { FILES_SIDECAR_ZSTD, ".zstd", 5, FILES_ENC_ZSTD },
         { FILES_SIDECAR_GZIP, ".gz", 3, FILES_ENC_GZIP },
     };
+
     char path[FILES_PATH + 1];
     for (int i = 0; i < 4; ++i) {
         if ((slot->want_gzip & probes[i].flag) == 0) {

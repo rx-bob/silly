@@ -41,6 +41,141 @@ fn start_trace(bundle: i64, s: sidecar_subject::SidecarSubject&) -> i64 {
     return replay;
 }
 
+fn step_child(replay: i64, name: u8[:], s: sidecar_subject::SidecarSubject&,
+    args: sidecar_subject::RequestArgs) {
+        let br_s = if args.ae_br {
+            "true"
+        } else {
+            "false"
+        };
+        let zstd_s = if args.ae_zstd {
+            "true"
+        } else {
+            "false"
+        };
+        let gz_s = if args.ae_gz {
+            "true"
+        } else {
+            "false"
+        };
+        let id_s = if args.ae_identity {
+            "true"
+        } else {
+            "false"
+        };
+        let rng_s = if args.is_range {
+            "true"
+        } else {
+            "false"
+        };
+        let input = str(
+            "{\"name\":\"request_child\",\"args\":[",
+            br_s, ",", zstd_s, ",", gz_s, ",", id_s, ",",
+            args.inm_enc, ",", rng_s, ",", args.if_range_enc, "]}"
+        );
+        begin(replay, input);
+        finish(replay, name, s, sidecar_subject::request_child(s, args));
+    }
+
+fn trace_negotiation_steps(replay: i64, s: sidecar_subject::SidecarSubject&) {
+    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[1,1,1,1]}");
+    finish(replay, "set all fresh", s, sidecar_subject::set_sidecars(s, 1, 1, 1, 1));
+
+    step_child(replay, "br wins over zstd and gz", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        ae_zstd: true,
+        ae_gz: true,
+        ..
+    });
+
+    step_child(replay, "inm br 304", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        ae_zstd: true,
+        ae_gz: true,
+        inm_enc: 4,
+        ..
+    });
+
+    step_child(replay, "inm identity mismatch 200", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        ae_zstd: true,
+        ae_gz: true,
+        inm_enc: 1,
+        ..
+    });
+
+    step_child(replay, "if-range br match 206", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        is_range: true,
+        if_range_enc: 4,
+        ..
+    });
+
+    step_child(replay, "if-range identity mismatch 200", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        is_range: true,
+        if_range_enc: 1,
+        ..
+    });
+
+    step_child(replay, "zst wins over zstd", s, sidecar_subject::RequestArgs {
+        ae_zstd: true,
+        ae_gz: true,
+        ..
+    });
+}
+
+fn trace_cascade_and_policy_steps(replay: i64, s: sidecar_subject::SidecarSubject&) {
+    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[2,0,1,1]}");
+    finish(replay, "stale br + zstd", s, sidecar_subject::set_sidecars(s, 2, 0, 1, 1));
+
+    step_child(replay, "stale br cascades to zstd", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        ae_zstd: true,
+        ae_gz: true,
+        ..
+    });
+
+    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[3,0,0,1]}");
+    finish(replay, "dir br + gz", s, sidecar_subject::set_sidecars(s, 3, 0, 0, 1));
+
+    step_child(replay, "dir br cascades to gz", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        ae_zstd: true,
+        ae_gz: true,
+        ..
+    });
+
+    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[1,1,1,1]}");
+    finish(replay, "restore fresh", s, sidecar_subject::set_sidecars(s, 1, 1, 1, 1));
+
+    begin(replay, "{\"name\":\"set_mime_compressible\",\"args\":[false]}");
+    finish(replay, "mime non-compressible", s, sidecar_subject::set_mime_compressible(s, false));
+
+    step_child(replay, "non-compressible zero probes", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        ae_zstd: true,
+        ae_gz: true,
+        ..
+    });
+
+    begin(replay, "{\"name\":\"set_mime_compressible\",\"args\":[true]}");
+    finish(replay, "mime compressible", s, sidecar_subject::set_mime_compressible(s, true));
+
+    begin(replay, "{\"name\":\"set_child_enabled\",\"args\":[false]}");
+    finish(replay, "child off", s, sidecar_subject::set_child_enabled(s, false));
+
+    step_child(replay, "child off zero probes", s, sidecar_subject::RequestArgs {
+        ae_br: true,
+        ae_zstd: true,
+        ae_gz: true,
+        ..
+    });
+
+    begin(replay, "{\"name\":\"request_sibling\",\"args\":[true,true,true]}");
+    finish(replay, "sibling still on", s, sidecar_subject::request_sibling(s, true, true, true));
+}
+
 fn trace_full(bundle: i64, fault: i64) {
     var s = sidecar_subject::SidecarSubject {
     };
@@ -49,67 +184,8 @@ fn trace_full(bundle: i64, fault: i64) {
     let replay = start_trace(bundle, s);
     defer saul::replay_free(replay);
 
-    // 1. All fresh sidecars: br > .zst > .zstd > .gz
-    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[1,1,1,1]}");
-    finish(replay, "set all fresh", s, sidecar_subject::set_sidecars(s, 1, 1, 1, 1));
-
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true,true,0,false,0]}");
-    finish(replay, "br wins over zstd and gz", s, sidecar_subject::request_child(s, true, true, true, true, 0, false, 0));
-
-    // 2. Encoding-specific ETag + If-None-Match (304 on br, 200 on identity)
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true,true,4,false,0]}");
-    finish(replay, "inm br 304", s, sidecar_subject::request_child(s, true, true, true, true, 4, false, 0));
-
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true,true,1,false,0]}");
-    finish(replay, "inm identity mismatch 200", s, sidecar_subject::request_child(s, true, true, true, true, 1, false, 0));
-
-    // 3. Range + If-Range (206 on match, 200 on mismatch)
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,false,false,true,0,true,4]}");
-    finish(replay, "if-range br match 206", s, sidecar_subject::request_child(s, true, false, false, true, 0, true, 4));
-
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,false,false,true,0,true,1]}");
-    finish(replay, "if-range identity mismatch 200", s, sidecar_subject::request_child(s, true, false, false, true, 0, true, 1));
-
-    // 4. .zst preferred over .zstd when br excluded
-    begin(replay, "{\"name\":\"request_child\",\"args\":[false,true,true,true,0,false,0]}");
-    finish(replay, "zst wins over zstd", s, sidecar_subject::request_child(s, false, true, true, true, 0, false, 0));
-
-    // 5. Stale .br + missing .zst cascades to .zstd
-    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[2,0,1,1]}");
-    finish(replay, "stale br + zstd", s, sidecar_subject::set_sidecars(s, 2, 0, 1, 1));
-
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true,true,0,false,0]}");
-    finish(replay, "stale br cascades to zstd", s, sidecar_subject::request_child(s, true, true, true, true, 0, false, 0));
-
-    // 6. Symlink/dir .br rejected, cascades to gz
-    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[3,0,0,1]}");
-    finish(replay, "dir br + gz", s, sidecar_subject::set_sidecars(s, 3, 0, 0, 1));
-
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true,true,0,false,0]}");
-    finish(replay, "dir br cascades to gz", s, sidecar_subject::request_child(s, true, true, true, true, 0, false, 0));
-
-    // 7. Non-compressible MIME -> 0 probes
-    begin(replay, "{\"name\":\"set_sidecars\",\"args\":[1,1,1,1]}");
-    finish(replay, "restore fresh", s, sidecar_subject::set_sidecars(s, 1, 1, 1, 1));
-
-    begin(replay, "{\"name\":\"set_mime_compressible\",\"args\":[false]}");
-    finish(replay, "mime non-compressible", s, sidecar_subject::set_mime_compressible(s, false));
-
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true,true,0,false,0]}");
-    finish(replay, "non-compressible zero probes", s, sidecar_subject::request_child(s, true, true, true, true, 0, false, 0));
-
-    begin(replay, "{\"name\":\"set_mime_compressible\",\"args\":[true]}");
-    finish(replay, "mime compressible", s, sidecar_subject::set_mime_compressible(s, true));
-
-    // 8. Child disable isolates sibling
-    begin(replay, "{\"name\":\"set_child_enabled\",\"args\":[false]}");
-    finish(replay, "child off", s, sidecar_subject::set_child_enabled(s, false));
-
-    begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true,true,0,false,0]}");
-    finish(replay, "child off zero probes", s, sidecar_subject::request_child(s, true, true, true, true, 0, false, 0));
-
-    begin(replay, "{\"name\":\"request_sibling\",\"args\":[true,true,true]}");
-    finish(replay, "sibling still on", s, sidecar_subject::request_sibling(s, true, true, true));
+    trace_negotiation_steps(replay, s);
+    trace_cascade_and_policy_steps(replay, s);
 }
 
 fn::main() {

@@ -46,7 +46,6 @@ fn::main() {
     accept_encoding_test::check("identity;q=0,gzip;q=no", 0, 0, false);
     assert(silly::parse_accept_encoding("gzip", false).gzip == 0);
 
-    // Rank 51: br and zstd coverage
     accept_encoding_test::check_all("gzip, br, zstd", 1000, 1000, 1000, 1000);
     accept_encoding_test::check_all("gzip, deflate, br, zstd", 1000, 1000, 1000, 1000);
     accept_encoding_test::check_all("BR;q=0.75, ZSTD;q=0.5", 0, 750, 500, 1000);

@@ -69,3 +69,10 @@ fn configured_descriptor_budget(options: silly::ServerOptions, roots: i64, liste
         }
         return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process);
     }
+
+fn sidecar_policy_for(enabled: bool) -> silly::SidecarPolicy {
+    if enabled {
+        return silly::SidecarPolicy.On;
+    }
+    return silly::SidecarPolicy.Off;
+}

@@ -21,41 +21,41 @@ struct StaticFileInfo {
 fn open_static_file(executor: FileExecutor, root: FileRoot, path: u8[:],
     options: StaticLookupOptions = StaticLookupOptions {
     }) -> FileOpenResult {
-    let effective_mask = if options.sidecar_mask != 0 {
-        options.sidecar_mask
-    } else if options.gzip {
-        SIDECAR_GZIP
-    } else {
-        SIDECAR_NONE
-    };
-    let token = silly_files_static_open(executor.epoch, root.fd, path,
-        effective_mask, options.freshness_ms);
-    return FileOpenResult {
-        ok: token > 0,
-        file: OwnedFile {
-            epoch: if token > 0 {
-                executor.epoch
-            } else {
-                0
-            },
-            token: if token > 0 {
-                token
-            } else {
-                0
-            },
-            chunk_bytes: if token > 0 {
-                executor.chunk_bytes
-            } else {
-                0
-            },
-        },
-        error: if token < 0 {
-            (-token) as i32
+        let effective_mask = if options.sidecar_mask != 0 {
+            options.sidecar_mask
+        } else if options.gzip {
+            SIDECAR_GZIP
         } else {
-            0
-        },
-    };
-}
+            SIDECAR_NONE
+        };
+        let token = silly_files_static_open(executor.epoch, root.fd, path,
+            effective_mask, options.freshness_ms);
+        return FileOpenResult {
+            ok: token > 0,
+            file: OwnedFile {
+                epoch: if token > 0 {
+                    executor.epoch
+                } else {
+                    0
+                },
+                token: if token > 0 {
+                    token
+                } else {
+                    0
+                },
+                chunk_bytes: if token > 0 {
+                    executor.chunk_bytes
+                } else {
+                    0
+                },
+            },
+            error: if token < 0 {
+                (-token) as i32
+            } else {
+                0
+            },
+        };
+    }
 
 fn static_file_info(file: OwnedFile) -> StaticFileInfo {
     let raw = silly_files_static_info(file.epoch, file.token);
