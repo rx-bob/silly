@@ -275,6 +275,12 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
             index_list_id: action.index_list_id,
             root: opened.root,
             directory_policy: action.directory_policy,
+            gzip: action.send_compressed,
+            sidecar_policy: if action.send_compressed {
+                silly::SidecarPolicy.On
+            } else {
+                silly::SidecarPolicy.Off
+            },
         };
         prepared.app.mounts.push(mount);
         h3_capture_docroot(prepared.docroot_path, action.root_path);

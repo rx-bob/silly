@@ -43,6 +43,7 @@ struct SiteAction {
 }
 
 const EMPTY_SITE_ACTIONS: SiteAction[0] = [];
+const EMPTY_MIME_SPANS: CompiledMimeSpan[0] = [];
 
 struct SiteApp {
     client: silly_client::Client = silly_client::Client {
@@ -53,6 +54,8 @@ struct SiteApp {
     emit_x_forwarded_headers: bool = true,
     preserve_x_forwarded_proto: bool = false,
     upstream_tls_ca_bytes: u8[..65536] = [],
+    mime_maps: const CompiledMimeSpan[:] = EMPTY_MIME_SPANS,
+    mime_entries: const silly::MimeEntry[:] = silly::EMPTY_MIME_ENTRIES,
     mounts: silly::FileMount[>..] = [],
 }
 
@@ -77,7 +80,18 @@ fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route
         silly::prepare_response(ctx.response);
         return;
     }
-    silly::try_static_mount(ctx, ctx.app.mounts[route]);
+    let mount = ctx.app.mounts[route];
+    if mount.mime_map_id >= 0 && mount.mime_map_id < ctx.app.mime_maps.len {
+        let span = ctx.app.mime_maps[mount.mime_map_id];
+        let compiled = silly::CompiledMimeMap {
+            entries: ctx.app.mime_entries[span.entry_start..span.entry_start + span.entry_count],
+            default_type: span.default_type[..],
+            default_attributes: span.default_attributes,
+        };
+        silly::try_static_mount(ctx, mount, true, compiled);
+    } else {
+        silly::try_static_mount(ctx, mount);
+    }
 }
 
 fn site_lifecycle(app: SiteApp&, event: silly::Lifecycle<Route>) -> silly::HookResult {

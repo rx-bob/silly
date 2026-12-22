@@ -459,6 +459,8 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         options.status_modules = plan.status_modules & silly::ROUTE_STATUS_MODULES_MASK;
         options.status_duration_stats = plan.status_duration_stats;
         apply_worker_access_log_options(options, access_log);
+        prepared.app.mime_maps = prepared.mime_maps[..];
+        prepared.app.mime_entries = prepared.mime_entries[..];
         fn site_media(state: silly::StaticTransfer&) {
             apply_site_media(prepared.extensions[..], prepared.mime_maps[..], prepared.mime_entries[..], state);
         }
