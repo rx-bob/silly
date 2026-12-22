@@ -193,18 +193,18 @@ fn store_stream_trailer(metadata: StreamMetadata&, name: u8[:], value: u8[:], de
     }
     if metadata.header_fields.len >= min(metadata.header_fields.cap, metadata.trailer_limit_count)
         || remaining < name.len || value.len > remaining - name.len {
-        return false;
+            return false;
     }
     metadata.header_fields.push(HeaderField {
-            name_start: metadata.header_bytes.len,
-            name_bytes: name.len,
-            value_start: metadata.header_bytes.len + name.len,
-            value_bytes: if declared {
-                -1
-            } else {
-                value.len
-            },
-        });
+        name_start: metadata.header_bytes.len,
+        name_bytes: name.len,
+        value_start: metadata.header_bytes.len + name.len,
+        value_bytes: if declared {
+            -1
+        } else {
+            value.len
+        },
+    });
     metadata.header_bytes.append(name);
     metadata.header_bytes.append(value);
     metadata.trailer_count += 1;

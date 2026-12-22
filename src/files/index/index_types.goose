@@ -31,15 +31,27 @@ const EMPTY_COMPILED_INDEX_LIST: CompiledIndexList = CompiledIndexList {
 };
 
 const DEFAULT_INDEX_ENTRIES: const IndexEntry[3] = [
-    IndexEntry { name: "index.html" },
-    IndexEntry { name: "index.htm" },
-    IndexEntry { name: "index.txt" },
+    IndexEntry {
+        name: "index.html"
+    },
+    IndexEntry {
+        name: "index.htm"
+    },
+    IndexEntry {
+        name: "index.txt"
+    },
 ];
 
 const DEFAULT_COMPILED_INDEX_LIST: CompiledIndexList = CompiledIndexList {
     entries: [
-        IndexEntry { name: "index.html" },
-        IndexEntry { name: "index.htm" },
-        IndexEntry { name: "index.txt" },
+        IndexEntry {
+            name: "index.html"
+        },
+        IndexEntry {
+            name: "index.htm"
+        },
+        IndexEntry {
+            name: "index.txt"
+        },
     ]
 };

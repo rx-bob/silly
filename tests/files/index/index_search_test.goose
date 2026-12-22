@@ -139,14 +139,16 @@ fn handle(ctx: silly::Context<App, silly::StaticTransfer> & , route: Route) {
 fn lifecycle(app: App&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     match event {
         Start _ => {
-            assert(qput(Started {}));
+            assert(qput(Started {
+            }));
         },
         Stop _ => {
             let pending = silly::pending_file_operations(app.executor);
             assert(pending.ok);
             assert(pending.count == 0);
         },
-        _ => {},
+        _ => {
+        },
     }
     return silly::HookResult.Ok;
 }
@@ -182,8 +184,12 @@ thread_fn server_main(listener_fd: i32, wake_fd: i32, executor: silly::FileExecu
     };
     let res = silly::run_prepared_stream_server<Route, App, silly::StaticTransfer>(
         options,
-        silly_transport::Descriptor { fd: listener_fd },
-        silly_transport::Descriptor { fd: wake_fd },
+        silly_transport::Descriptor {
+            fd: listener_fd
+        },
+        silly_transport::Descriptor {
+            fd: wake_fd
+        },
         plan,
         app,
         handle,
@@ -201,10 +207,8 @@ fn exchange_raw(port: i32, req: u8[:]) -> u8[>..] {
     return result;
 }
 
-fn test_live_index_search() {
-    qlimit<Started>(1);
-    let base = "/tmp/silly_index_search_test_docroot";
-    assert(make_dir(base));
+fn setup_index_search_docroot() {
+    assert(make_dir("/tmp/silly_index_search_test_docroot"));
     assert(make_dir("/tmp/silly_index_search_test_docroot/d1"));
     assert(make_dir("/tmp/silly_index_search_test_docroot/d2"));
     assert(make_dir("/tmp/silly_index_search_test_docroot/d3"));
@@ -215,6 +219,95 @@ fn test_live_index_search() {
     assert(write_file("/tmp/silly_index_search_test_docroot/d2/index.htm", "HTM-TWO"));
     assert(write_file("/tmp/silly_index_search_test_docroot/d2/index.txt", "TXT-TWO"));
     assert(write_file("/tmp/silly_index_search_test_docroot/d3/index.txt", "TXT-THREE"));
+}
+
+fn cleanup_index_search_docroot() {
+    let _ = delete_file("/tmp/silly_index_search_test_docroot/d1/index.html");
+    let _ = delete_file("/tmp/silly_index_search_test_docroot/d1/index.htm");
+    let _ = delete_file("/tmp/silly_index_search_test_docroot/d2/index.htm");
+    let _ = delete_file("/tmp/silly_index_search_test_docroot/d2/index.txt");
+    let _ = delete_file("/tmp/silly_index_search_test_docroot/d3/index.txt");
+    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d3/index.html");
+    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d1");
+    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d2");
+    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d3");
+    let _ = delete_dir("/tmp/silly_index_search_test_docroot/empty");
+    let _ = delete_dir("/tmp/silly_index_search_test_docroot");
+}
+
+fn assert_exchange_pair(port: i32, req: const u8[:], a: const u8[:], b: const u8[:]) {
+    let resp = exchange_raw(port, req);
+    assert(find(resp, a) >= 0);
+    assert(find(resp, b) >= 0);
+}
+
+fn verify_live_index_requests(port: i32) {
+    assert_exchange_pair(
+        port,
+        "GET /pref/d1/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200 OK",
+        "HTML-ONE",
+    );
+    assert_exchange_pair(
+        port,
+        "GET /pref/d2/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200 OK",
+        "HTM-TWO",
+    );
+    assert_exchange_pair(
+        port,
+        "GET /pref/d3/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200 OK",
+        "TXT-THREE",
+    );
+    assert_exchange_pair(
+        port,
+        "GET /pref/d1?q=1&b=2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "301 Moved Permanently",
+        "Location: /pref/d1/?q=1&b=2",
+    );
+
+    let r5 = exchange_raw(port, "HEAD /pref/d1/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(find(r5, "200 OK") >= 0);
+    assert(find(r5, "Content-Length: 8") >= 0);
+    assert(find(r5, "HTML-ONE") < 0);
+
+    assert_exchange_pair(
+        port,
+        "GET /pref/d1/ HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3\r\nConnection: close\r\n\r\n",
+        "206 Partial Content",
+        "HTML",
+    );
+    assert_exchange_pair(
+        port,
+        "GET /pref/empty/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200 OK",
+        "fallback-ok",
+    );
+    assert_exchange_pair(
+        port,
+        "GET /list/empty/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200 OK",
+        "text/html",
+    );
+
+    let r9 = exchange_raw(port, "GET /reject/empty/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(find(r9, "404 Not Found") >= 0);
+
+    assert_exchange_pair(
+        port,
+        "GET /direct/d3/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200 OK",
+        "TXT-THREE",
+    );
+
+    let r11 = exchange_raw(port, "GET /direct/d1?q=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(find(r11, "302 Found") >= 0);
+}
+
+fn test_live_index_search() {
+    qlimit<Started>(1);
+    setup_index_search_docroot();
 
     var root = silly::open_file_root("/tmp/silly_index_search_test_docroot");
     assert(root.ok);
@@ -232,65 +325,14 @@ fn test_live_index_search() {
     wake.reader.fd = -1;
     let _ = qget<Started>();
 
-    let r1 = exchange_raw(port, "GET /pref/d1/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r1, "200 OK") >= 0);
-    assert(find(r1, "HTML-ONE") >= 0);
-
-    let r2 = exchange_raw(port, "GET /pref/d2/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r2, "200 OK") >= 0);
-    assert(find(r2, "HTM-TWO") >= 0);
-
-    let r3 = exchange_raw(port, "GET /pref/d3/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r3, "200 OK") >= 0);
-    assert(find(r3, "TXT-THREE") >= 0);
-
-    let r4 = exchange_raw(port, "GET /pref/d1?q=1&b=2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r4, "301 Moved Permanently") >= 0);
-    assert(find(r4, "Location: /pref/d1/?q=1&b=2") >= 0);
-
-    let r5 = exchange_raw(port, "HEAD /pref/d1/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r5, "200 OK") >= 0);
-    assert(find(r5, "Content-Length: 8") >= 0);
-    assert(find(r5, "HTML-ONE") < 0);
-
-    let r6 = exchange_raw(port, "GET /pref/d1/ HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3\r\nConnection: close\r\n\r\n");
-    assert(find(r6, "206 Partial Content") >= 0);
-    assert(find(r6, "HTML") >= 0);
-
-    let r7 = exchange_raw(port, "GET /pref/empty/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r7, "200 OK") >= 0);
-    assert(find(r7, "fallback-ok") >= 0);
-
-    let r8 = exchange_raw(port, "GET /list/empty/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r8, "200 OK") >= 0);
-    assert(find(r8, "text/html") >= 0);
-
-    let r9 = exchange_raw(port, "GET /reject/empty/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r9, "404 Not Found") >= 0);
-
-    let r10 = exchange_raw(port, "GET /direct/d3/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r10, "200 OK") >= 0);
-    assert(find(r10, "TXT-THREE") >= 0);
-
-    let r11 = exchange_raw(port, "GET /direct/d1?q=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    assert(find(r11, "302 Found") >= 0);
+    verify_live_index_requests(port);
 
     let _ = silly_transport::notify(wake.writer);
     assert(thread_wait(owner));
     silly_transport::close(wake.writer);
     silly::close_file_root(root.root);
     silly::stop_file_executor(pool.executor);
-    let _ = delete_file("/tmp/silly_index_search_test_docroot/d1/index.html");
-    let _ = delete_file("/tmp/silly_index_search_test_docroot/d1/index.htm");
-    let _ = delete_file("/tmp/silly_index_search_test_docroot/d2/index.htm");
-    let _ = delete_file("/tmp/silly_index_search_test_docroot/d2/index.txt");
-    let _ = delete_file("/tmp/silly_index_search_test_docroot/d3/index.txt");
-    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d3/index.html");
-    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d1");
-    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d2");
-    let _ = delete_dir("/tmp/silly_index_search_test_docroot/d3");
-    let _ = delete_dir("/tmp/silly_index_search_test_docroot/empty");
-    let _ = delete_dir("/tmp/silly_index_search_test_docroot");
+    cleanup_index_search_docroot();
 }
 
 fn main() {

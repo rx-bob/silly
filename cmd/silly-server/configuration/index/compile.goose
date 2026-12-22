@@ -63,3 +63,28 @@ fn retain_index_list(
     action.index_list_id = config.index_lists.len - 1;
     return true;
 }
+
+fn apply_mount_index_list(
+    mount: silly::FileMount&,
+    index_lists: CompiledIndexSpan[:],
+    index_entries: silly::IndexEntry[:],
+) {
+    let id = mount.index_list_id;
+    if id == -1 {
+        mount.index_files = silly::DEFAULT_COMPILED_INDEX_LIST;
+        return;
+    }
+    if id == -2 {
+        mount.index_files = silly::EMPTY_COMPILED_INDEX_LIST;
+        return;
+    }
+    if id >= 0 && id < index_lists.len {
+        let span = index_lists[id];
+        var compiled = silly::CompiledIndexList {
+        };
+        for j in span.entry_count {
+            compiled.entries.push(index_entries[span.entry_start + j]);
+        }
+        mount.index_files = compiled;
+    }
+}

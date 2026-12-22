@@ -453,11 +453,8 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                 }
             }
         }
-        if !result.ok {
-            let closed = close_prepared_site(prepared);
-            if !closed {
-                result = prepare_failure("failed to release partially prepared site");
-            }
+        if !result.ok && !close_prepared_site(prepared) {
+            result = prepare_failure("failed to release partially prepared site");
         }
         return plan,
         result;

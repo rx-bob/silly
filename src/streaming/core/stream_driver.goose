@@ -63,18 +63,18 @@ fn body_admission<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead,
 
 fn resolve_response_policy<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead,
     fields: HeaderView[:]) -> ResponsePolicyState {
-    return resolve_response_policy(driver.lifecycle, parsed, fields);
-}
+        return resolve_response_policy(driver.lifecycle, parsed, fields);
+    }
 
 fn resolve_response_policy<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead,
     fields: HeaderView[:], admission: BodyAdmission) -> ResponsePolicyState {
-    return resolve_response_policy(driver.lifecycle, parsed, fields, admission);
-}
+        return resolve_response_policy(driver.lifecycle, parsed, fields, admission);
+    }
 
 fn queue_execution<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Connection&,
     buffers: ConnectionBuffers) -> ExecutionOutcome {
-    return ExecutionOutcome.Unavailable;
-}
+        return ExecutionOutcome.Unavailable;
+    }
 
 fn driver_control_epoch<R, A, S>(driver: StreamDriver<R, A, S> & ) -> i64 {
     return 0;
@@ -106,19 +106,19 @@ fn park_prefix_reply<R, A>(driver: LifecycleDriver<R, A> & , connection: Connect
 
 fn park_prefix_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Connection&,
     options: ServerOptions) -> bool {
-    let slot .= driver.slots[driver.current];
-    if !slot.start.prefix_pending {
-        return false;
+        let slot .= driver.slots[driver.current];
+        if !slot.start.prefix_pending {
+            return false;
+        }
+        slot.prefix_generation = connection.generation;
+        slot.prefix_request_generation = connection.request_generation;
+        slot.prefix_poll_at = connection.turn_ms + 1;
+        if connection.phase != ConnectionPhase.Executing {
+            connection.execution_deadline = connection.turn_ms + options.write_timeout_ms;
+        }
+        connection.phase = ConnectionPhase.Executing;
+        return true;
     }
-    slot.prefix_generation = connection.generation;
-    slot.prefix_request_generation = connection.request_generation;
-    slot.prefix_poll_at = connection.turn_ms + 1;
-    if connection.phase != ConnectionPhase.Executing {
-        connection.execution_deadline = connection.turn_ms + options.write_timeout_ms;
-    }
-    connection.phase = ConnectionPhase.Executing;
-    return true;
-}
 
 fn prefix_reply_pending(driver: NoState&) -> bool {
     return false;

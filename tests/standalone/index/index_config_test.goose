@@ -32,22 +32,19 @@ fn test_default_and_empty_and_scoping() {
         "        file.index: [\"only.htm\"]\n",
         "        file.dir: /tmp\n"
     );
-    var cfg = standalone::Config {};
+    var cfg = standalone::Config {
+    };
     let res = standalone::parse_config("test.conf", yaml, cfg);
     assert(res.ok);
     assert(cfg.actions.len == 5);
-    // default.test -> -1 (default)
     assert(cfg.actions[0].index_list_id == -1);
-    // disabled.test -> -2 (explicit empty)
     assert(cfg.actions[1].index_list_id == -2);
-    // custom.test /a and /b share deduplicated span
     assert(cfg.actions[2].index_list_id >= 0);
     assert(cfg.actions[2].index_list_id == cfg.actions[3].index_list_id);
     let span = cfg.index_lists[cfg.actions[2].index_list_id];
     assert(span.entry_count == 2);
     assert(cfg.index_entries[span.entry_start].name[..] == "app.html");
     assert(cfg.index_entries[span.entry_start + 1].name[..] == "fallback.txt");
-    // custom.test /override has its own span
     assert(cfg.actions[4].index_list_id >= 0);
     assert(cfg.actions[4].index_list_id != cfg.actions[2].index_list_id);
     let ospan = cfg.index_lists[cfg.actions[4].index_list_id];
@@ -70,28 +67,45 @@ fn test_global_inheritance_and_invalid_rejections() {
         "      \"/\":\n",
         "        file.dir: /tmp\n"
     );
-    var cfg = standalone::Config {};
+    var cfg = standalone::Config {
+    };
     let res = standalone::parse_config("test.conf", yaml, cfg);
     assert(res.ok);
     assert(cfg.actions.len == 2);
     assert(cfg.actions[0].index_list_id == 0);
     assert(cfg.actions[1].index_list_id == -2);
 
-    // Invalid scalar shape
-    var bad1 = standalone::Config {};
-    assert(!standalone::parse_config("bad1.conf", "listen: 8080\nfile.index: index.html\nhosts:\n  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n", bad1).ok);
+    var bad1 = standalone::Config {
+    };
+    let bad1_yaml = str(
+        "listen: 8080\nfile.index: index.html\nhosts:\n",
+        "  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n",
+    );
+    assert(!standalone::parse_config("bad1.conf", bad1_yaml, bad1).ok);
 
-    // Invalid traversal filename
-    var bad2 = standalone::Config {};
-    assert(!standalone::parse_config("bad2.conf", "listen: 8080\nfile.index: [\"../secret\"]\nhosts:\n  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n", bad2).ok);
+    var bad2 = standalone::Config {
+    };
+    let bad2_yaml = str(
+        "listen: 8080\nfile.index: [\"../secret\"]\nhosts:\n",
+        "  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n",
+    );
+    assert(!standalone::parse_config("bad2.conf", bad2_yaml, bad2).ok);
 
-    // Invalid slash filename
-    var bad3 = standalone::Config {};
-    assert(!standalone::parse_config("bad3.conf", "listen: 8080\nfile.index: [\"sub/index.html\"]\nhosts:\n  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n", bad3).ok);
+    var bad3 = standalone::Config {
+    };
+    let bad3_yaml = str(
+        "listen: 8080\nfile.index: [\"sub/index.html\"]\nhosts:\n",
+        "  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n",
+    );
+    assert(!standalone::parse_config("bad3.conf", bad3_yaml, bad3).ok);
 
-    // Invalid empty filename
-    var bad4 = standalone::Config {};
-    assert(!standalone::parse_config("bad4.conf", "listen: 8080\nfile.index: [\"\"]\nhosts:\n  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n", bad4).ok);
+    var bad4 = standalone::Config {
+    };
+    let bad4_yaml = str(
+        "listen: 8080\nfile.index: [\"\"]\nhosts:\n",
+        "  \"a:8080\":\n    paths:\n      \"/\":\n        file.dir: /tmp\n",
+    );
+    assert(!standalone::parse_config("bad4.conf", bad4_yaml, bad4).ok);
 }
 
 fn main() {

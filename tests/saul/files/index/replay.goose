@@ -48,42 +48,33 @@ fn trace_full(bundle: i64, fault: i64) {
     let replay = start_trace(bundle, s);
     defer saul::replay_free(replay);
 
-    // 1. Regular file request -> zero probes
     begin(replay, "{\"name\":\"request_child\",\"args\":[false,false,false]}");
     finish(replay, "regular file zero probes", s, index_search_subject::request_child(s, false, false, false));
 
-    // 2. Set fs: index.html=Regular, index.htm=Regular, index.txt=Missing
     begin(replay, "{\"name\":\"set_fs\",\"args\":[1,1,0]}");
     finish(replay, "set_fs both regular", s, index_search_subject::set_fs(s, 1, 1, 0));
 
-    // 3. Directory without slash -> redirect before probe
     begin(replay, "{\"name\":\"request_child\",\"args\":[true,false,false]}");
     finish(replay, "redirect before probe", s, index_search_subject::request_child(s, true, false, false));
 
-    // 4. Directory with slash -> first candidate (1) wins
     begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,false]}");
     finish(replay, "first regular wins", s, index_search_subject::request_child(s, true, true, false));
 
-    // 5. HEAD preserves resolution
     begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,true]}");
     finish(replay, "HEAD parity", s, index_search_subject::request_child(s, true, true, true));
 
-    // 6. Set fs: index.html=Directory(2), index.htm=Symlink(3), index.txt=Regular(1)
     begin(replay, "{\"name\":\"set_fs\",\"args\":[2,3,1]}");
     finish(replay, "set_fs dir+symlink+reg", s, index_search_subject::set_fs(s, 2, 3, 1));
 
-    // 7. Directory & symlink skipped -> DeclinedOr404
     begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,false]}");
     finish(replay, "skip dir and symlink", s, index_search_subject::request_child(s, true, true, false));
 
-    // 8. Enable dirlisting -> ServedListing(3)
     begin(replay, "{\"name\":\"set_child_dirlist\",\"args\":[true]}");
     finish(replay, "enable dirlist", s, index_search_subject::set_child_dirlist(s, true));
 
     begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,false]}");
     finish(replay, "dirlist fallback", s, index_search_subject::request_child(s, true, true, false));
 
-    // 9. Child override to [3] isolates sibling
     begin(replay, "{\"name\":\"set_child_index\",\"args\":[1,3,0]}");
     finish(replay, "child override [3]", s, index_search_subject::set_child_index(s, 1, 3, 0));
 
@@ -93,7 +84,6 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"request_sibling_dir\",\"args\":[]}");
     finish(replay, "sibling isolated", s, index_search_subject::request_sibling_dir(s));
 
-    // 10. Empty list disables index search (0 probes)
     begin(replay, "{\"name\":\"set_fs\",\"args\":[1,1,1]}");
     finish(replay, "set_fs all regular", s, index_search_subject::set_fs(s, 1, 1, 1));
 
@@ -103,7 +93,6 @@ fn trace_full(bundle: i64, fault: i64) {
     begin(replay, "{\"name\":\"request_child\",\"args\":[true,true,false]}");
     finish(replay, "empty list zero probes", s, index_search_subject::request_child(s, true, true, false));
 
-    // 11. Invalid candidate names rejected
     begin(replay, "{\"name\":\"set_child_index\",\"args\":[3,1,2]}");
     finish(replay, "reject len > 2", s, index_search_subject::set_child_index(s, 3, 1, 2));
 

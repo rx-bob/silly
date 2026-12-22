@@ -100,7 +100,8 @@ fn verify_config_parity(s: IndexSubject&) {
     yaml.append("  \"sibling.test:8080\":\n");
     yaml.append("    paths:\n      \"/\":\n        file.dir: /tmp\n");
 
-    var cfg = standalone::Config {};
+    var cfg = standalone::Config {
+    };
     let res = standalone::parse_config("saul.conf", yaml, cfg);
     assert(res.ok);
     assert(cfg.actions.len == 2);
@@ -227,7 +228,11 @@ fn request_child(s: IndexSubject&, is_dir: bool, has_slash: bool, is_head: bool)
     if !is_dir {
         s.last_outcome = 5;
         s.last_served = 0;
-        s.last_probes = if s.fault == FAULT_PROBE_ON_REGULAR_FILE { 1 } else { 0 };
+        s.last_probes = if s.fault == FAULT_PROBE_ON_REGULAR_FILE {
+            1
+        } else {
+            0
+        };
         s.last_head = is_head;
         return true;
     }
@@ -268,7 +273,11 @@ fn snapshot(s: IndexSubject&, accepted: bool) -> u8[>..] {
     out.append(str(",\"c_c0\":", list_slot(s.child_list, 0)));
     out.append(str(",\"c_c1\":", list_slot(s.child_list, 1)));
     out.append(",\"c_dirlist\":");
-    out.append(if s.child_dirlist { "true" } else { "false" });
+    out.append(if s.child_dirlist {
+        "true"
+    } else {
+        "false"
+    });
     out.append(str(",\"s_len\":", s.sibling_list.entries.len));
     out.append(str(",\"s_c0\":", list_slot(s.sibling_list, 0)));
     out.append(str(",\"s_c1\":", list_slot(s.sibling_list, 1)));
@@ -279,7 +288,11 @@ fn snapshot(s: IndexSubject&, accepted: bool) -> u8[>..] {
     out.append(str(",\"last_served\":", s.last_served));
     out.append(str(",\"last_probes\":", s.last_probes));
     out.append(",\"last_head\":");
-    out.append(if s.last_head { "true" } else { "false" });
+    out.append(if s.last_head {
+        "true"
+    } else {
+        "false"
+    });
     out.append("}}");
     return out;
 }
