@@ -1,16 +1,26 @@
 #ifndef SILLY_FILES_STATIC_H
 #define SILLY_FILES_STATIC_H
 
-static int files_gzip_fresh(const struct files_slot *original, const struct files_slot *gzip) {
-    if (gzip->modified_seconds > original->modified_seconds) {
+enum {
+    FILES_SIDECAR_GZIP = 1,
+    FILES_SIDECAR_ZSTD = 2,
+    FILES_SIDECAR_BROTLI = 4,
+    FILES_SIDECAR_ALL = 7
+};
+
+enum { FILES_ENC_IDENTITY = 0, FILES_ENC_GZIP = 1, FILES_ENC_ZSTD = 2, FILES_ENC_BROTLI = 3 };
+
+static int files_sidecar_fresh(
+    const struct files_slot *original, const struct files_slot *sidecar) {
+    if (sidecar->modified_seconds > original->modified_seconds) {
         return 1;
     }
-    uint64_t seconds = (uint64_t)original->modified_seconds - (uint64_t)gzip->modified_seconds;
+    uint64_t seconds = (uint64_t)original->modified_seconds - (uint64_t)sidecar->modified_seconds;
     if (seconds > 86401) {
         return 0;
     }
-    int64_t lag =
-        (int64_t)seconds * 1000000000 + original->modified_nanoseconds - gzip->modified_nanoseconds;
+    int64_t lag = (int64_t)seconds * 1000000000 + original->modified_nanoseconds -
+                  sidecar->modified_nanoseconds;
     return lag <= 0 || (original->freshness_ms > 0 && lag < original->freshness_ms * 1000000);
 }
 
@@ -26,33 +36,61 @@ static int files_open_job(int root, struct files_slot *slot, int64_t *size, int 
     }
     int original = files_walk(copy, slot->path, size, error, slot);
     size_t length = strlen(slot->path);
-    if (original < 0 || slot->directory || length > FILES_PATH - 3) {
+    if (original < 0 || slot->directory) {
         files_close(root);
         return original;
     }
+
+    static const struct {
+        int flag;
+        const char *suffix;
+        size_t suffix_len;
+        int code;
+    } probes[4] = {
+        { FILES_SIDECAR_BROTLI, ".br", 3, FILES_ENC_BROTLI },
+        { FILES_SIDECAR_ZSTD, ".zst", 4, FILES_ENC_ZSTD },
+        { FILES_SIDECAR_ZSTD, ".zstd", 5, FILES_ENC_ZSTD },
+        { FILES_SIDECAR_GZIP, ".gz", 3, FILES_ENC_GZIP },
+    };
+
     char path[FILES_PATH + 1];
-    memcpy(path, slot->path, length);
-    memcpy(path + length, ".gz", 4);
-    struct files_slot candidate = { 0 };
-    int64_t candidate_size = 0;
-    int candidate_error = 0;
-    int fd = files_walk(root, path, &candidate_size, &candidate_error, &candidate);
-    if (fd < 0) {
-        return original;
+    for (int i = 0; i < 4; ++i) {
+        if ((slot->want_gzip & probes[i].flag) == 0) {
+            continue;
+        }
+        if (length > FILES_PATH - probes[i].suffix_len) {
+            continue;
+        }
+        int probe_root = fcntl(root, F_DUPFD_CLOEXEC, 0);
+        if (probe_root < 0) {
+            break;
+        }
+        memcpy(path, slot->path, length);
+        memcpy(path + length, probes[i].suffix, probes[i].suffix_len + 1);
+        struct files_slot candidate = { 0 };
+        int64_t candidate_size = 0;
+        int candidate_error = 0;
+        int fd = files_walk(probe_root, path, &candidate_size, &candidate_error, &candidate);
+        if (fd < 0) {
+            continue;
+        }
+        if (!files_sidecar_fresh(slot, &candidate)) {
+            files_close(fd);
+            continue;
+        }
+        files_close(original);
+        files_close(root);
+        slot->modified_seconds = candidate.modified_seconds;
+        slot->modified_nanoseconds = candidate.modified_nanoseconds;
+        slot->device = candidate.device;
+        slot->inode = candidate.inode;
+        slot->observed_seconds = candidate.observed_seconds;
+        slot->compressed = probes[i].code;
+        *size = candidate_size;
+        return fd;
     }
-    if (!files_gzip_fresh(slot, &candidate)) {
-        files_close(fd);
-        return original;
-    }
-    files_close(original);
-    slot->modified_seconds = candidate.modified_seconds;
-    slot->modified_nanoseconds = candidate.modified_nanoseconds;
-    slot->device = candidate.device;
-    slot->inode = candidate.inode;
-    slot->observed_seconds = candidate.observed_seconds;
-    slot->compressed = 1;
-    *size = candidate_size;
-    return fd;
+    files_close(root);
+    return original;
 }
 
 static int files_list_job(int fd, struct files_slot *slot) {

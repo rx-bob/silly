@@ -274,6 +274,7 @@ struct ActionConfig {
     prom_max_routes: i64 = 64,
     mime_map_id: i64 = -1,
     index_list_id: i64 = -1,
+    send_compressed: bool = true,
 }
 
 root struct Settings {
@@ -309,4 +310,5 @@ root struct Settings {
     index_list: silly::IndexList = silly::IndexList {
     },
     extensions: silly::StaticExtension[>..] = [],
+    send_compressed: bool = true,
 }

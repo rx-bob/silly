@@ -7,6 +7,7 @@ import src.files.core.file_types;
 import src.files.mime.mime_lookup;
 import src.files.mime.mime_types;
 import src.files.static.static_file_ranges;
+import src.files.static.static_sidecars;
 import src.files.transfer.file_response;
 import src.files.transfer.file_transfer;
 import src.files.transfer.file_transfer_types;
@@ -22,6 +23,9 @@ struct StaticFileOptions {
     poll_interval_ms: i64 = 1,
     has_mime_map: bool = false,
     mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP,
+    sidecar_policy: SidecarPolicy = SidecarPolicy.Inherit,
+    content_encoding: SidecarEncoding = SidecarEncoding.Identity,
+    vary_accept_encoding: bool = false,
 }
 
 fn static_file_response<A>(ctx: Context<A, FileTransfer> & , file: OwnedFile&, path: u8[:],
@@ -66,6 +70,9 @@ fn static_file_response<A>(ctx: Context<A, FileTransfer> & , file: OwnedFile&, p
         sink.state.ranges_max = options.ranges_max;
         sink.state.mime_compressible = lookup.attributes.is_compressible;
         sink.state.mime_priority = lookup.attributes.priority;
+        if options.content_encoding != SidecarEncoding.Identity {
+            sink.state.content_encoding.append(sidecar_header_value(options.content_encoding));
+        }
         sink.state.content_type.append(mime);
         if charset.len != 0 {
             sink.state.content_type.append(str("; charset=", charset));

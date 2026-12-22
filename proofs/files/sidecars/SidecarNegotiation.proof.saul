@@ -1,0 +1,155 @@
+require "LAWS"
+
+implement SidecarNegotiation
+  def init() : StepResult(SidecarNegotiation)
+    StepResult.accepted(SidecarNegotiation.new(
+      g_enabled: true,
+      c_enabled: true,
+      s_enabled: true,
+      mime_compressible: true,
+      fs_br: 0,
+      fs_zst: 0,
+      fs_zstd: 0,
+      fs_gz: 0,
+      last_status: 200,
+      last_encoding: 0,
+      last_source: 0,
+      last_probes: 0,
+      last_vary: false,
+      last_etag_enc: 0
+    ))
+  end
+
+  on set_global_enabled(enabled: Bool) do
+    self.with(g_enabled: enabled, c_enabled: enabled, s_enabled: enabled)
+  end
+
+  on set_child_enabled(enabled: Bool) do
+    self.with(c_enabled: enabled)
+  end
+
+  on set_mime_compressible(compressible: Bool) do
+    self.with(mime_compressible: compressible)
+  end
+
+  on set_sidecars(br: Nat, zst: Nat, zstd: Nat, gz: Nat) do
+    guard br <= 3 and zst <= 3 and zstd <= 3 and gz <= 3, :invalid_fs_state
+    self.with(fs_br: br, fs_zst: zst, fs_zstd: zstd, fs_gz: gz)
+  end
+
+  on request_child(ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool, inm_enc: Nat, is_range: Bool, if_range_enc: Nat) do
+    if self.c_enabled and self.mime_compressible and ae_br and self.fs_br == 1
+      if inm_enc == 4
+        self.with(last_status: 304, last_encoding: 3, last_source: 4, last_probes: 1, last_vary: true, last_etag_enc: 3)
+      else
+        if is_range and (if_range_enc == 0 or if_range_enc == 4)
+          self.with(last_status: 206, last_encoding: 3, last_source: 4, last_probes: 1, last_vary: true, last_etag_enc: 3)
+        else
+          self.with(last_status: 200, last_encoding: 3, last_source: 4, last_probes: 1, last_vary: true, last_etag_enc: 3)
+        end
+      end
+    else
+      if self.c_enabled and self.mime_compressible and ae_zstd and self.fs_zst == 1
+        if inm_enc == 3
+          self.with(last_status: 304, last_encoding: 2, last_source: 2, last_probes: 2, last_vary: true, last_etag_enc: 2)
+        else
+          if is_range and (if_range_enc == 0 or if_range_enc == 3)
+            self.with(last_status: 206, last_encoding: 2, last_source: 2, last_probes: 2, last_vary: true, last_etag_enc: 2)
+          else
+            self.with(last_status: 200, last_encoding: 2, last_source: 2, last_probes: 2, last_vary: true, last_etag_enc: 2)
+          end
+        end
+      else
+        if self.c_enabled and self.mime_compressible and ae_zstd and self.fs_zstd == 1
+          if inm_enc == 3
+            self.with(last_status: 304, last_encoding: 2, last_source: 3, last_probes: 3, last_vary: true, last_etag_enc: 2)
+          else
+            if is_range and (if_range_enc == 0 or if_range_enc == 3)
+              self.with(last_status: 206, last_encoding: 2, last_source: 3, last_probes: 3, last_vary: true, last_etag_enc: 2)
+            else
+              self.with(last_status: 200, last_encoding: 2, last_source: 3, last_probes: 3, last_vary: true, last_etag_enc: 2)
+            end
+          end
+        else
+          if self.c_enabled and self.mime_compressible and ae_gz and self.fs_gz == 1
+            if inm_enc == 2
+              self.with(last_status: 304, last_encoding: 1, last_source: 1, last_probes: 4, last_vary: true, last_etag_enc: 1)
+            else
+              if is_range and (if_range_enc == 0 or if_range_enc == 2)
+                self.with(last_status: 206, last_encoding: 1, last_source: 1, last_probes: 4, last_vary: true, last_etag_enc: 1)
+              else
+                self.with(last_status: 200, last_encoding: 1, last_source: 1, last_probes: 4, last_vary: true, last_etag_enc: 1)
+              end
+            end
+          else
+            if inm_enc == 1
+              self.with(last_status: 304, last_encoding: 0, last_source: 0, last_probes: 0, last_vary: false, last_etag_enc: 0)
+            else
+              if is_range and (if_range_enc == 0 or if_range_enc == 1)
+                self.with(last_status: 206, last_encoding: 0, last_source: 0, last_probes: 0, last_vary: false, last_etag_enc: 0)
+              else
+                self.with(last_status: 200, last_encoding: 0, last_source: 0, last_probes: 0, last_vary: false, last_etag_enc: 0)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  on request_sibling(ae_br: Bool, ae_zstd: Bool, ae_gz: Bool) do
+    if not self.s_enabled or not self.mime_compressible
+      self.with(last_status: 200, last_encoding: 0, last_source: 0, last_probes: 0, last_vary: false, last_etag_enc: 0)
+    else
+      if not ae_br and not ae_zstd and not ae_gz
+        self.with(last_status: 200, last_encoding: 0, last_source: 0, last_probes: 0, last_vary: true, last_etag_enc: 0)
+      else
+        if ae_br and self.fs_br == 1
+          self.with(last_status: 200, last_encoding: 3, last_source: 4, last_probes: 1, last_vary: true, last_etag_enc: 3)
+        else
+          if ae_zstd and self.fs_zst == 1
+            self.with(last_status: 200, last_encoding: 2, last_source: 2, last_probes: 2, last_vary: true, last_etag_enc: 2)
+          else
+            if ae_zstd and self.fs_zstd == 1
+              self.with(last_status: 200, last_encoding: 2, last_source: 3, last_probes: 3, last_vary: true, last_etag_enc: 2)
+            else
+              if ae_gz and self.fs_gz == 1
+                self.with(last_status: 200, last_encoding: 1, last_source: 1, last_probes: 4, last_vary: true, last_etag_enc: 1)
+              else
+                self.with(last_status: 200, last_encoding: 0, last_source: 0, last_probes: 4, last_vary: true, last_etag_enc: 0)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :state_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when SidecarNegotiationAction.set_global_enabled(enabled) then qed
+    when SidecarNegotiationAction.set_child_enabled(enabled) then qed
+    when SidecarNegotiationAction.set_mime_compressible(compressible) then qed
+    when SidecarNegotiationAction.set_sidecars(br, zst, zstd, gz) then qed
+    when SidecarNegotiationAction.request_child(ae_br, ae_zstd, ae_gz, ae_identity, inm_enc, is_range, if_range_enc) then qed
+    when SidecarNegotiationAction.request_sibling(ae_br, ae_zstd, ae_gz) then qed
+    end
+  end
+end
+
+proof :disabled_zero_probes do |s, ae_br, ae_zstd, ae_gz, ae_identity| qed end
+
+proof :non_compressible_mime_zero_probes do |s, ae_br, ae_zstd, ae_gz, ae_identity| qed end
+
+proof :no_accepted_encoding_zero_probes do |s, ae_identity| qed end
+
+proof :preference_order_br_zstd_gz do |s| qed end
+
+proof :stale_or_nonregular_sidecars_never_served do |s, ae_br, ae_zstd, ae_gz, ae_identity| qed end
+
+proof :etag_encoding_specificity_and_inm do |s, ae_br, ae_zstd, ae_gz, inm_enc, is_range, if_range_enc| qed end
+
+proof :child_override_isolates_sibling_and_global do |s, enabled| qed end

@@ -83,6 +83,8 @@ struct PrefixIndexProbe {
     gzip_freshness_ms: i64 = 0,
     dir_path: u8[..4096] = [],
     index_list: CompiledIndexList = EMPTY_COMPILED_INDEX_LIST,
+    sidecar_mask: u8 = 0,
+    index_compressible_mask: u64 = 0,
 }
 
 struct StreamStart<S> {

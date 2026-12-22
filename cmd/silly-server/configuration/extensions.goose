@@ -152,6 +152,7 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
     if parent.index_customized {
         out.index_list = silly::index_list_clone(parent.index_list);
     }
+    out.send_compressed = parent.send_compressed;
 }
 
 fn sort_extensions(entries: silly::StaticExtension[>..]&) {

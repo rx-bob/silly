@@ -14,6 +14,7 @@ import src.files.static.static_file_response;
 import src.files.static.static_files;
 import src.files.static.static_files_types;
 import src.files.static.static_lookup;
+import src.files.static.static_sidecars;
 import src.files.transfer.file_transfer;
 
 fn static_file_step(state: StaticTransfer&, event: StreamEvent, out: ChunkWriter&) -> StreamStep {
@@ -100,7 +101,8 @@ fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEve
 
 fn start_static_regular_file<V, M>(state: StaticTransfer&, event: StreamEvent,
     out: ChunkWriter&, info: StaticFileInfo) -> StreamStep {
-        if !info.gzip && !state.identity_allowed {
+        let compressed = info.encoding != SidecarEncoding.Identity;
+        if !compressed && !state.identity_allowed {
             return static_reject(state, 406);
         }
         let metadata = out.metadata;
@@ -109,13 +111,14 @@ fn start_static_regular_file<V, M>(state: StaticTransfer&, event: StreamEvent,
                 reason: StreamError.InvalidStep
             };
         }
-        metadata.vary_accept_encoding = true;
-        metadata.suppress_content_encoding = true;
-        if info.gzip {
-            state.transfer.content_encoding.append("gzip");
-        }
         state.transfer.content_type.clear();
         M(state);
+        metadata.vary_accept_encoding = sidecar_policy_mask(state.mount.sidecar_policy, state.mount.gzip) != 0
+            && state.transfer.mime_compressible;
+        metadata.suppress_content_encoding = true;
+        if compressed {
+            state.transfer.content_encoding.append(sidecar_header_value(info.encoding));
+        }
         if state.transfer.content_type.len >= 5 && state.transfer.content_type[..5] == "text/" &&
             find(state.transfer.content_type, ";") < 0 {
                 state.transfer.content_type.append("; charset=utf-8");
@@ -139,10 +142,17 @@ fn advance_static_index_probe(state: StaticTransfer&) -> StreamStep {
         }
         state.path.clear();
         state.path.append(cand);
+        let cand_mask = sidecar_mask_for_path(
+            state.sidecar_mask,
+            state.path,
+            false,
+            EMPTY_COMPILED_MIME_MAP,
+        );
         let opened = open_static_file(state.mount.executor, state.mount.root, static_relative_path(state.path),
             StaticLookupOptions {
-                gzip: state.gzip_allowed,
-                freshness_ms: state.mount.gzip_freshness_ms
+                gzip: false,
+                freshness_ms: state.mount.gzip_freshness_ms,
+                sidecar_mask: cand_mask,
             });
         if opened.ok {
             state.transfer.file = opened.file;
@@ -163,10 +173,17 @@ fn advance_static_index_probe(state: StaticTransfer&) -> StreamStep {
 }
 
 fn retry_static_index_probe(state: StaticTransfer&) -> StreamStep {
+    let cand_mask = sidecar_mask_for_path(
+        state.sidecar_mask,
+        state.path,
+        false,
+        EMPTY_COMPILED_MIME_MAP,
+    );
     let opened = open_static_file(state.mount.executor, state.mount.root, static_relative_path(state.path),
         StaticLookupOptions {
-            gzip: state.gzip_allowed,
-            freshness_ms: state.mount.gzip_freshness_ms
+            gzip: false,
+            freshness_ms: state.mount.gzip_freshness_ms,
+            sidecar_mask: cand_mask,
         });
     if opened.ok {
         state.transfer.file = opened.file;
@@ -227,10 +244,17 @@ fn apply_static_policy<P>(state: StaticTransfer&, kind: StaticLookupKind, error:
 }
 
 fn retry_static_lookup(state: StaticTransfer&) -> StreamStep {
+    let retry_mask = sidecar_mask_for_path(
+        state.sidecar_mask,
+        state.path,
+        false,
+        EMPTY_COMPILED_MIME_MAP,
+    );
     let opened = open_static_file(state.mount.executor, state.mount.root, static_relative_path(state.path),
         StaticLookupOptions {
-            gzip: state.gzip_allowed,
-            freshness_ms: state.mount.gzip_freshness_ms
+            gzip: false,
+            freshness_ms: state.mount.gzip_freshness_ms,
+            sidecar_mask: retry_mask,
         });
     if !opened.ok {
         if static_file_retryable(opened.error) {

@@ -18,6 +18,8 @@ def expected_directives():
         "file.mime.removetypes",
         "file.mime.setdefaulttype",
         "file.mime.settypes",
+        "file.send-compressed",
+        "file.send-gzip",
         "header.add",
         "header.append",
         "header.merge",

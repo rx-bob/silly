@@ -517,7 +517,7 @@ int64_t silly_files_open(int64_t epoch, int32_t root, files_bytes path) {
 
 int64_t silly_files_static_open(
     int64_t epoch, int32_t root, files_bytes path, int32_t gzip, int64_t freshness) {
-    if (gzip < 0 || gzip > 1 || freshness < 0 || freshness > 86400000) {
+    if (gzip < 0 || gzip > 7 || freshness < 0 || freshness > 86400000) {
         return -EINVAL;
     }
     return files_admit(epoch, root, path, 1, gzip, freshness);
@@ -772,7 +772,11 @@ int64_t silly_files_static_info(int64_t epoch, int64_t token) {
     if (result == 0) {
         if (slot->directory) {
             result = 2;
-        } else if (slot->compressed) {
+        } else if (slot->compressed == FILES_ENC_BROTLI) {
+            result = 5;
+        } else if (slot->compressed == FILES_ENC_ZSTD) {
+            result = 4;
+        } else if (slot->compressed == FILES_ENC_GZIP) {
             result = 3;
         } else {
             result = 1;

@@ -117,3 +117,36 @@ fn read_on_off_flag(doc: YamlDocument&, id: i64, name: const u8[:], error_msg: c
         }
         return compile_error(result, doc, node, error_msg);
     }
+
+fn read_send_compressed_directives(doc: YamlDocument&, id: i64, settings: Settings&,
+    result: ConfigResult&) -> bool {
+        var edge = doc.nodes[id].first;
+        while edge >= 0 {
+            let item = doc.edges[edge];
+            let k = yaml_text(doc, item.key);
+            if k == "file.send-compressed" || k == "file.send-gzip" {
+                let is_gzip = k == "file.send-gzip";
+                let err_msg = if is_gzip {
+                    "file.send-gzip requires ON or OFF"
+                } else {
+                    "file.send-compressed requires ON or OFF"
+                };
+                if !is_scalar(doc, item.value) {
+                    return compile_error(result, doc, item.value, err_msg);
+                }
+                let value = yaml_text(doc, item.value);
+                if silly::header_name_equal(value, "ON") {
+                    settings.send_compressed = true;
+                } else if silly::header_name_equal(value, "OFF") {
+                    settings.send_compressed = false;
+                } else if !is_gzip && silly::header_name_equal(value, "gunzip") {
+                    return compile_error(result, doc, item.value,
+                        "file.send-compressed gunzip mode is not supported yet; requires ON or OFF");
+                } else {
+                    return compile_error(result, doc, item.value, err_msg);
+                }
+            }
+            edge = item.next;
+        }
+        return true;
+    }

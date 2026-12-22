@@ -204,8 +204,10 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
         if !read_extensions(doc, handler, settings) {
             return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
         }
-        if !read_mime_directives(doc, id, settings, result) || !read_index_directive(doc, id, settings, result) {
-            return false;
+        if !read_mime_directives(doc, id, settings, result)
+            || !read_index_directive(doc, id, settings, result)
+            || !read_send_compressed_directives(doc, id, settings, result) {
+                return false;
         }
         return true;
     }
@@ -243,6 +245,7 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
         expect: settings.expect,
         forward_close_connection: settings.forward_close_connection,
         directory_policy: settings.listing,
+        send_compressed: settings.send_compressed,
     };
     let root = member(doc, id, "file.dir");
     if !read_resource(doc, root, action.root_path) {
