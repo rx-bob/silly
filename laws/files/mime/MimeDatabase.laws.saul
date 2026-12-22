@@ -1,0 +1,105 @@
+# MimeDatabase formal state machine: scoped MIME type inheritance (Global, Child, Sibling),
+# settypes replacement, removetypes deletion & sibling isolation, addtypes metadata override,
+# setdefaulttype fallback isolation, case-insensitive lookup with fallback, and input validation.
+machine MimeDatabase
+  # Global scope
+  field g_s0_media: Nat
+  field g_s0_comp: Bool
+  field g_s0_pri: Nat
+  field g_s1_media: Nat
+  field g_s1_comp: Bool
+  field g_s1_pri: Nat
+  field g_def_media: Nat
+  field g_def_comp: Bool
+  field g_def_pri: Nat
+
+  # Child scope (Host / Path)
+  field c_s0_media: Nat
+  field c_s0_comp: Bool
+  field c_s0_pri: Nat
+  field c_s1_media: Nat
+  field c_s1_comp: Bool
+  field c_s1_pri: Nat
+  field c_def_media: Nat
+  field c_def_comp: Bool
+  field c_def_pri: Nat
+
+  # Sibling scope
+  field s_s0_media: Nat
+  field s_s0_comp: Bool
+  field s_s0_pri: Nat
+  field s_s1_media: Nat
+  field s_s1_comp: Bool
+  field s_s1_pri: Nat
+  field s_def_media: Nat
+  field s_def_comp: Bool
+  field s_def_pri: Nat
+
+  # Last lookup observation
+  field last_matched: Bool
+  field last_media: Nat
+  field last_comp: Bool
+  field last_pri: Nat
+
+  init()
+  action global_add(slot: Nat, media: Nat, comp: Bool, pri: Nat)
+  action child_add(slot: Nat, media: Nat, comp: Bool, pri: Nat)
+  action child_remove(slot: Nat)
+  action child_settypes(slot: Nat, media: Nat, comp: Bool, pri: Nat)
+  action child_setdefault(media: Nat, comp: Bool, pri: Nat)
+  action lookup_child(slot: Nat, upper: Bool)
+  action lookup_sibling(slot: Nat)
+
+  invariant :default_type_always_nonzero do |s: MimeDatabase|
+    not (s.g_def_media == 0 or s.c_def_media == 0 or s.s_def_media == 0)
+  end
+
+  law :settypes_replaces_inherited_map do |s: MimeDatabase, slot: Nat, media: Nat, comp: Bool, pri: Nat|
+    case s.child_settypes(slot, media, comp, pri)
+    when StepResult.accepted(n) then ((slot == 0 and n.c_s0_media == media and n.c_s0_comp == comp and n.c_s0_pri == pri and n.c_s1_media == 0) or (slot == 1 and n.c_s1_media == media and n.c_s1_comp == comp and n.c_s1_pri == pri and n.c_s0_media == 0))
+    when StepResult.rejected(_) then slot > 1 or media == 0
+    end
+  end
+
+  law :removetypes_deletes_and_isolates_sibling do |s: MimeDatabase, slot: Nat|
+    case s.child_remove(slot)
+    when StepResult.accepted(n) then (n.s_s0_media == s.s_s0_media and n.s_s1_media == s.s_s1_media and ((slot == 0 and n.c_s0_media == 0) or (slot == 1 and n.c_s1_media == 0)))
+    when StepResult.rejected(_) then slot > 1
+    end
+  end
+
+  law :addtypes_overrides_metadata_and_isolates do |s: MimeDatabase, slot: Nat, media: Nat, comp: Bool, pri: Nat|
+    case s.child_add(slot, media, comp, pri)
+    when StepResult.accepted(n) then (n.g_s0_media == s.g_s0_media and n.g_s1_media == s.g_s1_media and n.s_s0_media == s.s_s0_media and n.s_s1_media == s.s_s1_media and ((slot == 0 and n.c_s0_media == media and n.c_s0_comp == comp and n.c_s0_pri == pri) or (slot == 1 and n.c_s1_media == media and n.c_s1_comp == comp and n.c_s1_pri == pri)))
+    when StepResult.rejected(_) then slot > 1 or media == 0
+    end
+  end
+
+  law :setdefaulttype_updates_fallback_only do |s: MimeDatabase, media: Nat, comp: Bool, pri: Nat|
+    case s.child_setdefault(media, comp, pri)
+    when StepResult.accepted(n) then (n.c_def_media == media and n.c_def_comp == comp and n.c_def_pri == pri and n.c_s0_media == s.c_s0_media and n.c_s1_media == s.c_s1_media and n.g_def_media == s.g_def_media and n.s_def_media == s.s_def_media)
+    when StepResult.rejected(_) then media == 0
+    end
+  end
+
+  law :lookup_case_insensitive_and_fallback do |s: MimeDatabase, slot: Nat, upper: Bool|
+    case s.lookup_child(slot, upper)
+    when StepResult.accepted(n) then ((slot == 0 and s.c_s0_media > 0 and n.last_matched and n.last_media == s.c_s0_media and n.last_comp == s.c_s0_comp and n.last_pri == s.c_s0_pri) or (slot == 0 and s.c_s0_media == 0 and not n.last_matched and n.last_media == s.c_def_media and n.last_comp == s.c_def_comp and n.last_pri == s.c_def_pri) or (slot == 1 and s.c_s1_media > 0 and n.last_matched and n.last_media == s.c_s1_media and n.last_comp == s.c_s1_comp and n.last_pri == s.c_s1_pri) or (slot == 1 and s.c_s1_media == 0 and not n.last_matched and n.last_media == s.c_def_media and n.last_comp == s.c_def_comp and n.last_pri == s.c_def_pri))
+    when StepResult.rejected(_) then slot > 1
+    end
+  end
+
+  law :sibling_lookup_isolated do |s: MimeDatabase, slot: Nat|
+    case s.lookup_sibling(slot)
+    when StepResult.accepted(n) then ((slot == 0 and s.s_s0_media > 0 and n.last_matched and n.last_media == s.s_s0_media) or (slot == 0 and s.s_s0_media == 0 and not n.last_matched and n.last_media == s.s_def_media) or (slot == 1 and s.s_s1_media > 0 and n.last_matched and n.last_media == s.s_s1_media) or (slot == 1 and s.s_s1_media == 0 and not n.last_matched and n.last_media == s.s_def_media))
+    when StepResult.rejected(_) then slot > 1
+    end
+  end
+
+  law :reject_invalid_inputs do |s: MimeDatabase, slot: Nat, media: Nat, comp: Bool, pri: Nat|
+    case s.child_add(slot, media, comp, pri)
+    when StepResult.accepted(_) then slot <= 1 and media >= 1
+    when StepResult.rejected(_) then slot > 1 or media == 0
+    end
+  end
+end

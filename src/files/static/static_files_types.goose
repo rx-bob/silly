@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.files.core.file_types;
+import src.files.mime.mime_types;
 import src.files.transfer.file_transfer_types;
 
 enum DirectoryPolicy {
@@ -51,6 +52,7 @@ struct FileMount {
     pending_bytes_max: i64 = 4096,
     ranges: bool = true,
     ranges_max: i64 = 16,
+    mime_map_id: i64 = -1,
 }
 struct StaticLookupEvent {
     kind: StaticLookupKind,

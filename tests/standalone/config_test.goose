@@ -5,6 +5,7 @@ import silly from "../..";
 
 import std;
 
+import .mime.mime_config_test;
 import cli.config;
 import cli.configuration.types;
 import cli.configuration.unix_listener;
@@ -15,6 +16,7 @@ fn::main() {
     check_max_connections();
     check_listen_forms();
     check_proxy_protocol();
+    check_mime_directives();
     check_unix_forms();
     check_unix_validation();
     check_layered();
@@ -380,14 +382,14 @@ fn check_unix_validation() {
         "port: x, permission: -1", "port: x, permission: +7", "port: x, permission: 680",
         "port: x, permission: '600a'", "port: x, permission: 1000", "port: x, permission: []",
         "port: \"x\\u0000y\""] {
-        var config = standalone::Config {
-        };
-        let input = str("listen: {type: unix, ", fields, "}", suffix);
-        let result = standalone::parse_config("site.conf", input, config);
-        assert(!result.ok);
-        assert(result.line == 1);
-        assert(!config.has_listener);
-    }
+            var config = standalone::Config {
+            };
+            let input = str("listen: {type: unix, ", fields, "}", suffix);
+            let result = standalone::parse_config("site.conf", input, config);
+            assert(!result.ok);
+            assert(result.line == 1);
+            assert(!config.has_listener);
+        }
     for value in["{type: pipe, port: x}", "{type: [], port: 1}", "{type: tcp, port: 8080, permission: 660}"] {
         var config = standalone::Config {
         };
@@ -395,13 +397,13 @@ fn check_unix_validation() {
     }
     for value in["{type: unix, port: y}", "{type: unix, port: x, permission: 000}", "{type: unix, port: x, owner: me}",
         "{type: unix, port: x, ssl: {certificate-file: cert, key-file: key}}", "8080"] {
-        var config = standalone::Config {
-        };
-        let input = str("listen: {type: unix, port: x}\nhosts: {one.test: {listen: ", value,
-            ", paths: {/: {file.dir: public}}}}");
-        assert(!standalone::parse_config("site.conf", input, config).ok);
-        assert(config.unix_path.len == 0);
-    }
+            var config = standalone::Config {
+            };
+            let input = str("listen: {type: unix, port: x}\nhosts: {one.test: {listen: ", value,
+                ", paths: {/: {file.dir: public}}}}");
+            assert(!standalone::parse_config("site.conf", input, config).ok);
+            assert(config.unix_path.len == 0);
+        }
 }
 
 fn check_process_policy() {
@@ -424,12 +426,12 @@ fn check_process_policy() {
     for invalid in["pid-file: ''", "crash-handler: {}", "crash-handler: ''",
         "crash-handler.wait-pipe-close: yes", "crash-handler.wait-pipe-close: []",
         "pid-file: \"bad\\0path\""] {
-        var invalid_config = standalone::Config {
-        };
-        let result = standalone::parse_config("site.conf", str(base, invalid, "\n"), invalid_config);
-        assert(!result.ok);
-        assert(result.line == 3);
-    }
+            var invalid_config = standalone::Config {
+            };
+            let result = standalone::parse_config("site.conf", str(base, invalid, "\n"), invalid_config);
+            assert(!result.ok);
+            assert(result.line == 3);
+        }
     let nested = "listen: 8080\nhosts: {localhost: {pid-file: worker.pid, paths: {/: {file.dir: public}}}}";
     assert(!standalone::parse_config("site.conf", nested, config).ok);
     let include = str("/tmp/silly-crash-policy-", time_ns());

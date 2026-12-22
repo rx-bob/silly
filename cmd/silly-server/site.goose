@@ -8,6 +8,8 @@ import client.backend_pool;
 import client.http2_policy;
 import client.request;
 import client.types;
+import configuration.types;
+import silly.src.files.static.static_extensions;
 
 type Route = i64;
 
@@ -81,3 +83,37 @@ fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route
 fn site_lifecycle(app: SiteApp&, event: silly::Lifecycle<Route>) -> silly::HookResult {
     return silly::HookResult.Ok;
 }
+
+fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: const CompiledMimeSpan[:],
+    mime_entries: const silly::MimeEntry[:], state: silly::StaticTransfer&) {
+        if state.mount.extension_count > 0 {
+            let start = state.mount.extension_start;
+            let exts = extensions[start..start + state.mount.extension_count];
+            let matched = silly::lookup_static_extension(exts, state.path);
+            if matched >= 0 {
+                let media = exts[matched].media;
+                let attrs = silly::default_mime_attributes(media);
+                state.transfer.content_type.append(media);
+                state.transfer.mime_compressible = attrs.is_compressible;
+                state.transfer.mime_priority = attrs.priority;
+                return;
+            }
+        }
+        if state.mount.mime_map_id >= 0 {
+            let span = mime_maps[state.mount.mime_map_id];
+            let compiled = silly::CompiledMimeMap {
+                entries: mime_entries[span.entry_start..span.entry_start + span.entry_count],
+                default_type: span.default_type[..],
+                default_attributes: span.default_attributes,
+            };
+            let resolved = silly::mime_lookup_path(compiled, state.path);
+            state.transfer.content_type.append(resolved.media_type);
+            state.transfer.mime_compressible = resolved.attributes.is_compressible;
+            state.transfer.mime_priority = resolved.attributes.priority;
+        } else {
+            let resolved = silly::mime_lookup_default_path(state.path);
+            state.transfer.content_type.append(resolved.media_type);
+            state.transfer.mime_compressible = resolved.attributes.is_compressible;
+            state.transfer.mime_priority = resolved.attributes.priority;
+        }
+    }

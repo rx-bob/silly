@@ -13,6 +13,9 @@ const CONFIG_EXTENSION_SCOPE_MAX = 128;
 const CONFIG_MATERIALIZED_RULES_MAX = 65536;
 const CONFIG_HEADER_REWRITES_MAX = 4096;
 const CONFIG_HEADER_REWRITE_BYTES_MAX = 65536;
+const CONFIG_MIME_MAPS_MAX = 256;
+const CONFIG_MIME_ENTRIES_PER_MAP_MAX = 512;
+const CONFIG_MIME_ENTRIES_TOTAL_MAX = 16384;
 
 const UNIX_PATH_STORAGE = 255;
 const ACCOUNT_NAME_BYTES_MAX = 255;
@@ -221,6 +224,14 @@ struct TlsCaSpan {
     len: i64 = 0,
 }
 
+struct CompiledMimeSpan {
+    entry_start: i64 = 0,
+    entry_count: i64 = 0,
+    default_type: u8[..256] = [],
+    default_attributes: silly::MimeAttributes = silly::MimeAttributes {
+    },
+}
+
 struct ActionConfig {
     pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
@@ -254,9 +265,10 @@ struct ActionConfig {
     status_duration_stats: bool = false,
     prom_max_hosts: i64 = 32,
     prom_max_routes: i64 = 64,
+    mime_map_id: i64 = -1,
 }
 
-struct Settings {
+root struct Settings {
     has_listener: bool = false,
     listing: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
@@ -282,5 +294,8 @@ struct Settings {
     http3_ratio: i64 = 0,
     http3_ecn: bool = false,
     http3_max_concurrent_streams: i64 = 100,
+    mime_customized: bool = false,
+    mime_map: silly::MimeMap = silly::MimeMap {
+    },
     extensions: silly::StaticExtension[>..] = [],
 }

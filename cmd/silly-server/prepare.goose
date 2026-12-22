@@ -113,6 +113,8 @@ root struct PreparedSite {
     app: SiteApp = SiteApp {
     },
     extensions: silly::StaticExtension[>..] = [],
+    mime_maps: CompiledMimeSpan[>..] = [],
+    mime_entries: silly::MimeEntry[>..] = [],
 }
 
 struct PrepareResult {
@@ -204,15 +206,6 @@ fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::Serve
     return options;
 }
 
-fn configured_descriptor_budget(options: silly::ServerOptions, roots: i64, listeners: i64,
-    unix: bool, executor: silly::FileExecutorOptions, process: i64 = 0) -> DescriptorBudget {
-        if !server_options_valid_for_listeners(options, listeners) {
-            return DescriptorBudget {
-            };
-        }
-        return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process);
-    }
-
 fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: bool,
     inherited: i64 = 0) -> PrepareResult {
         let unix = config.listen_kind == ListenKind.Unix;
@@ -276,6 +269,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
         var mount = silly::FileMount {
             extension_start: action.extension_start,
             extension_count: action.extension_count,
+            mime_map_id: action.mime_map_id,
             root: opened.root,
             directory_policy: action.directory_policy,
         };
@@ -449,6 +443,8 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                 }
                 if result.ok {
                     prepared.extensions.append(config.extensions);
+                    prepared.mime_maps.append(config.mime_maps);
+                    prepared.mime_entries.append(config.mime_entries);
                 }
             }
         }

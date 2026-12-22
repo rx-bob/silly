@@ -418,6 +418,10 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | `proxy.header.add`, `proxy.header.append`, `proxy.header.merge`, `proxy.header.set`, `proxy.header.setifempty`, `proxy.header.unset`, `proxy.header.unsetunless`, `proxy.header.cookie.unset`, `proxy.header.cookie.unsetunless` | global, host, path | scalar or sequence (upstream request headers and case-sensitive cookie pairs) |
 | `file.dir` | path | directory path |
 | `file.dirlisting` | global, host, path | ON/OFF, default OFF |
+| `file.mime.addtypes` | global, host, path | MIME-to-extension map (scalar, sequence, or `{extensions, is_compressible, priority}`) |
+| `file.mime.removetypes` | global, host, path | sequence of extensions to remove |
+| `file.mime.settypes` | global, host, path | MIME-to-extension map replacing the inherited table (supports `{}`) |
+| `file.mime.setdefaulttype` | global, host, path | fallback media type string (default `application/octet-stream`) |
 | `file.custom-handler` | global, host, path | extension map |
 | `extension` | extension | suffix, list, or `default` |
 | `silly.file` | extension | media type |

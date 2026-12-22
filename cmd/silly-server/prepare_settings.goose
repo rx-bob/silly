@@ -4,6 +4,7 @@ import silly from "../..";
 import tls from "../../packages/tls";
 
 import configuration.types;
+import descriptor_budget;
 
 fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure: bool,
     tunnel_enabled: bool = false, tunnel_io_timeout_ms: i64 = 30000) {
@@ -59,3 +60,12 @@ fn standalone_ticket_policy(config: Config&) -> silly_tls::Policy {
         max_tickets: config.max_tickets
     };
 }
+
+fn configured_descriptor_budget(options: silly::ServerOptions, roots: i64, listeners: i64,
+    unix: bool, executor: silly::FileExecutorOptions, process: i64 = 0) -> DescriptorBudget {
+        if !server_options_valid_for_listeners(options, listeners) {
+            return DescriptorBudget {
+            };
+        }
+        return descriptor_budget(roots, options.connections_max, listeners, unix, executor, process);
+    }

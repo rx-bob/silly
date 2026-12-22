@@ -119,33 +119,35 @@ fn read_extensions(doc: YamlDocument&, id: i64, settings: Settings&) -> bool {
     return true;
 }
 
-fn inherit_settings(parent: Settings&) -> Settings {
-    var settings = Settings {
-        has_listener: parent.has_listener,
-        listing: parent.listing,
-        keepalive_timeout_ms: parent.keepalive_timeout_ms,
-        tunnel: parent.tunnel,
-        tunnel_io_timeout_ms: parent.tunnel_io_timeout_ms,
-        expect: parent.expect,
-        forward_close_connection: parent.forward_close_connection,
-        preserve_host: parent.preserve_host,
-        proxy_protocol: parent.proxy_protocol,
-        upstream_tls_verify: parent.upstream_tls_verify,
-        upstream_tls_ca_index: parent.upstream_tls_ca_index,
-        upstream_tls_cache_mode: parent.upstream_tls_cache_mode,
-        upstream_tls_cache_capacity: parent.upstream_tls_cache_capacity,
-        upstream_tls_cache_lifetime: parent.upstream_tls_cache_lifetime,
-        upstream_tls_cache_scope: parent.upstream_tls_cache_scope,
-        upstream_tls_cache_scope_id: parent.upstream_tls_cache_scope_id,
-        http2_ratio: parent.http2_ratio,
-        http2_force_cleartext: parent.http2_force_cleartext,
-        http2_max_concurrent_streams: parent.http2_max_concurrent_streams,
-        http3_ratio: parent.http3_ratio,
-        http3_ecn: parent.http3_ecn,
-        http3_max_concurrent_streams: parent.http3_max_concurrent_streams,
-    };
-    settings.extensions.append(parent.extensions);
-    return settings;
+fn inherit_settings(parent: Settings&, out: Settings&) {
+    out.has_listener = parent.has_listener;
+    out.listing = parent.listing;
+    out.keepalive_timeout_ms = parent.keepalive_timeout_ms;
+    out.tunnel = parent.tunnel;
+    out.tunnel_io_timeout_ms = parent.tunnel_io_timeout_ms;
+    out.expect = parent.expect;
+    out.forward_close_connection = parent.forward_close_connection;
+    out.preserve_host = parent.preserve_host;
+    out.proxy_protocol = parent.proxy_protocol;
+    out.upstream_tls_verify = parent.upstream_tls_verify;
+    out.upstream_tls_ca_index = parent.upstream_tls_ca_index;
+    out.upstream_tls_cache_mode = parent.upstream_tls_cache_mode;
+    out.upstream_tls_cache_capacity = parent.upstream_tls_cache_capacity;
+    out.upstream_tls_cache_lifetime = parent.upstream_tls_cache_lifetime;
+    out.upstream_tls_cache_scope = parent.upstream_tls_cache_scope;
+    out.upstream_tls_cache_scope_id = parent.upstream_tls_cache_scope_id;
+    out.http2_ratio = parent.http2_ratio;
+    out.http2_force_cleartext = parent.http2_force_cleartext;
+    out.http2_max_concurrent_streams = parent.http2_max_concurrent_streams;
+    out.http3_ratio = parent.http3_ratio;
+    out.http3_ecn = parent.http3_ecn;
+    out.http3_max_concurrent_streams = parent.http3_max_concurrent_streams;
+    out.extensions.clear();
+    out.extensions.append(parent.extensions);
+    out.mime_customized = parent.mime_customized;
+    if parent.mime_customized {
+        out.mime_map = silly::mime_map_clone(parent.mime_map);
+    }
 }
 
 fn sort_extensions(entries: silly::StaticExtension[>..]&) {

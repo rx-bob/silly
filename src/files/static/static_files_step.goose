@@ -6,6 +6,8 @@ import src.files.core.directory_html;
 import src.files.core.file_metadata;
 import src.files.core.file_types;
 import src.files.core.files;
+import src.files.mime.mime_lookup;
+import src.files.mime.mime_types;
 import src.files.static.static_file_response;
 import src.files.static.static_files;
 import src.files.static.static_files_types;
@@ -18,94 +20,100 @@ fn static_file_step(state: StaticTransfer&, event: StreamEvent, out: ChunkWriter
 
 fn static_file_step_with_policy<V, P>(state: StaticTransfer&, event: StreamEvent,
     out: ChunkWriter&) -> StreamStep {
-    return static_file_step_with_media(state, event, out, V, P, default_static_media);
-}
+        return static_file_step_with_media(state, event, out, V, P, default_static_media);
+    }
 
 fn default_static_media(state: StaticTransfer&) {
-    state.transfer.content_type.append(static_mime(state.path));
+    let lookup = mime_lookup_default_path(state.path);
+    state.transfer.content_type.append(lookup.media_type);
+    state.transfer.mime_compressible = lookup.attributes.is_compressible;
+    state.transfer.mime_priority = lookup.attributes.priority;
 }
 
 fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEvent,
     out: ChunkWriter&) -> StreamStep {
-    if event == StreamEvent.Cancelled {
-        finish_file_transfer(state.transfer);
-        return StreamStep.Done;
-    }
-    if event != StreamEvent.Ready || out.used != 0 {
-        return StreamStep.Failed {
-            reason: StreamError.InvalidStep
-        };
-    }
-    if state.phase == StaticPhase.Inline {
-        return static_inline_step(state, out);
-    }
-    if state.phase == StaticPhase.File {
-        return file_step_with_validator(state.transfer, event, out, V);
-    }
-    if state.phase == StaticPhase.Retry {
-        return retry_static_lookup(state);
-    }
-    let result = file_status(state.transfer.file);
-    if result.status == FileStatus.Pending {
-        return file_wait(state.transfer);
-    }
-    if state.phase == StaticPhase.Listing {
+        if event == StreamEvent.Cancelled {
+            finish_file_transfer(state.transfer);
+            return StreamStep.Done;
+        }
+        if event != StreamEvent.Ready || out.used != 0 {
+            return StreamStep.Failed {
+                reason: StreamError.InvalidStep
+            };
+        }
+        if state.phase == StaticPhase.Inline {
+            return static_inline_step(state, out);
+        }
+        if state.phase == StaticPhase.File {
+            return file_step_with_validator(state.transfer, event, out, V);
+        }
+        if state.phase == StaticPhase.Retry {
+            return retry_static_lookup(state);
+        }
+        let result = file_status(state.transfer.file);
+        if result.status == FileStatus.Pending {
+            return file_wait(state.transfer);
+        }
+        if state.phase == StaticPhase.Listing {
+            if result.status == FileStatus.Failed {
+                return static_reject(state, 500);
+            }
+            return complete_static_listing(state);
+        }
         if result.status == FileStatus.Failed {
+            return apply_static_policy(state, StaticLookupKind.Missing, result.error, P);
+        }
+        let info = static_file_info(state.transfer.file);
+        if !info.ok {
             return static_reject(state, 500);
         }
-        return complete_static_listing(state);
-    }
-    if result.status == FileStatus.Failed {
-        return apply_static_policy(state, StaticLookupKind.Missing, result.error, P);
-    }
-    let info = static_file_info(state.transfer.file);
-    if !info.ok {
-        return static_reject(state, 500);
-    }
-    if info.directory {
-        if state.hops == 0 && state.path[state.path.len - 1] != '/' {
-            return static_slash_redirect(state);
+        if info.directory {
+            if state.hops == 0 && state.path[state.path.len - 1] != '/' {
+                return static_slash_redirect(state);
+            }
+            return apply_static_policy(state, StaticLookupKind.Directory, 0, P);
         }
-        return apply_static_policy(state, StaticLookupKind.Directory, 0, P);
+        if !info.gzip && !state.identity_allowed {
+            return static_reject(state, 406);
+        }
+        let metadata = out.metadata;
+        guard metadata else {
+            return StreamStep.Failed {
+                reason: StreamError.InvalidStep
+            };
+        }
+        metadata.vary_accept_encoding = true;
+        metadata.suppress_content_encoding = true;
+        if info.gzip {
+            state.transfer.content_encoding.append("gzip");
+        }
+        state.transfer.content_type.clear();
+        M(state);
+        if state.transfer.content_type.len >= 5 && state.transfer.content_type[..5] == "text/" &&
+            find(state.transfer.content_type, ";") < 0 {
+                state.transfer.content_type.append("; charset=utf-8");
+        }
+        metadata.content_type = state.transfer.content_type;
+        metadata.mime_compressible = state.transfer.mime_compressible;
+        metadata.mime_priority = state.transfer.mime_priority;
+        state.phase = StaticPhase.File;
+        return file_step_with_validator(state.transfer, event, out, V);
     }
-    if !info.gzip && !state.identity_allowed {
-        return static_reject(state, 406);
-    }
-    let metadata = out.metadata;
-    guard metadata else {
-        return StreamStep.Failed {
-            reason: StreamError.InvalidStep
-        };
-    }
-    metadata.vary_accept_encoding = true;
-    metadata.suppress_content_encoding = true;
-    if info.gzip {
-        state.transfer.content_encoding.append("gzip");
-    }
-    state.transfer.content_type.clear();
-    M(state);
-    if state.transfer.content_type.len >= 5 && state.transfer.content_type[..5] == "text/" {
-        state.transfer.content_type.append("; charset=utf-8");
-    }
-    metadata.content_type = state.transfer.content_type;
-    state.phase = StaticPhase.File;
-    return file_step_with_validator(state.transfer, event, out, V);
-}
 
 fn apply_static_policy<P>(state: StaticTransfer&, kind: StaticLookupKind, error: i32) -> StreamStep {
     let action = P(StaticLookupEvent {
-            kind: kind,
-            path: state.path,
-            error: error,
-            mount: state.mount,
-            hops: state.hops
-        });
+        kind: kind,
+        path: state.path,
+        error: error,
+        mount: state.mount,
+        hops: state.hops
+    });
     if action.kind == StaticActionKind.Reject {
         return static_reject(state, if action.status >= 400 && action.status <= 599 {
-                action.status
-            } else {
-                500
-            });
+            action.status
+        } else {
+            500
+        });
     }
     if action.kind == StaticActionKind.List {
         if kind != StaticLookupKind.Directory {
@@ -204,6 +212,8 @@ fn static_inline_step(state: StaticTransfer&, out: ChunkWriter&) -> StreamStep {
         metadata.status = state.status;
         metadata.representation_length = state.body.len;
         metadata.content_type.append("text/html; charset=utf-8");
+        metadata.mime_compressible = true;
+        metadata.mime_priority = MimePriority.Normal;
         metadata.location = state.location;
         metadata.vary_accept_encoding = true;
         metadata.suppress_content_encoding = true;

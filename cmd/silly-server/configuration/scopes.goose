@@ -15,12 +15,14 @@ import configuration.extensions;
 import configuration.header_rewrites;
 import configuration.listen;
 import configuration.members;
+import configuration.mime.compile;
 import configuration.ocsp;
 import configuration.status.compile;
 import configuration.tickets;
 import configuration.types;
 import directives;
 import http3.config;
+import response_identity;
 import yaml.reader;
 
 fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
@@ -201,11 +203,16 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
         if !read_extensions(doc, handler, settings) {
             return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
         }
+        if !read_mime_directives(doc, id, settings, result) {
+            return false;
+        }
         return true;
     }
 
 fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config&, result: ConfigResult&) -> bool {
-    var settings = inherit_settings(parent);
+    var settings = Settings {
+    };
+    inherit_settings(parent, settings);
     if !read_settings(doc, id, DirectiveScope.Path, settings, config, result) {
         return false;
     }
@@ -242,6 +249,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     }
     if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
         return compile_error(result, doc, id, "compiled action or extension budget exceeded");
+    }
+    if !retain_mime_map(config, action, settings, doc, id, result) {
+        return false;
     }
     config.actions.push(action);
     return true;
@@ -288,7 +298,9 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
 
 fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
-        var settings = inherit_settings(global);
+        var settings = Settings {
+        };
+        inherit_settings(global, settings);
         if !read_settings(doc, id, DirectiveScope.Host, settings, config, result) {
             return false;
         }
@@ -381,6 +393,8 @@ fn clear_config(config: Config&) {
     clear_header_rewrites(config);
     clear_access_logs(config);
     config.extensions.clear();
+    config.mime_maps.clear();
+    config.mime_entries.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
     config.proxy_protocol = false;
@@ -412,24 +426,6 @@ fn clear_config(config: Config&) {
     config.capabilities_mark = ConfigMark {
     };
     clear_response_identity_config(config);
-}
-
-fn clear_response_identity_config(config: Config&) {
-    config.response_name.clear();
-    config.response_name_explicit = false;
-    config.response_name_mark = ConfigMark {
-    };
-    config.response_name_mode = silly::ServerNameMode.On;
-    config.response_name_mode_mark = ConfigMark {
-    };
-    config.emit_missing_proxy_date = true;
-    config.emit_missing_proxy_date_mark = ConfigMark {
-    };
-    config.emit_via_header = true;
-    config.emit_x_forwarded_headers = true;
-    config.preserve_x_forwarded_proto = false;
-    config.duration_stats = false;
-    config.status_actions = 0;
 }
 
 fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {

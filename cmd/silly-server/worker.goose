@@ -458,13 +458,7 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         options.status_duration_stats = plan.status_duration_stats;
         apply_worker_access_log_options(options, access_log);
         fn site_media(state: silly::StaticTransfer&) {
-            if state.mount.extension_count == 0 {
-                silly::default_static_media(state);
-                return;
-            }
-            let start = state.mount.extension_start;
-            silly::append_static_media(state.transfer.content_type,
-                prepared.extensions[start..start + state.mount.extension_count], state.path);
+            apply_site_media(prepared.extensions[..], prepared.mime_maps[..], prepared.mime_entries[..], state);
         }
 
         fn site_file_step(state: silly::StaticTransfer&, event: silly::StreamEvent,

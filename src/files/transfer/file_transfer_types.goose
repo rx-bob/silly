@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.files.core.file_types;
+import src.files.mime.mime_types;
 import src.files.transfer.file_multipart;
 
 enum FileTransferError {
@@ -43,4 +44,6 @@ struct FileTransfer {
     content_type: u8[..512] = [],
     multipart: FileMultipart = FileMultipart {
     },
+    mime_compressible: bool = false,
+    mime_priority: MimePriority = MimePriority.Normal,
 }
