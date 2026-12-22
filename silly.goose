@@ -88,6 +88,8 @@ import src.observability.access_log.types;
 import src.observability.prometheus.cardinality;
 import src.observability.prometheus.escape;
 import src.observability.prometheus.options;
+import src.observability.prometheus.render;
+import src.observability.prometheus.render_histograms;
 import src.observability.server_timing.timing;
 import src.observability.status.options;
 import src.observability.status.snapshot;
