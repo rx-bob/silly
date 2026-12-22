@@ -278,6 +278,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
         var mount = silly::FileMount {
             extension_start: action.extension_start,
             extension_count: action.extension_count,
+            mime_map_id: action.mime_map_id,
             root: opened.root,
             directory_policy: action.directory_policy,
         };
@@ -451,6 +452,8 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                 }
                 if result.ok {
                     prepared.extensions.append(config.extensions);
+                    prepared.mime_maps.append(config.mime_maps);
+                    prepared.mime_entries.append(config.mime_entries);
                 }
             }
         }

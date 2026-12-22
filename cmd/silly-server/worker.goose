@@ -458,13 +458,36 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         options.status_duration_stats = plan.status_duration_stats;
         apply_worker_access_log_options(options, access_log);
         fn site_media(state: silly::StaticTransfer&) {
-            if state.mount.extension_count == 0 {
-                silly::default_static_media(state);
-                return;
+            if state.mount.extension_count > 0 {
+                let start = state.mount.extension_start;
+                let exts = prepared.extensions[start..start + state.mount.extension_count];
+                let matched = silly::lookup_static_extension(exts, state.path);
+                if matched >= 0 {
+                    let media = exts[matched].media;
+                    let attrs = silly::default_mime_attributes(media);
+                    state.transfer.content_type.append(media);
+                    state.transfer.mime_compressible = attrs.is_compressible;
+                    state.transfer.mime_priority = attrs.priority;
+                    return;
+                }
             }
-            let start = state.mount.extension_start;
-            silly::append_static_media(state.transfer.content_type,
-                prepared.extensions[start..start + state.mount.extension_count], state.path);
+            if state.mount.mime_map_id >= 0 {
+                let span = prepared.mime_maps[state.mount.mime_map_id];
+                let compiled = silly::CompiledMimeMap {
+                    entries: prepared.mime_entries[span.entry_start..span.entry_start + span.entry_count],
+                    default_type: span.default_type[..],
+                    default_attributes: span.default_attributes,
+                };
+                let resolved = silly::mime_lookup_path(compiled, state.path);
+                state.transfer.content_type.append(resolved.media_type);
+                state.transfer.mime_compressible = resolved.attributes.is_compressible;
+                state.transfer.mime_priority = resolved.attributes.priority;
+            } else {
+                let resolved = silly::mime_lookup_default_path(state.path);
+                state.transfer.content_type.append(resolved.media_type);
+                state.transfer.mime_compressible = resolved.attributes.is_compressible;
+                state.transfer.mime_priority = resolved.attributes.priority;
+            }
         }
 
         fn site_file_step(state: silly::StaticTransfer&, event: silly::StreamEvent,

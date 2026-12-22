@@ -260,3 +260,12 @@ listings, no symlink traversal, safe redirects, and HEAD body suppression. Porta
 root listing on missing files is preserved by explicit configuration. The socket
 fixture exercises root, subdirectory, missing resource, method rejection and custom
 index/SPA policy, alongside gzip freshness, validators and ranges.
+
+## Configurable MIME Database
+
+Static file mounts resolve `Content-Type`, compressibility (`mime_compressible`), and HTTP/2 priority (`mime_priority`) from H2O's shipped default extension table (`DEFAULT_MIME_ENTRIES`, ~100 extensions) or a per-mount `CompiledMimeMap`:
+
+- `silly::mime_map_default()` / `silly::mime_map_empty()` create mutable `MimeMap` tables.
+- `silly::mime_map_add(...)`, `silly::mime_map_remove(...)`, and `silly::mime_map_set_default(...)` mutate a `MimeMap` at startup.
+- `silly::mime_map_compile(...)` sorts entries into a `CompiledMimeMap` for zero-allocation O(log N) binary-search lookup via `silly::mime_lookup_path(compiled, path)` or `silly::mime_lookup_default_path(path)`.
+- In `cmd/silly-server`, `file.mime.addtypes`, `file.mime.removetypes`, `file.mime.settypes`, and `file.mime.setdefaulttype` compose in document order across `global -> host -> path` scopes (and are rejected inside `file.custom-handler`).
