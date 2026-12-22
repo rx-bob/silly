@@ -1,0 +1,212 @@
+require "LAWS"
+
+implement PrometheusExport
+  def init() : StepResult(PrometheusExport)
+    StepResult.accepted(PrometheusExport.new(
+      enabled: false,
+      allowed_modules: 63,
+      max_hosts: 32,
+      max_routes: 64,
+      series_cap: 256,
+      hosts: 0,
+      routes: 0,
+      series: 0,
+      host_overflow: 0,
+      route_overflow: 0,
+      series_overflow: 0,
+      total_requests: 0,
+      fe_h1: 0,
+      fe_h2: 0,
+      fe_h3: 0,
+      be_none: 0,
+      be_h1: 0,
+      be_h2: 0,
+      be_h3: 0,
+      hist_count: 0,
+      hist_b0: 0,
+      hist_b1: 0,
+      hist_inf: 0,
+      h3_epoch: 1,
+      h3_seq: 0,
+      h3_fresh: false,
+      h3_requests: 0,
+      last_scrape_ok: false,
+      last_emitted_mask: 0
+    ))
+  end
+
+  on configure(enabled: Bool, allowed_modules: Nat, max_hosts: Nat, max_routes: Nat, series_cap: Nat, epoch: Nat) do
+    guard allowed_modules <= 63 and max_hosts >= 1 and max_hosts <= 64 and max_routes >= 1 and max_routes <= 128 and series_cap >= 1 and series_cap <= 256, :invalid_config
+    self.with(
+      enabled: enabled,
+      allowed_modules: allowed_modules,
+      max_hosts: max_hosts,
+      max_routes: max_routes,
+      series_cap: series_cap,
+      hosts: 0,
+      routes: 0,
+      series: 0,
+      host_overflow: 0,
+      route_overflow: 0,
+      series_overflow: 0,
+      total_requests: 0,
+      fe_h1: 0,
+      fe_h2: 0,
+      fe_h3: 0,
+      be_none: 0,
+      be_h1: 0,
+      be_h2: 0,
+      be_h3: 0,
+      hist_count: 0,
+      hist_b0: 0,
+      hist_b1: 0,
+      hist_inf: 0,
+      h3_epoch: epoch,
+      h3_seq: 0,
+      h3_fresh: false,
+      h3_requests: 0,
+      last_scrape_ok: false,
+      last_emitted_mask: 0
+    )
+  end
+
+  on record_host(is_new: Bool) do
+    if not self.enabled or not is_new
+      self
+    elsif self.hosts < self.max_hosts
+      self.with(hosts: self.hosts + 1)
+    else
+      self.with(host_overflow: self.host_overflow + 1)
+    end
+  end
+
+  on record_route(is_new: Bool) do
+    if not self.enabled or not is_new
+      self
+    elsif self.routes < self.max_routes
+      self.with(routes: self.routes + 1)
+    else
+      self.with(route_overflow: self.route_overflow + 1)
+    end
+  end
+
+  on record_series(is_new: Bool) do
+    if not self.enabled or not is_new
+      self
+    elsif self.series < self.series_cap
+      self.with(series: self.series + 1)
+    else
+      self.with(series_overflow: self.series_overflow + 1)
+    end
+  end
+
+  on record_proto(fe: Nat, be: Nat) do
+    guard fe >= 1 and fe <= 3 and be <= 3, :invalid_proto
+    if not self.enabled
+      self
+    elsif fe == 1 and be == 0
+      self.with(total_requests: self.total_requests + 1, fe_h1: self.fe_h1 + 1, be_none: self.be_none + 1)
+    elsif fe == 1 and be == 1
+      self.with(total_requests: self.total_requests + 1, fe_h1: self.fe_h1 + 1, be_h1: self.be_h1 + 1)
+    elsif fe == 1 and be == 2
+      self.with(total_requests: self.total_requests + 1, fe_h1: self.fe_h1 + 1, be_h2: self.be_h2 + 1)
+    elsif fe == 1 and be == 3
+      self.with(total_requests: self.total_requests + 1, fe_h1: self.fe_h1 + 1, be_h3: self.be_h3 + 1)
+    elsif fe == 2 and be == 0
+      self.with(total_requests: self.total_requests + 1, fe_h2: self.fe_h2 + 1, be_none: self.be_none + 1)
+    elsif fe == 2 and be == 1
+      self.with(total_requests: self.total_requests + 1, fe_h2: self.fe_h2 + 1, be_h1: self.be_h1 + 1)
+    elsif fe == 2 and be == 2
+      self.with(total_requests: self.total_requests + 1, fe_h2: self.fe_h2 + 1, be_h2: self.be_h2 + 1)
+    elsif fe == 2 and be == 3
+      self.with(total_requests: self.total_requests + 1, fe_h2: self.fe_h2 + 1, be_h3: self.be_h3 + 1)
+    elsif fe == 3 and be == 0
+      self.with(total_requests: self.total_requests + 1, fe_h3: self.fe_h3 + 1, be_none: self.be_none + 1)
+    elsif fe == 3 and be == 1
+      self.with(total_requests: self.total_requests + 1, fe_h3: self.fe_h3 + 1, be_h1: self.be_h1 + 1)
+    elsif fe == 3 and be == 2
+      self.with(total_requests: self.total_requests + 1, fe_h3: self.fe_h3 + 1, be_h2: self.be_h2 + 1)
+    else
+      self.with(total_requests: self.total_requests + 1, fe_h3: self.fe_h3 + 1, be_h3: self.be_h3 + 1)
+    end
+  end
+
+  on record_hist(bucket: Nat) do
+    guard bucket <= 2, :invalid_bucket
+    if not self.enabled
+      self
+    elsif bucket == 0
+      self.with(hist_count: self.hist_count + 1, hist_b0: self.hist_b0 + 1, hist_b1: self.hist_b1 + 1, hist_inf: self.hist_inf + 1)
+    elsif bucket == 1
+      self.with(hist_count: self.hist_count + 1, hist_b1: self.hist_b1 + 1, hist_inf: self.hist_inf + 1)
+    else
+      self.with(hist_count: self.hist_count + 1, hist_inf: self.hist_inf + 1)
+    end
+  end
+
+  on publish_h3(epoch: Nat, seq: Nat, fresh: Bool, requests: Nat) do
+    if epoch == self.h3_epoch and seq > self.h3_seq and fresh
+      self.with(h3_seq: seq, h3_fresh: true, h3_requests: requests)
+    else
+      self
+    end
+  end
+
+  on expire_h3() do
+    self.with(h3_fresh: false, h3_requests: 0)
+  end
+
+  on scrape(requested_mask: Nat) do
+    if requested_mask <= self.allowed_modules
+      self.with(last_scrape_ok: self.enabled, last_emitted_mask: requested_mask)
+    else
+      self.with(last_scrape_ok: self.enabled, last_emitted_mask: self.allowed_modules)
+    end
+  end
+end
+
+proof :zero_cost_disabled do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when PrometheusExportAction.configure(enabled, allowed_modules, max_hosts, max_routes, series_cap, epoch) then qed
+    when PrometheusExportAction.record_host(is_new) then qed
+    when PrometheusExportAction.record_route(is_new) then qed
+    when PrometheusExportAction.record_series(is_new) then qed
+    when PrometheusExportAction.record_proto(fe, be) then qed
+    when PrometheusExportAction.record_hist(bucket) then qed
+    when PrometheusExportAction.publish_h3(epoch, seq, fresh, requests) then qed
+    when PrometheusExportAction.expire_h3 then qed
+    when PrometheusExportAction.scrape(requested_mask) then qed
+    end
+  end
+end
+
+proof :stale_h3_worker_excluded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when PrometheusExportAction.configure(enabled, allowed_modules, max_hosts, max_routes, series_cap, epoch) then qed
+    when PrometheusExportAction.record_host(is_new) then qed
+    when PrometheusExportAction.record_route(is_new) then qed
+    when PrometheusExportAction.record_series(is_new) then qed
+    when PrometheusExportAction.record_proto(fe, be) then qed
+    when PrometheusExportAction.record_hist(bucket) then qed
+    when PrometheusExportAction.publish_h3(epoch, seq, fresh, requests) then qed
+    when PrometheusExportAction.expire_h3 then qed
+    when PrometheusExportAction.scrape(requested_mask) then qed
+    end
+  end
+end
+
+proof :bounded_host_cardinality do |s, is_new| qed end
+
+proof :bounded_route_cardinality do |s, is_new| qed end
+
+proof :bounded_series_cardinality do |s, is_new| qed end
+
+proof :protocol_conservation do |s, fe, be| qed end
+
+proof :monotonic_counters_and_cumulative_buckets do |s, bucket| qed end
+
+proof :module_disclosure_respected do |s, requested_mask| qed end
