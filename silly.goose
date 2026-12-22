@@ -14,6 +14,7 @@ import src.files.mime.mime_lookup;
 import src.files.mime.mime_map;
 import src.files.mime.mime_types;
 import src.files.static.static_file_ranges;
+import src.files.static.static_extensions;
 import src.files.static.static_file_response;
 import src.files.static.static_files;
 import src.files.static.static_files_step;

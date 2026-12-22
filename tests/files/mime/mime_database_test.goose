@@ -136,6 +136,70 @@ fn test_format_content_type() {
     assert(buf[..] == "application/json");
 }
 
+fn test_validator(meta: FileMetadata) -> FileValidator {
+    return FileValidator {
+    };
+}
+
+fn run_static_mime_case(path: u8[:], options: StaticFileOptions, expected_ct: u8[:],
+    expected_comp: bool, expected_prio: MimePriority) {
+    let lookup = resolve_static_file_mime(options, path);
+    var ct_buf: u8[..320] = [];
+    let _ = mime_format_content_type(ct_buf, lookup.media_type, options.charset);
+    assert(ct_buf[..] == expected_ct);
+    assert(lookup.attributes.is_compressible == expected_comp);
+    assert(lookup.attributes.priority == expected_prio);
+}
+
+fn test_static_file_default_db() {
+    assert(static_mime("/a/style.css") == "text/css");
+    assert(static_mime("/a/img.png") == "image/png");
+    assert(static_mime("/a/data.json") == "application/json");
+    assert(static_mime("/a/font.woff2") == "font/woff2");
+    assert(static_mime("/a/blob.unknown") == "application/octet-stream");
+
+    let opts = StaticFileOptions {
+    };
+    run_static_mime_case("/a/style.css", opts, "text/css; charset=utf-8", true, MimePriority.Highest);
+    run_static_mime_case("/a/img.png", opts, "image/png", false, MimePriority.Normal);
+    run_static_mime_case("/a/data.json", opts, "application/json", true, MimePriority.Normal);
+    run_static_mime_case("/a/font.woff2", opts, "font/woff2", false, MimePriority.Normal);
+    run_static_mime_case("/a/blob.unknown", opts, "application/octet-stream", false, MimePriority.Normal);
+}
+
+fn test_custom_compiled_mime_map() {
+    var map = mime_map_default();
+    assert(mime_map_add_with_attributes(map, ".css", "text/css", MimeAttributes {
+        is_compressible: false,
+        priority: MimePriority.Normal,
+    }) == MimeError.None);
+    assert(mime_map_add(map, ".custom", "text/x-custom; charset=latin1") == MimeError.None);
+    assert(mime_map_remove(map, ".html") == MimeError.None);
+    assert(mime_map_set_default_type(map, "text/plain") == MimeError.None);
+
+    let compiled = mime_map_compile(map);
+    let opts = StaticFileOptions {
+        has_mime_map: true,
+        mime_map: compiled,
+        ..
+    };
+
+    run_static_mime_case("/a/style.css", opts, "text/css; charset=utf-8", false, MimePriority.Normal);
+    run_static_mime_case("/a/file.custom", opts, "text/x-custom; charset=latin1", true, MimePriority.Normal);
+    run_static_mime_case("/a/index.html", opts, "text/plain; charset=utf-8", true, MimePriority.Normal);
+}
+
+fn test_static_extension_coexistence() {
+    let without_default: StaticExtension[1] = [
+        StaticExtension {
+            suffix: ".css",
+            ..
+        },
+    ];
+    assert(lookup_static_extension(without_default, "/a/style.css") == 0);
+    assert(lookup_static_extension(without_default, "/a/img.png") == -1);
+}
+
 fn::main() {
     silly::test_default_entries_sorted();
     silly::test_default_attributes();
@@ -144,5 +208,8 @@ fn::main() {
     silly::test_extract_extension();
     silly::test_lookup_vs_linear_scan();
     silly::test_format_content_type();
+    silly::test_static_file_default_db();
+    silly::test_custom_compiled_mime_map();
+    silly::test_static_extension_coexistence();
     print("mime_database_test: PASSED\n");
 }
