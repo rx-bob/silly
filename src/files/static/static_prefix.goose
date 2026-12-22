@@ -5,9 +5,11 @@ import std;
 import src.files.core.files;
 import src.files.index.index_probe;
 import src.files.index.index_types;
+import src.files.mime.mime_types;
 import src.files.static.static_files;
 import src.files.static.static_lookup;
 import src.files.static.static_native;
+import src.files.static.static_sidecars;
 import src.routing.types.route_match;
 
 fn static_path_hex(byte: u8) -> i32 {
@@ -78,8 +80,9 @@ fn mount_suffix_boundary(path: u8[:], offset: i64) -> bool {
         && (offset == path.len || path[offset] == '/' || (offset > 0 && path[offset - 1] == '/'));
 }
 
-fn stage_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: StaticTransfer&, file: OwnedFile,
+fn stage_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: StaticTransfer, file: OwnedFile,
     staged: StreamStart<StaticTransfer>&) -> ResponseError {
+        var copy = state;
         var fields: HeaderField[>..] = [];
         var headers: u8[>..] = [];
         var output: u8[>..] = [];
@@ -97,7 +100,7 @@ fn stage_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: Static
             stream_start: staged,
             ..
         };
-        return select_static_file_stream(file_ctx, state, file);
+        return select_static_file_stream(file_ctx, copy, file);
     }
 
 fn finish_resolved_prefix_index<A>(ctx: Context<A, StaticTransfer> & , sink: StreamStart<StaticTransfer>&,
@@ -146,8 +149,15 @@ fn finish_resolved_prefix_index<A>(ctx: Context<A, StaticTransfer> & , sink: Str
         }
     }
 
-fn init_prefix_index_probe(sink: StreamStart<StaticTransfer>&, mount: FileMount, state: StaticTransfer&) {
+fn init_prefix_index_probe(sink: StreamStart<StaticTransfer>&, mount: FileMount, state: StaticTransfer&,
+    has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) {
     if index_path_ends_with_slash(state.path) {
+        var comp_mask: u64 = 0;
+        for i in mount.index_files.entries.len {
+            if sidecar_path_compressible(mount.index_files.entries[i].name, has_mime_map, mime_map) {
+                comp_mask |= (1 as u64) << (i as u64);
+            }
+        }
         var probe = PrefixIndexProbe {
             active: true,
             executor: mount.executor,
@@ -156,6 +166,8 @@ fn init_prefix_index_probe(sink: StreamStart<StaticTransfer>&, mount: FileMount,
             gzip: state.gzip_allowed,
             gzip_freshness_ms: mount.gzip_freshness_ms,
             index_list: mount.index_files,
+            sidecar_mask: state.sidecar_mask,
+            index_compressible_mask: comp_mask,
             ..
         };
         probe.dir_path.append(state.path);
@@ -166,7 +178,8 @@ fn init_prefix_index_probe(sink: StreamStart<StaticTransfer>&, mount: FileMount,
     }
 }
 
-fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
+fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
+    has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) {
     let sink = ctx.stream_start;
     if !sink || !clean_prefix_attempt(ctx) || !valid_file_mount(mount)
         || !static_prefix_buffered(ctx.request.body_state) {
@@ -195,10 +208,17 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
     state.path.append(suffix);
     state.target.append(ctx.request.target);
     capture_static_encoding(state, ctx);
+    let effective_mask = sidecar_mask_for_path(
+        state.sidecar_mask,
+        state.path,
+        has_mime_map,
+        mime_map,
+    );
     var opened = open_static_file(mount.executor, mount.root, static_relative_path(state.path),
         StaticLookupOptions {
-            gzip: state.gzip_allowed,
+            gzip: false,
             freshness_ms: mount.gzip_freshness_ms,
+            sidecar_mask: effective_mask,
         });
     if !opened.ok {
         fail_response(ctx.response, ResponseError.Application);
@@ -212,7 +232,7 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
         fail_response(ctx.response, error);
         return from silly::endpoint;
     }
-    init_prefix_index_probe(sink, mount, state);
+    init_prefix_index_probe(sink, mount, state, has_mime_map, mime_map);
     sink.prefix_file = lookup;
     sink.state = staged.state;
     sink.pending_bytes_max = staged.pending_bytes_max;
@@ -229,10 +249,17 @@ fn advance_prefix_index_probe<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&
             sink.prefix_index.cursor += 1;
             continue;
         }
+        let compressible = ((sink.prefix_index.index_compressible_mask >> (sink.prefix_index.cursor as u64)) & 1) != 0;
+        let cand_mask = if compressible {
+            sink.prefix_index.sidecar_mask
+        } else {
+            SIDECAR_NONE
+        };
         let opened = open_static_file(sink.prefix_index.executor, sink.prefix_index.root,
             static_relative_path(cand), StaticLookupOptions {
-                gzip: sink.prefix_index.gzip,
+                gzip: false,
                 freshness_ms: sink.prefix_index.gzip_freshness_ms,
+                sidecar_mask: cand_mask,
             });
         if opened.ok {
             sink.prefix_file = opened.file;
@@ -254,8 +281,9 @@ fn advance_prefix_index_probe<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&
     }
     let reopened = open_static_file(sink.prefix_index.executor, sink.prefix_index.root,
         static_relative_path(sink.prefix_index.dir_path), StaticLookupOptions {
-            gzip: sink.prefix_index.gzip,
+            gzip: false,
             freshness_ms: sink.prefix_index.gzip_freshness_ms,
+            sidecar_mask: SIDECAR_NONE,
         });
     if reopened.ok {
         sink.prefix_file = reopened.file;

@@ -3,6 +3,7 @@ namespace silly;
 import src.files.core.file_types;
 import src.files.index.index_types;
 import src.files.mime.mime_types;
+import src.files.static.static_sidecars;
 import src.files.transfer.file_transfer_types;
 
 enum DirectoryPolicy {
@@ -58,6 +59,7 @@ struct FileMount {
     mime_map_id: i64 = -1,
     index_list_id: i64 = -1,
     index_files: CompiledIndexList = EMPTY_COMPILED_INDEX_LIST,
+    sidecar_policy: SidecarPolicy = SidecarPolicy.Inherit,
 }
 struct StaticLookupEvent {
     kind: StaticLookupKind,
@@ -91,6 +93,14 @@ struct StaticTransfer {
     index_cursor: i64 = 0,
     index_dir_len: i64 = 0,
     index_exhausted: bool = false,
+    sidecar_mask: u8 = 0,
+    vary_accept_encoding: bool = false,
+}
+
+fn file_mount_with_sidecars(mount: FileMount, policy: SidecarPolicy) -> FileMount {
+    var out = mount;
+    out.sidecar_policy = policy;
+    return out;
 }
 
 fn file_mount_with_index(mount: FileMount, index_files: CompiledIndexList) -> FileMount {

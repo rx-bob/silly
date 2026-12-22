@@ -143,7 +143,9 @@ fn publish_file_metadata<V>(state: FileTransfer&, out: ChunkWriter&) -> StreamSt
         state.system_error = result.error;
         return file_transfer_failure(state, FileTransferError.Native);
     }
-    var validator = V(result.metadata);
+    var meta = result.metadata;
+    meta.encoding = sidecar_encoding_from_header(state.content_encoding);
+    var validator = V(meta);
     if state.configured_etag.len != 0 {
         validator.etag = state.configured_etag;
     }

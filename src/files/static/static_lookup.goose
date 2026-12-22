@@ -3,27 +3,33 @@ namespace silly;
 import src.files.core.file_types;
 import src.files.core.files;
 import src.files.static.static_native;
+import src.files.static.static_sidecars;
 
 struct StaticLookupOptions {
     gzip: bool = false,
     freshness_ms: i64 = 0,
+    sidecar_mask: u8 = 0,
 }
 struct StaticFileInfo {
     ok: bool,
     directory: bool = false,
     gzip: bool = false,
     error: i32 = 0,
+    encoding: SidecarEncoding = SidecarEncoding.Identity,
 }
 
 fn open_static_file(executor: FileExecutor, root: FileRoot, path: u8[:],
     options: StaticLookupOptions = StaticLookupOptions {
     }) -> FileOpenResult {
+    let effective_mask = if options.sidecar_mask != 0 {
+        options.sidecar_mask
+    } else if options.gzip {
+        SIDECAR_GZIP
+    } else {
+        SIDECAR_NONE
+    };
     let token = silly_files_static_open(executor.epoch, root.fd, path,
-        if options.gzip {
-            1
-        } else {
-            0
-        }, options.freshness_ms);
+        effective_mask, options.freshness_ms);
     return FileOpenResult {
         ok: token > 0,
         file: OwnedFile {
@@ -62,6 +68,7 @@ fn static_file_info(file: OwnedFile) -> StaticFileInfo {
         } else {
             0
         },
+        encoding: sidecar_encoding_from_info(raw),
     };
 }
 

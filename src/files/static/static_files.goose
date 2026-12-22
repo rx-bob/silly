@@ -4,9 +4,11 @@ import std;
 
 import src.files.core.file_types;
 import src.files.core.files;
+import src.files.mime.mime_types;
 import src.files.static.static_file_response;
 import src.files.static.static_files_types;
 import src.files.static.static_lookup;
+import src.files.static.static_sidecars;
 import src.files.transfer.file_transfer_types;
 
 fn valid_file_mount(mount: FileMount) -> bool {
@@ -20,7 +22,8 @@ fn valid_file_mount(mount: FileMount) -> bool {
 }
 
 fn static_mount_response<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
-    path: u8[:] = "") -> ResponseError {
+    path: u8[:] = "", has_mime_map: bool = false,
+    mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) -> ResponseError {
     let sink = ctx.stream_start;
     guard sink else {
         return ResponseError.InvalidState;
@@ -61,18 +64,26 @@ fn static_mount_response<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount
         state.status = 404;
         return select_static_stream(ctx, state);
     }
+    let effective_mask = sidecar_mask_for_path(
+        state.sidecar_mask,
+        state.path,
+        has_mime_map,
+        mime_map,
+    );
     var opened = open_static_file(mount.executor, mount.root, static_relative_path(selected),
         StaticLookupOptions {
-            gzip: state.gzip_allowed,
-            freshness_ms: mount.gzip_freshness_ms
+            gzip: false,
+            freshness_ms: mount.gzip_freshness_ms,
+            sidecar_mask: effective_mask,
         });
     if !opened.ok {
         return ResponseError.Application;
     }
-    return select_static_file_stream(ctx, state, opened.file);
+    return select_static_file_stream(ctx, state, opened.file, has_mime_map, mime_map);
 }
 
-fn select_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: StaticTransfer&, file: OwnedFile&)
+fn select_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: StaticTransfer&, file: OwnedFile&,
+    has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP)
     -> ResponseError {
     let sink = ctx.stream_start;
     guard sink else {
@@ -94,6 +105,8 @@ fn select_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: Stati
             pending_bytes_max: state.mount.pending_bytes_max,
             ranges: state.mount.ranges,
             ranges_max: state.mount.ranges_max,
+            has_mime_map: has_mime_map,
+            mime_map: mime_map,
             ..
         });
     if error != ResponseError.None {
@@ -146,8 +159,13 @@ fn capture_static_encoding<A>(state: StaticTransfer&, ctx: Context<A, StaticTran
     }
     let preference = parse_accept_encoding(combined, present);
     state.identity_allowed = !overflow && preference.identity > 0;
-    state.gzip_allowed = !overflow && state.mount.gzip && preference.gzip > 0
-        && preference.gzip >= preference.identity;
+    state.sidecar_mask = select_sidecar_mask(
+        preference,
+        state.mount.sidecar_policy,
+        state.mount.gzip,
+        overflow,
+    );
+    state.gzip_allowed = (state.sidecar_mask & SIDECAR_GZIP) != 0;
 }
 
 fn static_relative_path(path: u8[:]) -> u8[:] {
