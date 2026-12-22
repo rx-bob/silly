@@ -54,10 +54,12 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
     if now < slot.prefix_poll_at {
         return;
     }
-    let result = file_status(slot.start.prefix_file);
-    if result.status == FileStatus.Pending {
-        slot.prefix_poll_at = now + 1;
-        return;
+    if !slot.start.prefix_index.retrying {
+        let result = file_status(slot.start.prefix_file);
+        if result.status == FileStatus.Pending {
+            slot.prefix_poll_at = now + 1;
+            return;
+        }
     }
     let head = h2_request_head(request.headers,
         storage.http2.connections[key.connection_slot].limits.enable_connect_protocol);

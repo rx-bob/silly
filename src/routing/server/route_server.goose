@@ -302,6 +302,16 @@ fn dispatch_prefix_actions<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S
             pending.prefix_resume = false;
             pending.prefix_pending = false;
             let disposition = complete_prefix_file(ctx);
+            if disposition == AttemptDisposition.Pending {
+                pending.prefix_action = first;
+                return;
+            }
+            if pending.prefix_index.resolved {
+                ctx.attempt_disposition = AttemptDisposition.Final;
+                endpoint(ctx, plan.prefix_actions[first], H);
+                C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
+                return;
+            }
             if disposition != AttemptDisposition.Declined {
                 C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
                 return;

@@ -443,10 +443,12 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
     if now < slot.prefix_poll_at {
         return;
     }
-    let result = file_status(slot.start.prefix_file);
-    if result.status == FileStatus.Pending {
-        slot.prefix_poll_at = now + 1;
-        return;
+    if !slot.start.prefix_index.retrying {
+        let result = file_status(slot.start.prefix_file);
+        if result.status == FileStatus.Pending {
+            slot.prefix_poll_at = now + 1;
+            return;
+        }
     }
     slot.start.prefix_resume = true;
     connection.turn_ms = now;

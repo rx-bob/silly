@@ -3,6 +3,8 @@ namespace silly;
 import std;
 
 import src.files.core.files;
+import src.files.index.index_probe;
+import src.files.index.index_types;
 import src.files.static.static_files;
 import src.files.static.static_lookup;
 import src.files.static.static_native;
@@ -83,6 +85,68 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
         fail_response(ctx.response, ResponseError.InvalidState);
         return from silly::endpoint;
     }
+    if sink.prefix_index.resolved {
+        var state = StaticTransfer {
+            mount: mount,
+            ..
+        };
+        if sink.prefix_index.resolved_index >= 0
+            && sink.prefix_index.resolved_index < sink.prefix_index.index_list.entries.len {
+            let name = sink.prefix_index.index_list.entries[sink.prefix_index.resolved_index].name;
+            if !index_build_candidate_path(state.path, sink.prefix_index.dir_path, name) {
+                close_file(sink.prefix_file);
+                sink.prefix_file = OwnedFile {
+                };
+                sink.prefix_index = PrefixIndexProbe {
+                };
+                fail_response(ctx.response, ResponseError.Application);
+                return from silly::endpoint;
+            }
+        } else {
+            state.path.append(sink.prefix_index.dir_path);
+            state.index_exhausted = true;
+        }
+        state.target.append(ctx.request.target);
+        capture_static_encoding(state, ctx);
+        var file = sink.prefix_file;
+        sink.prefix_file = OwnedFile {
+        };
+        sink.prefix_index = PrefixIndexProbe {
+        };
+        var fields: HeaderField[>..] = [];
+        var headers: u8[>..] = [];
+        var output: u8[>..] = [];
+        var response = Response {
+            limits: ctx.response.limits,
+            header_fields: fields,
+            header_bytes: headers,
+            output: output,
+            ..
+        };
+        var staged = StreamStart<StaticTransfer> {
+        };
+        var file_ctx = Context<A, StaticTransfer> {
+            request: ctx.request,
+            response: response,
+            app: ctx.app,
+            stream_start: staged,
+            ..
+        };
+        let error = select_static_file_stream(file_ctx, state, file);
+        if error != ResponseError.None {
+            fail_response(ctx.response, error);
+            return from silly::endpoint;
+        }
+        let selected = start_stream(ctx, 200, staged.state);
+        if selected != ResponseError.None {
+            close_file(staged.state.transfer.file);
+            fail_response(ctx.response, selected);
+        } else {
+            sink.pending_bytes_max = staged.pending_bytes_max;
+            sink.defer_headers = true;
+        }
+        return from silly::endpoint;
+    }
     let path = route_request_path(ctx.request.target);
     let offset = ctx.prefix_suffix_start;
     if !valid_mount_raw_path(path) || !mount_suffix_boundary(path, offset)
@@ -135,6 +199,23 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
         fail_response(ctx.response, error);
         return from silly::endpoint;
     }
+    if index_path_ends_with_slash(state.path) {
+        var probe = PrefixIndexProbe {
+            active: true,
+            executor: mount.executor,
+            root: mount.root,
+            dir_list: mount.directory_policy == DirectoryPolicy.List,
+            gzip: state.gzip_allowed,
+            gzip_freshness_ms: mount.gzip_freshness_ms,
+            index_list: mount.index_files,
+            ..
+        };
+        probe.dir_path.append(state.path);
+        sink.prefix_index = probe;
+    } else {
+        sink.prefix_index = PrefixIndexProbe {
+        };
+    }
     sink.prefix_file = lookup;
     sink.state = staged.state;
     sink.pending_bytes_max = staged.pending_bytes_max;
@@ -143,11 +224,104 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount) {
     return from silly::endpoint;
 }
 
+fn advance_prefix_index_probe<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&) -> AttemptDisposition {
+    while sink.prefix_index.cursor < sink.prefix_index.index_list.entries.len {
+        var cand: u8[..4096] = [];
+        let name = sink.prefix_index.index_list.entries[sink.prefix_index.cursor].name;
+        if !index_build_candidate_path(cand, sink.prefix_index.dir_path, name) {
+            sink.prefix_index.cursor += 1;
+            continue;
+        }
+        let opened = open_static_file(sink.prefix_index.executor, sink.prefix_index.root,
+            static_relative_path(cand), StaticLookupOptions {
+                gzip: sink.prefix_index.gzip,
+                freshness_ms: sink.prefix_index.gzip_freshness_ms,
+            });
+        if opened.ok {
+            sink.prefix_file = opened.file;
+            sink.prefix_pending = true;
+            return AttemptDisposition.Pending;
+        }
+        if static_file_retryable(opened.error) {
+            sink.prefix_index.retrying = true;
+            sink.prefix_pending = true;
+            return AttemptDisposition.Pending;
+        }
+        sink.prefix_index.cursor += 1;
+    }
+    if !sink.prefix_index.dir_list {
+        sink.prefix_index = PrefixIndexProbe {
+        };
+        sink.state = default<S>();
+        return AttemptDisposition.Declined;
+    }
+    let reopened = open_static_file(sink.prefix_index.executor, sink.prefix_index.root,
+        static_relative_path(sink.prefix_index.dir_path), StaticLookupOptions {
+            gzip: sink.prefix_index.gzip,
+            freshness_ms: sink.prefix_index.gzip_freshness_ms,
+        });
+    if reopened.ok {
+        sink.prefix_file = reopened.file;
+        sink.prefix_index.reopening_dir = true;
+        sink.prefix_pending = true;
+        return AttemptDisposition.Pending;
+    }
+    if static_file_retryable(reopened.error) {
+        sink.prefix_index.retrying = true;
+        sink.prefix_pending = true;
+        return AttemptDisposition.Pending;
+    }
+    sink.prefix_index = PrefixIndexProbe {
+    };
+    sink.state = default<S>();
+    fail_response(ctx.response, ResponseError.Application);
+    return AttemptDisposition.Final;
+}
+
 fn complete_prefix_file<A, S>(ctx: Context<A, S> & ) -> AttemptDisposition {
     let sink = ctx.stream_start;
     guard sink else {
         fail_response(ctx.response, ResponseError.InvalidState);
         return AttemptDisposition.Final;
+    }
+    if sink.prefix_index.probing {
+        if sink.prefix_index.retrying {
+            sink.prefix_index.retrying = false;
+            return advance_prefix_index_probe(ctx, sink);
+        }
+        var file = sink.prefix_file;
+        sink.prefix_file = OwnedFile {
+        };
+        let result = file_status(file);
+        if sink.prefix_index.reopening_dir {
+            sink.prefix_index.reopening_dir = false;
+            if result.status == FileStatus.Open {
+                sink.prefix_file = file;
+                sink.prefix_index.probing = false;
+                sink.prefix_index.resolved = true;
+                sink.prefix_index.resolved_index = -1;
+                return AttemptDisposition.Final;
+            }
+            close_file(file);
+            sink.prefix_index = PrefixIndexProbe {
+            };
+            sink.state = default<S>();
+            fail_response(ctx.response, ResponseError.Application);
+            return AttemptDisposition.Final;
+        }
+        if result.status == FileStatus.Open {
+            let info = static_file_info(file);
+            if info.ok && !info.directory {
+                sink.prefix_file = file;
+                sink.prefix_index.probing = false;
+                sink.prefix_index.resolved = true;
+                sink.prefix_index.resolved_index = sink.prefix_index.cursor;
+                return AttemptDisposition.Final;
+            }
+        }
+        close_file(file);
+        sink.prefix_index.cursor += 1;
+        return advance_prefix_index_probe(ctx, sink);
     }
     var file = sink.prefix_file;
     sink.prefix_file = OwnedFile {
@@ -155,17 +329,23 @@ fn complete_prefix_file<A, S>(ctx: Context<A, S> & ) -> AttemptDisposition {
     let result = file_status(file);
     if result.status == FileStatus.Failed && silly_files_absent(result.error) != 0 {
         close_file(file);
+        sink.prefix_index = PrefixIndexProbe {
+        };
         sink.state = default<S>();
         return AttemptDisposition.Declined;
     }
     if result.status != FileStatus.Open {
         close_file(file);
+        sink.prefix_index = PrefixIndexProbe {
+        };
         sink.state = default<S>();
         fail_response(ctx.response, ResponseError.Application);
         return AttemptDisposition.Final;
     }
     if ctx.request.method != "GET" && ctx.request.method != "HEAD" {
         close_file(file);
+        sink.prefix_index = PrefixIndexProbe {
+        };
         sink.state = default<S>();
         begin_response(ctx.response, 405);
         add_header(ctx.response, "Allow", "GET, HEAD");
@@ -176,6 +356,8 @@ fn complete_prefix_file<A, S>(ctx: Context<A, S> & ) -> AttemptDisposition {
     let path = route_request_path(ctx.request.target);
     if info.ok && info.directory && path[path.len - 1] != '/' {
         close_file(file);
+        sink.prefix_index = PrefixIndexProbe {
+        };
         sink.state = default<S>();
         var location: u8[>..] = [];
         let target = prefix_redirect_target(ctx.request.target, path);
@@ -188,10 +370,29 @@ fn complete_prefix_file<A, S>(ctx: Context<A, S> & ) -> AttemptDisposition {
     }
     if !info.ok {
         close_file(file);
+        sink.prefix_index = PrefixIndexProbe {
+        };
         sink.state = default<S>();
         fail_response(ctx.response, ResponseError.Application);
         return AttemptDisposition.Final;
     }
+    if info.directory && sink.prefix_index.active {
+        if sink.prefix_index.index_list.entries.len > 0 {
+            close_file(file);
+            sink.prefix_index.probing = true;
+            sink.prefix_index.cursor = 0;
+            return advance_prefix_index_probe(ctx, sink);
+        }
+        if !sink.prefix_index.dir_list {
+            close_file(file);
+            sink.prefix_index = PrefixIndexProbe {
+            };
+            sink.state = default<S>();
+            return AttemptDisposition.Declined;
+        }
+    }
+    sink.prefix_index = PrefixIndexProbe {
+    };
     let selected = start_stream(ctx, 200, sink.state);
     if selected != ResponseError.None {
         close_file(file);

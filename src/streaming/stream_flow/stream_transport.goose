@@ -20,6 +20,8 @@ fn cancel_prefix_lookup<S>(slot: StreamSlot<S>&) {
         close_file(slot.start.prefix_file);
         slot.start.prefix_pending = false;
         slot.start.prefix_resume = false;
+        slot.start.prefix_index = PrefixIndexProbe {
+        };
         slot.start.state = default<S>();
     }
 }

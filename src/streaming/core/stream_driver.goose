@@ -113,7 +113,9 @@ fn park_prefix_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Conn
     slot.prefix_generation = connection.generation;
     slot.prefix_request_generation = connection.request_generation;
     slot.prefix_poll_at = connection.turn_ms + 1;
-    connection.execution_deadline = connection.turn_ms + options.write_timeout_ms;
+    if connection.phase != ConnectionPhase.Executing {
+        connection.execution_deadline = connection.turn_ms + options.write_timeout_ms;
+    }
     connection.phase = ConnectionPhase.Executing;
     return true;
 }
