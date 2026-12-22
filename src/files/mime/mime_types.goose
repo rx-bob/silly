@@ -2,7 +2,7 @@ namespace silly;
 
 enum MimePriority { Normal, Highest }
 
-struct MimeAttributes { is_compressible: bool, priority: MimePriority }
+struct MimeAttributes { is_compressible: bool = false, priority: MimePriority = MimePriority.Normal }
 
 enum MimeError {
     None, InvalidExtension, InvalidMediaType, InvalidPriority, InvalidCompressible, EntryLimit, DuplicateExtension,
@@ -10,10 +10,10 @@ enum MimeError {
 
 struct MimeMapLimits { entries_max: i64 = 512, extension_bytes_max: i64 = 64, media_type_bytes_max: i64 = 256 }
 struct DefaultMimeEntry { extension: const u8[:], media_type: const u8[:], attributes: MimeAttributes }
-struct MimeEntry { extension: u8[..64], media_type: u8[..256], attributes: MimeAttributes }
+struct MimeEntry { extension: u8[..64] = [], media_type: u8[..256] = [], attributes: MimeAttributes = MimeAttributes {} }
 struct MimeLookupResult { media_type: const u8[:], attributes: MimeAttributes, matched: bool }
-struct MimeMap { entries: MimeEntry[..], default_type: u8[..256], default_attributes: MimeAttributes, limits: MimeMapLimits, sorted: bool }
-struct CompiledMimeMap { entries: const MimeEntry[:], default_type: const u8[:], default_attributes: MimeAttributes }
+struct MimeMap { default_type: u8[..256] = [], default_attributes: MimeAttributes = MimeAttributes {}, limits: MimeMapLimits = MimeMapLimits {}, sorted: bool = true, entries: MimeEntry[>..] = [] }
+struct CompiledMimeMap { entries: const MimeEntry[:] = EMPTY_MIME_ENTRIES, default_type: const u8[:] = DEFAULT_MIME_TYPE, default_attributes: MimeAttributes = MimeAttributes {} }
 
 const DEFAULT_MIME_TYPE: const u8[:] = "application/octet-stream";
 const EMPTY_MIME_ENTRIES: MimeEntry[0] = [];

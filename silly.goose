@@ -10,6 +10,7 @@ import src.files.core.file_ranges;
 import src.files.core.file_types;
 import src.files.files;
 import src.files.mime.mime_defaults;
+import src.files.mime.mime_lookup;
 import src.files.mime.mime_map;
 import src.files.mime.mime_types;
 import src.files.static.static_file_ranges;
