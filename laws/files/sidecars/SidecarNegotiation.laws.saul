@@ -1,0 +1,92 @@
+# SidecarNegotiation formal state machine: scoped file.send-compressed inheritance
+# (Global, Child, Sibling), MIME is_compressible gating, strict br > .zst > .zstd > .gz
+# preference order, freshness and O_NOFOLLOW non-regular rejection, encoding-specific ETags,
+# If-None-Match (304 vs 200), Range/If-Range (206 vs 200), 406, and Vary: Accept-Encoding.
+#
+# Disk states (fs_br, fs_zst, fs_zstd, fs_gz):
+#   0 = Missing, 1 = FreshRegular, 2 = StaleRegular, 3 = SymlinkOrDir
+# Encodings (last_encoding, last_etag_enc):
+#   0 = Identity, 1 = Gzip, 2 = Zstd, 3 = Brotli
+# Sources (last_source):
+#   0 = Identity, 1 = .gz, 2 = .zst, 3 = .zstd, 4 = .br
+# Conditional header encoding tags (inm_enc, if_range_enc):
+#   0 = Absent, 1 = Identity, 2 = Gzip, 3 = Zstd, 4 = Brotli
+machine SidecarNegotiation
+  field g_enabled: Bool
+  field c_enabled: Bool
+  field s_enabled: Bool
+  field mime_compressible: Bool
+
+  field fs_br: Nat
+  field fs_zst: Nat
+  field fs_zstd: Nat
+  field fs_gz: Nat
+
+  field last_status: Nat
+  field last_encoding: Nat
+  field last_source: Nat
+  field last_probes: Nat
+  field last_vary: Bool
+  field last_etag_enc: Nat
+
+  init()
+  action set_global_enabled(enabled: Bool)
+  action set_child_enabled(enabled: Bool)
+  action set_mime_compressible(compressible: Bool)
+  action set_sidecars(br: Nat, zst: Nat, zstd: Nat, gz: Nat)
+  action request_child(ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool, inm_enc: Nat, is_range: Bool, if_range_enc: Nat)
+  action request_sibling(ae_br: Bool, ae_zstd: Bool, ae_gz: Bool)
+
+  invariant :state_bounded do |s: SidecarNegotiation|
+    not (s.fs_br > 3 or s.fs_zst > 3 or s.fs_zstd > 3 or s.fs_gz > 3)
+  end
+
+  law :disabled_zero_probes do |s: SidecarNegotiation, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool|
+    case s.request_child(ae_br, ae_zstd, ae_gz, ae_identity, 0, false, 0)
+    when StepResult.accepted(n) then s.c_enabled or (n.last_probes == 0 and n.last_encoding == 0 and n.last_source == 0 and not n.last_vary)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_compressible_mime_zero_probes do |s: SidecarNegotiation, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool|
+    case s.request_child(ae_br, ae_zstd, ae_gz, ae_identity, 0, false, 0)
+    when StepResult.accepted(n) then s.mime_compressible or (n.last_probes == 0 and n.last_encoding == 0 and n.last_source == 0 and not n.last_vary)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :no_accepted_encoding_zero_probes do |s: SidecarNegotiation, ae_identity: Bool|
+    case s.request_child(false, false, false, ae_identity, 0, false, 0)
+    when StepResult.accepted(n) then n.last_probes == 0 and n.last_encoding == 0 and n.last_source == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :preference_order_br_zstd_gz do |s: SidecarNegotiation|
+    case s.request_child(true, true, true, true, 0, false, 0)
+    when StepResult.accepted(n) then (not s.c_enabled or not s.mime_compressible) or (s.fs_br == 1 and n.last_encoding == 3 and n.last_source == 4) or (s.fs_br != 1 and s.fs_zst == 1 and n.last_encoding == 2 and n.last_source == 2) or (s.fs_br != 1 and s.fs_zst != 1 and s.fs_zstd == 1 and n.last_encoding == 2 and n.last_source == 3) or (s.fs_br != 1 and s.fs_zst != 1 and s.fs_zstd != 1 and s.fs_gz == 1 and n.last_encoding == 1 and n.last_source == 1) or (s.fs_br != 1 and s.fs_zst != 1 and s.fs_zstd != 1 and s.fs_gz != 1 and n.last_encoding == 0 and n.last_source == 0)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :stale_or_nonregular_sidecars_never_served do |s: SidecarNegotiation, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool|
+    case s.request_child(ae_br, ae_zstd, ae_gz, ae_identity, 0, false, 0)
+    when StepResult.accepted(n) then (n.last_source != 4 or s.fs_br == 1) and (n.last_source != 2 or s.fs_zst == 1) and (n.last_source != 3 or s.fs_zstd == 1) and (n.last_source != 1 or s.fs_gz == 1)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :etag_encoding_specificity_and_inm do |s: SidecarNegotiation, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, inm_enc: Nat, is_range: Bool, if_range_enc: Nat|
+    case s.request_child(ae_br, ae_zstd, ae_gz, true, inm_enc, is_range, if_range_enc)
+    when StepResult.accepted(n) then n.last_etag_enc == n.last_encoding and (inm_enc == 0 or (inm_enc == n.last_encoding + 1 and n.last_status == 304) or (inm_enc != n.last_encoding + 1 and n.last_status != 304)) and (inm_enc != 0 or not is_range or (if_range_enc == 0 and n.last_status == 206) or (if_range_enc == n.last_encoding + 1 and n.last_status == 206) or (if_range_enc != 0 and if_range_enc != n.last_encoding + 1 and n.last_status == 200))
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :child_override_isolates_sibling_and_global do |s: SidecarNegotiation, enabled: Bool|
+    case s.set_child_enabled(enabled)
+    when StepResult.accepted(n) then n.g_enabled == s.g_enabled and n.s_enabled == s.s_enabled and n.c_enabled == enabled
+    when StepResult.rejected(_) then false
+    end
+  end
+end
