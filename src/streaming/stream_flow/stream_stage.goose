@@ -66,9 +66,13 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
         if slot.deferred {
             plan.error = retain_stream_head(slot, response, stream_wire, min(cap, buffers.head.len));
         } else {
+            if slot.compressor.active {
+                stream_wire.stream_length = -1;
+            }
             plan = prepare_timed_h1_head(wire, response, stream_wire, min(cap, buffers.head.len), connection);
         }
         if plan.error != ResponseError.None {
+            close_stream_compressor(slot.compressor);
             return plan.error;
         }
         if !slot.deferred && http3_config != 0 {
@@ -80,10 +84,11 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
         slot.producer.continuation.metadata.trailer_limit_count = response.limits.header_count_max;
         slot.producer.continuation.metadata.trailer_limit_bytes = response.limits.header_bytes_max;
         if !slot.deferred && !retain_completion_metadata(slot, response) {
+            close_stream_compressor(slot.compressor);
             return ResponseError.HeaderBytesLimit;
         }
         slot.framing = plan.framing;
-        slot.fixed_remaining = if slot.deferred {
+        slot.fixed_remaining = if slot.deferred || slot.compressor.active {
             -1
         } else {
             plan.body_bytes
@@ -152,6 +157,48 @@ fn driver_streaming<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
 
 fn driver_streaming<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
     return true;
+}
+
+fn arm_driver_stream_compressor(driver: NoState&, request: const Request&) {
+}
+
+fn arm_driver_stream_compressor<R>(driver: RoutePlan<R>&, request: const Request&) {
+}
+
+fn arm_driver_stream_compressor<R, A>(driver: RouteDriver<R, A> & , request: const Request&) {
+}
+
+fn arm_driver_stream_compressor<R, A>(driver: LifecycleDriver<R, A> & , request: const Request&) {
+}
+
+fn arm_driver_stream_compressor<R, A, S>(driver: StreamDriver<R, A, S> & , request: const Request&) {
+    arm_stream_compressor(driver.slots[driver.current].compressor, driver, request);
+}
+
+fn activate_driver_stream_compressor(driver: NoState&, request: const Request&,
+    response: Response&) -> ResponseError {
+    return ResponseError.None;
+}
+
+fn activate_driver_stream_compressor<R>(driver: RoutePlan<R>&, request: const Request&,
+    response: Response&) -> ResponseError {
+    return ResponseError.None;
+}
+
+fn activate_driver_stream_compressor<R, A>(driver: RouteDriver<R, A> & , request: const Request&,
+    response: Response&) -> ResponseError {
+    return ResponseError.None;
+}
+
+fn activate_driver_stream_compressor<R, A>(driver: LifecycleDriver<R, A> & , request: const Request&,
+    response: Response&) -> ResponseError {
+    return ResponseError.None;
+}
+
+fn activate_driver_stream_compressor<R, A, S>(driver: StreamDriver<R, A, S> & , request: const Request&,
+    response: Response&) -> ResponseError {
+    return activate_stream_compressor_with(
+        driver.slots[driver.current].compressor, response, request.method, -1, false, false);
 }
 
 fn identity_deferred(driver: NoState&, response: Response&) -> bool {

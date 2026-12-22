@@ -40,17 +40,18 @@ fn arm_stream_compressor<D>(comp: StreamCompressor&, driver: D&, request: const 
     comp.request_has_range = request_has_range(request.headers);
 }
 
-fn activate_stream_compressor(
+fn activate_stream_compressor_with(
     comp: StreamCompressor&,
     response: Response&,
-    options: ResponseWireOptions&,
+    request_method: const u8[:],
+    stream_length: i64,
     mime_known: bool,
     mime_compressible: bool,
 ) -> ResponseError {
     if !comp.armed || !comp.policy.enabled || comp.request_has_range {
         return ResponseError.None;
     }
-    if !compression_status_method_eligible(response.status, options.request_method) {
+    if !compression_status_method_eligible(response.status, request_method) {
         return ResponseError.None;
     }
     if response_has_header(response, "Content-Encoding") {
@@ -65,7 +66,7 @@ fn activate_stream_compressor(
     if !compression_mime_eligible(response, mime_known, mime_compressible) {
         return ResponseError.None;
     }
-    if options.stream_length >= 0 && options.stream_length < comp.policy.min_size {
+    if stream_length >= 0 && stream_length < comp.policy.min_size {
         return ResponseError.None;
     }
     let codec = negotiate_compression_codec(
@@ -87,12 +88,26 @@ fn activate_stream_compressor(
         compress_stream_close(handle);
         return header_err;
     }
-    options.stream_length = -1;
     comp.active = true;
     comp.codec = codec;
     comp.quality = quality;
     comp.handle = handle;
     return ResponseError.None;
+}
+
+fn activate_stream_compressor(
+    comp: StreamCompressor&,
+    response: Response&,
+    options: ResponseWireOptions&,
+    mime_known: bool,
+    mime_compressible: bool,
+) -> ResponseError {
+    let err = activate_stream_compressor_with(
+        comp, response, options.request_method, options.stream_length, mime_known, mime_compressible);
+    if err == ResponseError.None && comp.active {
+        options.stream_length = -1;
+    }
+    return err;
 }
 
 struct StreamCompressStepResult {

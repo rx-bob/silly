@@ -85,6 +85,20 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
     if identity_error != ResponseError.None {
         return identity_error;
     }
+    let comp_error = activate_stream_compressor_with(
+        slot.compressor,
+        response,
+        options.request_method,
+        options.stream_length,
+        metadata.mime_compressible_known,
+        metadata.mime_compressible,
+    );
+    if comp_error != ResponseError.None {
+        return comp_error;
+    }
+    if slot.compressor.active {
+        options.stream_length = -1;
+    }
     let plan = prepare_timed_h1_head(wire, response, options, slot.retained_cap, connection);
     if plan.error != ResponseError.None {
         return plan.error;

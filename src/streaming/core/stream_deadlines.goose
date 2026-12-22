@@ -6,9 +6,11 @@ import src.streaming.core.stream;
 import src.streaming.core.stream_driver;
 
 fn stream_wants_write<S>(slot: StreamSlot<S>&, connection: Connection&) -> bool {
+    let comp_pending = slot.compressor.active && (slot.compressor.out_sent < slot.compressor.out_len
+        || (terminal(slot.producer.continuation) && !slot.compressor.finished));
     return connection.informational.sent < connection.informational.used || slot.producer.commit_requested
         && (connection.head_sent < connection.head_bytes
-        || stream_pending_bytes(slot.producer) > 0 || slot.ending);
+        || stream_pending_bytes(slot.producer) > 0 || comp_pending || slot.ending);
 }
 
 fn stream_deadline<S>(slot: StreamSlot<S>&, connection: Connection&,

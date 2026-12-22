@@ -193,6 +193,8 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             return failure;
         }
         var policy_error = ResponseError.None;
+        let http3_config = options.http3_config;
+        let head_bytes_max = options.response_head_bytes_max;
         if !identity_deferred(driver, response) {
             capture_http1_orig_response(buffers.hooks, connection, response);
             policy_error = apply_response_policy(response, connection.response_policy);
@@ -205,6 +207,11 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             if policy_error == ResponseError.None {
                 policy_error = maybe_compress_buffered_response(driver, request, response);
             }
+            if policy_error == ResponseError.None && response.mode == ResponseBodyMode.Stream
+                && driver_compression_enabled(driver) {
+                arm_driver_stream_compressor(driver, request);
+                policy_error = activate_driver_stream_compressor(driver, request, response);
+            }
         }
         if policy_error != ResponseError.None {
             release_tunnel_accept(tunnel_accept);
@@ -214,9 +221,13 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             response.status = 101;
         }
         var staged_wire = wire_options;
-        staged_wire.http3_config = options.http3_config;
+        staged_wire.http3_config = http3_config;
+        if response.mode == ResponseBodyMode.Stream && driver_compression_enabled(driver)
+            && identity_deferred(driver, response) {
+            arm_driver_stream_compressor(driver, request);
+        }
         let error = stage_application_reply(
-            driver, connection, buffers, response, staged_wire, options.response_head_bytes_max);
+            driver, connection, buffers, response, staged_wire, head_bytes_max);
         return finish_staged_application_reply(connection, buffers, response, tunnel_accept, error);
     }
 
