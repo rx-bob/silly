@@ -163,6 +163,7 @@ fn publish_file_metadata<V>(state: FileTransfer&, out: ChunkWriter&) -> StreamSt
     target.accept_ranges = state.range_enabled;
     target.mime_compressible = state.mime_compressible;
     target.mime_priority = state.mime_priority;
+    target.mime_compressible_known = true;
     if target.status == 200 && !select_file_ranges(state, result.metadata, validator, target) {
         return file_transfer_failure(state, FileTransferError.Native);
     }

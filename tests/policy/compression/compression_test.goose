@@ -702,6 +702,158 @@ fn test_maybe_compress_buffered_response() {
     assert(h2_plan.body_bytes == resp.output.len);
 }
 
+fn test_stream_compressor_state_machine() {
+    let base_slots = silly::compress_active_slots();
+
+    var policy = silly::compression_on();
+    policy.gzip = true;
+    policy.zstd = false;
+    policy.brotli = false;
+    policy.min_size = 16;
+    var entries = [silly::ResponsePolicyEntry {
+        scope: 0,
+        prefix_bytes: 0,
+        compress_declared: true,
+        min_size_declared: true,
+        compression: policy,
+        ..
+    }];
+    var plan = silly::RoutePlan<i32> {
+        status_modules: silly::ROUTE_COMPRESSION_ENABLED_BIT,
+        response_policies: entries,
+        ..
+    };
+
+    var req_headers: silly::HeaderView[>..] = [];
+    req_headers.push(silly::HeaderView {
+        name: "Accept-Encoding",
+        value: "gzip",
+    });
+    var req = silly::Request {
+        method: "GET",
+        target: "/stream",
+        headers: req_headers,
+        ..
+    };
+
+    var comp = silly::StreamCompressor {
+    };
+    silly::arm_stream_compressor(comp, plan, req);
+    assert(comp.armed);
+    assert(!comp.request_has_range);
+
+    var fields: silly::HeaderField[>..] = [];
+    var hbytes: u8[>..] = [];
+    var body1: u8[>..] = [];
+    var resp = make_buffered_test_response("text/plain", body1, fields, hbytes);
+    resp.mode = silly::ResponseBodyMode.Stream;
+
+    var wire_opts = silly::ResponseWireOptions {
+        http_minor: 1,
+        request_method: "GET",
+        stream_length: 1024,
+        ..
+    };
+    assert(silly::activate_stream_compressor(comp, resp, wire_opts, false, false) == silly::ResponseError.None);
+    assert(comp.active);
+    assert(wire_opts.stream_length == -1);
+    assert(silly::compress_active_slots() == base_slots + 1);
+
+    // Multi-chunk input + SYNC_FLUSH + tiny drain budget
+    let c1 = "hello streaming world ";
+    let r1 = silly::step_stream_compressor_input(comp, c1, false);
+    assert(r1.ok);
+    assert(r1.chunk_fully_consumed);
+    comp.out_sent = comp.out_len;
+
+    let c2 = "flush now!";
+    let r2 = silly::step_stream_compressor_input(comp, c2, true);
+    assert(r2.ok);
+    assert(r2.chunk_fully_consumed);
+    assert(comp.out_len > 0);
+    assert(comp.out_len <= silly::CONTINUATION_CHUNK_BYTES);
+
+    // Tiny drain budget: if out_sent < out_len, stepping again must not overwrite out_buf
+    if comp.out_len > 1 {
+        comp.out_sent = 1;
+        let saved_len = comp.out_len;
+        let r_hold = silly::step_stream_compressor_input(comp, "ignored", false);
+        assert(r_hold.ok);
+        assert(!r_hold.chunk_fully_consumed);
+        assert(comp.out_len == saved_len);
+        assert(comp.out_sent == 1);
+        comp.out_sent = comp.out_len;
+    } else {
+        comp.out_sent = comp.out_len;
+    }
+
+    // Forced MORE_OUTPUT expansion (> 4096B incompressible output)
+    var big: u8[>..] = [];
+    resize(big, 16384, 0);
+    var seed: u32 = 123456789;
+    for i in big.len {
+        seed = seed * 1664525 + 1013904223;
+        big[i] = ((seed >> 16) & 0xFF) as u8;
+    }
+    var steps: i64 = 0;
+    var saw_more_output = false;
+    while true {
+        let r_big = silly::step_stream_compressor_input(comp, big, true);
+        assert(r_big.ok);
+        assert(comp.out_len <= silly::CONTINUATION_CHUNK_BYTES);
+        if comp.more_output {
+            assert(!r_big.chunk_fully_consumed);
+            saw_more_output = true;
+        }
+        comp.out_sent = comp.out_len;
+        steps += 1;
+        assert(steps < 64);
+        if r_big.chunk_fully_consumed {
+            break;
+        }
+    }
+    assert(steps > 1);
+
+    // Finish stream
+    var fin_steps: i64 = 0;
+    while !comp.finished {
+        assert(silly::step_stream_compressor_finish(comp));
+        assert(comp.out_len <= silly::CONTINUATION_CHUNK_BYTES);
+        comp.out_sent = comp.out_len;
+        fin_steps += 1;
+        assert(fin_steps < 32);
+    }
+
+    // Idempotent close + no slot leak
+    silly::close_stream_compressor(comp);
+    silly::close_stream_compressor(comp);
+    assert(!comp.active);
+    assert(comp.handle == 0);
+    assert(silly::compress_active_slots() == base_slots);
+
+    // Mid-stream close leak check
+    var comp2 = silly::StreamCompressor {
+    };
+    silly::arm_stream_compressor(comp2, plan, req);
+    var fields2: silly::HeaderField[>..] = [];
+    var hbytes2: u8[>..] = [];
+    var body2: u8[>..] = [];
+    var resp2 = make_buffered_test_response("text/plain", body2, fields2, hbytes2);
+    resp2.mode = silly::ResponseBodyMode.Stream;
+    var wire_opts2 = silly::ResponseWireOptions {
+        http_minor: 1,
+        request_method: "GET",
+        stream_length: -1,
+        ..
+    };
+    assert(silly::activate_stream_compressor(comp2, resp2, wire_opts2, false, false) == silly::ResponseError.None);
+    assert(silly::compress_active_slots() == base_slots + 1);
+    let r_mid = silly::step_stream_compressor_input(comp2, "partial", false);
+    assert(r_mid.ok);
+    silly::close_stream_compressor(comp2);
+    assert(silly::compress_active_slots() == base_slots);
+}
+
 fn main() {
     test_option_validation();
     test_tie_break_and_q_values();
@@ -715,4 +867,5 @@ fn main() {
     test_router_compression_disabled_bitmask();
     test_native_codec_ffi_roundtrip();
     test_maybe_compress_buffered_response();
+    test_stream_compressor_state_machine();
 }

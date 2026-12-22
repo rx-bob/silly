@@ -48,6 +48,8 @@ struct StreamSlot<S> {
     prefix: u8[..18] = [],
     chunk_started: bool = false,
     ending: bool = false,
+    compressor: StreamCompressor = StreamCompressor {
+    },
 }
 
 struct StreamDriver<R, A, S> {
