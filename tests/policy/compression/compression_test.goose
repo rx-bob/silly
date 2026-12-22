@@ -487,6 +487,35 @@ fn test_router_compression_disabled_bitmask() {
     assert(!p_ns.enabled);
 }
 
+fn test_native_codec_ffi_roundtrip() {
+    assert(silly::compression_codec_available(silly::CompressionCodec.Gzip));
+    assert(silly::compression_codec_available(silly::CompressionCodec.Zstd));
+    assert(silly::compression_codec_available(silly::CompressionCodec.Brotli));
+    assert(silly::runtime_available_codec_mask() == 7);
+
+    let payload = "hello compression world! hello compression world! hello compression world!";
+    var out_buf: u8[256] = [0; 256];
+
+    let gz_len = silly::compress_oneshot(silly::CompressionCodec.Gzip, 1, payload, out_buf);
+    assert(gz_len > 0);
+    let zs_len = silly::compress_oneshot(silly::CompressionCodec.Zstd, 3, payload, out_buf);
+    assert(zs_len > 0);
+    let br_len = silly::compress_oneshot(silly::CompressionCodec.Brotli, 1, payload, out_buf);
+    assert(br_len > 0);
+
+    let h = silly::compress_stream_open(silly::CompressionCodec.Gzip, 1);
+    assert(h > 0);
+    assert(silly::compress_active_slots() == 1);
+    var consumed: i64 = 0;
+    var produced: i64 = 0;
+    let rc = silly::compress_stream_step(h, payload, out_buf, silly::COMPRESS_FLUSH_FINISH, consumed, produced);
+    assert(rc == silly::COMPRESS_STEP_DONE);
+    assert(consumed == payload.len);
+    assert(produced > 0);
+    silly::compress_stream_close(h);
+    assert(silly::compress_active_slots() == 0);
+}
+
 fn main() {
     test_option_validation();
     test_tie_break_and_q_values();
@@ -498,4 +527,5 @@ fn main() {
     test_router_compression_scope_inheritance();
     test_router_compression_invalid_options();
     test_router_compression_disabled_bitmask();
+    test_native_codec_ffi_roundtrip();
 }
