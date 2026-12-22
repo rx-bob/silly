@@ -52,7 +52,7 @@ fn index_list_default() -> IndexList {
     return out;
 }
 
-fn index_list_clone(parent: IndexList) -> IndexList {
+fn index_list_clone(parent: const IndexList&) -> IndexList {
     var out: IndexList = IndexList {
         entries: [],
         limits_max: parent.limits_max
