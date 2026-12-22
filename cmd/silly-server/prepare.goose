@@ -113,6 +113,8 @@ root struct PreparedSite {
     app: SiteApp = SiteApp {
     },
     extensions: silly::StaticExtension[>..] = [],
+    mime_maps: CompiledMimeSpan[>..] = [],
+    mime_entries: silly::MimeEntry[>..] = [],
 }
 
 struct PrepareResult {

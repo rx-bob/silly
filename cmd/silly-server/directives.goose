@@ -23,7 +23,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[84] = [
+const DIRECTIVES: DirectiveEntry[88] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -78,6 +78,26 @@ const DIRECTIVES: DirectiveEntry[84] = [
         name: "file.dirlisting",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "file.mime.addtypes",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "file.mime.removetypes",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "file.mime.setdefaulttype",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "file.mime.settypes",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "header.add",

@@ -24,11 +24,7 @@ fn static_file_step_with_policy<V, P>(state: StaticTransfer&, event: StreamEvent
 }
 
 fn default_static_media(state: StaticTransfer&) {
-    let lookup = if state.mount.has_mime_map {
-        mime_lookup_path(state.mount.mime_map, state.path)
-    } else {
-        mime_lookup_default_path(state.path)
-    };
+    let lookup = mime_lookup_default_path(state.path);
     state.transfer.content_type.append(lookup.media_type);
     state.transfer.mime_compressible = lookup.attributes.is_compressible;
     state.transfer.mime_priority = lookup.attributes.priority;

@@ -205,7 +205,9 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
     }
 
 fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config&, result: ConfigResult&) -> bool {
-    var settings = inherit_settings(parent);
+    var settings = Settings {
+    };
+    inherit_settings(parent, settings);
     if !read_settings(doc, id, DirectiveScope.Path, settings, config, result) {
         return false;
     }
@@ -288,7 +290,9 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
 
 fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
-        var settings = inherit_settings(global);
+        var settings = Settings {
+        };
+        inherit_settings(global, settings);
         if !read_settings(doc, id, DirectiveScope.Host, settings, config, result) {
             return false;
         }
@@ -381,6 +385,8 @@ fn clear_config(config: Config&) {
     clear_header_rewrites(config);
     clear_access_logs(config);
     config.extensions.clear();
+    config.mime_maps.clear();
+    config.mime_entries.clear();
     config.materialized_rules = 0;
     config.tls_enabled = false;
     config.proxy_protocol = false;

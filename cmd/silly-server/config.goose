@@ -120,6 +120,8 @@ root struct Config {
     next_tls_cache_scope_id: i64 = 1,
     duration_stats: bool = false,
     status_actions: i64 = 0,
+    mime_maps: CompiledMimeSpan[>..] = [],
+    mime_entries: silly::MimeEntry[>..] = [],
 }
 
 struct ConfigResult {

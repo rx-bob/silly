@@ -52,8 +52,6 @@ struct FileMount {
     pending_bytes_max: i64 = 4096,
     ranges: bool = true,
     ranges_max: i64 = 16,
-    has_mime_map: bool = false,
-    mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP,
     mime_map_id: i64 = -1,
 }
 struct StaticLookupEvent {
