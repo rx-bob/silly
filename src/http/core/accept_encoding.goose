@@ -4,11 +4,15 @@ struct EncodingPreference {
     valid: bool = true,
     gzip: i32 = 0,
     identity: i32 = 1000,
+    brotli: i32 = 0,
+    zstd: i32 = 0,
 }
 struct EncodingWeights {
     gzip: i32 = -1,
     identity: i32 = -1,
     wildcard: i32 = -1,
+    brotli: i32 = -1,
+    zstd: i32 = -1,
 }
 
 fn encoding_quality(value: u8[:]) -> i32 {
@@ -75,6 +79,10 @@ fn encoding_item(weights: EncodingWeights&, item: u8[:]) -> bool {
     }
     if header_name_equal(name, "gzip") {
         weights.gzip = encoding_weight(weights.gzip, quality);
+    } else if header_name_equal(name, "br") {
+        weights.brotli = encoding_weight(weights.brotli, quality);
+    } else if header_name_equal(name, "zstd") {
+        weights.zstd = encoding_weight(weights.zstd, quality);
     } else if header_name_equal(name, "identity") {
         weights.identity = encoding_weight(weights.identity, quality);
     } else if name == "*" {
@@ -117,6 +125,20 @@ fn parse_accept_encoding(value: u8[:], present: bool = true) -> EncodingPreferen
     if result.valid {
         result.gzip = if weights.gzip >= 0 {
             weights.gzip
+        } else if weights.wildcard >= 0 {
+            weights.wildcard
+        } else {
+            0
+        };
+        result.brotli = if weights.brotli >= 0 {
+            weights.brotli
+        } else if weights.wildcard >= 0 {
+            weights.wildcard
+        } else {
+            0
+        };
+        result.zstd = if weights.zstd >= 0 {
+            weights.zstd
         } else if weights.wildcard >= 0 {
             weights.wildcard
         } else {
