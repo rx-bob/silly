@@ -343,7 +343,8 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
         }
         let metadata .= producer.continuation.metadata;
         if key.slot >= 0 && key.slot < hooks.h2_access_telemetry.len
-            && (request.access_selection.fields & ACCESS_CAP_PROXY_ANY) != 0 {
+            && ((request.access_selection.fields & ACCESS_CAP_PROXY_ANY) != 0
+                || status_prometheus_active(hooks.status_source)) {
                 hooks.h2_access_telemetry[key.slot].proxy = metadata.proxy_telemetry;
         }
         if request.timing_pending && request.timing.len > 0 {

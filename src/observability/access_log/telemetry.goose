@@ -87,6 +87,8 @@ struct AccessProxyTelemetry {
     resp_body_bytes: i64 = -1,
     tls: AccessTlsTelemetry = AccessTlsTelemetry {
     },
+    upstream_protocol: u8[16] = [0; 16],
+    upstream_protocol_bytes: i64 = 0,
 }
 
 struct AccessEnvEntry {

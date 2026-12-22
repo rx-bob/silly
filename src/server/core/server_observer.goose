@@ -69,6 +69,30 @@ fn finish_transfer_with<D, O, Q>(connection: Connection&, driver: D&, hooks: Hoo
     status_transfer(hooks, outcome);
     status_timing_finish(hooks.status_source, connection.slot, false, connection.generation,
         connection.request_generation, outcome);
+    if status_prometheus_active(hooks.status_source) {
+        var backend = PromBackendProto.None;
+        if connection.slot >= 0 && connection.slot < hooks.access_telemetry.len {
+            let p .= hooks.access_telemetry[connection.slot].proxy;
+            if p.active && p.upstream_protocol_bytes > 0 {
+                backend = prom_backend_from_text(p.upstream_protocol[..p.upstream_protocol_bytes]);
+            }
+        }
+        let head = access_head(connection, hooks);
+        let authority_start = connection.access_authority_start;
+        let authority_end = authority_start + connection.access_authority_bytes;
+        let host: const u8[:] = if authority_start >= 0 && authority_end <= head.len {
+            head[authority_start..authority_end]
+        } else {
+            ""
+        };
+        let matched = connection.completion.selection == CompletionSelection.Matched;
+        status_record_prometheus_request(hooks.status_source, host,
+            if matched {
+                connection.completion.target
+            } else {
+                ""
+            }, matched, PromFrontendProto.Http1, backend, connection.completion.status as i64);
+    }
     emit_access_records(connection, driver, hooks, Q);
     access_record(hooks.logger, connection.completion, hooks.log_owner, connection.response_started);
     observe_server(driver, hooks, ServerEvent.TransferFinished {

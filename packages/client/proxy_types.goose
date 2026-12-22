@@ -118,6 +118,7 @@ struct ProxyTransfer {
     location_public_auth_end: i64 = 0,
     location_mount_end: i64 = 0,
     location_incoming_end: i64 = 0,
+    upstream_http_version: ClientHttpVersion = ClientHttpVersion.Unknown,
     location_upstream_end: i64 = 0,
     location_bytes: u8[..4096] = [],
 }

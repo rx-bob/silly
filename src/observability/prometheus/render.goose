@@ -326,3 +326,34 @@ fn status_prometheus(source: StatusSource&, modules: i64, out: u8[>..]&, cap: i6
     }
     return out.len <= limit;
 }
+
+fn status_prometheus_active(source: StatusSource?) -> bool {
+    guard source else {
+        return false;
+    }
+    return (source.modules & STATUS_PROMETHEUS) != 0 && source.prom_breakdown.len > 0;
+}
+
+fn prom_backend_from_text(text: const u8[:]) -> PromBackendProto {
+    if text == "HTTP/1.0" || text == "HTTP/1.1" {
+        return PromBackendProto.Http1;
+    }
+    if text == "HTTP/2.0" || text == "HTTP/2" {
+        return PromBackendProto.Http2;
+    }
+    if text == "HTTP/3.0" || text == "HTTP/3" {
+        return PromBackendProto.Http3;
+    }
+    return PromBackendProto.None;
+}
+
+fn status_record_prometheus_request(source: StatusSource?, host: const u8[:], route_template: const u8[:],
+    matched: bool, frontend: PromFrontendProto, backend: PromBackendProto, status_code: i64) {
+    guard source else {
+        return;
+    }
+    if (source.modules & STATUS_PROMETHEUS) == 0 || source.prom_breakdown.len == 0 {
+        return;
+    }
+    prom_record_request(source.prom_breakdown[0], host, route_template, matched, frontend, backend, status_code);
+}

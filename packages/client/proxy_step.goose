@@ -134,6 +134,9 @@ fn proxy_read_output<F>(state: ProxyTransfer&, status: ClientSnapshot, out: sill
 }
 
 fn proxy_update_timing(state: ProxyTransfer&, status: ClientSnapshot) {
+    if status.ok && status.http_version != ClientHttpVersion.Unknown {
+        state.upstream_http_version = status.http_version;
+    }
     if state.capture_timing && status.ok {
         state.proxy_timing = status.proxy_timing;
     }
