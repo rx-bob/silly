@@ -189,6 +189,20 @@ fn run_worker(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         }
         for index in prepared.app.mounts.len {
             prepared.app.mounts[index].executor = started.executor;
+            let id = prepared.app.mounts[index].index_list_id;
+            if id == -1 {
+                prepared.app.mounts[index].index_files = silly::DEFAULT_COMPILED_INDEX_LIST;
+            } else if id == -2 {
+                prepared.app.mounts[index].index_files = silly::EMPTY_COMPILED_INDEX_LIST;
+            } else if id >= 0 && id < prepared.index_lists.len {
+                let span = prepared.index_lists[id];
+                var compiled = silly::CompiledIndexList {
+                };
+                for j in span.entry_count {
+                    compiled.entries.push(prepared.index_entries[span.entry_start + j]);
+                }
+                prepared.app.mounts[index].index_files = compiled;
+            }
         }
         if !start_proxy_client(prepared) {
             worker_error(path, "backend client startup failed");

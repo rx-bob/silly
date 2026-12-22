@@ -269,3 +269,17 @@ Static file mounts resolve `Content-Type`, compressibility (`mime_compressible`)
 - `silly::mime_map_add(...)`, `silly::mime_map_remove(...)`, and `silly::mime_map_set_default(...)` mutate a `MimeMap` at startup.
 - `silly::mime_map_compile(...)` sorts entries into a `CompiledMimeMap` for zero-allocation O(log N) binary-search lookup via `silly::mime_lookup_path(compiled, path)` or `silly::mime_lookup_default_path(path)`.
 - In `cmd/silly-server`, `file.mime.addtypes`, `file.mime.removetypes`, `file.mime.settypes`, and `file.mime.setdefaulttype` compose in document order across `global -> host -> path` scopes (and are rejected inside `file.custom-handler`).
+
+
+## Ordered index-file search (`FileMount.index_files`)
+
+`FileMount.index_files` (`CompiledIndexList`) configures ordered index-file candidate
+search for directory requests ending with `/`. Direct Goose callers default to
+`EMPTY_COMPILED_INDEX_LIST` and can opt in via `DEFAULT_COMPILED_INDEX_LIST`
+(`["index.html", "index.htm", "index.txt"]`), `file_mount_with_default_index(mount)`,
+or `file_mount_with_index(mount, compiled)`.
+
+Directory requests without a trailing `/` redirect before probing any index candidates.
+Regular file requests incur zero extra probes. Symlinks and subdirectories matching a
+candidate name are skipped; the first regular file wins and inherits MIME, ETag, Range,
+HEAD, and gzip sidecar metadata.

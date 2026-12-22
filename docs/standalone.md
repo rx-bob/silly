@@ -1512,3 +1512,15 @@ hosts:
           max-hosts: 32
           max-routes: 64
 ```
+
+
+## Ordered index-file search (`file.index`)
+
+`file.index` accepts a YAML sequence of single-segment filenames in `Global`, `Host`,
+and `Path` scopes. By default, standalone `file.dir` mounts search
+`["index.html", "index.htm", "index.txt"]` in order. Setting `file.index: []` disables
+index-file search for that scope and its descendants. Child scopes replace any inherited
+list without affecting sibling scopes. Directory requests without a trailing `/` issue
+a `301` redirect preserving query strings before probing index candidates; when no
+candidate matches, `file.dirlisting: ON` serves a directory listing and
+`file.dirlisting: OFF` declines to the next handler (or returns `404`).
