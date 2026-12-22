@@ -452,6 +452,88 @@ static void boundary_entropy(void) {
     assert(storage[0] == 0xa5 && storage[17] == 0xa5);
 }
 
+static void write_file_ts(const char *full_path, const char *content, time_t sec, long nsec) {
+    int fd = open(full_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    assert(fd >= 0);
+    size_t len = strlen(content);
+    if (len > 0) {
+        assert(write(fd, content, len) == (ssize_t)len);
+    }
+    struct timespec times[2] = { { sec, nsec }, { sec, nsec } };
+    assert(futimens(fd, times) == 0);
+    assert(close(fd) == 0);
+}
+
+static void check_sidecar_open(
+    int64_t epoch, int32_t root, const char *rel, int32_t mask, int64_t freshness,
+    int64_t expected_info, const char *expected_body) {
+    int64_t token = silly_files_static_open(epoch, root, bytes(rel), mask, freshness);
+    assert(token > 0 && settled(epoch, token) == 1);
+    assert(silly_files_static_info(epoch, token) == expected_info);
+    int64_t sz = silly_files_size(epoch, token);
+    assert(sz == (int64_t)strlen(expected_body));
+    if (sz > 0) {
+        assert(silly_files_read(epoch, token, 0, sz) == 0);
+        assert(settled(epoch, token) == 2);
+        uint8_t buf[64];
+        assert(silly_files_take(epoch, token, (files_bytes){ buf, sz }) == sz);
+        assert(memcmp(buf, expected_body, (size_t)sz) == 0);
+    }
+    assert(silly_files_cancel(epoch, token) == 0);
+    wait_pending(epoch, 0);
+}
+
+static void sidecars(int64_t epoch, int32_t root) {
+    assert(silly_files_static_open(epoch, root, bytes("original"), -1, 0) == -EINVAL);
+    assert(silly_files_static_open(epoch, root, bytes("original"), 8, 0) == -EINVAL);
+
+    char p_orig[PATH_MAX], p_br[PATH_MAX], p_zst[PATH_MAX], p_zstd[PATH_MAX], p_gz[PATH_MAX];
+    path(p_orig, sizeof p_orig, root_path, "sc.txt");
+    path(p_br, sizeof p_br, root_path, "sc.txt.br");
+    path(p_zst, sizeof p_zst, root_path, "sc.txt.zst");
+    path(p_zstd, sizeof p_zstd, root_path, "sc.txt.zstd");
+    path(p_gz, sizeof p_gz, root_path, "sc.txt.gz");
+
+    write_file_ts(p_orig, "ORIG", 1700000100, 0);
+    write_file_ts(p_br, "BR-DATA", 1700000100, 0);
+    write_file_ts(p_zst, "ZST-DATA", 1700000100, 0);
+    write_file_ts(p_zstd, "ZSTD-DATA", 1700000100, 0);
+    write_file_ts(p_gz, "GZ-DATA", 1700000100, 0);
+
+    // mask = 0 returns identity even when all sidecars exist
+    check_sidecar_open(epoch, root, "sc.txt", 0, 0, 1, "ORIG");
+    // br > .zst > .zstd > .gz
+    check_sidecar_open(epoch, root, "sc.txt", 7, 0, 5, "BR-DATA");
+    check_sidecar_open(epoch, root, "sc.txt", 3, 0, 4, "ZST-DATA");
+    check_sidecar_open(epoch, root, "sc.txt", 1, 0, 3, "GZ-DATA");
+
+    // stale .br cascades to fresh .zst; stale .zst cascades to fresh .zstd
+    write_file_ts(p_br, "BR-STALE", 1700000000, 0);
+    check_sidecar_open(epoch, root, "sc.txt", 7, 0, 4, "ZST-DATA");
+    write_file_ts(p_zst, "ZST-STALE", 1700000000, 0);
+    check_sidecar_open(epoch, root, "sc.txt", 7, 0, 4, "ZSTD-DATA");
+
+    // freshness_ms boundary: lag = 50ms -> fresh with 100ms, stale with 50ms
+    write_file_ts(p_orig, "ORIG", 1700000100, 50000000);
+    write_file_ts(p_br, "BR-BOUND", 1700000100, 0);
+    check_sidecar_open(epoch, root, "sc.txt", 4, 100, 5, "BR-BOUND");
+    check_sidecar_open(epoch, root, "sc.txt", 4, 50, 1, "ORIG");
+
+    // symlink .br and directory .zst are rejected, cascading to .zstd
+    assert(unlink(p_br) == 0);
+    assert(symlink(p_orig, p_br) == 0);
+    assert(unlink(p_zst) == 0);
+    assert(mkdir(p_zst, 0755) == 0);
+    write_file_ts(p_zstd, "ZSTD-OK", 1700000101, 0);
+    check_sidecar_open(epoch, root, "sc.txt", 7, 0, 4, "ZSTD-OK");
+
+    assert(unlink(p_br) == 0);
+    assert(rmdir(p_zst) == 0);
+    assert(unlink(p_zstd) == 0);
+    assert(unlink(p_gz) == 0);
+    assert(unlink(p_orig) == 0);
+}
+
 int main(void) {
     boundary_entropy();
     setup();
@@ -461,6 +543,7 @@ int main(void) {
     assert(epoch > 0);
     security(epoch, (int32_t)root);
     static_directories(epoch, (int32_t)root);
+    sidecars(epoch, (int32_t)root);
     exact_reads(epoch, (int32_t)root);
     identity(epoch, (int32_t)root);
     capacity(epoch, (int32_t)root);
