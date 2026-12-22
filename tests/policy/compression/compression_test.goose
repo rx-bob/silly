@@ -516,6 +516,192 @@ fn test_native_codec_ffi_roundtrip() {
     assert(silly::compress_active_slots() == 0);
 }
 
+fn make_buffered_test_response(
+    content_type: const u8[:],
+    body: u8[>..]& ,
+    fields: silly::HeaderField[>..]& ,
+    headers: u8[>..]& ,
+) -> silly::Response {
+    var resp = silly::Response {
+        limits: silly::ServerOptions {}.limits,
+        header_fields: fields,
+        header_bytes: headers,
+        output: body,
+        phase: silly::ResponsePhase.Prepared,
+        status: 200,
+        mode: silly::ResponseBodyMode.Buffered,
+        ..
+    };
+    assert(silly::add_header(resp, "Content-Type", content_type) == silly::ResponseError.None);
+    return resp;
+}
+
+fn test_maybe_compress_buffered_response() {
+    var policy = silly::compression_on();
+    policy.min_size = 32;
+    var entries = [silly::ResponsePolicyEntry {
+        scope: 0,
+        prefix_bytes: 0,
+        compress_declared: true,
+        min_size_declared: true,
+        compression: policy,
+        ..
+    }];
+    var plan = silly::RoutePlan<i32> {
+        status_modules: silly::ROUTE_COMPRESSION_ENABLED_BIT,
+        response_policies: entries,
+        ..
+    };
+
+    var body_bytes: u8[>..] = [];
+    let chunk = "compressible payload data for buffered compression test! ";
+    for i in 0..4 {
+        for j in 0..chunk.len {
+            push(body_bytes, chunk[j]);
+        }
+    }
+
+    var no_state = silly::NoState { .. };
+    var req_headers = [silly::HeaderView { name: "Accept-Encoding", value: "gzip, br" }];
+    var req = silly::Request {
+        method: "GET",
+        target: "/hello",
+        headers: req_headers,
+        ..
+    };
+
+    // Disabled driver fast path
+    var b0 = copy(body_bytes);
+    var f0: silly::HeaderField[>..] = [];
+    var h0: u8[>..] = [];
+    var resp_disabled = make_buffered_test_response("text/plain", b0, f0, h0);
+    assert(silly::maybe_compress_buffered_response(no_state, req, resp_disabled) == silly::ResponseError.None);
+    assert(resp_disabled.output.len == body_bytes.len);
+
+    // Eligible buffered response compresses with Brotli (higher priority than gzip)
+    var b1 = copy(body_bytes);
+    var f1: silly::HeaderField[>..] = [];
+    var h1: u8[>..] = [];
+    var resp = make_buffered_test_response("text/plain; charset=utf-8", b1, f1, h1);
+    assert(silly::add_header(resp, "ETag", "\"abc\"") == silly::ResponseError.None);
+    assert(silly::add_header(resp, "Accept-Ranges", "bytes") == silly::ResponseError.None);
+    assert(silly::maybe_compress_buffered_response(plan, req, resp) == silly::ResponseError.None);
+    assert(resp.output.len < body_bytes.len);
+    assert(silly::response_has_header(resp, "Content-Encoding"));
+    assert(silly::response_has_header(resp, "Vary"));
+    assert(!silly::response_has_header(resp, "Accept-Ranges"));
+
+    // Below min_size stays uncompressed
+    var small_bytes: u8[>..] = [];
+    let small_str = "tiny";
+    for i in 0..small_str.len {
+        push(small_bytes, small_str[i]);
+    }
+    var f2: silly::HeaderField[>..] = [];
+    var h2: u8[>..] = [];
+    var resp_small = make_buffered_test_response("text/plain", small_bytes, f2, h2);
+    assert(silly::maybe_compress_buffered_response(plan, req, resp_small) == silly::ResponseError.None);
+    assert(resp_small.output.len == small_bytes.len);
+    assert(!silly::response_has_header(resp_small, "Content-Encoding"));
+
+    // Non-compressible MIME stays uncompressed
+    var b3 = copy(body_bytes);
+    var f3: silly::HeaderField[>..] = [];
+    var h3: u8[>..] = [];
+    var resp_png = make_buffered_test_response("image/png", b3, f3, h3);
+    assert(silly::maybe_compress_buffered_response(plan, req, resp_png) == silly::ResponseError.None);
+    assert(resp_png.output.len == body_bytes.len);
+    assert(!silly::response_has_header(resp_png, "Content-Encoding"));
+
+    // output_bytes_max too small leaves response uncompressed without error
+    var b4 = copy(body_bytes);
+    var f4: silly::HeaderField[>..] = [];
+    var h4: u8[>..] = [];
+    var resp_cap = make_buffered_test_response("text/plain", b4, f4, h4);
+    resp_cap.limits.output_bytes_max = 8;
+    assert(silly::maybe_compress_buffered_response(plan, req, resp_cap) == silly::ResponseError.None);
+    assert(resp_cap.output.len == body_bytes.len);
+    assert(!silly::response_has_header(resp_cap, "Content-Encoding"));
+
+    // Bypass paths: HEAD, 204, Range, Cache-Control: no-transform, already-encoded
+    var b_head = copy(body_bytes);
+    var fh: silly::HeaderField[>..] = [];
+    var hh: u8[>..] = [];
+    var resp_head = make_buffered_test_response("text/plain", b_head, fh, hh);
+    var req_head = silly::Request {
+        method: "HEAD",
+        target: "/hello",
+        headers: req_headers,
+        ..
+    };
+    assert(silly::maybe_compress_buffered_response(plan, req_head, resp_head) == silly::ResponseError.None);
+    assert(resp_head.output.len == body_bytes.len);
+    assert(!silly::response_has_header(resp_head, "Content-Encoding"));
+
+    var b_204 = copy(body_bytes);
+    var f204: silly::HeaderField[>..] = [];
+    var h204: u8[>..] = [];
+    var resp_204 = make_buffered_test_response("text/plain", b_204, f204, h204);
+    resp_204.status = 204;
+    assert(silly::maybe_compress_buffered_response(plan, req, resp_204) == silly::ResponseError.None);
+    assert(resp_204.output.len == body_bytes.len);
+    assert(!silly::response_has_header(resp_204, "Content-Encoding"));
+
+    var b_rng = copy(body_bytes);
+    var frng: silly::HeaderField[>..] = [];
+    var hrng: u8[>..] = [];
+    var resp_rng = make_buffered_test_response("text/plain", b_rng, frng, hrng);
+    var req_rng_headers = [
+        silly::HeaderView { name: "Accept-Encoding", value: "gzip, br" },
+        silly::HeaderView { name: "Range", value: "bytes=0-10" },
+    ];
+    var req_rng = silly::Request {
+        method: "GET",
+        target: "/hello",
+        headers: req_rng_headers,
+        ..
+    };
+    assert(silly::maybe_compress_buffered_response(plan, req_rng, resp_rng) == silly::ResponseError.None);
+    assert(resp_rng.output.len == body_bytes.len);
+    assert(!silly::response_has_header(resp_rng, "Content-Encoding"));
+
+    var b_nt = copy(body_bytes);
+    var fnt: silly::HeaderField[>..] = [];
+    var hnt: u8[>..] = [];
+    var resp_nt = make_buffered_test_response("text/plain", b_nt, fnt, hnt);
+    assert(silly::add_header(resp_nt, "Cache-Control", "no-transform") == silly::ResponseError.None);
+    assert(silly::maybe_compress_buffered_response(plan, req, resp_nt) == silly::ResponseError.None);
+    assert(resp_nt.output.len == body_bytes.len);
+    assert(!silly::response_has_header(resp_nt, "Content-Encoding"));
+
+    var b_enc = copy(body_bytes);
+    var fenc: silly::HeaderField[>..] = [];
+    var henc: u8[>..] = [];
+    var resp_enc = make_buffered_test_response("text/plain", b_enc, fenc, henc);
+    assert(silly::add_header(resp_enc, "Content-Encoding", "gzip") == silly::ResponseError.None);
+    assert(silly::maybe_compress_buffered_response(plan, req, resp_enc) == silly::ResponseError.None);
+    assert(resp_enc.output.len == body_bytes.len);
+
+    // Verify HTTP/1.1 wire head and HTTP/2 HPACK encoding emit exact compressed Content-Length
+    var h1_head: u8[>..] = [];
+    let h1_plan = silly::prepare_response_head(h1_head, resp, silly::ResponseWireOptions {
+        http_minor: 1,
+        request_method: "GET",
+        ..
+    }, 4096);
+    assert(h1_plan.error == silly::ResponseError.None);
+    assert(h1_plan.body_bytes == resp.output.len);
+
+    var h2_head: u8[..silly::H2_HEADER_BLOCK_MAX] = [];
+    let h2_plan = silly::h2_encode_response(resp, silly::ResponseWireOptions {
+        http_minor: 0,
+        request_method: "GET",
+        ..
+    }, 4096, h2_head);
+    assert(h2_plan.error == silly::ResponseError.None);
+    assert(h2_plan.body_bytes == resp.output.len);
+}
+
 fn main() {
     test_option_validation();
     test_tie_break_and_q_values();
@@ -528,4 +714,5 @@ fn main() {
     test_router_compression_invalid_options();
     test_router_compression_disabled_bitmask();
     test_native_codec_ffi_roundtrip();
+    test_maybe_compress_buffered_response();
 }

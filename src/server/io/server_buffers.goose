@@ -202,6 +202,9 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             if policy_error == ResponseError.None {
                 policy_error = Select(driver, response, buffers);
             }
+            if policy_error == ResponseError.None {
+                policy_error = maybe_compress_buffered_response(driver, request, response);
+            }
         }
         if policy_error != ResponseError.None {
             release_tunnel_accept(tunnel_accept);

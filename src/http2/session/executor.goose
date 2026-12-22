@@ -244,6 +244,10 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         reply.outcome = ExecutionOutcome.OutputLimit;
         return reply;
     }
+    if maybe_compress_buffered_response(driver, request, response) != ResponseError.None {
+        reply.outcome = ExecutionOutcome.OutputLimit;
+        return reply;
+    }
     return encode_h2_lane_response(response, request.method, reply, lane);
 }
 

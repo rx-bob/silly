@@ -208,7 +208,9 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         || (!deferred_identity && apply_response_policy(response, response_policy) != ResponseError.None)
         || (!deferred_identity && apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None)
         || (!deferred_identity
-            && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None) {
+            && select_response_identity(response, owner.identity, owner.date_cache) != ResponseError.None)
+        || (!deferred_identity
+            && maybe_compress_buffered_response(driver, app.request, response) != ResponseError.None) {
         release_tunnel_accept(tunnel_accept);
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
