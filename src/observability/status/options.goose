@@ -17,4 +17,5 @@ enum StatusView {
     None,
     Dashboard,
     Json,
+    Prometheus,
 }

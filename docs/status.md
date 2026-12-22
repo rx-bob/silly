@@ -166,3 +166,31 @@ The periodic sample deadline caps idle polling at 250 ms; local drain
 entry forces a frame. A blocked owner neither blocks another worker nor
 increases queue depth. Newly completed traffic is visible on the next
 sample, not necessarily in the response to the current scrape.
+
+
+## Prometheus Export
+
+Mount the Prometheus text 0.0.4 exposition endpoint on an admin host:
+
+```goose
+router.host("admin") {
+    admin =>
+    admin.status("/server-status", Route.Status);
+    admin.prometheus("/metrics", Route.Metrics, silly::PrometheusOptions {
+        modules: silly::STATUS_ALL,
+        duration_stats: true,
+        max_hosts: 32,
+        max_routes: 64,
+    });
+};
+
+// In handler:
+Metrics => {
+    ctx.serve_prometheus();
+},
+```
+
+- Returns `200 OK` with `Content-Type: text/plain; version=0.0.4; charset=utf-8` and `Cache-Control: no-cache, no-store` for `GET`/`HEAD` (`405` for other methods).
+- Supports `?show=main,events,...` module filtering (`400` on duplicate `?show=`).
+- Label cardinality is strictly bounded (`max_hosts` up to 64, `max_routes` up to 128, 256 series slots) with overflow folded into `host="__other__"` / `route="__other__"` and unmatched requests mapped to `route="__unmatched__"`.
+- Exports full Status #13 parity (`silly_uptime_seconds`, `silly_connections`, `silly_http2_*`, `silly_http3_*`, `silly_drain_*`, `silly_inflight_requests*`, `silly_requests_total`, `silly_frontend_requests_total`, `silly_backend_requests_total`, `silly_http_requests_total`, `silly_request_duration_seconds_*`, `silly_memory_*`, `silly_tls_*`, and `silly_upstream_*`).

@@ -2,13 +2,14 @@ namespace silly;
 
 import std;
 
+import src.observability.prometheus.options;
 import src.observability.status.options;
 import src.routing.router.router;
 
 fn status<R>(router: Router<R>&, path: u8[:], action: R, options: StatusOptions = StatusOptions {
-    }) {
+}) {
     if !route_registration_ready(router, "GET", path, RouteOptions {
-        }) {
+    }) {
         return;
     }
     if !route_path_syntax(path) {
@@ -53,4 +54,25 @@ fn add_status_route<R>(router: Router<R>&, path: u8[:], action: R, modules: i64,
     entry.status_modules = modules;
     entry.policy.head_from_get = true;
     entry.policy.method_not_allowed = true;
+}
+
+fn prometheus<R>(router: Router<R>&, path: u8[:], action: R, options: PrometheusOptions = PrometheusOptions {
+}) {
+    if !route_registration_ready(router, "GET", path, RouteOptions {
+    }) {
+        return;
+    }
+    if !route_path_syntax(path) {
+        route_fail(router, RouteError.InvalidPath);
+        return;
+    }
+    if !valid_prometheus_options(options) || router.current_execution != ExecutionClass.Inline {
+        route_fail(router, RouteError.UnsupportedOptions);
+        return;
+    }
+    add_status_route(router, path, action, options.modules, StatusView.Prometheus);
+    if router.issue.error == RouteError.None {
+        router.status_modules |= options.modules | STATUS_PROMETHEUS;
+        router.status_duration_stats = router.status_duration_stats || options.duration_stats;
+    }
 }

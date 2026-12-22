@@ -180,50 +180,75 @@ recursive fn proxy_telemetry(request: ClientRequest, out_text: u8[:]) -> ClientP
     };
 }
 
-fn proxy_capture_telemetry(state: ProxyTransfer&, metadata: silly::StreamMetadata&) {
-    if (!state.capture_proxy_bytes && !state.capture_proxy_tls) || state.upstream.token == 0 {
-        return;
-    }
-    var text_buf: u8[256] = [0; 256];
-    let tel = proxy_telemetry(state.upstream, text_buf);
-    if !tel.ok {
-        return;
-    }
-    var out = silly::AccessProxyTelemetry {
-        active: true,
-        ..
+fn proxy_set_upstream_protocol(out: silly::AccessProxyTelemetry&, ver: ClientHttpVersion) {
+    let text: const u8[:] = match ver {
+        Http10 => "HTTP/1.0",
+        Http11 => "HTTP/1.1",
+        Http2 => "HTTP/2.0",
+        Http3 => "HTTP/3.0",
+        Unknown => "",
     };
-    if state.capture_proxy_bytes && tel.capture_bytes {
-        out.req_header_bytes = tel.req_header_bytes;
-        out.req_body_bytes = tel.req_body_bytes;
-        out.resp_header_bytes = tel.resp_header_bytes;
-        out.resp_body_bytes = tel.resp_body_bytes;
+    if text.len == 0 {
+        return;
     }
-    if state.capture_proxy_tls && tel.capture_tls {
-        out.tls.active = true;
-        out.tls.cipher_bits = tel.tls_cipher_bits;
-        out.tls.session_reused = if tel.tls_session_reused {
-            1
-        } else {
-            0
-        };
-        let proto_len = if tel.tls_protocol.len <= out.tls.protocol_version.len {
-            tel.tls_protocol.len
-        } else {
-            out.tls.protocol_version.len
-        };
-        out.tls.protocol_version_bytes = proto_len;
-        for i in proto_len {
-            out.tls.protocol_version[i] = tel.tls_protocol[i];
-        }
-        let cipher_len = if tel.tls_cipher.len <= out.tls.cipher.len {
-            tel.tls_cipher.len
-        } else {
-            out.tls.cipher.len
-        };
-        out.tls.cipher_bytes = cipher_len;
-        for i in cipher_len {
-            out.tls.cipher[i] = tel.tls_cipher[i];
+    out.active = true;
+    let n = if text.len <= out.upstream_protocol.len {
+        text.len
+    } else {
+        out.upstream_protocol.len
+    };
+    out.upstream_protocol_bytes = n;
+    for i in n {
+        out.upstream_protocol[i] = text[i];
+    }
+}
+
+fn proxy_capture_telemetry(state: ProxyTransfer&, metadata: silly::StreamMetadata&) {
+    if state.upstream.token == 0 {
+        return;
+    }
+    var out = metadata.proxy_telemetry;
+    if state.upstream_http_version != ClientHttpVersion.Unknown {
+        proxy_set_upstream_protocol(out, state.upstream_http_version);
+    }
+    if state.capture_proxy_bytes || state.capture_proxy_tls {
+        var text_buf: u8[256] = [0; 256];
+        let tel = proxy_telemetry(state.upstream, text_buf);
+        if tel.ok {
+            out.active = true;
+            if state.capture_proxy_bytes && tel.capture_bytes {
+                out.req_header_bytes = tel.req_header_bytes;
+                out.req_body_bytes = tel.req_body_bytes;
+                out.resp_header_bytes = tel.resp_header_bytes;
+                out.resp_body_bytes = tel.resp_body_bytes;
+            }
+            if state.capture_proxy_tls && tel.capture_tls {
+                out.tls.active = true;
+                out.tls.cipher_bits = tel.tls_cipher_bits;
+                out.tls.session_reused = if tel.tls_session_reused {
+                    1
+                } else {
+                    0
+                };
+                let proto_len = if tel.tls_protocol.len <= out.tls.protocol_version.len {
+                    tel.tls_protocol.len
+                } else {
+                    out.tls.protocol_version.len
+                };
+                out.tls.protocol_version_bytes = proto_len;
+                for i in proto_len {
+                    out.tls.protocol_version[i] = tel.tls_protocol[i];
+                }
+                let cipher_len = if tel.tls_cipher.len <= out.tls.cipher.len {
+                    tel.tls_cipher.len
+                } else {
+                    out.tls.cipher.len
+                };
+                out.tls.cipher_bytes = cipher_len;
+                for i in cipher_len {
+                    out.tls.cipher[i] = tel.tls_cipher[i];
+                }
+            }
         }
     }
     metadata.proxy_telemetry = out;

@@ -24,6 +24,13 @@ enum ListenKind {
     Quic,
 }
 
+enum ActionKind {
+    File,
+    Proxy,
+    Status,
+    Prometheus,
+}
+
 struct ConfigSource {
     path: u8[..4096] = [],
     parent_path: u8[..4096] = [],
@@ -242,6 +249,11 @@ struct ActionConfig {
     directory_policy: silly::DirectoryPolicy = silly::DirectoryPolicy.Reject,
     extension_start: i64 = 0,
     extension_count: i64 = 0,
+    kind: ActionKind = ActionKind.File,
+    status_modules: i64 = 0,
+    status_duration_stats: bool = false,
+    prom_max_hosts: i64 = 32,
+    prom_max_routes: i64 = 64,
 }
 
 struct Settings {

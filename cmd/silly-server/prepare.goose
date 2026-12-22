@@ -217,7 +217,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     inherited: i64 = 0) -> PrepareResult {
         let unix = config.listen_kind == ListenKind.Unix;
         let listeners = listener_budget(unix, config.has_address, config.address);
-        let roots = config.actions.len - config.proxy_actions;
+        let roots = config.actions.len - config.proxy_actions - config.status_actions;
         let site_opts = static_site_options(prepared, config);
         let proc_count = process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
@@ -266,7 +266,7 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
         prepared.backend_bytes.append(config.backend_bytes);
     }
     for action in config.actions {
-        if action.pool >= 0 {
+        if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus {
             continue;
         }
         let opened = silly::open_file_root(action.root_path);

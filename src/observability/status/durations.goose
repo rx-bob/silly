@@ -14,6 +14,7 @@ fn status_histogram_add(histogram: StatusHistogram&, value: i64) {
     histogram.minimum = min(histogram.minimum, value);
     histogram.maximum = max(histogram.maximum, value);
     histogram.count = status_add(histogram.count, 1);
+    histogram.sum_ms = status_add(histogram.sum_ms, value);
     var bucket = 0;
     var upper = 0;
     while bucket < STATUS_BUCKET_COUNT - 1 && value > upper {
@@ -38,6 +39,7 @@ fn status_histogram_merge(target: StatusHistogram&, frame: StatusHistogram) {
     }
     target.maximum = max(target.maximum, frame.maximum);
     target.count = status_add(target.count, frame.count);
+    target.sum_ms = status_add(target.sum_ms, frame.sum_ms);
     for index in STATUS_BUCKET_COUNT {
         target.bins[index] = status_add(target.bins[index], frame.bins[index]);
     }

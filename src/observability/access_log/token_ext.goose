@@ -73,6 +73,7 @@ fn access_log_proxy_field_bit(field: AccessLogField) -> i64 {
         ProxySslCipherBits => ACCESS_CAP_PROXY_TLS,
         ProxySslSessionReused => ACCESS_CAP_PROXY_TLS,
         ProxySslSessionId => ACCESS_CAP_PROXY_TLS,
+        ProxyProtocol => ACCESS_CAP_PROXY_PROTOCOL,
         _ => 0,
     };
 }
@@ -354,6 +355,9 @@ fn access_ext_proxy_token(name: const u8[:], end: i64) -> AccessToken {
     }
     if name == "proxy.ssl.session-id" {
         return access_field_token(AccessLogField.ProxySslSessionId, end);
+    }
+    if name == "proxy.protocol" {
+        return access_field_token(AccessLogField.ProxyProtocol, end);
     }
     return AccessToken {
         end: end,

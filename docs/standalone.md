@@ -1489,3 +1489,22 @@ provider fixture checks callback registration with the provider API
 and observes fresh verified wire handshakes. It does not install
 per-operation dynamic counters for every clock, copy, parser and
 subprocess boundary.
+
+
+## Status & Prometheus Directives
+
+Standalone YAML supports `duration-stats` (global `ON|OFF`), `status` (path `ON|OFF` or mapping `{ modules, duration-stats }`), and `prometheus` (path `ON|OFF` or mapping `{ modules, duration-stats, max-hosts, max-routes }`):
+
+```yaml
+duration-stats: ON
+hosts:
+  "admin.local":
+    paths:
+      "/server-status":
+        status: ON
+      "/metrics":
+        prometheus:
+          modules: [main, requests, events, durations, memory, ssl]
+          max-hosts: 32
+          max-routes: 64
+```

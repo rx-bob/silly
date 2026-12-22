@@ -88,6 +88,7 @@ fn access_proxy_field_value(field: AccessLogField, t: const AccessTelemetry&, bu
             access_proxy_sum_bytes(t.proxy.resp_header_bytes, t.proxy.resp_body_bytes), buf),
         ProxyResponseBytesHeader => proxy_i64_field(t.proxy.resp_header_bytes, buf),
         ProxyResponseBytesBody => proxy_i64_field(t.proxy.resp_body_bytes, buf),
+        ProxyProtocol => proxy_slice_field(true, t.proxy.upstream_protocol[..t.proxy.upstream_protocol_bytes]),
         _ => access_proxy_tls_field_value(field, t, buf),
     };
 }

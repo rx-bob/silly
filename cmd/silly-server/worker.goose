@@ -373,6 +373,7 @@ fn spawn_quic_runtime_thread(
         access_log_registry: access_log.registry,
         access_sink_ids: access_log.sink_ids,
         access_plan: 0,
+        ..
     };
     return thread_spawn(quic_runtime_loop, cfg);
 }
@@ -453,6 +454,8 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
             return false;
         }
         var options = site_options(prepared, quic_port);
+        options.status_modules = plan.status_modules & silly::ROUTE_STATUS_MODULES_MASK;
+        options.status_duration_stats = plan.status_duration_stats;
         apply_worker_access_log_options(options, access_log);
         fn site_media(state: silly::StaticTransfer&) {
             if state.mount.extension_count == 0 {
@@ -478,16 +481,13 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_pool_site, silly_client::proxy_step, site_lifecycle)
         } else {
-            fn mixed_step(
-                state: SiteTransfer&,
-                event: silly::StreamEvent,
-                out: silly::ChunkWriter&,
-            ) -> silly::StreamStep {
-                if state.proxy {
-                    return silly_client::proxy_step(state.upstream, event, out);
+            fn mixed_step(state: SiteTransfer&, event: silly::StreamEvent,
+                out: silly::ChunkWriter&) -> silly::StreamStep {
+                    if state.proxy {
+                        return silly_client::proxy_step(state.upstream, event, out);
+                    }
+                    return site_file_step(state.file, event, out);
                 }
-                return site_file_step(state.file, event, out);
-            }
             silly::run_controlled_stream_server_set<Route, SiteApp, SiteTransfer>(
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_mixed_site, mixed_step, site_lifecycle)

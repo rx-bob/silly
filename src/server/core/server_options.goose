@@ -416,19 +416,19 @@ fn valid_server_options(options: ServerOptions) -> bool {
     if !valid_header_value(options.response_identity.name) {
         return false;
     }
-    if options.status_modules < 0 || (options.status_modules & STATUS_ALL) != options.status_modules
+    if options.status_modules < 0 || (options.status_modules & STATUS_MASK_ALL) != options.status_modules
         || options.status_expected < 1 || options.status_expected > 4
         || options.status_owner < 0 || options.status_owner >= options.status_expected
         || options.status_listener_count < 1 || options.status_listener_count > 4 {
-        return false;
+            return false;
     }
     if (h2_listener(options.protocols) && options.tls_provider != 0)
         || (server_tls_provider(options) == 0) != (options.tls_context == 0) {
-        return false;
+            return false;
     }
     if !valid(options.limits) || !valid_body_limits(options.body_limits)
         || options.body_read_bytes_max <= 0 || options.port < 0 || options.port > 65535 {
-        return false;
+            return false;
     }
     if h2_listener(options.protocols) && !valid_http2_limits(protocol_http2_limits(options.protocols)) {
         return false;
@@ -443,11 +443,11 @@ fn valid_server_options(options: ServerOptions) -> bool {
     }
     if options.tunnel.enabled && options.tunnel.max_tunnels > 0
         && options.connections_max + options.tunnel.max_tunnels + 5 > silly_transport::POLL_MAX {
-        return false;
+            return false;
     }
     if options.connections_max <= 0 || options.connections_max > silly_transport::POLL_MAX - 2
         || options.response_head_bytes_max < 128 || options.buffer_bytes_max <= 0 {
-        return false;
+            return false;
     }
     if options.work_bytes_per_turn <= 0 || options.accepts_per_turn <= 0 || options.dispatches_per_turn <= 0
         || options.accepts_per_turn > options.connections_max || options.idle_timeout_ms <= 0
@@ -455,7 +455,7 @@ fn valid_server_options(options: ServerOptions) -> bool {
         || options.handshakes_max > options.connections_max || options.head_timeout_ms <= 0
         || options.body_timeout_ms <= 0 || options.write_timeout_ms <= 0
         || options.poll_timeout_ms <= 0 || options.poll_timeout_ms > options.idle_timeout_ms {
-        return false;
+            return false;
     }
     return valid_server_buffer_budget(options);
 }

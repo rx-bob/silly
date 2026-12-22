@@ -165,6 +165,29 @@ fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2Connection
             status_transfer(hooks, outcome);
             status_timing_finish(hooks.status_source, key.slot, true, key.slot_generation, key.stream_id as u64,
                 outcome);
+            if status_prometheus_active(hooks.status_source) {
+                var backend = PromBackendProto.None;
+                if key.slot >= 0 && key.slot < hooks.h2_access_telemetry.len {
+                    let p .= hooks.h2_access_telemetry[key.slot].proxy;
+                    if p.active && p.upstream_protocol_bytes > 0 {
+                        backend = prom_backend_from_text(p.upstream_protocol[..p.upstream_protocol_bytes]);
+                    }
+                }
+                let h2_host = h2_request_head(request.headers).parsed.host;
+                let matched = request.completion.selection == CompletionSelection.Matched;
+                status_record_prometheus_request(hooks.status_source, PromRequestSample {
+                    host: h2_host,
+                    route_template: if matched {
+                        request.completion.target
+                    } else {
+                        ""
+                    },
+                    matched: matched,
+                    frontend: PromFrontendProto.Http2,
+                    backend: backend,
+                    status_code: request.completion.status as i64,
+                });
+            }
             h2_observe_terminal(owner, key, request, hooks);
             h2_emit_access_records(request, key.slot, key.connection_slot, driver, hooks);
             h2_reset_access_telemetry(hooks, key.slot);

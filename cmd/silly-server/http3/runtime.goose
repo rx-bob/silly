@@ -12,6 +12,7 @@ import http3.handshake;
 import http3.migration_runtime;
 import http3.resumption_runtime;
 import http3.sched_runtime;
+import http3.status_publish;
 import prepare;
 import quic.provider;
 import silly.src.http3.qpack.decoder;
@@ -162,25 +163,10 @@ struct QuicLoopConfig {
     access_log_registry: i64 = 0,
     access_sink_ids: i64[256] = [0; 256],
     access_plan: i64 = 0,
+    status_enabled: bool = false,
+    status_epoch: i64 = 0,
+    duration_stats: bool = false,
 }
-
-/// Advance two-phase graceful drain; returns true when all connections are closed.
-fn quic_drain_step(conn_table: H3ConnTable&, sched: http3::H3PriorityScheduler&, target: H3DispatchTarget,
-    now_ms: i64, drain_deadline_ms: i64, has_timeout: bool) -> bool {
-        let expired = has_timeout && now_ms >= drain_deadline_ms;
-        for i in conn_table.slots.len {
-            if conn_table.slots[i].active {
-                let idle = conn_table.slots[i].conn.active == 0
-                    && conn_table.slots[i].running_requests == 0
-                    && conn_table.slots[i].streaming_requests == 0
-                    && sched.active_count == 0;
-                if idle || expired {
-                    h3_close_with_err(conn_table, i, target, http3_wire::H3_NO_ERROR);
-                }
-            }
-        }
-        return (conn_table.active_count == 0 && sched.active_count == 0) || expired;
-    }
 
 /// Wait on stop_fd (until draining) and udp_fd using poll with clamped timeout.
 fn quic_poll_wait(stop_fd: i64, udp_fd: i64, draining: bool,
@@ -248,8 +234,6 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var last_conn_id: i64 = 0;
     var conn_table = H3ConnTable {
     };
-    h3_access_init(conn_table.access, cfg.access_log_registry, cfg.access_sink_ids,
-        cfg.access_plan, cfg.provider_handle);
     var sched = http3::H3PriorityScheduler {
     };
     var qdec0 = http3_qpack::QpackDecoder {
@@ -285,6 +269,8 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var qenc_t3 = http3_qpack::QpackDynamicTable {
     };
     h3_conn_table_init(conn_table, quota);
+    h3_access_init(conn_table.access, cfg.access_log_registry, cfg.access_sink_ids,
+        cfg.access_plan, cfg.provider_handle);
     conn_table.resumption_policy = res_state.policy;
     conn_table.key_update_policy = http3::Http3KeyUpdatePolicy {
         packet_threshold: cfg.key_update_packets,
@@ -309,7 +295,13 @@ thread_fn quic_runtime_loop(cfg: QuicLoopConfig) {
     var draining = false;
     var drain_deadline_ms: i64 = 0;
     let has_drain_timeout = cfg.graceful_shutdown_timeout_ms > 0;
+    var h3_status_seq: i64 = 0;
+    var h3_status_last_ms: i64 = -1;
     while true {
+        if cfg.status_enabled {
+            maybe_publish_h3_status(cfg.status_epoch, cfg.worker_idx, conn_table, draining,
+                h3_status_seq, h3_status_last_ms);
+        }
         let target = H3DispatchTarget {
             provider: provider,
             udp_fd: cfg.udp_fd,

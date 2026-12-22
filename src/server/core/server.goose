@@ -357,6 +357,9 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly
         var h2_phases: StatusPhaseTimes[..] = [..demand.h2_phases];
         h2_phases.resize(demand.h2_phases, StatusPhaseTimes {
         });
+        var prom_breakdown: PrometheusBreakdown[..] = [..demand.prometheus_tables];
+        prom_breakdown.resize(demand.prometheus_tables, PrometheusBreakdown {
+        });
         var serving_hooks = hooks;
         {
             let source .= status[0];
@@ -375,6 +378,7 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly
             source.h2_timing = h2_timing;
             source.h1_phases = h1_phases;
             source.h2_phases = h2_phases;
+            source.prom_breakdown = prom_breakdown;
             serving_hooks.status_source .= source;
         }
         return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(owner), O, Loop);

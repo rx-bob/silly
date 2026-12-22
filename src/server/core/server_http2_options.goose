@@ -102,10 +102,10 @@ const TIMING_SIDECAR_BYTES = 96;
 
 fn timing_owner_bytes(options: ServerOptions) -> i64 {
     return TIMING_OWNER_DESCRIPTOR_BYTES + (if options.server_timing_enabled {
-            TIMING_SIDECAR_BYTES
-        } else {
-            0
-        });
+        TIMING_SIDECAR_BYTES
+    } else {
+        0
+    });
 }
 
 fn server_h1_informational_capacity(options: ServerOptions) -> i64 {
@@ -225,22 +225,30 @@ fn status_buffer_bytes(options: ServerOptions) -> BufferSizeResult {
     if !fixed.ok {
         return fixed;
     }
+    let with_prom = if (options.status_modules & STATUS_PROMETHEUS) != 0 {
+        checked_buffer_add(fixed.bytes, 32768)
+    } else {
+        fixed
+    };
+    if !with_prom.ok {
+        return with_prom;
+    }
     if !options.status_duration_stats && (options.status_modules & STATUS_REQUESTS) == 0 {
-        return fixed;
+        return with_prom;
     }
     let slots = checked_buffer_add(options.connections_max, server_http2_stream_capacity(options));
     if !slots.ok {
         return slots;
     }
     let sidecars = checked_buffer_mul(slots.bytes, if options.status_duration_stats {
-            64
-        } else {
-            32
-        });
+        64
+    } else {
+        32
+    });
     if !sidecars.ok {
         return sidecars;
     }
-    return checked_buffer_add(fixed.bytes, sidecars.bytes);
+    return checked_buffer_add(with_prom.bytes, sidecars.bytes);
 }
 
 fn protocol_tls_provider(protocols: ListenerProtocols, legacy: i64) -> i64 {

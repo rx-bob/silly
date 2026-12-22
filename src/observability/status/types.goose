@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.observability.prometheus.cardinality;
+
 const STATUS_ROWS_MAX = 32;
 const STATUS_PERIOD_MS = 250;
 const STATUS_FRESH_MS = 1000;
@@ -25,6 +27,7 @@ struct StatusHistogram {
     count: i64 = 0,
     minimum: i64 = 0,
     maximum: i64 = 0,
+    sum_ms: i64 = 0,
 }
 
 struct StatusCounters {
@@ -78,7 +81,7 @@ struct StatusFrame {
     counters: StatusCounters = StatusCounters {
     },
     durations: StatusHistogram[STATUS_PHASE_COUNT] = [StatusHistogram {
-        }; STATUS_PHASE_COUNT],
+    }; STATUS_PHASE_COUNT],
 }
 
 struct StatusTiming {
@@ -114,6 +117,7 @@ struct StatusStorageDemand {
     h2_ages: i64 = 0,
     h1_phases: i64 = 0,
     h2_phases: i64 = 0,
+    prometheus_tables: i64 = 0,
 }
 
 struct StatusSource {
@@ -130,15 +134,16 @@ struct StatusSource {
     now: i64 = -1,
     draining: bool = false,
     frames: StatusFrame[4] = [StatusFrame {
-        }; 4],
+    }; 4],
     counters: StatusCounters = StatusCounters {
     },
     durations: StatusHistogram[STATUS_PHASE_COUNT] = [StatusHistogram {
-        }; STATUS_PHASE_COUNT],
+    }; STATUS_PHASE_COUNT],
     h1_timing: StatusTiming[:] = EMPTY_STATUS_TIMINGS,
     h2_timing: StatusTiming[:] = EMPTY_STATUS_TIMINGS,
     h1_phases: StatusPhaseTimes[:] = EMPTY_STATUS_PHASE_TIMES,
     h2_phases: StatusPhaseTimes[:] = EMPTY_STATUS_PHASE_TIMES,
+    prom_breakdown: PrometheusBreakdown[:] = EMPTY_PROM_BREAKDOWN,
 }
 
 fn status_add(left: i64, right: i64) -> i64 {

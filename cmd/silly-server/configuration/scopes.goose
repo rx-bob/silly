@@ -16,6 +16,7 @@ import configuration.header_rewrites;
 import configuration.listen;
 import configuration.members;
 import configuration.ocsp;
+import configuration.status.compile;
 import configuration.tickets;
 import configuration.types;
 import directives;
@@ -61,7 +62,9 @@ fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigRes
                 return false;
             }
     }
-    return read_on_off_flag(doc, doc.root, "proxy.emit-via-header",
+    return read_on_off_flag(doc, doc.root, "duration-stats",
+        "duration-stats requires ON or OFF", result, config.duration_stats)
+        && read_on_off_flag(doc, doc.root, "proxy.emit-via-header",
         "proxy.emit-via-header requires ON or OFF", result, config.emit_via_header)
         && read_on_off_flag(doc, doc.root, "proxy.emit-x-forwarded-headers",
         "proxy.emit-x-forwarded-headers requires ON or OFF", result,
@@ -208,6 +211,17 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, config: Config
     }
     if !read_header_rules(doc, id, config, result) {
         return false;
+    }
+    let status_node = member(doc, id, "status");
+    let prom_node = member(doc, id, "prometheus");
+    if status_node >= 0 && prom_node >= 0 {
+        return compile_error(result, doc, prom_node, "path cannot declare both status and prometheus");
+    }
+    if status_node >= 0 {
+        return compile_status_or_prometheus_action(doc, id, status_node, false, config, result);
+    }
+    if prom_node >= 0 {
+        return compile_status_or_prometheus_action(doc, id, prom_node, true, config, result);
     }
     let proxy = member(doc, id, "proxy.reverse.url");
     if proxy >= 0 {
@@ -414,6 +428,8 @@ fn clear_response_identity_config(config: Config&) {
     config.emit_via_header = true;
     config.emit_x_forwarded_headers = true;
     config.preserve_x_forwarded_proto = false;
+    config.duration_stats = false;
+    config.status_actions = 0;
 }
 
 fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {

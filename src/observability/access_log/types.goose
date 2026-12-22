@@ -145,7 +145,8 @@ enum AccessLogField {
     ProxySslCipher,
     ProxySslCipherBits,
     ProxySslSessionReused,
-    ProxySslSessionId
+    ProxySslSessionId,
+    ProxyProtocol
 }
 struct AccessLogOperation {
     kind: AccessLogOpKind = AccessLogOpKind.Literal,
@@ -204,8 +205,9 @@ const ACCESS_CAP_QUIC: i64 = 1 << 30;
 const ACCESS_CAP_PROXY_TIMING: i64 = 1 << 31;
 const ACCESS_CAP_PROXY_BYTES: i64 = 1 << 32;
 const ACCESS_CAP_PROXY_TLS: i64 = 1 << 33;
+const ACCESS_CAP_PROXY_PROTOCOL: i64 = 1 << 34;
 const ACCESS_CAP_PROXY_ANY: i64 =
-    ACCESS_CAP_PROXY_TIMING | ACCESS_CAP_PROXY_BYTES | ACCESS_CAP_PROXY_TLS;
+    ACCESS_CAP_PROXY_TIMING | ACCESS_CAP_PROXY_BYTES | ACCESS_CAP_PROXY_TLS | ACCESS_CAP_PROXY_PROTOCOL;
 const ACCESS_CAP_ANY_TELEMETRY: i64 =
     ACCESS_CAP_LOCAL_ADDR | ACCESS_CAP_PORTS | ACCESS_CAP_HOST_NAME |
     ACCESS_CAP_PROTOCOL | ACCESS_CAP_URI_PARTS | ACCESS_CAP_TIME_FMT |

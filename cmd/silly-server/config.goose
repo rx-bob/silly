@@ -118,6 +118,8 @@ root struct Config {
     upstream_tls_ca_bytes: u8[>..] = [],
     upstream_tls_ca_spans: TlsCaSpan[>..] = [],
     next_tls_cache_scope_id: i64 = 1,
+    duration_stats: bool = false,
+    status_actions: i64 = 0,
 }
 
 struct ConfigResult {

@@ -219,7 +219,7 @@ root struct Router<R> {
     upstream_rewrite_selections: HeaderRewriteSelection[>..] = [],
 }
 const ROUTE_ALLOW_CONNECT_BIT: i64 = 4611686018427387904;
-const ROUTE_STATUS_MODULES_MASK: i64 = 63;
+const ROUTE_STATUS_MODULES_MASK: i64 = 127;
 
 struct RoutePlan<R> {
     server_timing_enabled: bool = false,

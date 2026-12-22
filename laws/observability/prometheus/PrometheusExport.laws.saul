@@ -1,0 +1,95 @@
+# PrometheusExport formal state machine: bounded host/route/series cardinality,
+# protocol conservation, monotonic counters & cumulative histogram buckets,
+# module disclosure, zero-cost disabled path, and stale H3 worker exclusion.
+machine PrometheusExport
+  field enabled: Bool
+  field allowed_modules: Nat
+  field max_hosts: Nat
+  field max_routes: Nat
+  field series_cap: Nat
+  field hosts: Nat
+  field routes: Nat
+  field series: Nat
+  field host_overflow: Nat
+  field route_overflow: Nat
+  field series_overflow: Nat
+  field total_requests: Nat
+  field fe_h1: Nat
+  field fe_h2: Nat
+  field fe_h3: Nat
+  field be_none: Nat
+  field be_h1: Nat
+  field be_h2: Nat
+  field be_h3: Nat
+  field hist_count: Nat
+  field hist_b0: Nat
+  field hist_b1: Nat
+  field hist_inf: Nat
+  field h3_epoch: Nat
+  field h3_seq: Nat
+  field h3_fresh: Bool
+  field h3_requests: Nat
+  field last_scrape_ok: Bool
+  field last_emitted_mask: Nat
+
+  init()
+  action configure(enabled: Bool, allowed_modules: Nat, max_hosts: Nat, max_routes: Nat, series_cap: Nat, epoch: Nat)
+  action record_host(is_new: Bool)
+  action record_route(is_new: Bool)
+  action record_series(is_new: Bool)
+  action record_proto(fe: Nat, be: Nat)
+  action record_hist(bucket: Nat)
+  action publish_h3(epoch: Nat, seq: Nat, fresh: Bool, requests: Nat)
+  action expire_h3()
+  action scrape(requested_mask: Nat)
+
+  invariant :zero_cost_disabled do |s: PrometheusExport|
+    s.enabled or (s.hosts == 0 and s.routes == 0 and s.series == 0 and s.total_requests == 0 and s.hist_count == 0)
+  end
+
+  invariant :stale_h3_worker_excluded do |s: PrometheusExport|
+    s.h3_fresh or s.h3_requests == 0
+  end
+
+  law :bounded_host_cardinality do |s: PrometheusExport, is_new: Bool|
+    case s.record_host(is_new)
+    when StepResult.accepted(n) then (not s.enabled or s.hosts > s.max_hosts or n.hosts <= n.max_hosts)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :bounded_route_cardinality do |s: PrometheusExport, is_new: Bool|
+    case s.record_route(is_new)
+    when StepResult.accepted(n) then (not s.enabled or s.routes > s.max_routes or n.routes <= n.max_routes)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :bounded_series_cardinality do |s: PrometheusExport, is_new: Bool|
+    case s.record_series(is_new)
+    when StepResult.accepted(n) then (not s.enabled or s.series > s.series_cap or n.series <= n.series_cap)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :protocol_conservation do |s: PrometheusExport, fe: Nat, be: Nat|
+    case s.record_proto(fe, be)
+    when StepResult.accepted(n) then (not s.enabled or (n.fe_h1 + n.fe_h2 + n.fe_h3 == s.fe_h1 + s.fe_h2 + s.fe_h3 + 1 and n.be_none + n.be_h1 + n.be_h2 + n.be_h3 == s.be_none + s.be_h1 + s.be_h2 + s.be_h3 + 1 and n.total_requests == s.total_requests + 1))
+    when StepResult.rejected(_) then fe == 0 or fe > 3 or be > 3
+    end
+  end
+
+  law :monotonic_counters_and_cumulative_buckets do |s: PrometheusExport, bucket: Nat|
+    case s.record_hist(bucket)
+    when StepResult.accepted(n) then (not s.enabled or (n.hist_count == s.hist_count + 1 and n.hist_inf == s.hist_inf + 1 and n.hist_b0 >= s.hist_b0 and n.hist_b1 >= s.hist_b1))
+    when StepResult.rejected(_) then bucket > 2
+    end
+  end
+
+  law :module_disclosure_respected do |s: PrometheusExport, requested_mask: Nat|
+    case s.scrape(requested_mask)
+    when StepResult.accepted(n) then n.last_emitted_mask <= n.allowed_modules
+    when StepResult.rejected(_) then false
+    end
+  end
+end

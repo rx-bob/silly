@@ -277,6 +277,11 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
                     }
                 } else {
                     let metadata .= producer.continuation.metadata;
+                    if connection.slot >= 0 && connection.slot < buffers.hooks.access_telemetry.len
+                        && ((connection.access_selection.fields & ACCESS_CAP_PROXY_ANY) != 0
+                        || status_prometheus_active(buffers.hooks.status_source)) {
+                            buffers.hooks.access_telemetry[connection.slot].proxy = metadata.proxy_telemetry;
+                    }
                     if metadata.trailer_count > 0 || connection.timing_pending {
                         var ending: u8[>..] = [];
                         let error = write_response_trailer_end(ending,
