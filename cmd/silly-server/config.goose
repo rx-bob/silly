@@ -122,6 +122,8 @@ root struct Config {
     status_actions: i64 = 0,
     mime_maps: CompiledMimeSpan[>..] = [],
     mime_entries: silly::MimeEntry[>..] = [],
+    index_lists: CompiledIndexSpan[>..] = [],
+    index_entries: silly::IndexEntry[>..] = [],
 }
 
 struct ConfigResult {
