@@ -219,6 +219,13 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
     }
 
     release_tunnel_accept(tunnel_accept);
+    if response.mode == ResponseBodyMode.Stream && driver_compression_enabled(driver) {
+        let stream_slot = turn.options.connections_max + app.key.slot;
+        h2_arm_stream_compressor(driver, stream_slot, app.request);
+        if !h2_activate_non_deferred_compressor(driver, stream_slot, response, app.request.method == "HEAD") {
+            return h2_minimal_error(owner, session, app.key, turn.options, 500);
+        }
+    }
     let staged = if response.mode == ResponseBodyMode.Stream {
         h2_stage_stream_response(driver, owner, session, response, H2StreamStage {
                 key: app.key,

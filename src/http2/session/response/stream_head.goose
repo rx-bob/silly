@@ -51,6 +51,23 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
     if select_response_identity(response, owner.identity, owner.date_cache, metadata.upstream) != ResponseError.None {
         return false;
     }
+    let comp_options = ResponseWireOptions {
+        request_method: if slot.request_method == "HEAD" {
+            "HEAD"
+        } else {
+            "GET"
+        },
+        stream_length: options.stream_length,
+        representation_length: options.representation_length,
+        ..
+    };
+    if activate_stream_compressor(slot.compressor, response, comp_options,
+            metadata.mime_compressible_known, metadata.mime_compressible) != ResponseError.None {
+        return false;
+    }
+    if slot.compressor.active {
+        options.stream_length = -1;
+    }
     let plan = h2_encode_timed_response(response, options, request.header_block, request.timing, H2TimingOptions {
             peer_limit: session.settings.max_header_list_size,
             mode: request.policy.server_timing,

@@ -28,6 +28,59 @@ fn h2_select_stream_slot<R, A, S>(driver: StreamDriver<R, A, S> & , options: Ser
     driver.current = options.connections_max + key.slot;
 }
 
+fn h2_arm_stream_compressor(driver: NoState&, slot_index: i64, request: const Request&) {
+}
+
+fn h2_arm_stream_compressor<R>(driver: RoutePlan<R>&, slot_index: i64, request: const Request&) {
+}
+
+fn h2_arm_stream_compressor<R, A>(driver: RouteDriver<R, A>&, slot_index: i64, request: const Request&) {
+}
+
+fn h2_arm_stream_compressor<R, A>(driver: LifecycleDriver<R, A>&, slot_index: i64, request: const Request&) {
+}
+
+fn h2_arm_stream_compressor<R, A, S>(driver: StreamDriver<R, A, S>&, slot_index: i64, request: const Request&) {
+    arm_stream_compressor(driver.slots[slot_index].compressor, driver, request);
+}
+
+fn h2_activate_non_deferred_compressor(driver: NoState&, slot_index: i64, response: Response&,
+    is_head: bool) -> bool {
+    return true;
+}
+
+fn h2_activate_non_deferred_compressor<R>(driver: RoutePlan<R>&, slot_index: i64, response: Response&,
+    is_head: bool) -> bool {
+    return true;
+}
+
+fn h2_activate_non_deferred_compressor<R, A>(driver: RouteDriver<R, A>&, slot_index: i64, response: Response&,
+    is_head: bool) -> bool {
+    return true;
+}
+
+fn h2_activate_non_deferred_compressor<R, A>(driver: LifecycleDriver<R, A>&, slot_index: i64, response: Response&,
+    is_head: bool) -> bool {
+    return true;
+}
+
+fn h2_activate_non_deferred_compressor<R, A, S>(driver: StreamDriver<R, A, S>&, slot_index: i64, response: Response&,
+    is_head: bool) -> bool {
+    let slot .= driver.slots[slot_index];
+    if !slot.start.selected || slot.start.defer_headers {
+        return true;
+    }
+    let wire = ResponseWireOptions {
+        request_method: if is_head {
+            "HEAD"
+        } else {
+            "GET"
+        },
+        ..
+    };
+    return activate_stream_compressor(slot.compressor, response, wire, false, false) == ResponseError.None;
+}
+
 struct H2StreamStage {
     key: H2StreamKey,
     slot: i64,
@@ -67,15 +120,22 @@ fn h2_stage_stream_response<R, A, S>(driver: StreamDriver<R, A, S> & , owner: H2
         slot.deferred = slot.start.defer_headers;
         slot.retained_cap = stage.header_limit;
         slot.trailers_eligible = response_trailer_eligible(response.status, stage.method);
-        let wire = ResponseWireOptions {
-            request_method: stage.method,
-            ..
-        };
         if slot.deferred {
+            let wire = ResponseWireOptions {
+                request_method: stage.method,
+                ..
+            };
             if retain_stream_head(slot, response, wire, stage.header_limit) != ResponseError.None {
                 return false;
             }
         } else {
+            var wire = ResponseWireOptions {
+                request_method: stage.method,
+                ..
+            };
+            if slot.compressor.active {
+                wire.stream_length = -1;
+            }
             let plan = h2_encode_timed_response(response, wire, request.header_block, request.timing, H2TimingOptions {
                 peer_limit: session.settings.max_header_list_size,
                 mode: request.policy.server_timing,
@@ -134,6 +194,12 @@ fn h2_producer_ready<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: H
         && stream_event_ready(producer, StreamEvent.InputEnd, now))) {
             return true;
         }
+    if slot.compressor.active && request.response_sent == request.response_count
+        && (slot.compressor.out_sent < slot.compressor.out_len
+            || slot.compressor.more_output
+            || (terminal(producer.continuation) && !slot.compressor.finished)) {
+        return true;
+    }
     return request.response_sent == request.response_count
         && (pending > 0 || terminal(producer.continuation) || stream_wait_ms(producer, now) == 0);
 }
@@ -255,12 +321,21 @@ fn h2_acknowledge_stream<S>(slot: StreamSlot<S>&, request: H2RequestSlot&) -> bo
     }
     if request.response_sent > request.response_acked {
         let delta = request.response_sent - request.response_acked;
-        if stream_acknowledge(producer, transfer, delta) != ResumeResult.Applied {
-            return false;
-        }
-        request.response_acked = request.response_sent;
-        if slot.fixed_remaining >= 0 {
-            slot.fixed_remaining -= delta;
+        if slot.compressor.active {
+            slot.compressor.out_sent += delta;
+            if slot.compressor.out_sent >= slot.compressor.out_len {
+                slot.compressor.out_len = 0;
+                slot.compressor.out_sent = 0;
+            }
+            request.response_acked = request.response_sent;
+        } else {
+            if stream_acknowledge(producer, transfer, delta) != ResumeResult.Applied {
+                return false;
+            }
+            request.response_acked = request.response_sent;
+            if slot.fixed_remaining >= 0 {
+                slot.fixed_remaining -= delta;
+            }
         }
     }
     return true;
@@ -310,6 +385,46 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
             if !h2_finalize_stream_head(slot, request, session, owner, advance.response_policy) {
                 return false;
             }
+        }
+        if slot.compressor.active {
+            if request.response_count == request.response_sent {
+                if slot.compressor.out_sent == slot.compressor.out_len && !slot.compressor.finished {
+                    if stream_pending_bytes(producer) > 0 {
+                        let state .= producer.continuation;
+                        let step = step_stream_compressor_input(
+                            slot.compressor, state.chunk[..state.produced], false);
+                        if !step.ok {
+                            return false;
+                        }
+                        if step.chunk_fully_consumed
+                            && stream_acknowledge(producer, state.key, state.produced) != ResumeResult.Applied {
+                            return false;
+                        }
+                    } else if producer.continuation.phase == ContinuationPhase.Completed {
+                        if !step_stream_compressor_finish(slot.compressor) {
+                            return false;
+                        }
+                    }
+                }
+                if slot.compressor.out_len > slot.compressor.out_sent {
+                    let avail = slot.compressor.out_len - slot.compressor.out_sent;
+                    let output = h2_response_payload(owner, key.slot);
+                    if avail > output.len {
+                        return false;
+                    }
+                    copy_server_bytes(output,
+                        slot.compressor.out_buf[slot.compressor.out_sent..slot.compressor.out_len]);
+                    request.response_base = request.response_sent;
+                    request.response_count += avail;
+                }
+            }
+            if terminal(producer.continuation) && stream_pending_bytes(producer) == 0
+                && ((slot.compressor.finished && slot.compressor.out_sent == slot.compressor.out_len
+                    && request.response_sent == request.response_count)
+                    || producer.continuation.phase != ContinuationPhase.Completed) {
+                return h2_finish_stream_producer(slot, request, session, key, hooks, F);
+            }
+            return true;
         }
         let pending = stream_pending_bytes(producer);
         if request.response_count == request.response_sent && pending > 0 {
@@ -369,6 +484,7 @@ fn h2_finish_stream_producer<S, F>(slot: StreamSlot<S>&, request: H2RequestSlot&
             request.terminal_bytes = request.header_block.len - before;
             request.terminal_header_list = size;
         }
+        close_stream_compressor(slot.compressor);
         request.output_finished = true;
         if request.timing_pending && !request.timing_suppressed && request.timing.len > 0 && request.header_started
             && request.header_sent >= request.header_block.len - request.terminal_bytes
@@ -438,7 +554,8 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 h2_remove_producer(storage.http2.streams, index);
                 if before_final {
                     request.stream_output = false;
-                    request.output_finished = true;
+                    close_stream_compressor(slot.compressor);
+        request.output_finished = true;
                     request.discard_body = true;
                     h2_release_streaming_permit(session, request);
                     if h2_minimal_error(storage.http2, session, key, options, 500) {
