@@ -117,3 +117,9 @@ fn status<R>(router: silly::Router<R>&, path: u8[:], action: R,
     }) {
     silly::status(router, path, action, options);
 }
+
+fn prometheus<R>(router: silly::Router<R>&, path: u8[:], action: R,
+    options: silly::PrometheusOptions = silly::PrometheusOptions {
+    }) {
+    silly::prometheus(router, path, action, options);
+}

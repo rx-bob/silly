@@ -217,6 +217,8 @@ root struct Router<R> {
     upstream_rewrite_declarations: HeaderRewriteDeclaration[>..] = [],
     upstream_rewrite_commands: HeaderRewriteCommand[>..] = [],
     upstream_rewrite_selections: HeaderRewriteSelection[>..] = [],
+    prom_max_hosts: i64 = 32,
+    prom_max_routes: i64 = 64,
 }
 const ROUTE_ALLOW_CONNECT_BIT: i64 = 4611686018427387904;
 const ROUTE_STATUS_MODULES_MASK: i64 = 127;
@@ -246,6 +248,8 @@ struct RoutePlan<R> {
     host_bindings: const HostBinding[:] = EMPTY_HOST_BINDINGS,
     host_listeners: ListenerHostIndex[HOST_LISTENERS_MAX] = [ListenerHostIndex {
     }; HOST_LISTENERS_MAX],
+    prom_max_hosts: i64 = 32,
+    prom_max_routes: i64 = 64,
 }
 
 struct HostScopeRegistry {

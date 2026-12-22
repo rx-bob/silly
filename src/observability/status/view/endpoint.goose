@@ -10,7 +10,7 @@ import src.response.response;
 
 fn serve_status<A, S>(ctx: Context<A, S> & ) -> ResponseError {
     let source = ctx.status_source;
-    if ctx.status_view == StatusView.None || !source {
+    if ctx.status_view == StatusView.None || ctx.status_view == StatusView.Prometheus || !source {
         return ResponseError.InvalidState;
     }
     let modules, error = status_selected_modules(ctx.request.target, ctx.status_modules);
