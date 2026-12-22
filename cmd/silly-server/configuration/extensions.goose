@@ -144,6 +144,10 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
     out.http3_max_concurrent_streams = parent.http3_max_concurrent_streams;
     out.extensions.clear();
     out.extensions.append(parent.extensions);
+    out.mime_customized = parent.mime_customized;
+    if parent.mime_customized {
+        out.mime_map = silly::mime_map_clone(parent.mime_map);
+    }
 }
 
 fn sort_extensions(entries: silly::StaticExtension[>..]&) {
