@@ -148,6 +148,10 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
     if parent.mime_customized {
         out.mime_map = silly::mime_map_clone(parent.mime_map);
     }
+    out.index_customized = parent.index_customized;
+    if parent.index_customized {
+        out.index_list = silly::index_list_clone(parent.index_list);
+    }
 }
 
 fn sort_extensions(entries: silly::StaticExtension[>..]&) {
