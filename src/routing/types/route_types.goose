@@ -218,6 +218,7 @@ root struct Router<R> {
     upstream_rewrite_commands: HeaderRewriteCommand[>..] = [],
     upstream_rewrite_selections: HeaderRewriteSelection[>..] = [],
 }
+const ROUTE_COMPRESSION_ENABLED_BIT: i64 = 2305843009213693952;
 const ROUTE_ALLOW_CONNECT_BIT: i64 = 4611686018427387904;
 const ROUTE_STATUS_MODULES_MASK: i64 = 127;
 

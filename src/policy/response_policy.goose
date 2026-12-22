@@ -61,8 +61,12 @@ fn inherited_response_policy<R>(router: Router<R>&) -> ResponsePolicyEntry {
         ..
     };
     if router.current_response_policy >= 0 {
-        policy.error_policy = router.response_policies[router.current_response_policy].error_policy;
-        policy.cors = router.response_policies[router.current_response_policy].cors;
+        let prev = router.response_policies[router.current_response_policy];
+        policy.error_policy = prev.error_policy;
+        policy.cors = prev.cors;
+        policy.compress_declared = prev.compress_declared;
+        policy.min_size_declared = prev.min_size_declared;
+        policy.compression = prev.compression;
     }
     return policy;
 }

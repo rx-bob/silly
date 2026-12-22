@@ -1,6 +1,7 @@
 namespace silly;
 
 import.cors_types;
+import.compression.compression_types;
 import.header_rewrite.header_rewrite_types;
 import src.response.response;
 
@@ -25,6 +26,10 @@ struct ResponsePolicyEntry {
     server_timing: ServerTiming = ServerTiming.Off,
     request_errors: RequestErrorLog = RequestErrorLog.Inherit,
     cors: CorsConfig = CorsConfig {
+    },
+    compress_declared: bool = false,
+    min_size_declared: bool = false,
+    compression: CompressionOptions = CompressionOptions {
     },
 }
 const EMPTY_RESPONSE_POLICIES: ResponsePolicyEntry[0] = [];

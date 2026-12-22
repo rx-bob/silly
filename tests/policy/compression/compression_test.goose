@@ -381,6 +381,112 @@ fn test_apply_compression_headers_limits() {
     assert(find_head_header(resp_l, "Vary") == "Origin");
 }
 
+fn test_router_compression_scope_inheritance() {
+    var entries: silly::RouteEntry<i32>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var r = silly::Router<i32> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    r.compress(silly::compression_on());
+    r.server_timing(silly::ServerTiming.On);
+    r.host("api.example.com") {
+        api =>
+        api.compress_minimum_size(512);
+        api.scope("/raw") {
+            raw =>
+            raw.compress(silly::compression_off());
+            raw.get("/data", 1);
+        };
+        api.scope("/api") {
+            sub =>
+            sub.get("/users", 2);
+        };
+    };
+    r.host("other.example.com") {
+        other =>
+        other.get("/api", 3);
+    };
+    let plan = r.prepare();
+    assert(r.issue.error == silly::RouteError.None);
+    assert((plan.status_modules & silly::ROUTE_COMPRESSION_ENABLED_BIT) != 0);
+    assert(silly::driver_compression_enabled(plan));
+
+    let scope_api: i64 = 1;
+    let scope_other: i64 = 2;
+
+    // /raw on api.example.com is OFF
+    let p_raw = silly::selected_compression_policy(plan, scope_api, "/raw/data");
+    assert(!p_raw.enabled);
+
+    // /api on api.example.com inherits Global ON + Host min_size 512
+    let p_api = silly::selected_compression_policy(plan, scope_api, "/api/users");
+    assert(p_api.enabled);
+    assert(p_api.gzip);
+    assert(p_api.min_size == 512);
+
+    // other.example.com inherits Global ON + default min_size 100
+    let p_other = silly::selected_compression_policy(plan, scope_other, "/api");
+    assert(p_other.enabled);
+    assert(p_other.min_size == 100);
+}
+
+fn test_router_compression_invalid_options() {
+    var entries1: silly::RouteEntry<i32>[>..] = [];
+    var segments1: silly::RouteSegment[>..] = [];
+    var bytes1: u8[>..] = [];
+    var r1 = silly::Router<i32> {
+        entries: entries1,
+        segments: segments1,
+        bytes: bytes1,
+        ..
+    };
+    r1.compress(silly::CompressionOptions {
+        enabled: true,
+        gzip: true,
+        gzip_quality: 10,
+    });
+    assert(r1.issue.error == silly::RouteError.InvalidPolicy);
+
+    var entries2: silly::RouteEntry<i32>[>..] = [];
+    var segments2: silly::RouteSegment[>..] = [];
+    var bytes2: u8[>..] = [];
+    var r2 = silly::Router<i32> {
+        entries: entries2,
+        segments: segments2,
+        bytes: bytes2,
+        ..
+    };
+    r2.compress_minimum_size(-1);
+    assert(r2.issue.error == silly::RouteError.InvalidPolicy);
+}
+
+fn test_router_compression_disabled_bitmask() {
+    var entries: silly::RouteEntry<i32>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var r = silly::Router<i32> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    r.get("/hello", 1);
+    let plan = r.prepare();
+    assert((plan.status_modules & silly::ROUTE_COMPRESSION_ENABLED_BIT) == 0);
+    assert(!silly::driver_compression_enabled(plan));
+    let p = silly::driver_compression_policy(plan, 0, "/hello");
+    assert(!p.enabled);
+
+    var ns = silly::NoState {};
+    assert(!silly::driver_compression_enabled(ns));
+    let p_ns = silly::driver_compression_policy(ns, 0, "/hello");
+    assert(!p_ns.enabled);
+}
+
 fn main() {
     test_option_validation();
     test_tie_break_and_q_values();
@@ -389,4 +495,7 @@ fn main() {
     test_eligibility_predicates();
     test_apply_compression_headers_and_trailers();
     test_apply_compression_headers_limits();
+    test_router_compression_scope_inheritance();
+    test_router_compression_invalid_options();
+    test_router_compression_disabled_bitmask();
 }
