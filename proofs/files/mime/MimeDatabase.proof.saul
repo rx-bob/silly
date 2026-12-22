@@ -1,0 +1,157 @@
+require "LAWS"
+
+implement MimeDatabase
+  def init() : StepResult(MimeDatabase)
+    StepResult.accepted(MimeDatabase.new(
+      g_s0_media: 1,
+      g_s0_comp: true,
+      g_s0_pri: 0,
+      g_s1_media: 2,
+      g_s1_comp: true,
+      g_s1_pri: 0,
+      g_def_media: 10,
+      g_def_comp: false,
+      g_def_pri: 0,
+      c_s0_media: 1,
+      c_s0_comp: true,
+      c_s0_pri: 0,
+      c_s1_media: 2,
+      c_s1_comp: true,
+      c_s1_pri: 0,
+      c_def_media: 10,
+      c_def_comp: false,
+      c_def_pri: 0,
+      s_s0_media: 1,
+      s_s0_comp: true,
+      s_s0_pri: 0,
+      s_s1_media: 2,
+      s_s1_comp: true,
+      s_s1_pri: 0,
+      s_def_media: 10,
+      s_def_comp: false,
+      s_def_pri: 0,
+      last_matched: false,
+      last_media: 0,
+      last_comp: false,
+      last_pri: 0
+    ))
+  end
+
+  on global_add(slot: Nat, media: Nat, comp: Bool, pri: Nat) do
+    guard slot <= 1 and media >= 1, :invalid_input
+    if slot == 0
+      self.with(
+        g_s0_media: media, g_s0_comp: comp, g_s0_pri: pri,
+        c_s0_media: media, c_s0_comp: comp, c_s0_pri: pri,
+        s_s0_media: media, s_s0_comp: comp, s_s0_pri: pri
+      )
+    else
+      self.with(
+        g_s1_media: media, g_s1_comp: comp, g_s1_pri: pri,
+        c_s1_media: media, c_s1_comp: comp, c_s1_pri: pri,
+        s_s1_media: media, s_s1_comp: comp, s_s1_pri: pri
+      )
+    end
+  end
+
+  on child_add(slot: Nat, media: Nat, comp: Bool, pri: Nat) do
+    guard slot <= 1 and media >= 1, :invalid_input
+    if slot == 0
+      self.with(c_s0_media: media, c_s0_comp: comp, c_s0_pri: pri)
+    else
+      self.with(c_s1_media: media, c_s1_comp: comp, c_s1_pri: pri)
+    end
+  end
+
+  on child_remove(slot: Nat) do
+    guard slot <= 1, :invalid_input
+    if slot == 0
+      self.with(c_s0_media: 0, c_s0_comp: false, c_s0_pri: 0)
+    else
+      self.with(c_s1_media: 0, c_s1_comp: false, c_s1_pri: 0)
+    end
+  end
+
+  on child_settypes(slot: Nat, media: Nat, comp: Bool, pri: Nat) do
+    guard slot <= 1 and media >= 1, :invalid_input
+    if slot == 0
+      self.with(
+        c_s0_media: media, c_s0_comp: comp, c_s0_pri: pri,
+        c_s1_media: 0, c_s1_comp: false, c_s1_pri: 0
+      )
+    else
+      self.with(
+        c_s0_media: 0, c_s0_comp: false, c_s0_pri: 0,
+        c_s1_media: media, c_s1_comp: comp, c_s1_pri: pri
+      )
+    end
+  end
+
+  on child_setdefault(media: Nat, comp: Bool, pri: Nat) do
+    guard media >= 1, :invalid_input
+    self.with(c_def_media: media, c_def_comp: comp, c_def_pri: pri)
+  end
+
+  on lookup_child(slot: Nat, upper: Bool) do
+    guard slot <= 1, :invalid_input
+    if slot == 0
+      if self.c_s0_media > 0
+        self.with(last_matched: true, last_media: self.c_s0_media, last_comp: self.c_s0_comp, last_pri: self.c_s0_pri)
+      else
+        self.with(last_matched: false, last_media: self.c_def_media, last_comp: self.c_def_comp, last_pri: self.c_def_pri)
+      end
+    else
+      if self.c_s1_media > 0
+        self.with(last_matched: true, last_media: self.c_s1_media, last_comp: self.c_s1_comp, last_pri: self.c_s1_pri)
+      else
+        self.with(last_matched: false, last_media: self.c_def_media, last_comp: self.c_def_comp, last_pri: self.c_def_pri)
+      end
+    end
+  end
+
+  on lookup_sibling(slot: Nat) do
+    guard slot <= 1, :invalid_input
+    if slot == 0
+      if self.s_s0_media > 0
+        self.with(last_matched: true, last_media: self.s_s0_media, last_comp: self.s_s0_comp, last_pri: self.s_s0_pri)
+      else
+        self.with(last_matched: false, last_media: self.s_def_media, last_comp: self.s_def_comp, last_pri: self.s_def_pri)
+      end
+    else
+      if self.s_s1_media > 0
+        self.with(last_matched: true, last_media: self.s_s1_media, last_comp: self.s_s1_comp, last_pri: self.s_s1_pri)
+      else
+        self.with(last_matched: false, last_media: self.s_def_media, last_comp: self.s_def_comp, last_pri: self.s_def_pri)
+      end
+    end
+  end
+end
+
+proof :default_type_always_nonzero do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when MimeDatabaseAction.global_add(slot, media, comp, pri) then qed
+    when MimeDatabaseAction.child_add(slot, media, comp, pri) then qed
+    when MimeDatabaseAction.child_remove(slot) then qed
+    when MimeDatabaseAction.child_settypes(slot, media, comp, pri) then qed
+    when MimeDatabaseAction.child_setdefault(media, comp, pri) then qed
+    when MimeDatabaseAction.lookup_child(slot, upper) then qed
+    when MimeDatabaseAction.lookup_sibling(slot) then qed
+    end
+  end
+end
+
+proof :settypes_replaces_inherited_map do |s, slot, media, comp, pri| qed end
+
+proof :removetypes_deletes_and_isolates_sibling do |s, slot| qed end
+
+proof :addtypes_overrides_metadata_and_isolates do |s, slot, media, comp, pri| qed end
+
+proof :setdefaulttype_updates_fallback_only do |s, media, comp, pri| qed end
+
+proof :lookup_case_insensitive_and_fallback do |s, slot, upper| qed end
+
+proof :sibling_lookup_isolated do |s, slot| qed end
+
+proof :reject_invalid_inputs do |s, slot, media, comp, pri| qed end
