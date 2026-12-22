@@ -5,6 +5,8 @@ import std;
 import src.files.core.directory_html;
 import src.files.core.file_metadata;
 import src.files.core.file_types;
+import src.files.mime.mime_lookup;
+import src.files.mime.mime_types;
 import src.files.core.files;
 import src.files.static.static_file_response;
 import src.files.static.static_files;
@@ -22,7 +24,14 @@ fn static_file_step_with_policy<V, P>(state: StaticTransfer&, event: StreamEvent
 }
 
 fn default_static_media(state: StaticTransfer&) {
-    state.transfer.content_type.append(static_mime(state.path));
+    let lookup = if state.mount.has_mime_map {
+        mime_lookup_path(state.mount.mime_map, state.path)
+    } else {
+        mime_lookup_default_path(state.path)
+    };
+    state.transfer.content_type.append(lookup.media_type);
+    state.transfer.mime_compressible = lookup.attributes.is_compressible;
+    state.transfer.mime_priority = lookup.attributes.priority;
 }
 
 fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEvent,
@@ -84,10 +93,13 @@ fn static_file_step_with_media<V, P, M>(state: StaticTransfer&, event: StreamEve
     }
     state.transfer.content_type.clear();
     M(state);
-    if state.transfer.content_type.len >= 5 && state.transfer.content_type[..5] == "text/" {
+    if state.transfer.content_type.len >= 5 && state.transfer.content_type[..5] == "text/" &&
+        find(state.transfer.content_type, ";") < 0 {
         state.transfer.content_type.append("; charset=utf-8");
     }
     metadata.content_type = state.transfer.content_type;
+    metadata.mime_compressible = state.transfer.mime_compressible;
+    metadata.mime_priority = state.transfer.mime_priority;
     state.phase = StaticPhase.File;
     return file_step_with_validator(state.transfer, event, out, V);
 }
@@ -204,6 +216,8 @@ fn static_inline_step(state: StaticTransfer&, out: ChunkWriter&) -> StreamStep {
         metadata.status = state.status;
         metadata.representation_length = state.body.len;
         metadata.content_type.append("text/html; charset=utf-8");
+        metadata.mime_compressible = true;
+        metadata.mime_priority = MimePriority.Normal;
         metadata.location = state.location;
         metadata.vary_accept_encoding = true;
         metadata.suppress_content_encoding = true;

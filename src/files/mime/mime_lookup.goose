@@ -131,17 +131,22 @@ fn mime_bsearch_compiled(compiled: CompiledMimeMap, ext: const u8[:]) -> i64 {
     return -1;
 }
 
-fn mime_lookup_ext(compiled: CompiledMimeMap, ext: const u8[:]) -> MimeLookupResult {
+fn mime_lookup_ext_index(compiled: CompiledMimeMap, ext: const u8[:]) -> i64 {
     var norm: u8[..64] = [];
-    if mime_normalize_extension(ext, norm) {
-        let idx = mime_bsearch_compiled(compiled, norm[..]);
-        if idx >= 0 {
-            return MimeLookupResult {
-                media_type: compiled.entries[idx].media_type[..],
-                attributes: compiled.entries[idx].attributes,
-                matched: true,
-            };
-        }
+    if !mime_normalize_extension(ext, norm) {
+        return -1;
+    }
+    return mime_bsearch_compiled(compiled, norm[..]);
+}
+
+fn mime_lookup_ext(compiled: CompiledMimeMap, ext: const u8[:]) -> MimeLookupResult {
+    let idx = mime_lookup_ext_index(compiled, ext);
+    if idx >= 0 {
+        return MimeLookupResult {
+            media_type: compiled.entries[idx].media_type[..],
+            attributes: compiled.entries[idx].attributes,
+            matched: true,
+        };
     }
     return MimeLookupResult {
         media_type: compiled.default_type,
@@ -150,17 +155,22 @@ fn mime_lookup_ext(compiled: CompiledMimeMap, ext: const u8[:]) -> MimeLookupRes
     };
 }
 
-fn mime_lookup_path(compiled: CompiledMimeMap, path: const u8[:]) -> MimeLookupResult {
+fn mime_lookup_path_index(compiled: CompiledMimeMap, path: const u8[:]) -> i64 {
     var ext: u8[..64] = [];
-    if mime_extract_extension(path, ext) {
-        let idx = mime_bsearch_compiled(compiled, ext[..]);
-        if idx >= 0 {
-            return MimeLookupResult {
-                media_type: compiled.entries[idx].media_type[..],
-                attributes: compiled.entries[idx].attributes,
-                matched: true,
-            };
-        }
+    if !mime_extract_extension(path, ext) {
+        return -1;
+    }
+    return mime_bsearch_compiled(compiled, ext[..]);
+}
+
+fn mime_lookup_path(compiled: CompiledMimeMap, path: const u8[:]) -> MimeLookupResult {
+    let idx = mime_lookup_path_index(compiled, path);
+    if idx >= 0 {
+        return MimeLookupResult {
+            media_type: compiled.entries[idx].media_type[..],
+            attributes: compiled.entries[idx].attributes,
+            matched: true,
+        };
     }
     return MimeLookupResult {
         media_type: compiled.default_type,

@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.files.mime.mime_types;
+
 struct StreamMetadata {
     ready: bool = false,
     proxy_timing_early: ProxyTimingFacts = ProxyTimingFacts {
@@ -28,4 +30,6 @@ struct StreamMetadata {
     last_modified: u8[..29] = [],
     proxy_telemetry: AccessProxyTelemetry = AccessProxyTelemetry {
     },
+    mime_compressible: bool = false,
+    mime_priority: MimePriority = MimePriority.Normal,
 }

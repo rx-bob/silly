@@ -4,10 +4,9 @@ import src.files.static.static_file_response;
 import src.files.static.static_files_types;
 import src.files.static.static_prefix;
 
-fn append_static_media<Buffer>(output: Buffer&, extensions: const StaticExtension[:], path: u8[:]) {
+fn lookup_static_extension(extensions: const StaticExtension[:], path: u8[:]) -> i64 {
     if extensions.len == 0 {
-        output.append(static_mime(path));
-        return;
+        return -1;
     }
     var suffix: u8[..4096] = [];
     var cursor = 0;
@@ -35,8 +34,7 @@ fn append_static_media<Buffer>(output: Buffer&, extensions: const StaticExtensio
     while low < high {
         let middle = low + (high - low) / 2;
         if extensions[middle].suffix == suffix {
-            output.append(extensions[middle].media);
-            return;
+            return middle;
         }
         if static_suffix_before(extensions[middle].suffix, suffix) {
             low = middle + 1;
@@ -45,7 +43,15 @@ fn append_static_media<Buffer>(output: Buffer&, extensions: const StaticExtensio
         }
     }
     if extensions[0].suffix.len == 0 {
-        output.append(extensions[0].media);
+        return 0;
+    }
+    return -1;
+}
+
+fn append_static_media<Buffer>(output: Buffer&, extensions: const StaticExtension[:], path: u8[:]) {
+    let index = lookup_static_extension(extensions, path);
+    if index >= 0 {
+        output.append(extensions[index].media);
     } else {
         output.append(static_mime(path));
     }
