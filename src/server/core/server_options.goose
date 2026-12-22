@@ -416,7 +416,7 @@ fn valid_server_options(options: ServerOptions) -> bool {
     if !valid_header_value(options.response_identity.name) {
         return false;
     }
-    if options.status_modules < 0 || (options.status_modules & STATUS_ALL) != options.status_modules
+    if options.status_modules < 0 || (options.status_modules & STATUS_MASK_ALL) != options.status_modules
         || options.status_expected < 1 || options.status_expected > 4
         || options.status_owner < 0 || options.status_owner >= options.status_expected
         || options.status_listener_count < 1 || options.status_listener_count > 4 {

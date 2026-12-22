@@ -2,6 +2,7 @@ namespace silly;
 
 import std;
 
+import src.observability.prometheus.options;
 import src.observability.status.counters;
 import src.observability.status.json;
 import src.observability.status.options;
@@ -308,6 +309,11 @@ fn status_storage_demand(options: ServerOptions, h2_slots: i64) -> StatusStorage
         },
         h2_phases: if options.status_duration_stats {
             h2_slots
+        } else {
+            0
+        },
+        prometheus_tables: if (options.status_modules & STATUS_PROMETHEUS) != 0 {
+            1
         } else {
             0
         },

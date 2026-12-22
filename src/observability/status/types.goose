@@ -25,6 +25,7 @@ struct StatusHistogram {
     count: i64 = 0,
     minimum: i64 = 0,
     maximum: i64 = 0,
+    sum_ms: i64 = 0,
 }
 
 struct StatusCounters {
@@ -114,6 +115,7 @@ struct StatusStorageDemand {
     h2_ages: i64 = 0,
     h1_phases: i64 = 0,
     h2_phases: i64 = 0,
+    prometheus_tables: i64 = 0,
 }
 
 struct StatusSource {
