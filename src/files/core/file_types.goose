@@ -56,3 +56,9 @@ struct FileFinishResult {
     complete: bool,
     error: i32 = 0,
 }
+enum SidecarEncoding {
+    Identity,
+    Gzip,
+    Zstd,
+    Brotli,
+}

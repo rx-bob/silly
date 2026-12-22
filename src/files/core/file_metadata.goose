@@ -12,6 +12,7 @@ struct FileMetadata {
     device: u64 = 0,
     inode: u64 = 0,
     observed_seconds: i64 = 0,
+    encoding: SidecarEncoding = SidecarEncoding.Identity,
 }
 struct FileMetadataResult {
     ok: bool,
@@ -48,10 +49,37 @@ fn file_metadata(file: OwnedFile) -> FileMetadataResult {
     };
 }
 
+fn sidecar_encoding_etag_suffix(encoding: SidecarEncoding) -> const u8[:] {
+    if encoding == SidecarEncoding.Brotli {
+        return "-br";
+    }
+    if encoding == SidecarEncoding.Zstd {
+        return "-zstd";
+    }
+    if encoding == SidecarEncoding.Gzip {
+        return "-gzip";
+    }
+    return "";
+}
+
+fn sidecar_encoding_from_header(value: const u8[:]) -> SidecarEncoding {
+    if value == "br" {
+        return SidecarEncoding.Brotli;
+    }
+    if value == "zstd" {
+        return SidecarEncoding.Zstd;
+    }
+    if value == "gzip" {
+        return SidecarEncoding.Gzip;
+    }
+    return SidecarEncoding.Identity;
+}
+
 fn default_file_validator(metadata: FileMetadata) -> FileValidator {
     var result = FileValidator {
     };
+    let suffix = sidecar_encoding_etag_suffix(metadata.encoding);
     result.etag.append(str("W/\"", metadata.device, "-", metadata.inode, "-", metadata.size,
-        "-", metadata.modified_seconds, "-", metadata.modified_nanoseconds, "\""));
+        "-", metadata.modified_seconds, "-", metadata.modified_nanoseconds, suffix, "\""));
     return result;
 }

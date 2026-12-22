@@ -21,6 +21,7 @@ import src.files.static.static_files_step;
 import src.files.static.static_files_types;
 import src.files.static.static_lookup;
 import src.files.static.static_native;
+import src.files.static.static_sidecars;
 import src.files.transfer.file_multipart;
 import src.files.transfer.file_range_response;
 import src.files.transfer.file_response;
