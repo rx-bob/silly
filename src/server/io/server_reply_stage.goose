@@ -93,3 +93,38 @@ fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Re
         connection.phase = ConnectionPhase.Writing;
         return ResponseError.None;
     }
+
+fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, stamp: i64 = -1) -> bool {
+    if !connection.timing_pending || connection.timing.len == 0 || status != WireStatus.Complete {
+        return false;
+    }
+    if connection.head_sent != connection.head_bytes || connection.body_sent != connection.body_bytes {
+        return false;
+    }
+    connection.timing_pending = false;
+    connection.timing[0].terminal_ms = if stamp >= 0 {
+        stamp
+    } else {
+        timing_clock()
+    };
+    let late = timing_late(connection.timing[0]);
+    let offset = connection.head_bytes + connection.terminal_bytes - 2;
+    if late.len > 0 && offset >= connection.head_bytes && late.len + 19 <= connection.timing_cap - offset {
+        var suffix: u8[>..] = [];
+        append_wire_field(suffix, HeaderView {
+            name: "Server-Timing",
+            value: late,
+        });
+        suffix.append("\r\n");
+        copy_server_bytes(head[offset..], suffix);
+        connection.terminal_bytes += suffix.len - 2;
+    }
+    return true;
+}
+
+fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
+    if connection.generation == generation && connection.phase != ConnectionPhase.Free
+        && connection.tls_want != 0 && (events & connection.tls_want) != 0 {
+            connection.tls_ready = true;
+    }
+}

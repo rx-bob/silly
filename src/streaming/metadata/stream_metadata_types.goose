@@ -32,4 +32,5 @@ struct StreamMetadata {
     },
     mime_compressible: bool = false,
     mime_priority: MimePriority = MimePriority.Normal,
+    mime_compressible_known: bool = false,
 }

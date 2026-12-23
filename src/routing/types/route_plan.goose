@@ -103,14 +103,21 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     sort_host_bindings(router);
     let host_listeners = build_host_listeners(router);
     var enabled = false;
+    var compression_enabled = false;
     for entry in router.response_policies {
         if entry.timing_declared && entry.server_timing != ServerTiming.Off {
             enabled = true;
+        }
+        if entry.compress_declared && entry.compression.enabled {
+            compression_enabled = true;
         }
     }
     var plan_status_modules = router.status_modules;
     if router.allow_connect {
         plan_status_modules |= ROUTE_ALLOW_CONNECT_BIT;
+    }
+    if compression_enabled {
+        plan_status_modules |= ROUTE_COMPRESSION_ENABLED_BIT;
     }
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,

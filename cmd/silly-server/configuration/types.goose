@@ -164,6 +164,10 @@ struct HostConfig {
     proxy_header_count: i64 = 0,
     access_log_start: i64 = 0,
     access_log_count: i64 = 0,
+    compression: silly::CompressionOptions = silly::CompressionOptions {
+    },
+    compression_declared: bool = false,
+    min_size_declared: bool = false,
 }
 
 struct PathConfig {
@@ -178,6 +182,10 @@ struct PathConfig {
     proxy_header_count: i64 = 0,
     access_log_start: i64 = 0,
     access_log_count: i64 = 0,
+    compression: silly::CompressionOptions = silly::CompressionOptions {
+    },
+    compression_declared: bool = false,
+    min_size_declared: bool = false,
 }
 
 struct AccessLogRuleConfig {
@@ -311,4 +319,6 @@ root struct Settings {
     },
     extensions: silly::StaticExtension[>..] = [],
     send_compressed: bool = true,
+    compression: silly::CompressionOptions = silly::CompressionOptions {
+    },
 }

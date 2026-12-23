@@ -124,6 +124,10 @@ root struct Config {
     mime_entries: silly::MimeEntry[>..] = [],
     index_lists: CompiledIndexSpan[>..] = [],
     index_entries: silly::IndexEntry[>..] = [],
+    compression: silly::CompressionOptions = silly::CompressionOptions {
+    },
+    compression_declared: bool = false,
+    min_size_declared: bool = false,
 }
 
 struct ConfigResult {

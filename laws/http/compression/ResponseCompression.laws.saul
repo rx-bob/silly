@@ -1,0 +1,116 @@
+# ResponseCompression formal state machine: scoped router.compress &
+# router.compress_minimum_size inheritance (Global, Child, Sibling),
+# MIME compressibility, response skip rules, Accept-Encoding quality
+# negotiation (q in 0..1000, tie-break br > zstd > gzip), header mutations
+# (Content-Encoding, Vary, ETag weakening, Accept-Ranges, Content-Length),
+# and bounded slow-reader stream backpressure & slot lifecycle.
+#
+# Encodings (last_encoding):
+#   0 = Identity, 1 = Gzip, 2 = Zstd, 3 = Brotli
+# Quality weights (q_br, q_zstd, q_gzip):
+#   0 = rejected, 1..1000 = accepted (1000 = q=1.0)
+machine ResponseCompression
+  field g_br: Bool
+  field g_zstd: Bool
+  field g_gzip: Bool
+  field g_min_size: Nat
+
+  field c_br: Bool
+  field c_zstd: Bool
+  field c_gzip: Bool
+  field c_min_size: Nat
+
+  field s_br: Bool
+  field s_zstd: Bool
+  field s_gzip: Bool
+  field s_min_size: Nat
+
+  field mime_compressible: Bool
+  field has_content_encoding: Bool
+  field no_transform: Bool
+  field is_range_or_206: Bool
+  field is_bodyless_status_or_head: Bool
+  field strong_etag: Bool
+  field existing_vary: Bool
+  field streaming_unknown_len: Bool
+  field below_min_size: Bool
+
+  field active_slots: Nat
+  field buffered_out_bytes: Nat
+  field producer_paused: Bool
+
+  field last_compressor_inits: Nat
+  field last_encoding: Nat
+  field last_vary: Bool
+  field last_etag_weakened: Bool
+  field last_accept_ranges_stripped: Bool
+  field last_content_length_cleared: Bool
+
+  init()
+  action set_global_policy(br: Bool, zstd: Bool, gzip: Bool, min_size: Nat)
+  action set_child_policy(br: Bool, zstd: Bool, gzip: Bool, min_size: Nat)
+  action set_response_context(mime_compressible: Bool, has_content_encoding: Bool, no_transform: Bool, is_range_or_206: Bool, is_bodyless_status_or_head: Bool, strong_etag: Bool, existing_vary: Bool, streaming_unknown_len: Bool, below_min_size: Bool)
+  action evaluate_child(q_br: Nat, q_zstd: Nat, q_gzip: Nat)
+  action stream_start(q_br: Nat, q_zstd: Nat, q_gzip: Nat)
+  action stream_produce(bytes: Nat)
+  action stream_drain(bytes: Nat)
+  action stream_finish()
+  action stream_cancel()
+
+  invariant :slow_reader_bounded do |s: ResponseCompression|
+    not (s.buffered_out_bytes > 4096)
+  end
+
+  invariant :slots_bounded do |s: ResponseCompression|
+    not (s.active_slots > 1)
+  end
+
+  law :disabled_zero_init do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then (s.c_br or s.c_zstd or s.c_gzip) or (n.last_compressor_inits == 0 and n.last_encoding == 0 and (n.last_vary == s.existing_vary))
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :skip_rules_zero_init do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then (s.mime_compressible and not s.has_content_encoding and not s.no_transform and not s.is_range_or_206 and not s.is_bodyless_status_or_head and (s.streaming_unknown_len or not s.below_min_size)) or (n.last_compressor_inits == 0 and n.last_encoding == 0)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :negotiation_preference_and_quality do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then n.last_encoding == 0 or ((n.last_encoding == 3 and q_br > 0 and s.c_br and (q_br >= q_zstd or not s.c_zstd) and (q_br >= q_gzip or not s.c_gzip)) or (n.last_encoding == 2 and q_zstd > 0 and s.c_zstd and (q_zstd > q_br or not s.c_br) and (q_zstd >= q_gzip or not s.c_gzip)) or (n.last_encoding == 1 and q_gzip > 0 and s.c_gzip and (q_gzip > q_br or not s.c_br) and (q_gzip > q_zstd or not s.c_zstd)))
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :header_mutations_sound do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then n.last_encoding == 0 or (n.last_compressor_inits == 1 and n.last_vary and (not s.strong_etag or n.last_etag_weakened) and n.last_accept_ranges_stripped and (not s.streaming_unknown_len or n.last_content_length_cleared))
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :slow_reader_finish_zero_leak do |s: ResponseCompression|
+    case s.stream_finish()
+    when StepResult.accepted(n) then n.active_slots == 0 and n.buffered_out_bytes == 0 and not n.producer_paused
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :slow_reader_cancel_zero_leak do |s: ResponseCompression|
+    case s.stream_cancel()
+    when StepResult.accepted(n) then n.active_slots == 0 and n.buffered_out_bytes == 0 and not n.producer_paused
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :scope_inheritance_isolates_sibling do |s: ResponseCompression, br: Bool, zstd: Bool, gzip: Bool, min_size: Nat|
+    case s.set_child_policy(br, zstd, gzip, min_size)
+    when StepResult.accepted(n) then n.g_br == s.g_br and n.g_zstd == s.g_zstd and n.g_gzip == s.g_gzip and n.g_min_size == s.g_min_size and n.s_br == s.s_br and n.s_zstd == s.s_zstd and n.s_gzip == s.s_gzip and n.s_min_size == s.s_min_size and n.c_br == br and n.c_zstd == zstd and n.c_gzip == gzip and n.c_min_size == min_size
+    when StepResult.rejected(_) then true
+    end
+  end
+end

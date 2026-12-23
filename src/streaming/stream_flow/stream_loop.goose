@@ -67,6 +67,9 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
             if terminal(slot.producer.continuation) && connection.head_sent == connection.head_bytes
                 && (!slot.ending || slot.cursor.status == WireStatus.Complete) {
                     timeout = 0;
+            } else if slot.compressor.active && terminal(slot.producer.continuation)
+                && !slot.compressor.finished && slot.compressor.out_sent == slot.compressor.out_len {
+                    timeout = 0;
             }
         }
         return status_wait(storage, now, min(timeout, h2_stream_poll(storage, options, driver, now))) as i32;

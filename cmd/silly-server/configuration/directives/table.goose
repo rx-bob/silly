@@ -15,7 +15,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[91] = [
+const DIRECTIVES: DirectiveEntry[94] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -30,6 +30,16 @@ const DIRECTIVES: DirectiveEntry[91] = [
         name: "capabilities",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "compress",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "compress-minimum-size",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "crash-handler",
@@ -103,6 +113,11 @@ const DIRECTIVES: DirectiveEntry[91] = [
     },
     DirectiveEntry {
         name: "file.send-gzip",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "gzip",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
     },

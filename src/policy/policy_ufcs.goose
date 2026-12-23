@@ -1,3 +1,5 @@
+import .compression.compression_policy;
+import .compression.compression_types;
 import .cors_types;
 import .header_rewrite.header_rewrite;
 import .header_rewrite.header_rewrite_types;
@@ -20,6 +22,14 @@ fn request_errors<R>(router: silly::Router<R>&, setting: silly::RequestErrorLog)
 
 fn server_timing<R>(router: silly::Router<R>&, mode: silly::ServerTiming) {
     silly::server_timing(router, mode);
+}
+
+fn compress<R>(router: silly::Router<R>&, policy: silly::CompressionOptions) {
+    silly::compress(router, policy);
+}
+
+fn compress_minimum_size<R>(router: silly::Router<R>&, min_size: i64) {
+    silly::compress_minimum_size(router, min_size);
 }
 
 fn rewrite_header<R>(router: silly::Router<R>&, operation: silly::HeaderRewrite,

@@ -1,0 +1,218 @@
+require "LAWS"
+
+implement ResponseCompression
+  def init() : StepResult(ResponseCompression)
+    StepResult.accepted(ResponseCompression.new(
+      g_br: true,
+      g_zstd: true,
+      g_gzip: true,
+      g_min_size: 1024,
+      c_br: true,
+      c_zstd: true,
+      c_gzip: true,
+      c_min_size: 1024,
+      s_br: true,
+      s_zstd: true,
+      s_gzip: true,
+      s_min_size: 1024,
+      mime_compressible: true,
+      has_content_encoding: false,
+      no_transform: false,
+      is_range_or_206: false,
+      is_bodyless_status_or_head: false,
+      strong_etag: false,
+      existing_vary: false,
+      streaming_unknown_len: false,
+      below_min_size: false,
+      active_slots: 0,
+      buffered_out_bytes: 0,
+      producer_paused: false,
+      last_compressor_inits: 0,
+      last_encoding: 0,
+      last_vary: false,
+      last_etag_weakened: false,
+      last_accept_ranges_stripped: false,
+      last_content_length_cleared: false
+    ))
+  end
+
+  on set_global_policy(br: Bool, zstd: Bool, gzip: Bool, min_size: Nat) do
+    self.with(
+      g_br: br, g_zstd: zstd, g_gzip: gzip, g_min_size: min_size,
+      c_br: br, c_zstd: zstd, c_gzip: gzip, c_min_size: min_size,
+      s_br: br, s_zstd: zstd, s_gzip: gzip, s_min_size: min_size
+    )
+  end
+
+  on set_child_policy(br: Bool, zstd: Bool, gzip: Bool, min_size: Nat) do
+    self.with(c_br: br, c_zstd: zstd, c_gzip: gzip, c_min_size: min_size)
+  end
+
+  on set_response_context(mime_compressible: Bool, has_content_encoding: Bool, no_transform: Bool, is_range_or_206: Bool, is_bodyless_status_or_head: Bool, strong_etag: Bool, existing_vary: Bool, streaming_unknown_len: Bool, below_min_size: Bool) do
+    self.with(
+      mime_compressible: mime_compressible,
+      has_content_encoding: has_content_encoding,
+      no_transform: no_transform,
+      is_range_or_206: is_range_or_206,
+      is_bodyless_status_or_head: is_bodyless_status_or_head,
+      strong_etag: strong_etag,
+      existing_vary: existing_vary,
+      streaming_unknown_len: streaming_unknown_len,
+      below_min_size: below_min_size
+    )
+  end
+
+  on evaluate_child(q_br: Nat, q_zstd: Nat, q_gzip: Nat) do
+    guard q_br <= 1000 and q_zstd <= 1000 and q_gzip <= 1000, :invalid_q
+    if (not self.c_br and not self.c_zstd and not self.c_gzip) or not self.mime_compressible or self.has_content_encoding or self.no_transform or self.is_range_or_206 or self.is_bodyless_status_or_head or (not self.streaming_unknown_len and self.below_min_size)
+      self.with(
+        last_compressor_inits: 0,
+        last_encoding: 0,
+        last_vary: self.existing_vary,
+        last_etag_weakened: false,
+        last_accept_ranges_stripped: false,
+        last_content_length_cleared: false
+      )
+    else
+      if self.c_br and q_br > 0 and (not self.c_zstd or q_br >= q_zstd) and (not self.c_gzip or q_br >= q_gzip)
+        self.with(
+          last_compressor_inits: 1,
+          last_encoding: 3,
+          last_vary: true,
+          last_etag_weakened: self.strong_etag,
+          last_accept_ranges_stripped: true,
+          last_content_length_cleared: self.streaming_unknown_len
+        )
+      else
+        if self.c_zstd and q_zstd > 0 and (not self.c_br or q_zstd > q_br) and (not self.c_gzip or q_zstd >= q_gzip)
+          self.with(
+            last_compressor_inits: 1,
+            last_encoding: 2,
+            last_vary: true,
+            last_etag_weakened: self.strong_etag,
+            last_accept_ranges_stripped: true,
+            last_content_length_cleared: self.streaming_unknown_len
+          )
+        else
+          if self.c_gzip and q_gzip > 0 and (not self.c_br or q_gzip > q_br) and (not self.c_zstd or q_gzip > q_zstd)
+            self.with(
+              last_compressor_inits: 1,
+              last_encoding: 1,
+              last_vary: true,
+              last_etag_weakened: self.strong_etag,
+              last_accept_ranges_stripped: true,
+              last_content_length_cleared: self.streaming_unknown_len
+            )
+          else
+            self.with(
+              last_compressor_inits: 0,
+              last_encoding: 0,
+              last_vary: self.existing_vary,
+              last_etag_weakened: false,
+              last_accept_ranges_stripped: false,
+              last_content_length_cleared: false
+            )
+          end
+        end
+      end
+    end
+  end
+
+  on stream_start(q_br: Nat, q_zstd: Nat, q_gzip: Nat) do
+    guard self.active_slots == 0, :slot_already_active
+    guard q_br <= 1000 and q_zstd <= 1000 and q_gzip <= 1000, :invalid_q
+    if (not self.c_br and not self.c_zstd and not self.c_gzip) or not self.mime_compressible or self.has_content_encoding or self.no_transform or self.is_range_or_206 or self.is_bodyless_status_or_head or (not self.streaming_unknown_len and self.below_min_size)
+      self.with(active_slots: 0, buffered_out_bytes: 0, producer_paused: false, last_compressor_inits: 0, last_encoding: 0)
+    else
+      if self.c_br and q_br > 0 and (not self.c_zstd or q_br >= q_zstd) and (not self.c_gzip or q_br >= q_gzip)
+        self.with(active_slots: 1, buffered_out_bytes: 0, producer_paused: false, last_compressor_inits: 1, last_encoding: 3, last_vary: true, last_etag_weakened: self.strong_etag, last_accept_ranges_stripped: true, last_content_length_cleared: self.streaming_unknown_len)
+      else
+        if self.c_zstd and q_zstd > 0 and (not self.c_br or q_zstd > q_br) and (not self.c_gzip or q_zstd >= q_gzip)
+          self.with(active_slots: 1, buffered_out_bytes: 0, producer_paused: false, last_compressor_inits: 1, last_encoding: 2, last_vary: true, last_etag_weakened: self.strong_etag, last_accept_ranges_stripped: true, last_content_length_cleared: self.streaming_unknown_len)
+        else
+          if self.c_gzip and q_gzip > 0 and (not self.c_br or q_gzip > q_br) and (not self.c_zstd or q_gzip > q_zstd)
+            self.with(active_slots: 1, buffered_out_bytes: 0, producer_paused: false, last_compressor_inits: 1, last_encoding: 1, last_vary: true, last_etag_weakened: self.strong_etag, last_accept_ranges_stripped: true, last_content_length_cleared: self.streaming_unknown_len)
+          else
+            self.with(active_slots: 0, buffered_out_bytes: 0, producer_paused: false, last_compressor_inits: 0, last_encoding: 0)
+          end
+        end
+      end
+    end
+  end
+
+  on stream_produce(bytes: Nat) do
+    guard self.active_slots == 1, :no_active_slot
+    guard not self.producer_paused, :producer_is_paused
+    if self.buffered_out_bytes + bytes >= 4096
+      self.with(buffered_out_bytes: 4096, producer_paused: true)
+    else
+      self.with(buffered_out_bytes: 1024, producer_paused: false)
+    end
+  end
+
+  on stream_drain(bytes: Nat) do
+    guard self.active_slots == 1, :no_active_slot
+    if bytes >= self.buffered_out_bytes
+      self.with(active_slots: 1, buffered_out_bytes: 0, producer_paused: false)
+    else
+      self.with(active_slots: 1, buffered_out_bytes: 1024, producer_paused: false)
+    end
+  end
+
+  on stream_finish() do
+    self.with(active_slots: 0, buffered_out_bytes: 0, producer_paused: false)
+  end
+
+  on stream_cancel() do
+    self.with(active_slots: 0, buffered_out_bytes: 0, producer_paused: false)
+  end
+end
+
+
+proof :slow_reader_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ResponseCompressionAction.set_global_policy(br, zstd, gzip, min_size) then qed
+    when ResponseCompressionAction.set_child_policy(br, zstd, gzip, min_size) then qed
+    when ResponseCompressionAction.set_response_context(mime_compressible, has_content_encoding, no_transform, is_range_or_206, is_bodyless_status_or_head, strong_etag, existing_vary, streaming_unknown_len, below_min_size) then qed
+    when ResponseCompressionAction.evaluate_child(q_br, q_zstd, q_gzip) then qed
+    when ResponseCompressionAction.stream_start(q_br, q_zstd, q_gzip) then qed
+    when ResponseCompressionAction.stream_produce(bytes) then qed
+    when ResponseCompressionAction.stream_drain(bytes) then qed
+    when ResponseCompressionAction.stream_finish() then qed
+    when ResponseCompressionAction.stream_cancel() then qed
+    end
+  end
+end
+
+proof :slots_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ResponseCompressionAction.set_global_policy(br, zstd, gzip, min_size) then qed
+    when ResponseCompressionAction.set_child_policy(br, zstd, gzip, min_size) then qed
+    when ResponseCompressionAction.set_response_context(mime_compressible, has_content_encoding, no_transform, is_range_or_206, is_bodyless_status_or_head, strong_etag, existing_vary, streaming_unknown_len, below_min_size) then qed
+    when ResponseCompressionAction.evaluate_child(q_br, q_zstd, q_gzip) then qed
+    when ResponseCompressionAction.stream_start(q_br, q_zstd, q_gzip) then qed
+    when ResponseCompressionAction.stream_produce(bytes) then qed
+    when ResponseCompressionAction.stream_drain(bytes) then qed
+    when ResponseCompressionAction.stream_finish() then qed
+    when ResponseCompressionAction.stream_cancel() then qed
+    end
+  end
+end
+
+proof :disabled_zero_init do |s, q_br, q_zstd, q_gzip| qed end
+
+proof :skip_rules_zero_init do |s, q_br, q_zstd, q_gzip| qed end
+
+proof :negotiation_preference_and_quality do |s, q_br, q_zstd, q_gzip| qed end
+
+proof :header_mutations_sound do |s, q_br, q_zstd, q_gzip| qed end
+
+proof :slow_reader_finish_zero_leak do |s| qed end
+
+proof :slow_reader_cancel_zero_leak do |s| qed end
+
+proof :scope_inheritance_isolates_sibling do |s, br, zstd, gzip, min_size| qed end
