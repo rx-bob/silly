@@ -42,46 +42,46 @@ fn start_trace(bundle: i64, s: compress_subject::CompressSubject&) -> i64 {
 }
 
 fn bstr(v: bool) -> u8[:] {
-    return if v { "true" } else { "false" };
+    return if v {
+        "true"
+    } else {
+        "false"
+    };
 }
 
-fn step_global(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, br: bool, zstd: bool, gzip: bool, min_size: i64) {
-    let input = str("{\"name\":\"set_global_policy\",\"args\":[", bstr(br), ",", bstr(zstd), ",", bstr(gzip), ",", min_size, "]}");
+fn step_global(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, p: compress_subject::PolicyState) {
+    let input = str(
+        "{\"name\":\"set_global_policy\",\"args\":[",
+        bstr(p.br), ",", bstr(p.zstd), ",", bstr(p.gzip), ",", p.min_size, "]}",
+    );
     begin(replay, input);
-    finish(replay, name, s, compress_subject::set_global_policy(s, br, zstd, gzip, min_size));
+    finish(replay, name, s, compress_subject::set_global_policy(s, p.br, p.zstd, p.gzip, p.min_size));
 }
 
-fn step_child_policy(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, br: bool, zstd: bool, gzip: bool, min_size: i64) {
-    let input = str("{\"name\":\"set_child_policy\",\"args\":[", bstr(br), ",", bstr(zstd), ",", bstr(gzip), ",", min_size, "]}");
-    begin(replay, input);
-    finish(replay, name, s, compress_subject::set_child_policy(s, br, zstd, gzip, min_size));
-}
-
-fn step_ctx(
+fn step_child_policy(
     replay: i64,
     name: u8[:],
     s: compress_subject::CompressSubject&,
-    mime_comp: bool,
-    has_ce: bool,
-    no_tx: bool,
-    is_range: bool,
-    bodyless: bool,
-    strong_etag: bool,
-    exist_vary: bool,
-    stream_unk: bool,
-    below_min: bool,
+    p: compress_subject::PolicyState,
 ) {
     let input = str(
-        "{\"name\":\"set_response_context\",\"args\":[",
-        bstr(mime_comp), ",", bstr(has_ce), ",", bstr(no_tx), ",",
-        bstr(is_range), ",", bstr(bodyless), ",", bstr(strong_etag), ",",
-        bstr(exist_vary), ",", bstr(stream_unk), ",", bstr(below_min),
-        "]}"
+        "{\"name\":\"set_child_policy\",\"args\":[",
+        bstr(p.br), ",", bstr(p.zstd), ",", bstr(p.gzip), ",", p.min_size, "]}",
     );
     begin(replay, input);
-    finish(replay, name, s, compress_subject::set_response_context(
-        s, mime_comp, has_ce, no_tx, is_range, bodyless, strong_etag, exist_vary, stream_unk, below_min
-    ));
+    finish(replay, name, s, compress_subject::set_child_policy(s, p.br, p.zstd, p.gzip, p.min_size));
+}
+
+fn step_ctx(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, ctx: compress_subject::ResponseContext) {
+    let input = str(
+        "{\"name\":\"set_response_context\",\"args\":[",
+        bstr(ctx.mime_compressible), ",", bstr(ctx.has_content_encoding), ",", bstr(ctx.no_transform), ",",
+        bstr(ctx.is_range_or_206), ",", bstr(ctx.is_bodyless_status_or_head), ",", bstr(ctx.strong_etag), ",",
+        bstr(ctx.existing_vary), ",", bstr(ctx.streaming_unknown_len), ",", bstr(ctx.below_min_size),
+        "]}",
+    );
+    begin(replay, input);
+    finish(replay, name, s, compress_subject::set_response_context(s, ctx));
 }
 
 fn step_eval(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, q_br: i64, q_zstd: i64, q_gzip: i64) {
@@ -90,7 +90,14 @@ fn step_eval(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, q_
     finish(replay, name, s, compress_subject::evaluate_child(s, q_br, q_zstd, q_gzip));
 }
 
-fn step_stream_start(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, q_br: i64, q_zstd: i64, q_gzip: i64) {
+fn step_stream_start(
+    replay: i64,
+    name: u8[:],
+    s: compress_subject::CompressSubject&,
+    q_br: i64,
+    q_zstd: i64,
+    q_gzip: i64,
+) {
     let input = str("{\"name\":\"stream_start\",\"args\":[", q_br, ",", q_zstd, ",", q_gzip, "]}");
     begin(replay, input);
     finish(replay, name, s, compress_subject::stream_start(s, q_br, q_zstd, q_gzip));
@@ -118,36 +125,88 @@ fn step_stream_cancel(replay: i64, name: u8[:], s: compress_subject::CompressSub
     finish(replay, name, s, compress_subject::stream_cancel(s));
 }
 
-fn trace_all(replay: i64, s: compress_subject::CompressSubject&) {
+fn trace_eval_cases(replay: i64, s: compress_subject::CompressSubject&) {
     // 1. Tie-break: br > zstd > gzip when all q=1000
     step_eval(replay, "br wins tie", s, 1000, 1000, 1000);
     // 2. Quality ordering: gzip q=900 > br q=500
     step_eval(replay, "gzip higher q", s, 500, 0, 900);
     // 3. Strong ETag + streaming unknown len -> weakened + Content-Length cleared
-    step_ctx(replay, "strong etag + stream unk", s, true, false, false, false, false, true, false, true, false);
+    step_ctx(
+        replay,
+        "strong etag + stream unk",
+        s,
+        compress_subject::ResponseContext {
+            strong_etag: true,
+            streaming_unknown_len: true,
+            ..
+        },
+    );
     step_eval(replay, "eval strong etag", s, 1000, 1000, 1000);
     // 4. Below min size -> skip
-    step_ctx(replay, "below min size", s, true, false, false, false, false, false, false, false, true);
+    step_ctx(replay, "below min size", s, compress_subject::ResponseContext {
+        below_min_size: true,
+        ..
+    });
     step_eval(replay, "eval below min size", s, 1000, 1000, 1000);
     // 5. Already encoded -> skip
-    step_ctx(replay, "already encoded", s, true, true, false, false, false, false, false, false, false);
+    step_ctx(replay, "already encoded", s, compress_subject::ResponseContext {
+        has_content_encoding: true,
+        ..
+    });
     step_eval(replay, "eval already encoded", s, 1000, 1000, 1000);
     // 6. Cache-Control: no-transform -> skip
-    step_ctx(replay, "no transform", s, true, false, true, false, false, false, false, false, false);
+    step_ctx(replay, "no transform", s, compress_subject::ResponseContext {
+        no_transform: true,
+        ..
+    });
     step_eval(replay, "eval no transform", s, 1000, 1000, 1000);
     // 7. Non-compressible MIME -> skip
-    step_ctx(replay, "non compressible mime", s, false, false, false, false, false, false, false, false, false);
+    step_ctx(
+        replay,
+        "non compressible mime",
+        s,
+        compress_subject::ResponseContext {
+            mime_compressible: false,
+            ..
+        },
+    );
     step_eval(replay, "eval non compressible", s, 1000, 1000, 1000);
     // 8. Range / 206 -> skip
-    step_ctx(replay, "range 206", s, true, false, false, true, false, false, false, false, false);
+    step_ctx(replay, "range 206", s, compress_subject::ResponseContext {
+        is_range_or_206: true,
+        ..
+    });
     step_eval(replay, "eval range 206", s, 1000, 1000, 1000);
     // 9. Bodyless / HEAD -> skip
-    step_ctx(replay, "bodyless", s, true, false, false, false, true, false, false, false, false);
+    step_ctx(replay, "bodyless", s, compress_subject::ResponseContext {
+        is_bodyless_status_or_head: true,
+        ..
+    });
     step_eval(replay, "eval bodyless", s, 1000, 1000, 1000);
+}
+
+fn trace_all(replay: i64, s: compress_subject::CompressSubject&) {
+    trace_eval_cases(replay, s);
     // 10. Child override does not leak to sibling
-    step_global(replay, "global all", s, true, true, true, 256);
-    step_child_policy(replay, "child gzip only", s, false, false, true, 512);
-    step_ctx(replay, "normal ctx", s, true, false, false, false, false, false, false, false, false);
+    step_global(replay, "global all", s, compress_subject::PolicyState {
+        br: true,
+        zstd: true,
+        gzip: true,
+        min_size: 256
+    });
+    step_child_policy(
+        replay,
+        "child gzip only",
+        s,
+        compress_subject::PolicyState {
+            br: false,
+            zstd: false,
+            gzip: true,
+            min_size: 512
+        },
+    );
+    step_ctx(replay, "normal ctx", s, compress_subject::ResponseContext {
+    });
     step_eval(replay, "eval child gzip only", s, 1000, 1000, 1000);
     // 11. Slow-reader stream backpressure & finish
     step_stream_start(replay, "stream start", s, 1000, 1000, 1000);
@@ -179,7 +238,8 @@ fn::main() {
     assert(code == 0);
     defer saul::bundle_free(bundle);
 
-    var s = compress_subject::CompressSubject {};
+    var s = compress_subject::CompressSubject {
+    };
     compress_subject::init_subject(s, fault);
     defer compress_subject::cleanup_subject(s);
     let replay = start_trace(bundle, s);

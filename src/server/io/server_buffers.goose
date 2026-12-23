@@ -173,15 +173,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             logger: options.resolved_logger,
             endpoint_cache: connection.endpoint_cache,
         };
-        if !permit_inline(driver) {
-            release_connection(connection);
-            return ResponseFailure {
-                ..
-            };
-        }
-        H(driver, ctx);
-        if park_prefix_reply(driver, connection, options) {
-            release_tunnel_accept(tunnel_accept);
+        if !invoke_application_handler(driver, connection, options, ctx, tunnel_accept, H) {
             return ResponseFailure {
                 ..
             };
@@ -193,8 +185,6 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             return failure;
         }
         var policy_error = ResponseError.None;
-        let http3_config = options.http3_config;
-        let head_bytes_max = options.response_head_bytes_max;
         if !identity_deferred(driver, response) {
             capture_http1_orig_response(buffers.hooks, connection, response);
             policy_error = apply_response_policy(response, connection.response_policy);
@@ -207,10 +197,8 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             if policy_error == ResponseError.None {
                 policy_error = maybe_compress_buffered_response(driver, request, response);
             }
-            if policy_error == ResponseError.None && response.mode == ResponseBodyMode.Stream
-                && driver_compression_enabled(driver) {
-                arm_driver_stream_compressor(driver, request);
-                policy_error = activate_driver_stream_compressor(driver, request, response);
+            if policy_error == ResponseError.None {
+                policy_error = maybe_activate_stream_compressor(driver, request, response);
             }
         }
         if policy_error != ResponseError.None {
@@ -221,14 +209,41 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             response.status = 101;
         }
         var staged_wire = wire_options;
-        staged_wire.http3_config = http3_config;
-        if response.mode == ResponseBodyMode.Stream && driver_compression_enabled(driver)
-            && identity_deferred(driver, response) {
-            arm_driver_stream_compressor(driver, request);
-        }
+        staged_wire.http3_config = options.http3_config;
+        maybe_arm_deferred_stream_compressor(driver, request, response);
         let error = stage_application_reply(
-            driver, connection, buffers, response, staged_wire, head_bytes_max);
+            driver, connection, buffers, response, staged_wire, options.response_head_bytes_max);
         return finish_staged_application_reply(connection, buffers, response, tunnel_accept, error);
+    }
+
+fn maybe_activate_stream_compressor<D>(driver: D&, request: const Request&,
+    response: Response&) -> ResponseError {
+        if response.mode != ResponseBodyMode.Stream || !driver_compression_enabled(driver) {
+            return ResponseError.None;
+        }
+        arm_driver_stream_compressor(driver, request);
+        return activate_driver_stream_compressor(driver, request, response);
+    }
+
+fn maybe_arm_deferred_stream_compressor<D>(driver: D&, request: const Request&, response: Response&) {
+    if response.mode == ResponseBodyMode.Stream && driver_compression_enabled(driver)
+        && identity_deferred(driver, response) {
+            arm_driver_stream_compressor(driver, request);
+    }
+}
+
+fn invoke_application_handler<D, H>(driver: D&, connection: Connection&, options: ServerOptions,
+    ctx: BufferedContext&, tunnel_accept: TunnelAccept&) -> bool {
+        if !permit_inline(driver) {
+            release_connection(connection);
+            return false;
+        }
+        H(driver, ctx);
+        if park_prefix_reply(driver, connection, options) {
+            release_tunnel_accept(tunnel_accept);
+            return false;
+        }
+        return true;
     }
 
 fn build_application_informational(connection: Connection&, buffers: ConnectionBuffers) -> InformationalOffer {
@@ -463,38 +478,3 @@ fn connection_buffers(storage: ServerStorage&, options: ServerOptions, index: i6
             tunnels: storage.tunnels,
         };
     }
-
-fn freeze_h1_timing(connection: Connection&, head: u8[:], status: WireStatus, stamp: i64 = -1) -> bool {
-    if !connection.timing_pending || connection.timing.len == 0 || status != WireStatus.Complete {
-        return false;
-    }
-    if connection.head_sent != connection.head_bytes || connection.body_sent != connection.body_bytes {
-        return false;
-    }
-    connection.timing_pending = false;
-    connection.timing[0].terminal_ms = if stamp >= 0 {
-        stamp
-    } else {
-        timing_clock()
-    };
-    let late = timing_late(connection.timing[0]);
-    let offset = connection.head_bytes + connection.terminal_bytes - 2;
-    if late.len > 0 && offset >= connection.head_bytes && late.len + 19 <= connection.timing_cap - offset {
-        var suffix: u8[>..] = [];
-        append_wire_field(suffix, HeaderView {
-            name: "Server-Timing",
-            value: late,
-        });
-        suffix.append("\r\n");
-        copy_server_bytes(head[offset..], suffix);
-        connection.terminal_bytes += suffix.len - 2;
-    }
-    return true;
-}
-
-fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
-    if connection.generation == generation && connection.phase != ConnectionPhase.Free
-        && connection.tls_want != 0 && (events & connection.tls_want) != 0 {
-            connection.tls_ready = true;
-    }
-}

@@ -104,7 +104,6 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
 
             return result;
         }
-        let state .= slot.producer.continuation;
         if slot.ending {
             return connection_wire_write(connection, slot.cursor, WireParts {
                 prefix: if slot.terminal_bytes > 0 {
@@ -116,79 +115,87 @@ fn stream_socket_write<S>(slot: StreamSlot<S>&, connection: Connection&,
             }, budget);
         }
         if slot.compressor.active {
-            if slot.compressor.out_sent >= slot.compressor.out_len {
-                return WireWrite {
-                    status: WireStatus.Blocked,
-                    ..
-                };
-            }
-            if !slot.chunk_started {
-                slot.prefix.clear();
-                if slot.framing == ResponseFraming.Chunked {
-                    var prefix: u8[>..] = [];
-                    write_chunk_prefix(prefix, slot.compressor.out_len, slot.prefix.cap);
-                    slot.prefix.append(prefix);
-                }
-                slot.cursor = WireCursor {
-                };
-                slot.chunk_started = true;
-            }
-            let payload_before = slot.cursor;
-            let result = connection_wire_write(connection, slot.cursor, WireParts {
-                prefix: slot.prefix,
-                payload: slot.compressor.out_buf[..slot.compressor.out_len],
-                suffix: if slot.framing == ResponseFraming.Chunked {
-                    "\r\n"
-                } else {
-                    ""
-                },
-            }, budget);
-            account_access_payload(connection, payload_before, slot.cursor);
-            if result.status == WireStatus.Complete {
-                slot.compressor.out_len = 0;
-                slot.compressor.out_sent = 0;
-                slot.chunk_started = false;
-            }
-            return result;
+            return stream_write_compressed(slot, connection, budget);
         }
-        if stream_pending_bytes(slot.producer) == 0 {
-            return WireWrite {
-                status: WireStatus.Blocked,
-                ..
-            };
-        }
-        if !slot.chunk_started {
-            slot.prefix.clear();
-            if slot.framing == ResponseFraming.Chunked {
-                var prefix: u8[>..] = [];
-                write_chunk_prefix(prefix, state.produced, slot.prefix.cap);
-                slot.prefix.append(prefix);
-            }
-            slot.cursor = WireCursor {
-            };
-            slot.chunk_started = true;
-        }
-        let payload_before = slot.cursor;
-        let result = connection_wire_write(connection, slot.cursor, WireParts {
-            prefix: slot.prefix,
-            payload: state.chunk[..state.produced],
-            suffix: if slot.framing == ResponseFraming.Chunked {
-                "\r\n"
-            } else {
-                ""
-            },
-        }, budget);
-
-        account_access_payload(connection, payload_before, slot.cursor);
-        if result.status == WireStatus.Complete {
-            if slot.fixed_remaining >= 0 {
-                slot.fixed_remaining -= state.produced;
-            }
-            stream_acknowledge(slot.producer, state.key, state.produced);
-            slot.chunk_started = false;
-        }
-        return result;
+        return stream_write_chunk(slot, connection, budget);
     }
+
+fn stream_write_compressed<S>(slot: StreamSlot<S>&, connection: Connection&, budget: i64) -> WireWrite {
+    if slot.compressor.out_sent >= slot.compressor.out_len {
+        return WireWrite {
+            status: WireStatus.Blocked,
+            ..
+        };
+    }
+    if !slot.chunk_started {
+        slot.prefix.clear();
+        if slot.framing == ResponseFraming.Chunked {
+            var prefix: u8[>..] = [];
+            write_chunk_prefix(prefix, slot.compressor.out_len, slot.prefix.cap);
+            slot.prefix.append(prefix);
+        }
+        slot.cursor = WireCursor {
+        };
+        slot.chunk_started = true;
+    }
+    let payload_before = slot.cursor;
+    let result = connection_wire_write(connection, slot.cursor, WireParts {
+        prefix: slot.prefix,
+        payload: slot.compressor.out_buf[..slot.compressor.out_len],
+        suffix: if slot.framing == ResponseFraming.Chunked {
+            "\r\n"
+        } else {
+            ""
+        },
+    }, budget);
+    account_access_payload(connection, payload_before, slot.cursor);
+    if result.status == WireStatus.Complete {
+        slot.compressor.out_len = 0;
+        slot.compressor.out_sent = 0;
+        slot.chunk_started = false;
+    }
+    return result;
+}
+
+fn stream_write_chunk<S>(slot: StreamSlot<S>&, connection: Connection&, budget: i64) -> WireWrite {
+    let state .= slot.producer.continuation;
+    if stream_pending_bytes(slot.producer) == 0 {
+        return WireWrite {
+            status: WireStatus.Blocked,
+            ..
+        };
+    }
+    if !slot.chunk_started {
+        slot.prefix.clear();
+        if slot.framing == ResponseFraming.Chunked {
+            var prefix: u8[>..] = [];
+            write_chunk_prefix(prefix, state.produced, slot.prefix.cap);
+            slot.prefix.append(prefix);
+        }
+        slot.cursor = WireCursor {
+        };
+        slot.chunk_started = true;
+    }
+    let payload_before = slot.cursor;
+    let result = connection_wire_write(connection, slot.cursor, WireParts {
+        prefix: slot.prefix,
+        payload: state.chunk[..state.produced],
+        suffix: if slot.framing == ResponseFraming.Chunked {
+            "\r\n"
+        } else {
+            ""
+        },
+    }, budget);
+    account_access_payload(connection, payload_before, slot.cursor);
+    if result.status == WireStatus.Complete {
+        if slot.fixed_remaining >= 0 {
+            slot.fixed_remaining -= state.produced;
+        }
+        stream_acknowledge(slot.producer, state.key, state.produced);
+        slot.chunk_started = false;
+    }
+    return result;
+}
 
 fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: Connection&,
     buffers: ConnectionBuffers, options: ServerOptions, now: i64, events: i32) {
@@ -415,23 +422,23 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
         }
         if slot.compressor.active && slot.compressor.out_sent == slot.compressor.out_len
             && !slot.compressor.finished {
-            if stream_pending_bytes(producer) > 0 {
-                let state .= producer.continuation;
-                let step = step_stream_compressor_input(
-                    slot.compressor, state.chunk[..state.produced], false);
-                if !step.ok {
-                    stream_failure_policy(producer);
-                    return;
+                if stream_pending_bytes(producer) > 0 {
+                    let state .= producer.continuation;
+                    let step = step_stream_compressor_input(
+                        slot.compressor, state.chunk[..state.produced], false);
+                    if !step.ok {
+                        stream_failure_policy(producer);
+                        return;
+                    }
+                    if step.chunk_fully_consumed {
+                        stream_acknowledge(producer, state.key, state.produced);
+                    }
+                } else if producer.continuation.phase == ContinuationPhase.Completed {
+                    if !step_stream_compressor_finish(slot.compressor) {
+                        stream_failure_policy(producer);
+                        return;
+                    }
                 }
-                if step.chunk_fully_consumed {
-                    stream_acknowledge(producer, state.key, state.produced);
-                }
-            } else if producer.continuation.phase == ContinuationPhase.Completed {
-                if !step_stream_compressor_finish(slot.compressor) {
-                    stream_failure_policy(producer);
-                    return;
-                }
-            }
         }
     }
 

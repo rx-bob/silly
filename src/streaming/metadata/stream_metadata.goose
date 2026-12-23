@@ -9,112 +9,123 @@ import src.streaming.core.stream_driver;
 
 fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,
     options: ResponseWireOptions, cap: i64) -> ResponseError {
-    if response.phase != ResponsePhase.Prepared || response.output.len != 0
-        || options.request_method.len > slot.request_method.cap {
-        return ResponseError.InvalidState;
+        if response.phase != ResponsePhase.Prepared || response.output.len != 0
+            || options.request_method.len > slot.request_method.cap {
+                return ResponseError.InvalidState;
+        }
+        if response.header_fields.len > slot.retained_fields.cap {
+            return ResponseError.HeaderCountLimit;
+        }
+        if response.header_bytes.len > slot.retained_headers.cap {
+            return ResponseError.HeaderBytesLimit;
+        }
+        slot.retained_fields.clear();
+        slot.retained_headers.clear();
+        slot.request_method.clear();
+        slot.retained_fields.append(response.header_fields);
+        slot.retained_headers.append(response.header_bytes);
+        slot.request_method.append(options.request_method);
+        slot.retained_trailer_count = response.trailer_count;
+        slot.retained_limits = response.limits;
+        slot.retained_cap = cap;
+        return ResponseError.None;
     }
-    if response.header_fields.len > slot.retained_fields.cap {
-        return ResponseError.HeaderCountLimit;
-    }
-    if response.header_bytes.len > slot.retained_headers.cap {
-        return ResponseError.HeaderBytesLimit;
-    }
-    slot.retained_fields.clear();
-    slot.retained_headers.clear();
-    slot.request_method.clear();
-    slot.retained_fields.append(response.header_fields);
-    slot.retained_headers.append(response.header_bytes);
-    slot.request_method.append(options.request_method);
-    slot.retained_trailer_count = response.trailer_count;
-    slot.retained_limits = response.limits;
-    slot.retained_cap = cap;
-    return ResponseError.None;
-}
 
 fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
     buffers: ConnectionBuffers) -> ResponseError {
-    let metadata = slot.producer.continuation.metadata;
-    var fields: HeaderField[>..] = [];
-    var bytes: u8[>..] = [];
-    var output: u8[>..] = [];
-    var response = Response {
-        limits: slot.retained_limits,
-        header_fields: fields,
-        header_bytes: bytes,
-        output: output,
-        phase: ResponsePhase.Prepared,
-        mode: ResponseBodyMode.Stream,
-        status: metadata.status,
-        ..
-    };
-    let error = restore_stream_headers(slot, response);
-    if error != ResponseError.None {
-        return error;
-    }
-    let policy_error = apply_response_policy(response, connection.response_policy);
-    if policy_error != ResponseError.None {
-        return policy_error;
-    }
-    var options = ResponseWireOptions {
-        http_minor: connection.http_minor,
-        request_method: slot.request_method,
-        close: connection.close_after_reply || metadata.close,
-        stream_length: metadata.representation_length,
-        ..
-    };
-    if connection.streamed_input && connection.reader.status != BodyStatus.Complete
-        && (metadata.status == 204 || metadata.status == 205 || metadata.status == 304) {
-        options.close = true;
-    }
-    if slot.request_method == "HEAD" || metadata.status == 304 {
-        options.representation_length = metadata.representation_length;
-    }
-    var wire: u8[>..] = [];
-    if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off {
-        connection.timing[0].proxy = metadata.proxy_timing_early;
+        let metadata = slot.producer.continuation.metadata;
+        var fields: HeaderField[>..] = [];
+        var bytes: u8[>..] = [];
+        var output: u8[>..] = [];
+        var response = Response {
+            limits: slot.retained_limits,
+            header_fields: fields,
+            header_bytes: bytes,
+            output: output,
+            phase: ResponsePhase.Prepared,
+            mode: ResponseBodyMode.Stream,
+            status: metadata.status,
+            ..
+        };
+        let error = restore_stream_headers(slot, response);
+        if error != ResponseError.None {
+            return error;
+        }
+        var options = ResponseWireOptions {
+            http_minor: connection.http_minor,
+            request_method: slot.request_method,
+            close: connection.close_after_reply || metadata.close,
+            stream_length: metadata.representation_length,
+            ..
+        };
+        let policy_error = apply_response_policy(response, connection.response_policy);
+        if policy_error != ResponseError.None {
+            return policy_error;
+        }
+        apply_stream_head_options(slot, connection, options);
+        let rewrite_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
+            connection.rewrite_leaf, HeaderRewritePhase.Final));
+        if rewrite_error != ResponseError.None {
+            connection.rewrite_failed = true;
+            return rewrite_error;
+        }
+        let identity_error = select_response_identity(
+            response, buffers.identity, buffers.date_cache, metadata.upstream);
+        if identity_error != ResponseError.None {
+            return identity_error;
+        }
+        let comp_error = activate_stream_compressor_with(
+            slot.compressor,
+            response,
+            options.request_method,
+            options.stream_length,
+            metadata.mime_compressible_known,
+            metadata.mime_compressible,
+        );
+        if comp_error != ResponseError.None {
+            return comp_error;
+        }
+        if slot.compressor.active {
+            options.stream_length = -1;
+        }
+        return commit_stream_head(slot, connection, buffers, response, options);
     }
 
-    let rewrite_error = apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
-        connection.rewrite_leaf, HeaderRewritePhase.Final));
-    if rewrite_error != ResponseError.None {
-        connection.rewrite_failed = true;
-        return rewrite_error;
+fn commit_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&, buffers: ConnectionBuffers,
+    response: Response&, options: ResponseWireOptions) -> ResponseError {
+        let metadata = slot.producer.continuation.metadata;
+        var wire: u8[>..] = [];
+        let plan = prepare_timed_h1_head(wire, response, options, slot.retained_cap, connection);
+        if plan.error != ResponseError.None {
+            return plan.error;
+        }
+        if !retain_completion_metadata(slot, response) {
+            return ResponseError.HeaderBytesLimit;
+        }
+        copy_server_bytes(buffers.head, wire);
+        connection.head_bytes = wire.len;
+        connection.completion.status = metadata.status;
+        connection.close_after_reply = plan.close;
+        slot.framing = plan.framing;
+        slot.fixed_remaining = plan.body_bytes;
+        slot.deferred = false;
+        return ResponseError.None;
     }
 
-    let identity_error = select_response_identity(response, buffers.identity, buffers.date_cache, metadata.upstream);
-    if identity_error != ResponseError.None {
-        return identity_error;
+fn apply_stream_head_options<S>(slot: StreamSlot<S>&, connection: Connection&,
+    options: ResponseWireOptions&) {
+        let metadata = slot.producer.continuation.metadata;
+        if connection.streamed_input && connection.reader.status != BodyStatus.Complete
+            && (metadata.status == 204 || metadata.status == 205 || metadata.status == 304) {
+                options.close = true;
+        }
+        if slot.request_method == "HEAD" || metadata.status == 304 {
+            options.representation_length = metadata.representation_length;
+        }
+        if connection.timing.len > 0 && connection.response_policy.server_timing != ServerTiming.Off {
+            connection.timing[0].proxy = metadata.proxy_timing_early;
+        }
     }
-    let comp_error = activate_stream_compressor_with(
-        slot.compressor,
-        response,
-        options.request_method,
-        options.stream_length,
-        metadata.mime_compressible_known,
-        metadata.mime_compressible,
-    );
-    if comp_error != ResponseError.None {
-        return comp_error;
-    }
-    if slot.compressor.active {
-        options.stream_length = -1;
-    }
-    let plan = prepare_timed_h1_head(wire, response, options, slot.retained_cap, connection);
-    if plan.error != ResponseError.None {
-        return plan.error;
-    }
-    if !retain_completion_metadata(slot, response) {
-        return ResponseError.HeaderBytesLimit;
-    }
-    copy_server_bytes(buffers.head, wire);
-    connection.head_bytes = wire.len;
-    connection.completion.status = metadata.status;
-    connection.close_after_reply = plan.close;
-    slot.framing = plan.framing;
-    slot.fixed_remaining = plan.body_bytes;
-    slot.deferred = false;
-    return ResponseError.None;
-}
 
 fn restore_stream_headers<S>(slot: StreamSlot<S>&, response: Response&) -> ResponseError {
     let error = restore_stream_head_fields(slot, response);
@@ -150,7 +161,7 @@ fn restore_stream_head_fields<S>(slot: StreamSlot<S>&, response: Response&) -> R
             && header_name_equal(field.name, "Content-Encoding"))
             || (metadata.location.len > 0 && header_name_equal(field.name, "Location"))
             || (metadata.accept_ranges && header_name_equal(field.name, "Accept-Ranges")) {
-            continue;
+                continue;
         }
         if add_header(response, field.name, field.value) != ResponseError.None {
             return response.error;
@@ -170,22 +181,22 @@ fn restore_stream_head_fields<S>(slot: StreamSlot<S>&, response: Response&) -> R
     }
     if metadata.last_modified.len > 0
         && add_header(response, "Last-Modified", metadata.last_modified) != ResponseError.None {
-        return response.error;
+            return response.error;
     }
     if metadata.content_type.len > 0
         && add_header(response, "Content-Type", metadata.content_type) != ResponseError.None {
-        return response.error;
+            return response.error;
     }
     if metadata.content_range.len > 0
         && add_header(response, "Content-Range", metadata.content_range) != ResponseError.None {
-        return response.error;
+            return response.error;
     }
     if metadata.accept_ranges && add_header(response, "Accept-Ranges", "bytes") != ResponseError.None {
         return response.error;
     }
     if metadata.content_encoding.len > 0
         && add_header(response, "Content-Encoding", metadata.content_encoding) != ResponseError.None {
-        return response.error;
+            return response.error;
     }
     if metadata.location.len > 0 && add_header(response, "Location", metadata.location) != ResponseError.None {
         return response.error;

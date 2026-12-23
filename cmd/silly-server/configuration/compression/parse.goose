@@ -24,29 +24,41 @@ fn parse_compress_uint(text: const u8[:], max_val: i64, out: i64&) -> bool {
     return true;
 }
 
-fn parse_compress_codec(doc: YamlDocument&, val_id: i64, name: const u8[:], min_q: i64, max_q: i64,
-    default_q: i64, enabled: bool&, quality: i32&, result: ConfigResult&) -> bool {
-        if !is_scalar(doc, val_id) {
-            return compile_error(result, doc, val_id, "compress codec value must be a scalar");
-        }
-        let text = yaml_text(doc, val_id);
-        if text == "ON" {
-            enabled = true;
-            quality = default_q as i32;
-            return true;
-        }
-        if text == "OFF" {
-            enabled = false;
-            return true;
-        }
-        var q: i64 = 0;
-        if !parse_compress_uint(text, max_q, q) || q < min_q {
-            return compile_error(result, doc, val_id, "compress codec quality out of range");
-        }
+struct CompressCodecSpec {
+    min_q: i64,
+    max_q: i64,
+    default_q: i64,
+}
+
+fn parse_compress_codec(
+    doc: YamlDocument&,
+    val_id: i64,
+    spec: CompressCodecSpec,
+    enabled: bool&,
+    quality: i32&,
+    result: ConfigResult&,
+) -> bool {
+    if !is_scalar(doc, val_id) {
+        return compile_error(result, doc, val_id, "compress codec value must be a scalar");
+    }
+    let text = yaml_text(doc, val_id);
+    if text == "ON" {
         enabled = true;
-        quality = q as i32;
+        quality = spec.default_q as i32;
         return true;
     }
+    if text == "OFF" {
+        enabled = false;
+        return true;
+    }
+    var q: i64 = 0;
+    if !parse_compress_uint(text, spec.max_q, q) || q < spec.min_q {
+        return compile_error(result, doc, val_id, "compress codec quality out of range");
+    }
+    enabled = true;
+    quality = q as i32;
+    return true;
+}
 
 fn parse_compress_directive(doc: YamlDocument&, val_id: i64, settings: Settings&,
     result: ConfigResult&) -> bool {
@@ -76,15 +88,30 @@ fn parse_compress_directive(doc: YamlDocument&, val_id: i64, settings: Settings&
             let key = yaml_text(doc, key_id);
             let cval = doc.edges[edge].value;
             if key == "gzip" {
-                if !parse_compress_codec(doc, cval, key, 0, 9, 1, opts.gzip, opts.gzip_quality, result) {
+                let spec = CompressCodecSpec {
+                    min_q: 0,
+                    max_q: 9,
+                    default_q: 1
+                };
+                if !parse_compress_codec(doc, cval, spec, opts.gzip, opts.gzip_quality, result) {
                     return false;
                 }
             } else if key == "brotli" {
-                if !parse_compress_codec(doc, cval, key, 0, 11, 1, opts.brotli, opts.brotli_quality, result) {
+                let spec = CompressCodecSpec {
+                    min_q: 0,
+                    max_q: 11,
+                    default_q: 1
+                };
+                if !parse_compress_codec(doc, cval, spec, opts.brotli, opts.brotli_quality, result) {
                     return false;
                 }
             } else if key == "zstd" {
-                if !parse_compress_codec(doc, cval, key, 1, 22, 3, opts.zstd, opts.zstd_quality, result) {
+                let spec = CompressCodecSpec {
+                    min_q: 1,
+                    max_q: 22,
+                    default_q: 3
+                };
+                if !parse_compress_codec(doc, cval, spec, opts.zstd, opts.zstd_quality, result) {
                     return false;
                 }
             } else {

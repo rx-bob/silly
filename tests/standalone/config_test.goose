@@ -5,6 +5,7 @@ import silly from "../..";
 
 import std;
 
+import .compression.compression_config_test;
 import .mime.mime_config_test;
 import cli.config;
 import cli.configuration.types;
@@ -16,6 +17,7 @@ fn::main() {
     check_max_connections();
     check_listen_forms();
     check_proxy_protocol();
+    check_compression_directives();
     check_mime_directives();
     check_unix_forms();
     check_unix_validation();
@@ -482,51 +484,4 @@ fn check_proxy_protocol() {
     };
     let mismatch = "hosts:\n  a:\n    listen: {port: 8080, proxy-protocol: ON}\n    paths: {/: {file.dir: public}}\n  b:\n    listen: {port: 8080, proxy-protocol: OFF}\n    paths: {/: {file.dir: public}}\n";
     assert(!standalone::parse_config("site.conf", mismatch, mismatch_cfg).ok);
-
-    // Compression directives: Global, Host, Path parsing, inheritance, and last-declared-wins
-    var comp_cfg = standalone::Config {
-    };
-    let comp_yaml = "listen: 8080\ncompress: ON\ncompress-minimum-size: 256\nhosts:\n  app.local:\n    compress:\n      gzip: 6\n      brotli: 4\n      zstd: OFF\n    paths:\n      /raw:\n        compress: OFF\n        file.dir: public\n      /small:\n        compress-minimum-size: 2048\n        gzip: ON\n        file.dir: public\n      /inherited:\n        file.dir: public\n";
-    assert(standalone::parse_config("site.conf", comp_yaml, comp_cfg).ok);
-    assert(comp_cfg.compression_declared);
-    assert(comp_cfg.min_size_declared);
-    assert(comp_cfg.compression.enabled && comp_cfg.compression.gzip && comp_cfg.compression.brotli && comp_cfg.compression.zstd);
-    assert(comp_cfg.compression.gzip_quality == 1 && comp_cfg.compression.brotli_quality == 1 && comp_cfg.compression.zstd_quality == 3);
-    assert(comp_cfg.compression.min_size == 256);
-
-    assert(comp_cfg.hosts.len == 1);
-    assert(comp_cfg.hosts[0].compression_declared && !comp_cfg.hosts[0].min_size_declared);
-    assert(comp_cfg.hosts[0].compression.enabled && comp_cfg.hosts[0].compression.gzip && comp_cfg.hosts[0].compression.brotli && !comp_cfg.hosts[0].compression.zstd);
-    assert(comp_cfg.hosts[0].compression.gzip_quality == 6 && comp_cfg.hosts[0].compression.brotli_quality == 4);
-    assert(comp_cfg.hosts[0].compression.min_size == 256);
-
-    assert(comp_cfg.paths.len == 3);
-    // /raw: compress: OFF
-    assert(comp_cfg.paths[0].compression_declared && !comp_cfg.paths[0].min_size_declared);
-    assert(!comp_cfg.paths[0].compression.enabled && comp_cfg.paths[0].compression.min_size == 256);
-    // /small: compress-minimum-size: 2048, gzip: ON
-    assert(comp_cfg.paths[1].compression_declared && comp_cfg.paths[1].min_size_declared);
-    assert(comp_cfg.paths[1].compression.enabled && comp_cfg.paths[1].compression.gzip && !comp_cfg.paths[1].compression.brotli && !comp_cfg.paths[1].compression.zstd);
-    assert(comp_cfg.paths[1].compression.min_size == 2048);
-    // /inherited: inherits host compression
-    assert(!comp_cfg.paths[2].compression_declared && !comp_cfg.paths[2].min_size_declared);
-    assert(comp_cfg.paths[2].compression.enabled && comp_cfg.paths[2].compression.gzip && comp_cfg.paths[2].compression.brotli && !comp_cfg.paths[2].compression.zstd);
-    assert(comp_cfg.paths[2].compression.gzip_quality == 6 && comp_cfg.paths[2].compression.brotli_quality == 4);
-
-    // Invalid compression configs
-    for bad_comp in[
-        "listen: 8080\ncompress: {gzip: 10}\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ncompress: {brotli: 12}\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ncompress: {zstd: 0}\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ncompress: {zstd: 23}\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ncompress: {deflate: ON}\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ncompress-minimum-size: -1\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ncompress-minimum-size: abc\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ncompress: [gzip]\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-        "listen: 8080\ngzip: 6\nhosts: {a: {paths: {/: {file.dir: public}}}}\n",
-    ] {
-        var bad_comp_cfg = standalone::Config {
-        };
-        assert(!standalone::parse_config("site.conf", bad_comp, bad_comp_cfg).ok);
-    }
 }

@@ -84,46 +84,59 @@ fn compression_mime_eligible(response: Response&, mime_known: bool, mime_compres
     return default_mime_attributes(ct).is_compressible;
 }
 
+struct CompressionEligibilityContext {
+    status: i32 = 0,
+    method: const u8[:] = "",
+    mime_known: bool = false,
+    mime_compressible: bool = false,
+    known_length: i64 = -1,
+    available_mask: u8 = 0,
+}
+
 fn evaluate_compression_eligibility(
     opts: CompressionOptions,
-    status: i32,
-    method: const u8[:],
+    ctx: CompressionEligibilityContext,
     request_headers: const HeaderView[:],
     response: Response&,
-    mime_known: bool,
-    mime_compressible: bool,
-    known_length: i64,
-    available_mask: u8,
 ) -> CompressionDecision {
     if !opts.enabled {
-        return CompressionDecision {};
+        return CompressionDecision {
+        };
     }
-    if !compression_status_method_eligible(status, method) {
-        return CompressionDecision {};
+    if !compression_status_method_eligible(ctx.status, ctx.method) {
+        return CompressionDecision {
+        };
     }
     if request_has_range(request_headers) {
-        return CompressionDecision {};
+        return CompressionDecision {
+        };
     }
     if response_has_header(response, "Content-Encoding") {
-        return CompressionDecision {};
+        return CompressionDecision {
+        };
     }
     if response_has_header(response, "Content-Range") {
-        return CompressionDecision {};
+        return CompressionDecision {
+        };
     }
     if response_has_no_transform(response) {
-        return CompressionDecision {};
+        return CompressionDecision {
+        };
     }
-    if !compression_mime_eligible(response, mime_known, mime_compressible) {
-        return CompressionDecision {};
+    if !compression_mime_eligible(response, ctx.mime_known, ctx.mime_compressible) {
+        return CompressionDecision {
+        };
     }
-    if known_length >= 0 && known_length < opts.min_size {
-        return CompressionDecision {};
+    if ctx.known_length >= 0 && ctx.known_length < opts.min_size {
+        return CompressionDecision {
+        };
     }
     let parsed = parse_request_accept_encoding(request_headers);
-    let codec = negotiate_compression_codec(parsed.pref, opts, available_mask, parsed.overflow);
+    let codec = negotiate_compression_codec(parsed.pref, opts, ctx.available_mask, parsed.overflow);
     match codec {
         Identity => {
-            return CompressionDecision {};
+            return CompressionDecision {
+            };
         },
         _ => {
             return CompressionDecision {
@@ -146,71 +159,77 @@ fn append_bytes_to_response(response: Response&, prefix: const u8[:], suffix: co
     return start;
 }
 
-fn apply_compression_headers(response: Response&, codec: CompressionCodec) -> ResponseError {
-    if codec == CompressionCodec.Identity {
-        return ResponseError.None;
-    }
-    if response.phase != ResponsePhase.Preparing && response.phase != ResponsePhase.Prepared {
-        return ResponseError.InvalidState;
-    }
-    let encoding_val = compression_codec_token(codec);
-    if encoding_val.len == 0 {
-        return ResponseError.None;
-    }
+struct CompressionHeaderPlan {
+    err: ResponseError = ResponseError.None,
+    vary_index: i64 = -1,
+    vary_satisfied: bool = false,
+    accept_ranges_count: i64 = 0,
+}
 
-    let head_count = response_head_count(response);
-    var vary_index: i64 = -1;
-    var vary_satisfied = false;
+fn plan_compression_headers(
+    response: Response&,
+    head_count: i64,
+    encoding_val: const u8[:],
+) -> CompressionHeaderPlan {
+    var plan = CompressionHeaderPlan {
+    };
     var extra_fields: i64 = 1; // Content-Encoding
     var extra_bytes: i64 = 16 + encoding_val.len; // "Content-Encoding" (16) + token
-    var accept_ranges_count: i64 = 0;
 
     for i in head_count {
         let name = response_head_field_name(response, i);
         let val = response_head_field_value(response, i);
         if header_name_equal(name, "Accept-Ranges") {
-            accept_ranges_count += 1;
+            plan.accept_ranges_count += 1;
         } else if header_name_equal(name, "Vary") {
-            if vary_index < 0 {
-                vary_index = i;
+            if plan.vary_index < 0 {
+                plan.vary_index = i;
             }
             if header_rewrite_token(val, "*") || header_rewrite_token(val, "Accept-Encoding") {
-                vary_satisfied = true;
+                plan.vary_satisfied = true;
             }
         } else if header_name_equal(name, "ETag") {
             if val.len > 0 && val[0] == '"' {
                 let new_val_len = val.len + 2;
                 if name.len + 4 + new_val_len > response.limits.header_line_bytes_max {
-                    return ResponseError.HeaderBytesLimit;
+                    plan.err = ResponseError.HeaderBytesLimit;
+                    return plan;
                 }
                 extra_bytes += new_val_len;
             }
         }
     }
 
-    if vary_index < 0 {
+    if plan.vary_index < 0 {
         extra_fields += 1; // Vary: Accept-Encoding
         extra_bytes += 4 + 15; // "Vary" (4) + "Accept-Encoding" (15)
-    } else if !vary_satisfied {
-        let vary_name = response_head_field_name(response, vary_index);
-        let vary_val = response_head_field_value(response, vary_index);
+    } else if !plan.vary_satisfied {
+        let vary_name = response_head_field_name(response, plan.vary_index);
+        let vary_val = response_head_field_value(response, plan.vary_index);
         let new_vary_len = vary_val.len + 17; // ", Accept-Encoding" (17)
         if vary_name.len + 4 + new_vary_len > response.limits.header_line_bytes_max {
-            return ResponseError.HeaderBytesLimit;
+            plan.err = ResponseError.HeaderBytesLimit;
+            return plan;
         }
         extra_bytes += new_vary_len;
     }
 
     if 16 + 4 + encoding_val.len > response.limits.header_line_bytes_max {
-        return ResponseError.HeaderBytesLimit;
+        plan.err = ResponseError.HeaderBytesLimit;
+        return plan;
     }
-    if response.header_fields.len - accept_ranges_count + extra_fields > response.limits.header_count_max {
-        return ResponseError.HeaderCountLimit;
+    if response.header_fields.len - plan.accept_ranges_count + extra_fields > response.limits.header_count_max {
+        plan.err = ResponseError.HeaderCountLimit;
+        return plan;
     }
     if response.header_bytes.len + extra_bytes > response.limits.header_bytes_max {
-        return ResponseError.HeaderBytesLimit;
+        plan.err = ResponseError.HeaderBytesLimit;
+        return plan;
     }
+    return plan;
+}
 
+fn mutate_compression_headers(response: Response&, head_count: i64, plan: CompressionHeaderPlan) {
     // Single pass to compact Accept-Ranges and mutate Vary / ETag in-place
     var write_idx: i64 = 0;
     var vary_mutated = false;
@@ -220,7 +239,7 @@ fn apply_compression_headers(response: Response&, codec: CompressionCodec) -> Re
             continue;
         }
         var field = response.header_fields[i];
-        if header_name_equal(name, "Vary") && !vary_satisfied && !vary_mutated {
+        if header_name_equal(name, "Vary") && !plan.vary_satisfied && !vary_mutated {
             let old_val = response.header_bytes[field.value_start..field.value_start + field.value_bytes];
             let new_start = append_bytes_to_response(response, old_val, ", Accept-Encoding");
             field.value_start = new_start;
@@ -238,20 +257,40 @@ fn apply_compression_headers(response: Response&, codec: CompressionCodec) -> Re
         write_idx += 1;
     }
 
-    if accept_ranges_count > 0 {
+    if plan.accept_ranges_count > 0 {
         for t in response.trailer_count {
             response.header_fields[write_idx + t] = response.header_fields[head_count + t];
         }
-        for _ in accept_ranges_count {
+        for _ in plan.accept_ranges_count {
             response.header_fields.pop();
         }
     }
+}
+
+fn apply_compression_headers(response: Response&, codec: CompressionCodec) -> ResponseError {
+    if codec == CompressionCodec.Identity {
+        return ResponseError.None;
+    }
+    if response.phase != ResponsePhase.Preparing && response.phase != ResponsePhase.Prepared {
+        return ResponseError.InvalidState;
+    }
+    let encoding_val = compression_codec_token(codec);
+    if encoding_val.len == 0 {
+        return ResponseError.None;
+    }
+
+    let head_count = response_head_count(response);
+    let plan = plan_compression_headers(response, head_count, encoding_val);
+    if plan.err != ResponseError.None {
+        return plan.err;
+    }
+    mutate_compression_headers(response, head_count, plan);
 
     let ce_err = add_header(response, "Content-Encoding", encoding_val);
     if ce_err != ResponseError.None {
         return ce_err;
     }
-    if vary_index < 0 {
+    if plan.vary_index < 0 {
         let vary_err = add_header(response, "Vary", "Accept-Encoding");
         if vary_err != ResponseError.None {
             return vary_err;

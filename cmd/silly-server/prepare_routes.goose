@@ -42,20 +42,100 @@ fn apply_header_rewrites(router: silly::Router<Route>&, config: Config&, start: 
 fn apply_compression_policy(scope: silly::Router<Route>&, mark: ConfigMark,
     compression: silly::CompressionOptions, compression_declared: bool,
     min_size_declared: bool) -> ConfigMark {
-    if compression_declared {
-        scope.compress(compression);
-        if scope.issue.error != silly::RouteError.None {
-            return mark;
+        if compression_declared {
+            scope.compress(compression);
+            if scope.issue.error != silly::RouteError.None {
+                return mark;
+            }
         }
-    }
-    if min_size_declared {
-        scope.compress_minimum_size(compression.min_size);
-        if scope.issue.error != silly::RouteError.None {
-            return mark;
+        if min_size_declared {
+            scope.compress_minimum_size(compression.min_size);
+            if scope.issue.error != silly::RouteError.None {
+                return mark;
+            }
         }
+        return ConfigMark {
+        };
     }
-    return ConfigMark {
-    };
+
+fn configure_status_route(
+    scope: silly::Router<Route>&,
+    config: Config&,
+    path: PathConfig,
+    act: ActionConfig,
+    failing: ConfigMark&,
+) -> bool {
+    if path.compression_declared || path.min_size_declared {
+        scope.scope(path.prefix) {
+            path_scope => {
+                failing = apply_compression_policy(
+                    path_scope,
+                    path.mark,
+                    path.compression,
+                    path.compression_declared,
+                    path.min_size_declared,
+                );
+                if path_scope.issue.error == silly::RouteError.None {
+                    path_scope.status("", path.action_start, silly::StatusOptions {
+                        modules: act.status_modules,
+                        duration_stats: act.status_duration_stats || config.duration_stats,
+                    });
+                }
+            }
+        }
+    } else {
+        scope.status(path.prefix, path.action_start, silly::StatusOptions {
+            modules: act.status_modules,
+            duration_stats: act.status_duration_stats || config.duration_stats,
+        });
+    }
+    if scope.issue.error != silly::RouteError.None {
+        failing = path.mark;
+        return false;
+    }
+    return true;
+}
+
+fn configure_prometheus_route(
+    scope: silly::Router<Route>&,
+    config: Config&,
+    path: PathConfig,
+    act: ActionConfig,
+    failing: ConfigMark&,
+) -> bool {
+    if path.compression_declared || path.min_size_declared {
+        scope.scope(path.prefix) {
+            path_scope => {
+                failing = apply_compression_policy(
+                    path_scope,
+                    path.mark,
+                    path.compression,
+                    path.compression_declared,
+                    path.min_size_declared,
+                );
+                if path_scope.issue.error == silly::RouteError.None {
+                    path_scope.prometheus("", path.action_start, silly::PrometheusOptions {
+                        modules: act.status_modules,
+                        duration_stats: act.status_duration_stats || config.duration_stats,
+                        max_hosts: act.prom_max_hosts,
+                        max_routes: act.prom_max_routes,
+                    });
+                }
+            }
+        }
+    } else {
+        scope.prometheus(path.prefix, path.action_start, silly::PrometheusOptions {
+            modules: act.status_modules,
+            duration_stats: act.status_duration_stats || config.duration_stats,
+            max_hosts: act.prom_max_hosts,
+            max_routes: act.prom_max_routes,
+        });
+    }
+    if scope.issue.error != silly::RouteError.None {
+        failing = path.mark;
+        return false;
+    }
+    return true;
 }
 
 fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: PathConfig,
@@ -63,60 +143,10 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
         if path.action_count == 1 {
             let act = config.actions[path.action_start];
             if act.kind == ActionKind.Status {
-                if path.compression_declared || path.min_size_declared {
-                    scope.scope(path.prefix) {
-                        path_scope => {
-                            failing = apply_compression_policy(path_scope, path.mark,
-                                path.compression, path.compression_declared, path.min_size_declared);
-                            if path_scope.issue.error == silly::RouteError.None {
-                                path_scope.status("", path.action_start, silly::StatusOptions {
-                                    modules: act.status_modules,
-                                    duration_stats: act.status_duration_stats || config.duration_stats,
-                                });
-                            }
-                        }
-                    }
-                } else {
-                    scope.status(path.prefix, path.action_start, silly::StatusOptions {
-                        modules: act.status_modules,
-                        duration_stats: act.status_duration_stats || config.duration_stats,
-                    });
-                }
-                if scope.issue.error != silly::RouteError.None {
-                    failing = path.mark;
-                    return false;
-                }
-                return true;
+                return configure_status_route(scope, config, path, act, failing);
             }
             if act.kind == ActionKind.Prometheus {
-                if path.compression_declared || path.min_size_declared {
-                    scope.scope(path.prefix) {
-                        path_scope => {
-                            failing = apply_compression_policy(path_scope, path.mark,
-                                path.compression, path.compression_declared, path.min_size_declared);
-                            if path_scope.issue.error == silly::RouteError.None {
-                                path_scope.prometheus("", path.action_start, silly::PrometheusOptions {
-                                    modules: act.status_modules,
-                                    duration_stats: act.status_duration_stats || config.duration_stats,
-                                    max_hosts: act.prom_max_hosts,
-                                    max_routes: act.prom_max_routes,
-                                });
-                            }
-                        }
-                    }
-                } else {
-                    scope.prometheus(path.prefix, path.action_start, silly::PrometheusOptions {
-                        modules: act.status_modules,
-                        duration_stats: act.status_duration_stats || config.duration_stats,
-                        max_hosts: act.prom_max_hosts,
-                        max_routes: act.prom_max_routes,
-                    });
-                }
-                if scope.issue.error != silly::RouteError.None {
-                    failing = path.mark;
-                    return false;
-                }
-                return true;
+                return configure_prometheus_route(scope, config, path, act, failing);
             }
         }
         var actions: Route[..64] = [];

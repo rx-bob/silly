@@ -6,21 +6,38 @@
 #include <string.h>
 #include <zlib.h>
 
-struct silly_bytes_in { const uint8_t *data; int64_t len; };
-struct silly_bytes_out { uint8_t *data; int64_t len; };
+struct silly_bytes_in {
+    const uint8_t *data;
+    int64_t len;
+};
+
+struct silly_bytes_out {
+    uint8_t *data;
+    int64_t len;
+};
 
 extern int32_t silly_compress_codec_available(int32_t codec);
-extern int64_t silly_compress_oneshot(int32_t codec, int32_t quality, struct silly_bytes_in in, struct silly_bytes_out out);
+extern int64_t silly_compress_oneshot(
+    int32_t codec, int32_t quality, struct silly_bytes_in in, struct silly_bytes_out out);
 extern int64_t silly_compress_stream_open(int32_t codec, int32_t quality);
-extern int32_t silly_compress_stream_step(int64_t handle, struct silly_bytes_in in, struct silly_bytes_out out,
-                                          int32_t flush_mode, int64_t *consumed_out, int64_t *produced_out);
+extern int32_t silly_compress_stream_step(int64_t handle, struct silly_bytes_in in,
+    struct silly_bytes_out out, int32_t flush_mode, int64_t *consumed_out, int64_t *produced_out);
 extern void silly_compress_stream_close(int64_t handle);
 extern int64_t silly_compress_active_slots(void);
 
-static int decompress_gzip(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
+struct stream_out_buf {
+    uint8_t comp[8192];
+    size_t pos;
+    int saw_more_output;
+};
+
+static int decompress_gzip(
+    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
     z_stream zs;
     memset(&zs, 0, sizeof(zs));
-    if (inflateInit2(&zs, 15 + 16) != Z_OK) return 0;
+    if (inflateInit2(&zs, 15 + 16) != Z_OK) {
+        return 0;
+    }
     zs.next_in = (Bytef *)(uintptr_t)in;
     zs.avail_in = (uInt)in_len;
     zs.next_out = (Bytef *)out;
@@ -31,43 +48,55 @@ static int decompress_gzip(const uint8_t *in, size_t in_len, uint8_t *out, size_
     return rc == Z_STREAM_END;
 }
 
-static int decompress_zstd(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
+static int decompress_zstd(
+    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
     void *lib = dlopen("/opt/homebrew/lib/libzstd.1.dylib", RTLD_NOW | RTLD_LOCAL);
-    if (!lib) lib = dlopen("libzstd.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) {
+        lib = dlopen("libzstd.so.1", RTLD_NOW | RTLD_LOCAL);
+    }
     assert(lib != NULL);
     size_t (*fn)(void *, size_t, const void *, size_t);
     unsigned (*is_err)(size_t);
     void *s1 = dlsym(lib, "ZSTD_decompress");
     void *s2 = dlsym(lib, "ZSTD_isError");
-    memcpy(&fn, &s1, sizeof(fn));
-    memcpy(&is_err, &s2, sizeof(is_err));
+    memcpy((void *)&fn, (const void *)&s1, sizeof(fn));
+    memcpy((void *)&is_err, (const void *)&s2, sizeof(is_err));
     size_t rc = fn(out, out_cap, in, in_len);
-    if (is_err(rc)) return 0;
+    if (is_err(rc)) {
+        return 0;
+    }
     *out_len = rc;
     return 1;
 }
 
-static int decompress_brotli(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
+static int decompress_brotli(
+    const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, size_t *out_len) {
     void *lib = dlopen("/opt/homebrew/lib/libbrotlidec.1.dylib", RTLD_NOW | RTLD_LOCAL);
-    if (!lib) lib = dlopen("libbrotlidec.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) {
+        lib = dlopen("libbrotlidec.so.1", RTLD_NOW | RTLD_LOCAL);
+    }
     assert(lib != NULL);
     int (*fn)(size_t, const uint8_t *, size_t *, uint8_t *);
     void *s1 = dlsym(lib, "BrotliDecoderDecompress");
-    memcpy(&fn, &s1, sizeof(fn));
+    memcpy((void *)&fn, (const void *)&s1, sizeof(fn));
     size_t decoded = out_cap;
     int rc = fn(in_len, in, &decoded, out);
     *out_len = decoded;
     return rc == 1;
 }
 
-static void verify_roundtrip(int32_t codec, const uint8_t *comp, size_t comp_len,
-                             const uint8_t *orig, size_t orig_len) {
+static void verify_roundtrip(
+    int32_t codec, const uint8_t *comp, size_t comp_len, const uint8_t *orig, size_t orig_len) {
     uint8_t dec[8192];
     size_t dec_len = 0;
     int ok = 0;
-    if (codec == 1) ok = decompress_gzip(comp, comp_len, dec, sizeof(dec), &dec_len);
-    else if (codec == 2) ok = decompress_zstd(comp, comp_len, dec, sizeof(dec), &dec_len);
-    else if (codec == 3) ok = decompress_brotli(comp, comp_len, dec, sizeof(dec), &dec_len);
+    if (codec == 1) {
+        ok = decompress_gzip(comp, comp_len, dec, sizeof(dec), &dec_len);
+    } else if (codec == 2) {
+        ok = decompress_zstd(comp, comp_len, dec, sizeof(dec), &dec_len);
+    } else if (codec == 3) {
+        ok = decompress_brotli(comp, comp_len, dec, sizeof(dec), &dec_len);
+    }
     assert(ok == 1);
     assert(dec_len == orig_len);
     assert(memcmp(dec, orig, orig_len) == 0);
@@ -87,73 +116,62 @@ static void test_oneshot(int32_t codec, int32_t quality, const uint8_t *payload,
     assert(silly_compress_active_slots() == 0);
 }
 
-static void test_streaming_tiny_and_sync(int32_t codec, int32_t quality, const uint8_t *payload, size_t len) {
+static void stream_feed_range(
+    int64_t h, const uint8_t *payload, size_t *in_pos, size_t end_pos, struct stream_out_buf *out) {
+    while (*in_pos < end_pos) {
+        uint8_t chunk_out[16];
+        struct silly_bytes_in ib = { payload + *in_pos, (int64_t)(end_pos - *in_pos) };
+        struct silly_bytes_out ob = { chunk_out, (int64_t)sizeof(chunk_out) };
+        int64_t cons = 0;
+        int64_t prod = 0;
+        int32_t rc = silly_compress_stream_step(h, ib, ob, 0, &cons, &prod);
+        assert(rc == 0 || rc == 1);
+        if (rc == 1) {
+            out->saw_more_output = 1;
+        }
+        memcpy(out->comp + out->pos, chunk_out, (size_t)prod);
+        out->pos += (size_t)prod;
+        *in_pos += (size_t)cons;
+    }
+}
+
+static void stream_flush_until(
+    int64_t h, int32_t flush_mode, struct stream_out_buf *out, int32_t done_rc) {
+    for (;;) {
+        uint8_t chunk_out[16];
+        struct silly_bytes_in ib = { NULL, 0 };
+        struct silly_bytes_out ob = { chunk_out, (int64_t)sizeof(chunk_out) };
+        int64_t cons = 0;
+        int64_t prod = 0;
+        int32_t rc = silly_compress_stream_step(h, ib, ob, flush_mode, &cons, &prod);
+        assert(rc == 1 || rc == done_rc);
+        memcpy(out->comp + out->pos, chunk_out, (size_t)prod);
+        out->pos += (size_t)prod;
+        if (rc == done_rc) {
+            break;
+        }
+        out->saw_more_output = 1;
+    }
+}
+
+static void test_streaming_tiny_and_sync(
+    int32_t codec, int32_t quality, const uint8_t *payload, size_t len) {
     int64_t h = silly_compress_stream_open(codec, quality);
     assert(h > 0);
     assert(silly_compress_active_slots() == 1);
 
-    uint8_t comp[8192];
-    size_t comp_pos = 0;
+    struct stream_out_buf out;
+    memset(&out, 0, sizeof(out));
     size_t half = len / 2;
     size_t in_pos = 0;
-    int saw_more_output = 0;
 
-    /* First half with NO_FLUSH, then SYNC_FLUSH */
-    while (in_pos < half) {
-        uint8_t chunk_out[16];
-        struct silly_bytes_in ib = { payload + in_pos, (int64_t)(half - in_pos) };
-        struct silly_bytes_out ob = { chunk_out, (int64_t)sizeof(chunk_out) };
-        int64_t cons = 0, prod = 0;
-        int32_t rc = silly_compress_stream_step(h, ib, ob, 0, &cons, &prod);
-        assert(rc == 0 || rc == 1);
-        if (rc == 1) saw_more_output = 1;
-        memcpy(comp + comp_pos, chunk_out, (size_t)prod);
-        comp_pos += (size_t)prod;
-        in_pos += (size_t)cons;
-    }
+    stream_feed_range(h, payload, &in_pos, half, &out);
+    stream_flush_until(h, 1 /* SYNC_FLUSH */, &out, 0);
+    stream_feed_range(h, payload, &in_pos, len, &out);
+    stream_flush_until(h, 2 /* FINISH */, &out, 2);
 
-    for (;;) {
-        uint8_t chunk_out[16];
-        struct silly_bytes_in ib = { NULL, 0 };
-        struct silly_bytes_out ob = { chunk_out, (int64_t)sizeof(chunk_out) };
-        int64_t cons = 0, prod = 0;
-        int32_t rc = silly_compress_stream_step(h, ib, ob, 1 /* SYNC_FLUSH */, &cons, &prod);
-        assert(rc == 0 || rc == 1);
-        memcpy(comp + comp_pos, chunk_out, (size_t)prod);
-        comp_pos += (size_t)prod;
-        if (rc == 0) break;
-        saw_more_output = 1;
-    }
-
-    /* Second half + FINISH */
-    while (in_pos < len) {
-        uint8_t chunk_out[16];
-        struct silly_bytes_in ib = { payload + in_pos, (int64_t)(len - in_pos) };
-        struct silly_bytes_out ob = { chunk_out, (int64_t)sizeof(chunk_out) };
-        int64_t cons = 0, prod = 0;
-        int32_t rc = silly_compress_stream_step(h, ib, ob, 0, &cons, &prod);
-        assert(rc == 0 || rc == 1);
-        if (rc == 1) saw_more_output = 1;
-        memcpy(comp + comp_pos, chunk_out, (size_t)prod);
-        comp_pos += (size_t)prod;
-        in_pos += (size_t)cons;
-    }
-
-    for (;;) {
-        uint8_t chunk_out[16];
-        struct silly_bytes_in ib = { NULL, 0 };
-        struct silly_bytes_out ob = { chunk_out, (int64_t)sizeof(chunk_out) };
-        int64_t cons = 0, prod = 0;
-        int32_t rc = silly_compress_stream_step(h, ib, ob, 2 /* FINISH */, &cons, &prod);
-        assert(rc == 1 || rc == 2);
-        memcpy(comp + comp_pos, chunk_out, (size_t)prod);
-        comp_pos += (size_t)prod;
-        if (rc == 2) break;
-        saw_more_output = 1;
-    }
-
-    assert(saw_more_output == 1);
-    verify_roundtrip(codec, comp, comp_pos, payload, len);
+    assert(out.saw_more_output == 1);
+    verify_roundtrip(codec, out.comp, out.pos, payload, len);
 
     silly_compress_stream_close(h);
     silly_compress_stream_close(h); /* double-close safe */
@@ -163,7 +181,8 @@ static void test_streaming_tiny_and_sync(int32_t codec, int32_t quality, const u
     uint8_t tmp[16];
     struct silly_bytes_in ib = { NULL, 0 };
     struct silly_bytes_out ob = { tmp, 16 };
-    int64_t c = 0, p = 0;
+    int64_t c = 0;
+    int64_t p = 0;
     assert(silly_compress_stream_step(h, ib, ob, 2, &c, &p) == -1);
 }
 

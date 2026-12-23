@@ -11,14 +11,15 @@ import backends.tls_policy;
 import client.request;
 import config;
 import configuration.acme;
+import configuration.compression.parse;
 import configuration.extensions;
 import configuration.header_rewrites;
 import configuration.index.compile;
-import configuration.compression.parse;
 import configuration.listen;
 import configuration.members;
 import configuration.mime.compile;
 import configuration.ocsp;
+import configuration.scopes.policy;
 import configuration.status.compile;
 import configuration.tickets;
 import configuration.types;
@@ -26,109 +27,6 @@ import directives;
 import http3.config;
 import response_identity;
 import yaml.reader;
-
-fn read_response_identity(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
-    let name = member(doc, doc.root, "server-name");
-    if name >= 0 {
-        config.response_name_mark = config_mark(doc, name);
-        let value = yaml_text(doc, name);
-        if !is_scalar(doc, name) || value.len > SERVER_NAME_BYTES_MAX || !silly::valid_header_value(value) {
-            return compile_error(result, doc, name,
-                "server-name requires a valid header field value within the 255 byte limit");
-        }
-        config.response_name.clear();
-        config.response_name.append(value);
-        config.response_name_explicit = true;
-    }
-    let mode = member(doc, doc.root, "send-server-name");
-    if mode >= 0 {
-        config.response_name_mode_mark = config_mark(doc, mode);
-        if !is_scalar(doc, mode) {
-            return compile_error(result, doc, mode, "send-server-name requires ON, OFF or PRESERVE");
-        }
-        let value = yaml_text(doc, mode);
-        if silly::header_name_equal(value, "ON") {
-            config.response_name_mode = silly::ServerNameMode.On;
-        } else if silly::header_name_equal(value, "OFF") {
-            config.response_name_mode = silly::ServerNameMode.Off;
-        } else if silly::header_name_equal(value, "PRESERVE") {
-            config.response_name_mode = silly::ServerNameMode.Preserve;
-        } else {
-            return compile_error(result, doc, mode, "send-server-name requires ON, OFF or PRESERVE");
-        }
-    }
-    let missing_date = member(doc, doc.root, "proxy.emit-missing-date-header");
-    if missing_date >= 0 {
-        config.emit_missing_proxy_date_mark = config_mark(doc, missing_date);
-        if !read_on_off_flag(doc, doc.root, "proxy.emit-missing-date-header",
-            "proxy.emit-missing-date-header requires ON or OFF", result,
-            config.emit_missing_proxy_date) {
-                return false;
-            }
-    }
-    return read_on_off_flag(doc, doc.root, "duration-stats",
-        "duration-stats requires ON or OFF", result, config.duration_stats)
-        && read_on_off_flag(doc, doc.root, "proxy.emit-via-header",
-        "proxy.emit-via-header requires ON or OFF", result, config.emit_via_header)
-        && read_on_off_flag(doc, doc.root, "proxy.emit-x-forwarded-headers",
-        "proxy.emit-x-forwarded-headers requires ON or OFF", result,
-        config.emit_x_forwarded_headers)
-        && read_on_off_flag(doc, doc.root, "proxy.preserve-x-forwarded-proto",
-        "proxy.preserve-x-forwarded-proto requires ON or OFF", result,
-        config.preserve_x_forwarded_proto);
-}
-
-fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
-    let log = member(doc, doc.root, "error-log");
-    if log >= 0 {
-        let text = yaml_text(doc, log);
-        if !is_string(doc, log) || !copy_bounded(config.error_log, text, CONFIG_PATH_BYTES_MAX - 1)
-            || starts_with(text, "|") {
-                return compile_error(result, doc, log, "error-log requires a file path; pipes are unsupported");
-        }
-    }
-    let pid = member(doc, doc.root, "pid-file");
-    if pid >= 0 {
-        config.pid_mark = config_mark(doc, pid);
-        if !is_string(doc, pid) || !copy_bounded(config.pid_path, yaml_text(doc, pid), CONFIG_PATH_BYTES_MAX - 1) {
-            return compile_error(result, doc, pid, "pid-file requires a nonempty path without NUL");
-        }
-    }
-    let handler = member(doc, doc.root, "crash-handler");
-    if handler >= 0 {
-        config.crash_mark = config_mark(doc, handler);
-        if !is_string(doc, handler)
-            || !resolve_config_path(config.crash_path, config_dir(yaml_source(doc, handler)), yaml_text(doc, handler))
-            || config.crash_path.len >= CONFIG_PATH_BYTES_MAX {
-                return compile_error(result, doc, handler,
-                    "crash-handler requires a nonempty executable path without NUL");
-        }
-    }
-    let wait = member(doc, doc.root, "crash-handler.wait-pipe-close");
-    if wait >= 0 {
-        config.crash_wait_mark = config_mark(doc, wait);
-        if !is_string(doc, wait) {
-            return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
-        }
-        var value: u8[..3] = [];
-        let input = yaml_text(doc, wait);
-        if input.len > 3 {
-            return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
-        }
-        for byte in input {
-            value.push(if byte >= 'a' && byte <= 'z' {
-                byte - 32
-            } else {
-                byte
-            });
-        }
-        if value != "ON" && value != "OFF" {
-            return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
-        }
-        config.crash_wait = value == "ON";
-    }
-    return true;
-}
 
 fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     let user = member(doc, doc.root, "user");
@@ -233,48 +131,48 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             path.min_size_declared = true;
         }
         path.compression = settings.compression;
-    if !read_header_rules(doc, id, config, result) {
-        return false;
-    }
-    let status_node = member(doc, id, "status");
-    let prom_node = member(doc, id, "prometheus");
-    if status_node >= 0 && prom_node >= 0 {
-        return compile_error(result, doc, prom_node, "path cannot declare both status and prometheus");
-    }
-    if status_node >= 0 {
-        return compile_status_or_prometheus_action(doc, id, status_node, false, config, result);
-    }
-    if prom_node >= 0 {
-        return compile_status_or_prometheus_action(doc, id, prom_node, true, config, result);
-    }
-    let proxy = member(doc, id, "proxy.reverse.url");
-    if proxy >= 0 {
-        return compile_proxy_action(doc, id, proxy, settings, config, result);
-    }
-    var action = ActionConfig {
-        mark: config_mark(doc, member(doc, id, "file.dir")),
-        keepalive_timeout_ms: settings.keepalive_timeout_ms,
-        tunnel: settings.tunnel,
-        tunnel_io_timeout_ms: settings.tunnel_io_timeout_ms,
-        expect: settings.expect,
-        forward_close_connection: settings.forward_close_connection,
-        directory_policy: settings.listing,
-        send_compressed: settings.send_compressed,
-    };
-    let root = member(doc, id, "file.dir");
-    if !read_resource(doc, root, action.root_path) {
-        return compile_error(result, doc, id, "path requires nonempty file.dir");
-    }
-    if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
-        return compile_error(result, doc, id, "compiled action or extension budget exceeded");
-    }
-    if !retain_mime_map(config, action, settings, doc, id, result)
-        || !retain_index_list(config, action, settings, doc, id, result) {
+        if !read_header_rules(doc, id, config, result) {
             return false;
+        }
+        let status_node = member(doc, id, "status");
+        let prom_node = member(doc, id, "prometheus");
+        if status_node >= 0 && prom_node >= 0 {
+            return compile_error(result, doc, prom_node, "path cannot declare both status and prometheus");
+        }
+        if status_node >= 0 {
+            return compile_status_or_prometheus_action(doc, id, status_node, false, config, result);
+        }
+        if prom_node >= 0 {
+            return compile_status_or_prometheus_action(doc, id, prom_node, true, config, result);
+        }
+        let proxy = member(doc, id, "proxy.reverse.url");
+        if proxy >= 0 {
+            return compile_proxy_action(doc, id, proxy, settings, config, result);
+        }
+        var action = ActionConfig {
+            mark: config_mark(doc, member(doc, id, "file.dir")),
+            keepalive_timeout_ms: settings.keepalive_timeout_ms,
+            tunnel: settings.tunnel,
+            tunnel_io_timeout_ms: settings.tunnel_io_timeout_ms,
+            expect: settings.expect,
+            forward_close_connection: settings.forward_close_connection,
+            directory_policy: settings.listing,
+            send_compressed: settings.send_compressed,
+        };
+        let root = member(doc, id, "file.dir");
+        if !read_resource(doc, root, action.root_path) {
+            return compile_error(result, doc, id, "path requires nonempty file.dir");
+        }
+        if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
+            return compile_error(result, doc, id, "compiled action or extension budget exceeded");
+        }
+        if !retain_mime_map(config, action, settings, doc, id, result)
+            || !retain_index_list(config, action, settings, doc, id, result) {
+                return false;
+        }
+        config.actions.push(action);
+        return true;
     }
-    config.actions.push(action);
-    return true;
-}
 
 fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
@@ -470,7 +368,7 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     if !read_compression_directives(doc, doc.root, global, config.compression_declared,
         config.min_size_declared, result) {
             return result;
-    }
+        }
     config.compression = global.compression;
     if !read_header_rules(doc, doc.root, config, result) {
         return result;

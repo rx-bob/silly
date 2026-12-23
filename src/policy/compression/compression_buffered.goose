@@ -9,17 +9,15 @@ fn maybe_compress_buffered_response<D>(driver: D&, request: const Request&, resp
     if !policy.enabled || response.output.len < policy.min_size {
         return ResponseError.None;
     }
-    let decision = evaluate_compression_eligibility(
-        policy,
-        response.status,
-        request.method,
-        request.headers,
-        response,
-        false,
-        false,
-        response.output.len,
-        runtime_available_codec_mask(),
-    );
+    let ctx = CompressionEligibilityContext {
+        status: response.status,
+        method: request.method,
+        mime_known: false,
+        mime_compressible: false,
+        known_length: response.output.len,
+        available_mask: runtime_available_codec_mask(),
+    };
+    let decision = evaluate_compression_eligibility(policy, ctx, request.headers, response);
     if !decision.eligible {
         return ResponseError.None;
     }

@@ -15,7 +15,14 @@ extern fn silly_compress_oneshot(codec: i32, quality: i32, input: const u8[:], o
 
 extern fn silly_compress_stream_open(codec: i32, quality: i32) -> i64;
 
-extern fn silly_compress_stream_step(handle: i64, input: const u8[:], output: u8[:], flush_mode: i32, consumed_out: i64&, produced_out: i64&) -> i32;
+extern fn silly_compress_stream_step(
+    handle: i64,
+    input: const u8[:],
+    output: u8[:],
+    flush_mode: i32,
+    consumed_out: i64&,
+    produced_out: i64&,
+) -> i32;
 
 extern fn silly_compress_stream_close(handle: i64);
 
@@ -76,7 +83,14 @@ fn compress_stream_open(codec: CompressionCodec, quality: i32) -> i64 {
     return silly_compress_stream_open(id, quality);
 }
 
-fn compress_stream_step(handle: i64, input: const u8[:], output: u8[:], flush_mode: i32, consumed_out: i64&, produced_out: i64&) -> i32 {
+fn compress_stream_step(
+    handle: i64,
+    input: const u8[:],
+    output: u8[:],
+    flush_mode: i32,
+    consumed_out: i64&,
+    produced_out: i64&,
+) -> i32 {
     return silly_compress_stream_step(handle, input, output, flush_mode, consumed_out, produced_out);
 }
 

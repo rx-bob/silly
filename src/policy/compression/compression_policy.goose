@@ -131,14 +131,26 @@ fn driver_compression_policy(driver: NoState&, scope: i64, target: const u8[:]) 
     };
 }
 
-fn driver_compression_policy<R, A>(driver: RouteDriver<R, A> & , scope: i64, target: const u8[:]) -> CompressionOptions {
+fn driver_compression_policy<R, A>(
+    driver: RouteDriver<R, A> & ,
+    scope: i64,
+    target: const u8[:],
+) -> CompressionOptions {
     return driver_compression_policy(driver.plan, scope, target);
 }
 
-fn driver_compression_policy<R, A>(driver: LifecycleDriver<R, A> & , scope: i64, target: const u8[:]) -> CompressionOptions {
+fn driver_compression_policy<R, A>(
+    driver: LifecycleDriver<R, A> & ,
+    scope: i64,
+    target: const u8[:],
+) -> CompressionOptions {
     return driver_compression_policy(driver.plan, scope, target);
 }
 
-fn driver_compression_policy<R, A, S>(driver: StreamDriver<R, A, S> & , scope: i64, target: const u8[:]) -> CompressionOptions {
+fn driver_compression_policy<R, A, S>(
+    driver: StreamDriver<R, A, S> & ,
+    scope: i64,
+    target: const u8[:],
+) -> CompressionOptions {
     return driver_compression_policy(driver.lifecycle.plan, scope, target);
 }

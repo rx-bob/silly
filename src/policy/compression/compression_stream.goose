@@ -121,7 +121,8 @@ fn step_stream_compressor_input(
     flush: bool,
 ) -> StreamCompressStepResult {
     if !comp.active || comp.failed || comp.handle == 0 {
-        return StreamCompressStepResult {};
+        return StreamCompressStepResult {
+        };
     }
     if comp.out_sent < comp.out_len {
         return StreamCompressStepResult {
@@ -143,7 +144,8 @@ fn step_stream_compressor_input(
     let rc = compress_stream_step(comp.handle, remaining, comp.out_buf, flush_mode, consumed, produced);
     if rc == COMPRESS_STEP_ERROR {
         comp.failed = true;
-        return StreamCompressStepResult {};
+        return StreamCompressStepResult {
+        };
     }
     comp.input_offset += consumed;
     comp.out_len = produced;

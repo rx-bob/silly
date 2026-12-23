@@ -16,7 +16,7 @@ import time
 import zlib
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 BROTLI_BIN = shutil.which("brotli") or "/opt/homebrew/bin/brotli"
 ZSTD_BIN = shutil.which("zstd") or "/opt/homebrew/bin/zstd"
 

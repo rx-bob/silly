@@ -80,6 +80,11 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
             let _ = append_h1_alt_svc_if_enabled(wire, cfg, connection.tls_session != 0);
         }
         copy_server_bytes(buffers.head, wire);
+        return finish_stream_stage(slot, connection, buffers, response, plan, wire.len);
+    }
+
+fn finish_stream_stage<S>(slot: StreamSlot<S>&, connection: Connection&, buffers: ConnectionBuffers,
+    response: Response&, plan: ResponseWirePlan, head_len: i64) -> ResponseError {
         initialize_stream_slot(slot, connection);
         slot.producer.continuation.metadata.trailer_limit_count = response.limits.header_count_max;
         slot.producer.continuation.metadata.trailer_limit_bytes = response.limits.header_bytes_max;
@@ -94,9 +99,9 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
             plan.body_bytes
         };
         connection.close_after_reply = plan.close;
-        connection.head_bytes = wire.len;
+        connection.head_bytes = head_len;
         if !slot.deferred {
-            capture_http1_response_head_telemetry(buffers.hooks, connection, response, wire.len);
+            capture_http1_response_head_telemetry(buffers.hooks, connection, response, head_len);
         }
         connection.body_bytes = 0;
         connection.head_sent = 0;
@@ -177,29 +182,29 @@ fn arm_driver_stream_compressor<R, A, S>(driver: StreamDriver<R, A, S> & , reque
 
 fn activate_driver_stream_compressor(driver: NoState&, request: const Request&,
     response: Response&) -> ResponseError {
-    return ResponseError.None;
-}
+        return ResponseError.None;
+    }
 
 fn activate_driver_stream_compressor<R>(driver: RoutePlan<R>&, request: const Request&,
     response: Response&) -> ResponseError {
-    return ResponseError.None;
-}
+        return ResponseError.None;
+    }
 
 fn activate_driver_stream_compressor<R, A>(driver: RouteDriver<R, A> & , request: const Request&,
     response: Response&) -> ResponseError {
-    return ResponseError.None;
-}
+        return ResponseError.None;
+    }
 
 fn activate_driver_stream_compressor<R, A>(driver: LifecycleDriver<R, A> & , request: const Request&,
     response: Response&) -> ResponseError {
-    return ResponseError.None;
-}
+        return ResponseError.None;
+    }
 
 fn activate_driver_stream_compressor<R, A, S>(driver: StreamDriver<R, A, S> & , request: const Request&,
     response: Response&) -> ResponseError {
-    return activate_stream_compressor_with(
-        driver.slots[driver.current].compressor, response, request.method, -1, false, false);
-}
+        return activate_stream_compressor_with(
+            driver.slots[driver.current].compressor, response, request.method, -1, false, false);
+    }
 
 fn identity_deferred(driver: NoState&, response: Response&) -> bool {
     return false;
