@@ -12,7 +12,7 @@ fn status<R>(router: Router<R>&, path: u8[:], action: R, options: StatusOptions 
     }) {
         return;
     }
-    if !route_path_syntax(path) {
+    if !(path.len == 0 && router.prefix_bytes != 0) && !route_path_syntax(path) {
         route_fail(router, RouteError.InvalidPath);
         return;
     }
@@ -20,7 +20,7 @@ fn status<R>(router: Router<R>&, path: u8[:], action: R, options: StatusOptions 
         route_fail(router, RouteError.UnsupportedOptions);
         return;
     }
-    let base = if path[path.len - 1] == '/' {
+    let base = if path.len > 0 && path[path.len - 1] == '/' {
         path[..path.len - 1]
     } else {
         path
@@ -62,7 +62,7 @@ fn prometheus<R>(router: Router<R>&, path: u8[:], action: R, options: Prometheus
     }) {
         return;
     }
-    if !route_path_syntax(path) {
+    if !(path.len == 0 && router.prefix_bytes != 0) && !route_path_syntax(path) {
         route_fail(router, RouteError.InvalidPath);
         return;
     }
