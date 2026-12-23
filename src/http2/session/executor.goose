@@ -214,12 +214,6 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
         observe_server(driver, lane.hooks, ServerEvent.HandlerFinished {
             completion: reply.completion
         }, observe);
-        return h2_lane_prepare_reply<R, A, E>(driver, request, response, reply, lane);
-    }
-
-fn h2_lane_prepare_reply<R, A, E>(driver: LifecycleDriver<R, A> & , request: Request, response: Response&,
-    initial: LaneReply, lane: H2LaneResponse) -> LaneReply {
-        var reply = initial;
         var failure = response_failure(response);
         if failure.error != ResponseError.None {
             if failure.error == ResponseError.OutputLimit || failure.error == ResponseError.HeaderBytesLimit
@@ -246,13 +240,10 @@ fn h2_lane_prepare_reply<R, A, E>(driver: LifecycleDriver<R, A> & , request: Req
             reply.outcome = ExecutionOutcome.Unavailable;
             return reply;
         }
-        if select_response_identity(response, lane.options.response_identity, lane.date_cache) != ResponseError.None {
-            reply.outcome = ExecutionOutcome.OutputLimit;
-            return reply;
-        }
-        if maybe_compress_buffered_response(driver, request, response) != ResponseError.None {
-            reply.outcome = ExecutionOutcome.OutputLimit;
-            return reply;
+        if select_response_identity(response, lane.options.response_identity, lane.date_cache) != ResponseError.None
+            || maybe_compress_buffered_response(driver, request, response) != ResponseError.None {
+                reply.outcome = ExecutionOutcome.OutputLimit;
+                return reply;
         }
         return encode_h2_lane_response(response, request.method, reply, lane);
     }
