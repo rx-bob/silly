@@ -38,3 +38,68 @@ fn read_expiry_directive(
     state.mark = config_mark(doc, node);
     return true;
 }
+
+fn apply_path_expiry(
+    doc: YamlDocument&,
+    id: i64,
+    settings: Settings&,
+    path: PathConfig&,
+    result: ConfigResult&,
+) -> bool {
+    var state = ExpiryScopeState {
+    };
+    if !read_expiry_directive(doc, id, state, result) {
+        return false;
+    }
+    if state.declared {
+        settings.expiry = state.policy;
+        path.expiry = state.policy;
+        path.expiry_declared = true;
+        path.expiry_mark = state.mark;
+    }
+    return true;
+}
+
+fn apply_host_expiry(
+    doc: YamlDocument&,
+    id: i64,
+    settings: Settings&,
+    state: ExpiryScopeState&,
+    result: ConfigResult&,
+) -> bool {
+    if !read_expiry_directive(doc, id, state, result) {
+        return false;
+    }
+    if state.declared {
+        settings.expiry = state.policy;
+    }
+    return true;
+}
+
+fn apply_global_expiry(
+    doc: YamlDocument&,
+    global: Settings&,
+    config: Config&,
+    result: ConfigResult&,
+) -> bool {
+    var state = ExpiryScopeState {
+    };
+    if !read_expiry_directive(doc, doc.root, state, result) {
+        return false;
+    }
+    if state.declared {
+        global.expiry = state.policy;
+        config.expiry = state.policy;
+        config.expiry_declared = true;
+        config.expiry_mark = state.mark;
+    }
+    return true;
+}
+
+fn clear_expiry_config(config: Config&) {
+    config.expiry = silly::ExpiryPolicy {
+    };
+    config.expiry_declared = false;
+    config.expiry_mark = ConfigMark {
+    };
+}

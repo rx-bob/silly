@@ -10,7 +10,11 @@ fn check_expiry_directive_table() {
     assert(standalone::directive_allowed("expires", standalone::DirectiveScope.Global, standalone::YamlKind.Scalar));
     assert(standalone::directive_allowed("expires", standalone::DirectiveScope.Host, standalone::YamlKind.Scalar));
     assert(standalone::directive_allowed("expires", standalone::DirectiveScope.Path, standalone::YamlKind.Scalar));
-    assert(!standalone::directive_allowed("expires", standalone::DirectiveScope.Extension, standalone::YamlKind.Scalar));
+    assert(!standalone::directive_allowed(
+        "expires",
+        standalone::DirectiveScope.Extension,
+        standalone::YamlKind.Scalar,
+        ));
     assert(!standalone::directive_allowed("expires", standalone::DirectiveScope.Global, standalone::YamlKind.Mapping));
     assert(!standalone::directive_allowed("expires", standalone::DirectiveScope.Host, standalone::YamlKind.Sequence));
 }
@@ -38,14 +42,20 @@ fn check_expiry_scopes_and_override() {
 fn check_expiry_json_and_errors() {
     var ok_json = standalone::Config {
     };
-    let good = "{\"listen\":8080,\"expires\":\"10 minutes\",\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}";
+    let good = str(
+        "{\"listen\":8080,\"expires\":\"10 minutes\",",
+        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+    );
     assert(standalone::parse_config("/site/silly.conf", good, ok_json).ok);
     assert(ok_json.expiry_declared);
     assert(ok_json.expiry.max_age_seconds == 600);
 
     var bad_bare = standalone::Config {
     };
-    let bare = "{\"listen\":8080,\"expires\":60,\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}";
+    let bare = str(
+        "{\"listen\":8080,\"expires\":60,",
+        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+    );
     assert(!standalone::parse_config("/site/silly.conf", bare, bad_bare).ok);
     assert(!bad_bare.expiry_declared);
 

@@ -152,6 +152,64 @@ fn first_cc_value(response: silly::Response&) -> const u8[:] {
     return "";
 }
 
+fn seed_decision_response(response: silly::Response&, status: i64, cc_profile: i64) {
+    assert(silly::begin_response(response, status as i32) == silly::ResponseError.None);
+    if cc_profile == 1 {
+        assert(silly::add_header(response, "Cache-Control", "public") == silly::ResponseError.None);
+    } else if cc_profile == 2 {
+        assert(silly::add_header(response, "Cache-Control", "no-transform") == silly::ResponseError.None);
+    } else if cc_profile == 3 {
+        assert(silly::add_header(response, "Cache-Control", "") == silly::ResponseError.None);
+    } else if cc_profile == 4 {
+        assert(silly::add_header(response, "Cache-Control", "public, max-age=3600") == silly::ResponseError.None);
+    }
+}
+
+fn classify_decision_outcome(cc: const u8[:], cc_profile: i64, rewrite_op: i64) -> i64 {
+    if rewrite_op == 1 {
+        return if cc == "no-store" {
+            4
+        } else {
+            1
+        };
+    }
+    if rewrite_op == 2 {
+        return if cc.len == 0 {
+            5
+        } else {
+            1
+        };
+    }
+    if cc.len == 0 {
+        return 0;
+    }
+    if cc == "max-age=3600" {
+        return 1;
+    }
+    if cc == "public, max-age=3600" && cc_profile == 4 {
+        return 3;
+    }
+    return 2;
+}
+
+fn apply_decision_faults(s: DecisionState&, status: i64, cc_profile: i64, rewrite_op: i64) {
+    if ACTIVE_FAULT == 3 && status == 404 {
+        s.cc_outcome = 1;
+    }
+    if ACTIVE_FAULT == 4 && status == 304 {
+        s.cc_outcome = 0;
+    }
+    if ACTIVE_FAULT == 5 && cc_profile == 4 {
+        s.cc_outcome = 2;
+    }
+    if ACTIVE_FAULT == 6 && cc_profile == 2 {
+        s.no_transform_preserved = false;
+    }
+    if ACTIVE_FAULT == 7 && rewrite_op == 1 {
+        s.cc_outcome = 2;
+    }
+}
+
 fn run_decision(
     s: DecisionState&,
     status: i64,
@@ -196,16 +254,7 @@ fn run_decision(
         output: output,
         ..
     };
-    assert(silly::begin_response(response, status as i32) == silly::ResponseError.None);
-    if cc_profile == 1 {
-        assert(silly::add_header(response, "Cache-Control", "public") == silly::ResponseError.None);
-    } else if cc_profile == 2 {
-        assert(silly::add_header(response, "Cache-Control", "no-transform") == silly::ResponseError.None);
-    } else if cc_profile == 3 {
-        assert(silly::add_header(response, "Cache-Control", "") == silly::ResponseError.None);
-    } else if cc_profile == 4 {
-        assert(silly::add_header(response, "Cache-Control", "public, max-age=3600") == silly::ResponseError.None);
-    }
+    seed_decision_response(response, status, cc_profile);
 
     let leaf = silly::header_rewrite_leaf(plan, 0, -1, "/");
     let prog = silly::header_rewrite_program(plan, leaf, silly::HeaderRewritePhase.Final);
@@ -218,44 +267,8 @@ fn run_decision(
     }
     s.published = true;
     s.no_transform_preserved = silly::response_has_no_transform(response);
-    let cc = first_cc_value(response);
-    if rewrite_op == 1 {
-        s.cc_outcome = if cc == "no-store" {
-            4
-        } else {
-            1
-        };
-    } else if rewrite_op == 2 {
-        s.cc_outcome = if cc.len == 0 {
-            5
-        } else {
-            1
-        };
-    } else if cc.len == 0 {
-        s.cc_outcome = 0;
-    } else if cc == "max-age=3600" {
-        s.cc_outcome = 1;
-    } else if cc == "public, max-age=3600" && cc_profile == 4 {
-        s.cc_outcome = 3;
-    } else {
-        s.cc_outcome = 2;
-    }
-
-    if ACTIVE_FAULT == 3 && status == 404 {
-        s.cc_outcome = 1;
-    }
-    if ACTIVE_FAULT == 4 && status == 304 {
-        s.cc_outcome = 0;
-    }
-    if ACTIVE_FAULT == 5 && cc_profile == 4 {
-        s.cc_outcome = 2;
-    }
-    if ACTIVE_FAULT == 6 && cc_profile == 2 {
-        s.no_transform_preserved = false;
-    }
-    if ACTIVE_FAULT == 7 && rewrite_op == 1 {
-        s.cc_outcome = 2;
-    }
+    s.cc_outcome = classify_decision_outcome(first_cc_value(response), cc_profile, rewrite_op);
+    apply_decision_faults(s, status, cc_profile, rewrite_op);
     return true;
 }
 
@@ -270,19 +283,26 @@ fn parse_max_age_bytes(val: const u8[:]) -> i64 {
     return acc;
 }
 
-fn run_scope(s: ScopeState&, target: i64) -> bool {
-    if target < 0 || target > 5 {
-        return false;
+fn scope_target_path(target: i64) -> const u8[:] {
+    if target == 0 {
+        return "/";
     }
-    var entries: silly::RouteEntry<i64>[>..] = [];
-    var segments: silly::RouteSegment[>..] = [];
-    var route_bytes: u8[>..] = [];
-    var router = silly::Router<i64> {
-        entries: entries,
-        segments: segments,
-        bytes: route_bytes,
-        ..
-    };
+    if target == 1 {
+        return "/host-like/h";
+    }
+    if target == 2 {
+        return "/host-like/path/p";
+    }
+    if target == 3 {
+        return "/off/x";
+    }
+    if target == 4 {
+        return "/sibling/x";
+    }
+    return "/host-like/path/nested/n";
+}
+
+fn configure_scope_router(router: silly::Router<i64>&) {
     router.expires_spec("1 day");
     router.get("/", 1);
     router.scope("/host-like") {
@@ -313,24 +333,26 @@ fn run_scope(s: ScopeState&, target: i64) -> bool {
             sb.get("/x", 6);
         }
     }
+}
+
+fn run_scope(s: ScopeState&, target: i64) -> bool {
+    if target < 0 || target > 5 {
+        return false;
+    }
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    configure_scope_router(router);
     let plan = silly::prepare(router);
     assert(plan.issue.error == silly::RouteError.None);
 
-    let path: const u8[:] = if target == 0 {
-        "/"
-    } else if target == 1 {
-        "/host-like/h"
-    } else if target == 2 {
-        "/host-like/path/p"
-    } else if target == 3 {
-        "/off/x"
-    } else if target == 4 {
-        "/sibling/x"
-    } else {
-        "/host-like/path/nested/n"
-    };
-
-    let leaf = silly::header_rewrite_leaf(plan, 0, -1, path);
+    let leaf = silly::header_rewrite_leaf(plan, 0, -1, scope_target_path(target));
     let final_prog = silly::header_rewrite_program(plan, leaf, silly::HeaderRewritePhase.Final);
     let early_prog = silly::header_rewrite_program(plan, leaf, silly::HeaderRewritePhase.Early);
     s.early_enabled = early_prog.commands.len > 0 && early_prog.commands[0].operation == silly::HeaderRewrite.Expires;
