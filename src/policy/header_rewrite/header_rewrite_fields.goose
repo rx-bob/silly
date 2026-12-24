@@ -6,6 +6,7 @@ import .header_rewrite_types;
 import src.http.core.http_headers;
 import src.http.response.http_writer;
 import src.limits;
+import src.policy.expiry.expiry_headers;
 import src.request.headers.headers;
 import src.response.response;
 
@@ -231,6 +232,9 @@ fn rewrite_join(work: HeaderRewriteWork&, sources: HeaderRewriteSources, index: 
 
 fn rewrite_command_allowed(command: HeaderRewriteCommand, name: u8[:],
     policy: HeaderRewritePolicy) -> ResponseError {
+        if command.operation == HeaderRewrite.Expires {
+            return ResponseError.InvalidHeader;
+        }
         if command.operation == HeaderRewrite.CookieUnset
             || command.operation == HeaderRewrite.CookieUnsetUnless {
                 if policy != HeaderRewritePolicy.UpstreamRequest
@@ -355,6 +359,17 @@ fn apply_header_rewrite(response: Response&, program: HeaderRewriteProgram) -> R
     if response.phase != ResponsePhase.Preparing && response.phase != ResponsePhase.Prepared {
         return ResponseError.InvalidState;
     }
+    var commands = program.commands;
+    if commands[0].operation == HeaderRewrite.Expires {
+        let expiry_err = apply_expiry_command(response, program.bytes, commands[0]);
+        if expiry_err != ResponseError.None {
+            return expiry_err;
+        }
+        commands = commands[1..];
+        if commands.len == 0 {
+            return ResponseError.None;
+        }
+    }
     var work = HeaderRewriteWork {
         limits: response.limits,
         trailer_count: response.trailer_count,
@@ -368,7 +383,7 @@ fn apply_header_rewrite(response: Response&, program: HeaderRewriteProgram) -> R
         input: response.header_bytes,
         plan: program.bytes
     };
-    let error = rewrite_run(work, sources, program.commands);
+    let error = rewrite_run(work, sources, commands);
     if error != ResponseError.None {
         return error;
     }
