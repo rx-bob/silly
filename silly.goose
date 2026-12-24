@@ -128,6 +128,8 @@ import src.policy.header_rewrite.header_rewrite_fields;
 import src.policy.header_rewrite.header_rewrite_types;
 import src.policy.header_rewrite.upstream_rules;
 import src.policy.policy_ufcs;
+import src.policy.request_env.request_env_policy;
+import src.policy.request_env.request_env_types;
 import src.policy.response_policy;
 import src.policy.response_policy_headers;
 import src.policy.response_policy_types;
