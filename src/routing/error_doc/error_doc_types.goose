@@ -51,6 +51,13 @@ struct ErrorDocTarget {
     hops: i64 = 0,
 }
 
+const EMPTY_ERROR_DOC_HEADER_FIELD: HeaderField = HeaderField {
+    name_start: 0,
+    name_bytes: 0,
+    value_start: 0,
+    value_bytes: 0,
+};
+
 struct ErrorDocSlot {
     active: bool = false,
     owner_slot: i64 = -1,
@@ -62,8 +69,8 @@ struct ErrorDocSlot {
     orig_route_id: i64 = -1,
     orig_method_buf: u8[32] = [0; 32],
     orig_method_len: i64 = 0,
-    orig_fields: HeaderField[ERROR_DOC_FALLBACK_HEADERS_MAX] = [HeaderField {
-    }; ERROR_DOC_FALLBACK_HEADERS_MAX],
+    orig_fields: HeaderField[ERROR_DOC_FALLBACK_HEADERS_MAX] = [EMPTY_ERROR_DOC_HEADER_FIELD;
+        ERROR_DOC_FALLBACK_HEADERS_MAX],
     orig_field_count: i64 = 0,
     orig_header_bytes: u8[ERROR_DOC_FALLBACK_HEADER_BYTES_MAX] = [0; ERROR_DOC_FALLBACK_HEADER_BYTES_MAX],
     orig_header_bytes_len: i64 = 0,

@@ -73,7 +73,8 @@ fn resolve_error_doc_initial<R>(plan: RoutePlan<R>, input: ErrorDocTargetInput,
         if parsed.absolute {
             var hop_out = RedirectResolved {
             };
-            let target_len = resolve_absolute_internal_hop(plan, input.url, cur_host, cur_is_tls, hop_out);
+            var local_host = cur_host;
+            let target_len = resolve_absolute_internal_hop(plan, input.url, local_host, cur_is_tls, hop_out);
             if target_len < 0 {
                 return -1;
             }
@@ -85,9 +86,9 @@ fn resolve_error_doc_initial<R>(plan: RoutePlan<R>, input: ErrorDocTargetInput,
             out.target_len = tcopy;
             out.host_len = hcopy;
             cur_host = HostContext {
-                listener_id: cur_host.listener_id,
+                listener_id: local_host.listener_id,
                 authority: out.host_buf[..out.host_len],
-                port: cur_host.port,
+                port: local_host.port,
             };
             let cur_sel = host_select(plan, cur_host);
             if cur_sel.status != HostSelectStatus.MatchedBinding {
