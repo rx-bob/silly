@@ -13,6 +13,7 @@ enum HeaderRewrite {
     Expires,
     EnvSet,
     EnvUnset,
+    ErrorDoc,
 }
 
 enum HeaderRewritePolicy {
@@ -51,6 +52,8 @@ struct HeaderRewriteSelection {
     early: HeaderRewriteSpan = HeaderRewriteSpan {
     },
     env: HeaderRewriteSpan = HeaderRewriteSpan {
+    },
+    error_doc: HeaderRewriteSpan = HeaderRewriteSpan {
     },
 }
 
