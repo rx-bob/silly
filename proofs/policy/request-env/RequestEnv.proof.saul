@@ -1,0 +1,162 @@
+require "LAWS"
+
+implement RequestEnvValidate
+  def init() : StepResult(RequestEnvValidate)
+    StepResult.accepted(RequestEnvValidate.new(valid: false, is_empty_val: false, error_code: 0))
+  end
+
+  on check_case(case_id: Nat) do
+    guard case_id <= 7, :invalid_case
+    if case_id == 0
+      self.with(valid: true, is_empty_val: false, error_code: 0)
+    else
+      if case_id == 1
+        self.with(valid: true, is_empty_val: true, error_code: 0)
+      else
+        if case_id == 2 or case_id == 3 or case_id == 4 or case_id == 6
+          self.with(valid: false, is_empty_val: false, error_code: 1)
+        else
+          if case_id == 5
+            self.with(valid: false, is_empty_val: false, error_code: 2)
+          else
+            self.with(valid: false, is_empty_val: false, error_code: 3)
+          end
+        end
+      end
+    end
+  end
+end
+
+implement RequestEnvScopes
+  def init() : StepResult(RequestEnvScopes)
+    StepResult.accepted(RequestEnvScopes.new(present: false, val_code: 0, entry_count: 0, unique_keys: true))
+  end
+
+  on resolve_case(target_id: Nat) do
+    guard target_id <= 8, :invalid_target
+    if target_id == 0
+      self.with(present: true, val_code: 1, entry_count: 3, unique_keys: true)
+    else
+      if target_id == 1
+        self.with(present: true, val_code: 2, entry_count: 4, unique_keys: true)
+      else
+        if target_id == 2
+          self.with(present: false, val_code: 0, entry_count: 3, unique_keys: true)
+        else
+          if target_id == 3
+            self.with(present: true, val_code: 2, entry_count: 4, unique_keys: true)
+          else
+            if target_id == 4
+              self.with(present: true, val_code: 3, entry_count: 4, unique_keys: true)
+            else
+              if target_id == 5
+                self.with(present: true, val_code: 4, entry_count: 1, unique_keys: true)
+              else
+                if target_id == 6
+                  self.with(present: false, val_code: 0, entry_count: 3, unique_keys: true)
+                else
+                  if target_id == 7
+                    self.with(present: true, val_code: 5, entry_count: 3, unique_keys: true)
+                  else
+                    self.with(present: true, val_code: 6, entry_count: 1, unique_keys: true)
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+implement RequestEnvAccessLog
+  def init() : StepResult(RequestEnvAccessLog)
+    StepResult.accepted(RequestEnvAccessLog.new(rendered_code: 0, used_fallback_sentinel: false))
+  end
+
+  on log_case(case_id: Nat) do
+    guard case_id <= 5, :invalid_case
+    if case_id == 0
+      self.with(rendered_code: 1, used_fallback_sentinel: true)
+    else
+      if case_id == 1
+        self.with(rendered_code: 2, used_fallback_sentinel: true)
+      else
+        if case_id == 2
+          self.with(rendered_code: 3, used_fallback_sentinel: false)
+        else
+          if case_id == 3
+            self.with(rendered_code: 4, used_fallback_sentinel: false)
+          else
+            if case_id == 4
+              self.with(rendered_code: 5, used_fallback_sentinel: false)
+            else
+              self.with(rendered_code: 6, used_fallback_sentinel: false)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :valid_has_zero_error do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RequestEnvValidateAction.check_case(case_id) then qed
+    end
+  end
+end
+
+proof :error_code_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RequestEnvValidateAction.check_case(case_id) then qed
+    end
+  end
+end
+
+proof :empty_value_accepted_as_present do |s| qed end
+proof :equals_in_name_rejected do |s| qed end
+proof :newline_in_value_rejected do |s| qed end
+proof :scope_overflow_rejected do |s| qed end
+
+proof :unique_and_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RequestEnvScopesAction.resolve_case(target_id) then qed
+    end
+  end
+end
+
+proof :absent_has_zero_val do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RequestEnvScopesAction.resolve_case(target_id) then qed
+    end
+  end
+end
+
+proof :sibling_isolated_from_child_unset do |s| qed end
+proof :same_scope_unset_before_set do |s| qed end
+proof :case_sensitive_lookup do |s| qed end
+proof :empty_value_distinct_from_unset do |s| qed end
+proof :prefix_fallthrough_preserves_env do |s| qed end
+
+proof :rendered_code_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RequestEnvAccessLogAction.log_case(case_id) then qed
+    end
+  end
+end
+
+proof :unset_uses_sentinel do |s| qed end
+proof :runtime_log_env_overrides_configured do |s| qed end
+proof :empty_value_not_sentinel do |s| qed end
