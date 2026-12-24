@@ -47,7 +47,12 @@ for fault in \
     keep_strong_etag \
     omit_vary_header \
     leak_stream_slot_on_cancel \
-    child_override_leaks_to_sibling
+    child_override_leaks_to_sibling \
+    ignore_hint_off \
+    ignore_hint_on_non_compressible \
+    ignore_hint_codec_selection \
+    leak_compress_hint_header \
+    double_weaken_weak_etag
 do
     idx=$((idx + 1))
     sed "s/const ACTIVE_FAULT: i64 = 0;/const ACTIVE_FAULT: i64 = $idx;/" "$work/subject.goose.orig" > "$subj"

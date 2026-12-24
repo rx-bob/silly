@@ -1,12 +1,15 @@
 # ResponseCompression formal state machine: scoped router.compress &
 # router.compress_minimum_size inheritance (Global, Child, Sibling),
-# MIME compressibility, response skip rules, Accept-Encoding quality
-# negotiation (q in 0..1000, tie-break br > zstd > gzip), header mutations
-# (Content-Encoding, Vary, ETag weakening, Accept-Ranges, Content-Length),
-# and bounded slow-reader stream backpressure & slot lifecycle.
+# X-Compress-Hint overrides & codec selection, MIME compressibility,
+# response skip rules, Accept-Encoding quality negotiation (q in 0..1000,
+# tie-break br > zstd > gzip), header mutations (Content-Encoding, Vary,
+# ETag weakening/weak-preservation, Accept-Ranges, Content-Length,
+# X-Compress-Hint stripping), and bounded slow-reader stream backpressure.
 #
 # Encodings (last_encoding):
 #   0 = Identity, 1 = Gzip, 2 = Zstd, 3 = Brotli
+# Compression hints (compress_hint):
+#   0 = Auto, 1 = Disable, 2 = Enable, 3 = EnableGzip, 4 = EnableBrotli, 5 = EnableZstd
 # Quality weights (q_br, q_zstd, q_gzip):
 #   0 = rejected, 1..1000 = accepted (1000 = q=1.0)
 machine ResponseCompression
@@ -35,6 +38,10 @@ machine ResponseCompression
   field streaming_unknown_len: Bool
   field below_min_size: Bool
 
+  field compress_hint: Nat
+  field weak_etag: Bool
+  field vary_has_ae_or_star: Bool
+
   field active_slots: Nat
   field buffered_out_bytes: Nat
   field producer_paused: Bool
@@ -45,11 +52,15 @@ machine ResponseCompression
   field last_etag_weakened: Bool
   field last_accept_ranges_stripped: Bool
   field last_content_length_cleared: Bool
+  field last_hint_stripped: Bool
+  field last_etag_preserved_weak: Bool
+  field last_vary_deduped: Bool
 
   init()
   action set_global_policy(br: Bool, zstd: Bool, gzip: Bool, min_size: Nat)
   action set_child_policy(br: Bool, zstd: Bool, gzip: Bool, min_size: Nat)
   action set_response_context(mime_compressible: Bool, has_content_encoding: Bool, no_transform: Bool, is_range_or_206: Bool, is_bodyless_status_or_head: Bool, strong_etag: Bool, existing_vary: Bool, streaming_unknown_len: Bool, below_min_size: Bool)
+  action set_hint_and_metadata(compress_hint: Nat, weak_etag: Bool, vary_has_ae_or_star: Bool)
   action evaluate_child(q_br: Nat, q_zstd: Nat, q_gzip: Nat)
   action stream_start(q_br: Nat, q_zstd: Nat, q_gzip: Nat)
   action stream_produce(bytes: Nat)
@@ -74,14 +85,14 @@ machine ResponseCompression
 
   law :skip_rules_zero_init do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
     case s.evaluate_child(q_br, q_zstd, q_gzip)
-    when StepResult.accepted(n) then (s.mime_compressible and not s.has_content_encoding and not s.no_transform and not s.is_range_or_206 and not s.is_bodyless_status_or_head and (s.streaming_unknown_len or not s.below_min_size)) or (n.last_compressor_inits == 0 and n.last_encoding == 0)
+    when StepResult.accepted(n) then (s.compress_hint != 1 and not s.has_content_encoding and not s.no_transform and not s.is_range_or_206 and not s.is_bodyless_status_or_head and (s.streaming_unknown_len or not s.below_min_size)) or (n.last_compressor_inits == 0 and n.last_encoding == 0)
     when StepResult.rejected(_) then true
     end
   end
 
   law :negotiation_preference_and_quality do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
     case s.evaluate_child(q_br, q_zstd, q_gzip)
-    when StepResult.accepted(n) then n.last_encoding == 0 or ((n.last_encoding == 3 and q_br > 0 and s.c_br and (q_br >= q_zstd or not s.c_zstd) and (q_br >= q_gzip or not s.c_gzip)) or (n.last_encoding == 2 and q_zstd > 0 and s.c_zstd and (q_zstd > q_br or not s.c_br) and (q_zstd >= q_gzip or not s.c_gzip)) or (n.last_encoding == 1 and q_gzip > 0 and s.c_gzip and (q_gzip > q_br or not s.c_br) and (q_gzip > q_zstd or not s.c_zstd)))
+    when StepResult.accepted(n) then n.last_encoding == 0 or s.compress_hint == 3 or s.compress_hint == 4 or s.compress_hint == 5 or ((n.last_encoding == 3 and q_br > 0 and s.c_br and (q_br >= q_zstd or not s.c_zstd) and (q_br >= q_gzip or not s.c_gzip)) or (n.last_encoding == 2 and q_zstd > 0 and s.c_zstd and (q_zstd > q_br or not s.c_br) and (q_zstd >= q_gzip or not s.c_gzip)) or (n.last_encoding == 1 and q_gzip > 0 and s.c_gzip and (q_gzip > q_br or not s.c_br) and (q_gzip > q_zstd or not s.c_zstd)))
     when StepResult.rejected(_) then true
     end
   end
@@ -89,6 +100,34 @@ machine ResponseCompression
   law :header_mutations_sound do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
     case s.evaluate_child(q_br, q_zstd, q_gzip)
     when StepResult.accepted(n) then n.last_encoding == 0 or (n.last_compressor_inits == 1 and n.last_vary and (not s.strong_etag or n.last_etag_weakened) and n.last_accept_ranges_stripped and (not s.streaming_unknown_len or n.last_content_length_cleared))
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :hint_disable_blocks_compression do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then (s.compress_hint != 1 and (s.compress_hint != 0 or s.mime_compressible)) or (n.last_compressor_inits == 0 and n.last_encoding == 0)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :hint_codec_constraint do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then n.last_encoding == 0 or (s.compress_hint != 3 or n.last_encoding == 1) and (s.compress_hint != 4 or n.last_encoding == 3) and (s.compress_hint != 5 or n.last_encoding == 2)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :hint_stripped_iff_policy_enabled do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then n.last_hint_stripped == (s.c_br or s.c_zstd or s.c_gzip)
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :metadata_representation_rules do |s: ResponseCompression, q_br: Nat, q_zstd: Nat, q_gzip: Nat|
+    case s.evaluate_child(q_br, q_zstd, q_gzip)
+    when StepResult.accepted(n) then (n.last_encoding == 0 and not n.last_accept_ranges_stripped and not n.last_etag_weakened and not n.last_etag_preserved_weak and not n.last_vary_deduped) or (n.last_encoding > 0 and n.last_accept_ranges_stripped and (n.last_etag_weakened == s.strong_etag) and (n.last_etag_preserved_weak == s.weak_etag) and (n.last_vary_deduped == s.vary_has_ae_or_star))
     when StepResult.rejected(_) then true
     end
   end

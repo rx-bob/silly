@@ -6,6 +6,8 @@ import silly from "../../../..";
 import os;
 import std;
 
+import .subject_eval;
+
 const ACTIVE_FAULT: i64 = 0;
 
 struct PolicyState {
@@ -37,6 +39,9 @@ struct CompressSubject {
     },
     ctx: ResponseContext = ResponseContext {
     },
+    compress_hint: i64 = 0,
+    weak_etag: bool = false,
+    vary_has_ae_or_star: bool = false,
 
     active_slots: i64 = 0,
     buffered_out_bytes: i64 = 0,
@@ -50,6 +55,9 @@ struct CompressSubject {
     last_etag_weakened: bool = false,
     last_accept_ranges_stripped: bool = false,
     last_content_length_cleared: bool = false,
+    last_hint_stripped: bool = false,
+    last_etag_preserved_weak: bool = false,
+    last_vary_deduped: bool = false,
 }
 
 fn init_subject(s: CompressSubject&, fault: i64) {
@@ -126,7 +134,6 @@ fn set_child_policy(s: CompressSubject&, br: bool, zstd: bool, gzip: bool, min_s
         min_size: min_size
     };
     if s.fault == 9 {
-        // Fault 9: child_override_leaks_to_sibling
         s.sibling_p = s.child_p;
     }
     return true;
@@ -137,133 +144,14 @@ fn set_response_context(s: CompressSubject&, ctx: ResponseContext) -> bool {
     return true;
 }
 
-fn response_etag_is_weak(resp: silly::Response&) -> bool {
-    let head_count = silly::response_head_count(resp);
-    for i in head_count {
-        if silly::header_name_equal(silly::response_head_field_name(resp, i), "ETag") {
-            let val = silly::response_head_field_value(resp, i);
-            return val.len >= 2 && val[0] == 'W' && val[1] == '/';
-        }
+fn set_hint_and_metadata(s: CompressSubject&, compress_hint: i64, weak_etag: bool, vary_has_ae_or_star: bool) -> bool {
+    if compress_hint < 0 || compress_hint > 5 {
+        return false;
     }
-    return false;
-}
-
-fn build_accept_encoding_header(q_br: i64, q_zstd: i64, q_gzip: i64, out: u8[>..]&) {
-    out.clear();
-    var first = true;
-    if q_br > 0 {
-        out.append("br;q=");
-        out.append(str(q_br / 1000, ".", (q_br % 1000) / 100));
-        first = false;
-    }
-    if q_zstd > 0 {
-        if !first {
-            out.append(", ");
-        }
-        out.append("zstd;q=");
-        out.append(str(q_zstd / 1000, ".", (q_zstd % 1000) / 100));
-        first = false;
-    }
-    if q_gzip > 0 {
-        if !first {
-            out.append(", ");
-        }
-        out.append("gzip;q=");
-        out.append(str(q_gzip / 1000, ".", (q_gzip % 1000) / 100));
-    }
-}
-
-fn populate_eval_response(
-    s: CompressSubject&,
-    resp: silly::Response&,
-    req_headers: silly::HeaderView[>..]&,
-    ae_val: const u8[:],
-) {
-    resp.phase = silly::ResponsePhase.Preparing;
-    resp.status = if s.ctx.is_range_or_206 {
-        206
-    } else if s.ctx.is_bodyless_status_or_head {
-        204
-    } else {
-        200
-    };
-    if s.ctx.strong_etag {
-        let _ = silly::add_header(resp, "ETag", "\"abc123\"");
-    }
-    if s.ctx.existing_vary {
-        let _ = silly::add_header(resp, "Vary", "Origin");
-    }
-    if s.ctx.has_content_encoding && s.fault != 3 {
-        let _ = silly::add_header(resp, "Content-Encoding", "gzip");
-    }
-    if s.ctx.no_transform && s.fault != 4 {
-        let _ = silly::add_header(resp, "Cache-Control", "no-transform");
-    }
-    let _ = silly::add_header(resp, "Accept-Ranges", "bytes");
-
-    if ae_val.len > 0 {
-        req_headers.push(silly::HeaderView {
-            name: "Accept-Encoding",
-            value: ae_val
-        });
-    }
-    if s.ctx.is_range_or_206 {
-        req_headers.push(silly::HeaderView {
-            name: "Range",
-            value: "bytes=0-10"
-        });
-    }
-}
-
-fn apply_eval_codec(
-    s: CompressSubject&,
-    resp: silly::Response&,
-    req_headers: silly::HeaderView[:],
-    opts: silly::CompressionOptions,
-    codec: silly::CompressionCodec,
-) {
-    if codec == silly::CompressionCodec.Identity {
-        s.last_compressor_inits = 0;
-        s.last_encoding = 0;
-        s.last_vary = s.ctx.existing_vary;
-        s.last_etag_weakened = false;
-        s.last_accept_ranges_stripped = false;
-        s.last_content_length_cleared = false;
-        return;
-    }
-
-    if !s.ctx.streaming_unknown_len && s.fault == 0 {
-        for i in(opts.min_size + 100) {
-            resp.output.push('a');
-        }
-        var req = silly::Request {
-            method: "GET",
-            target: "/child",
-            headers: req_headers,
-            ..
-        };
-        let drv = silly::NoState {
-        };
-        let _ = silly::maybe_compress_buffered_response(drv, req, resp);
-    }
-
-    let err = silly::apply_compression_headers(resp, codec);
-    assert(err == silly::ResponseError.None);
-
-    s.last_compressor_inits = 1;
-    s.last_encoding = codec_to_nat(codec);
-    s.last_vary = if s.fault == 7 {
-        false
-    } else {
-        silly::response_has_header(resp, "Vary")
-    };
-    s.last_etag_weakened = if s.fault == 6 {
-        false
-    } else {
-        response_etag_is_weak(resp)
-    };
-    s.last_accept_ranges_stripped = !silly::response_has_header(resp, "Accept-Ranges");
-    s.last_content_length_cleared = s.ctx.streaming_unknown_len && !silly::response_has_header(resp, "Content-Length");
+    s.compress_hint = compress_hint;
+    s.weak_etag = weak_etag;
+    s.vary_has_ae_or_star = vary_has_ae_or_star;
+    return true;
 }
 
 fn resolve_child_policy(s: CompressSubject&) -> silly::CompressionOptions {
@@ -334,7 +222,6 @@ fn evaluate_child(s: CompressSubject&, q_br: i64, q_zstd: i64, q_gzip: i64) -> b
 
     var codec = decision.codec;
     if s.fault == 1 && codec == silly::CompressionCodec.Brotli && q_gzip > 0 && opts.gzip {
-        // Fault 1: reverse_codec_order (gzip over br)
         codec = silly::CompressionCodec.Gzip;
     }
 
@@ -475,11 +362,17 @@ fn snapshot(s: CompressSubject&, accepted: bool) -> u8[>..] {
         ",\"strong_etag\":", bstr(s.ctx.strong_etag), ",\"existing_vary\":", bstr(s.ctx.existing_vary),
         ",\"streaming_unknown_len\":", bstr(s.ctx.streaming_unknown_len),
         ",\"below_min_size\":", bstr(s.ctx.below_min_size),
+        ",\"compress_hint\":", s.compress_hint,
+        ",\"weak_etag\":", bstr(s.weak_etag),
+        ",\"vary_has_ae_or_star\":", bstr(s.vary_has_ae_or_star),
         ",\"active_slots\":", s.active_slots, ",\"buffered_out_bytes\":", s.buffered_out_bytes,
         ",\"producer_paused\":", bstr(s.producer_paused), ",\"last_compressor_inits\":", s.last_compressor_inits,
         ",\"last_encoding\":", s.last_encoding, ",\"last_vary\":", bstr(s.last_vary),
         ",\"last_etag_weakened\":", bstr(s.last_etag_weakened),
         ",\"last_accept_ranges_stripped\":", bstr(s.last_accept_ranges_stripped),
-        ",\"last_content_length_cleared\":", bstr(s.last_content_length_cleared), "}}"
+        ",\"last_content_length_cleared\":", bstr(s.last_content_length_cleared),
+        ",\"last_hint_stripped\":", bstr(s.last_hint_stripped),
+        ",\"last_etag_preserved_weak\":", bstr(s.last_etag_preserved_weak),
+        ",\"last_vary_deduped\":", bstr(s.last_vary_deduped), "}}"
     );
 }
