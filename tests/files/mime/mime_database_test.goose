@@ -202,6 +202,35 @@ fn test_static_extension_coexistence() {
     assert(lookup_static_extension(without_default, "/a/img.png") == -1);
 }
 
+fn test_mime_lookup_media_type() {
+    var m = mime_map_default();
+    assert(mime_map_add_with_attributes(m, ".srpc", "application/x-silly-rpc", MimeAttributes {
+        is_compressible: true,
+        priority: MimePriority.Normal,
+    }) == MimeError.None);
+    assert(mime_map_add_with_attributes(m, ".txt", "text/plain", MimeAttributes {
+        is_compressible: false,
+        priority: MimePriority.Normal,
+    }) == MimeError.None);
+    let compiled = mime_map_compile(m);
+
+    let r1 = mime_lookup_media_type(compiled, "application/x-silly-rpc; charset=utf-8");
+    assert(r1.matched);
+    assert(r1.attributes.is_compressible);
+
+    let r2 = mime_lookup_media_type(compiled, "APPLICATION/X-SILLY-RPC");
+    assert(r2.matched);
+    assert(r2.attributes.is_compressible);
+
+    let r3 = mime_lookup_media_type(compiled, "text/plain; charset=utf-8");
+    assert(r3.matched);
+    assert(!r3.attributes.is_compressible);
+
+    let r4 = mime_lookup_media_type(compiled, "application/x-unknown-binary");
+    assert(!r4.matched);
+    assert(!r4.attributes.is_compressible);
+}
+
 fn::main() {
     silly::test_default_entries_sorted();
     silly::test_default_attributes();
@@ -213,5 +242,6 @@ fn::main() {
     silly::test_static_file_default_db();
     silly::test_custom_compiled_mime_map();
     silly::test_static_extension_coexistence();
+    silly::test_mime_lookup_media_type();
     print("mime_database_test: PASSED\n");
 }

@@ -65,16 +65,22 @@ fn configure_status_route(
     act: ActionConfig,
     failing: ConfigMark&,
 ) -> bool {
-    if path.compression_declared || path.min_size_declared {
+    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared || path.min_size_declared {
         scope.scope(path.prefix) {
             path_scope => {
-                failing = apply_compression_policy(
-                    path_scope,
-                    path.mark,
-                    path.compression,
-                    path.compression_declared,
-                    path.min_size_declared,
-                );
+                failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
+                if path_scope.issue.error == silly::RouteError.None {
+                    failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
+                }
+                if path_scope.issue.error == silly::RouteError.None {
+                    failing = apply_compression_policy(
+                        path_scope,
+                        path.mark,
+                        path.compression,
+                        path.compression_declared,
+                        path.min_size_declared,
+                    );
+                }
                 if path_scope.issue.error == silly::RouteError.None {
                     path_scope.status("", path.action_start, silly::StatusOptions {
                         modules: act.status_modules,
@@ -103,16 +109,22 @@ fn configure_prometheus_route(
     act: ActionConfig,
     failing: ConfigMark&,
 ) -> bool {
-    if path.compression_declared || path.min_size_declared {
+    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared || path.min_size_declared {
         scope.scope(path.prefix) {
             path_scope => {
-                failing = apply_compression_policy(
-                    path_scope,
-                    path.mark,
-                    path.compression,
-                    path.compression_declared,
-                    path.min_size_declared,
-                );
+                failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
+                if path_scope.issue.error == silly::RouteError.None {
+                    failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
+                }
+                if path_scope.issue.error == silly::RouteError.None {
+                    failing = apply_compression_policy(
+                        path_scope,
+                        path.mark,
+                        path.compression,
+                        path.compression_declared,
+                        path.min_size_declared,
+                    );
+                }
                 if path_scope.issue.error == silly::RouteError.None {
                     path_scope.prometheus("", path.action_start, silly::PrometheusOptions {
                         modules: act.status_modules,

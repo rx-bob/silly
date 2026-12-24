@@ -122,6 +122,48 @@ class UpstreamHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
+        elif self.path == "/hint-on.png":
+            payload = b"\x89PNG\r\n\x1a\n" + (b"compressible-png-bytes-" * 40)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("X-Compress-Hint", "on")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        elif self.path == "/hint-off.json":
+            payload = (b'{"hint":"off","msg":"stay uncompressed"} ' * 40).strip()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("X-Compress-Hint", "off")
+            self.send_header("ETag", '"up-strong"')
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        elif self.path == "/hint-gzip.json":
+            payload = (b'{"hint":"gzip","msg":"force gzip"} ' * 40).strip()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("X-Compress-Hint", "gzip")
+            self.send_header("ETag", 'W/"up-weak"')
+            self.send_header("Vary", "*")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        elif self.path == "/srpc":
+            payload = (b"silly-rpc-frame-payload-" * 40)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-silly-rpc; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        elif self.path == "/plain.txt":
+            payload = (b"plain-text-proxy-payload-" * 40)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
         else:
             self.send_response(404)
             self.end_headers()
@@ -209,8 +251,42 @@ hosts:
       "/gz-alias":
         gzip: ON
         file.dir: {docroot}
+      "/force-png":
+        header.set: "X-Compress-Hint: on"
+        file.dir: {docroot}
+      "/seq-br-gz":
+        compress: [ gzip, br ]
+        file.dir: {docroot}
+      "/gz-q0":
+        compress:
+          gzip: 0
+        file.dir: {docroot}
+      "/gz-q9":
+        compress:
+          gzip: 9
+          br: 4
+        file.dir: {docroot}
       "/status":
         status: ON
+      "/status-off":
+        status: ON
+        header.set: "X-Compress-Hint: off"
+      "/proxy":
+        proxy.reverse.url: http://127.0.0.1:{up_port}
+      "/unset-hint":
+        header.unset: "X-Compress-Hint"
+        proxy.reverse.url: http://127.0.0.1:{up_port}
+  "mime.local":
+    compress: ON
+    compress-minimum-size: 128
+    file.mime.addtypes:
+      "application/x-silly-rpc":
+        extensions: [".srpc"]
+        is_compressible: YES
+      "text/plain":
+        extensions: [".txt"]
+        is_compressible: NO
+    paths:
       "/proxy":
         proxy.reverse.url: http://127.0.0.1:{up_port}
 """)
@@ -311,7 +387,55 @@ hosts:
             # 6. Slow-reader TCP drain of 512 KiB static file
             drained = slow_reader_http1(port, "/big.txt", "comp.local")
             assert drained == big_text, f"slow-reader mismatch: {len(drained)} != {len(big_text)}"
-            print("3-6. live HTTP/1.1, HTTP/2, headers, skips, slow-reader: OK")
+
+            st, hdrs, body = req(port, "GET", "/proxy/hint-on.png", {"Host": "comp.local", "Accept-Encoding": "br, gzip"})
+            assert st == 200 and hdrs.get("content-encoding") == "br"
+            assert "x-compress-hint" not in hdrs
+            assert decompress_body("br", body).startswith(b"\x89PNG")
+
+            st, hdrs, body = req(port, "GET", "/proxy/hint-off.json", {"Host": "comp.local", "Accept-Encoding": "br, gzip"})
+            assert st == 200 and "content-encoding" not in hdrs
+            assert "x-compress-hint" not in hdrs
+            assert hdrs.get("etag") == '"up-strong"'
+            assert hdrs.get("accept-ranges") == "bytes"
+
+            st, hdrs, body = req(port, "GET", "/proxy/hint-gzip.json", {"Host": "comp.local", "Accept-Encoding": "br, zstd, gzip"})
+            assert st == 200 and hdrs.get("content-encoding") == "gzip"
+            assert "x-compress-hint" not in hdrs
+            assert hdrs.get("etag") == 'W/"up-weak"'
+            assert hdrs.get("vary") == "*"
+            assert b'"hint":"gzip"' in decompress_body("gzip", body)
+
+            st, hdrs, _ = req(port, "GET", "/status-off", {"Host": "comp.local", "Accept-Encoding": "gzip"})
+            assert st == 200 and "content-encoding" not in hdrs and "x-compress-hint" not in hdrs
+
+            st, hdrs, body = req(port, "GET", "/force-png/pic.png", {"Host": "comp.local", "Accept-Encoding": "gzip"})
+            assert st == 200 and hdrs.get("content-encoding") == "gzip" and "x-compress-hint" not in hdrs
+            assert decompress_body("gzip", body) == (docroot / "pic.png").read_bytes()
+
+            st, hdrs, body = req(port, "GET", "/unset-hint/hint-off.json", {"Host": "comp.local", "Accept-Encoding": "gzip"})
+            assert st == 200 and hdrs.get("content-encoding") == "gzip" and "x-compress-hint" not in hdrs
+
+            st, hdrs, body = req(port, "GET", "/seq-br-gz/hello.txt", {"Host": "comp.local", "Accept-Encoding": "zstd, br"})
+            assert st == 200 and hdrs.get("content-encoding") == "br"
+            st0, hdrs0, body0 = req(port, "GET", "/gz-q0/hello.txt", {"Host": "comp.local", "Accept-Encoding": "gzip"})
+            st9, hdrs9, body9 = req(port, "GET", "/gz-q9/hello.txt", {"Host": "comp.local", "Accept-Encoding": "gzip"})
+            assert st0 == 200 and st9 == 200
+            assert hdrs0.get("content-encoding") == "gzip" and hdrs9.get("content-encoding") == "gzip"
+            assert len(body9) < len(body0), f"expected q9 ({len(body9)}) < q0 ({len(body0)})"
+            assert decompress_body("gzip", body0) == decompress_body("gzip", body9)
+
+            st, hdrs, body = req(port, "GET", "/proxy/srpc", {"Host": "mime.local", "Accept-Encoding": "gzip"})
+            assert st == 200 and hdrs.get("content-encoding") == "gzip"
+            assert b"silly-rpc-frame-payload-" in decompress_body("gzip", body)
+
+            st, hdrs, body = req(port, "GET", "/proxy/plain.txt", {"Host": "mime.local", "Accept-Encoding": "gzip"})
+            assert st == 200 and "content-encoding" not in hdrs
+
+            st, hdrs, body = req_h2(port, "/proxy/hint-gzip.json", {"Host": "comp.local", "Accept-Encoding": "br, gzip"})
+            assert st == 200 and hdrs.get("content-encoding") == "gzip" and "x-compress-hint" not in hdrs
+
+            print("3-7. live HTTP/1.1, HTTP/2, hints, quality, header-rewrites, proxy MIME, slow-reader: OK")
         except Exception:
             if proc.poll() is not None:
                 _, err = proc.communicate()

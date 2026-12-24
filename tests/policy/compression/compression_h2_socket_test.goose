@@ -255,9 +255,7 @@ fn test_h2_streaming_compression() {
 }
 
 fn deferred_handle(ctx: silly::Context<App, silly::StaticTransfer> & , route: Route) {
-    let dir = str("/Users/bob/repos/silly-on-the-fly-response-compression/",
-        "tests/policy/compression");
-    let root_res = silly::open_file_root(dir);
+    let root_res = silly::open_file_root("tests/policy/compression");
     assert(root_res.ok);
     var pool = silly::start_file_executor();
     let mount = silly::file_mount_with_default_index(silly::FileMount {

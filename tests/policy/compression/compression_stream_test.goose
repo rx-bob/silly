@@ -342,4 +342,70 @@ fn test_stream_compressor_mid_close(plan: silly::RoutePlan<i32>&, req: silly::Re
     assert(r_mid.ok);
     silly::close_stream_compressor(comp2);
     assert(silly::compress_active_slots() == base_slots);
+    test_stream_and_buffered_hints(plan, req, base_slots);
+}
+
+fn test_stream_and_buffered_hints(plan: silly::RoutePlan<i32>&, req: silly::Request&, base_slots: i64) {
+    var c_off = silly::StreamCompressor {
+    };
+    silly::arm_stream_compressor(c_off, plan, req);
+    var f_off: silly::HeaderField[>..] = [];
+    var h_off: u8[>..] = [];
+    var b_off: u8[>..] = [];
+    var r_off = make_buffered_test_response("text/plain", b_off, f_off, h_off);
+    r_off.mode = silly::ResponseBodyMode.Stream;
+    assert(silly::set_compression_hint(r_off, silly::CompressionHint.Disable) == silly::ResponseError.None);
+    var wo_off = silly::ResponseWireOptions {
+        http_minor: 1,
+        request_method: "GET",
+        stream_length: 1024,
+        ..
+    };
+    assert(silly::activate_stream_compressor(c_off, r_off, wo_off, false, false) == silly::ResponseError.None);
+    assert(!c_off.active);
+    assert(!silly::response_has_header(r_off, "X-Compress-Hint"));
+    assert(!silly::response_has_header(r_off, "Content-Encoding"));
+
+    var c_gz = silly::StreamCompressor {
+    };
+    silly::arm_stream_compressor(c_gz, plan, req);
+    var f_gz: silly::HeaderField[>..] = [];
+    var h_gz: u8[>..] = [];
+    var b_gz: u8[>..] = [];
+    var r_gz = make_buffered_test_response("image/png", b_gz, f_gz, h_gz);
+    r_gz.mode = silly::ResponseBodyMode.Stream;
+    assert(silly::set_compression_hint(r_gz, silly::CompressionHint.EnableGzip) == silly::ResponseError.None);
+    var wo_gz = silly::ResponseWireOptions {
+        http_minor: 1,
+        request_method: "GET",
+        stream_length: 1024,
+        ..
+    };
+    assert(silly::activate_stream_compressor(c_gz, r_gz, wo_gz, false, false) == silly::ResponseError.None);
+    assert(c_gz.active);
+    assert(c_gz.codec == silly::CompressionCodec.Gzip);
+    assert(!silly::response_has_header(r_gz, "X-Compress-Hint"));
+    silly::close_stream_compressor(c_gz);
+    assert(silly::compress_active_slots() == base_slots);
+
+    var f_tiny: silly::HeaderField[>..] = [];
+    var h_tiny: u8[>..] = [];
+    var b_tiny: u8[>..] = [];
+    push(b_tiny, 'x');
+    var r_tiny = make_buffered_test_response("text/plain", b_tiny, f_tiny, h_tiny);
+    assert(silly::set_compression_hint(r_tiny, silly::CompressionHint.Enable) == silly::ResponseError.None);
+    assert(silly::maybe_compress_buffered_response(plan, req, r_tiny) == silly::ResponseError.None);
+    assert(!silly::response_has_header(r_tiny, "X-Compress-Hint"));
+    assert(!silly::response_has_header(r_tiny, "Content-Encoding"));
+
+    var ns = silly::NoState {
+    };
+    var f_dis: silly::HeaderField[>..] = [];
+    var h_dis: u8[>..] = [];
+    var b_dis: u8[>..] = [];
+    push(b_dis, 'x');
+    var r_dis = make_buffered_test_response("text/plain", b_dis, f_dis, h_dis);
+    assert(silly::set_compression_hint(r_dis, silly::CompressionHint.Enable) == silly::ResponseError.None);
+    assert(silly::maybe_compress_buffered_response(ns, req, r_dis) == silly::ResponseError.None);
+    assert(silly::response_has_header(r_dis, "X-Compress-Hint"));
 }

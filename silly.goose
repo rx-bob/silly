@@ -109,6 +109,7 @@ import src.observability.status.view.endpoint;
 import src.observability.status.view.endpoint_ufcs;
 import src.policy.compression.compression_buffered;
 import src.policy.compression.compression_headers;
+import src.policy.compression.compression_hints;
 import src.policy.compression.compression_native;
 import src.policy.compression.compression_negotiate;
 import src.policy.compression.compression_policy;

@@ -84,6 +84,22 @@ fn step_ctx(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, ctx
     finish(replay, name, s, compress_subject::set_response_context(s, ctx));
 }
 
+fn step_hint(
+    replay: i64,
+    name: u8[:],
+    s: compress_subject::CompressSubject&,
+    hint: i64,
+    weak_etag: bool,
+    vary_has_ae_or_star: bool,
+) {
+    let input = str(
+        "{\"name\":\"set_hint_and_metadata\",\"args\":[",
+        hint, ",", bstr(weak_etag), ",", bstr(vary_has_ae_or_star), "]}",
+    );
+    begin(replay, input);
+    finish(replay, name, s, compress_subject::set_hint_and_metadata(s, hint, weak_etag, vary_has_ae_or_star));
+}
+
 fn step_eval(replay: i64, name: u8[:], s: compress_subject::CompressSubject&, q_br: i64, q_zstd: i64, q_gzip: i64) {
     let input = str("{\"name\":\"evaluate_child\",\"args\":[", q_br, ",", q_zstd, ",", q_gzip, "]}");
     begin(replay, input);
@@ -185,8 +201,43 @@ fn trace_eval_cases(replay: i64, s: compress_subject::CompressSubject&) {
     step_eval(replay, "eval bodyless", s, 1000, 1000, 1000);
 }
 
+fn trace_hint_and_metadata_cases(replay: i64, s: compress_subject::CompressSubject&) {
+    step_ctx(replay, "hint off ctx", s, compress_subject::ResponseContext {
+    });
+    step_hint(replay, "hint off", s, 1, false, false);
+    step_eval(replay, "eval hint off", s, 1000, 1000, 1000);
+
+    step_ctx(replay, "hint on non-comp ctx", s, compress_subject::ResponseContext {
+        mime_compressible: false,
+        ..
+    });
+    step_hint(replay, "hint on", s, 2, false, false);
+    step_eval(replay, "eval hint on non-comp", s, 1000, 1000, 1000);
+
+    step_hint(replay, "hint gzip", s, 3, false, false);
+    step_eval(replay, "eval hint gzip", s, 1000, 1000, 1000);
+
+    step_hint(replay, "hint br", s, 4, false, false);
+    step_eval(replay, "eval hint br no ae", s, 0, 0, 1000);
+
+    step_hint(replay, "hint zstd weak vary", s, 5, true, true);
+    step_eval(replay, "eval hint zstd weak vary", s, 1000, 1000, 1000);
+
+    step_child_policy(replay, "child off", s, compress_subject::PolicyState {
+        br: false,
+        zstd: false,
+        gzip: false,
+        min_size: 256,
+    });
+    step_hint(replay, "hint on disabled", s, 2, false, false);
+    step_eval(replay, "eval disabled zero scan", s, 1000, 1000, 1000);
+
+    step_hint(replay, "reset hint", s, 0, false, false);
+}
+
 fn trace_all(replay: i64, s: compress_subject::CompressSubject&) {
     trace_eval_cases(replay, s);
+    trace_hint_and_metadata_cases(replay, s);
     // 10. Child override does not leak to sibling
     step_global(replay, "global all", s, compress_subject::PolicyState {
         br: true,

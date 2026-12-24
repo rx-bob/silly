@@ -60,6 +60,117 @@ fn parse_compress_codec(
     return true;
 }
 
+fn parse_compress_sequence(
+    doc: YamlDocument&,
+    val_id: i64,
+    opts: silly::CompressionOptions&,
+    result: ConfigResult&,
+) -> bool {
+    var edge = doc.nodes[val_id].first;
+    if edge < 0 {
+        return compile_error(result, doc, val_id, "compress sequence must not be empty");
+    }
+    var seen_gzip = false;
+    var seen_brotli = false;
+    var seen_zstd = false;
+    while edge >= 0 {
+        let item_id = doc.edges[edge].value;
+        if !is_scalar(doc, item_id) {
+            return compile_error(result, doc, item_id, "compress sequence items must be scalars");
+        }
+        let item = yaml_text(doc, item_id);
+        if item == "gzip" {
+            if seen_gzip {
+                return compile_error(result, doc, item_id, "duplicate compress codec");
+            }
+            seen_gzip = true;
+            opts.gzip = true;
+            opts.gzip_quality = 1;
+        } else if item == "br" || item == "brotli" {
+            if seen_brotli {
+                return compile_error(result, doc, item_id, "duplicate compress codec");
+            }
+            seen_brotli = true;
+            opts.brotli = true;
+            opts.brotli_quality = 1;
+        } else if item == "zstd" {
+            if seen_zstd {
+                return compile_error(result, doc, item_id, "duplicate compress codec");
+            }
+            seen_zstd = true;
+            opts.zstd = true;
+            opts.zstd_quality = 3;
+        } else {
+            return compile_error(result, doc, item_id, "unknown compress codec");
+        }
+        edge = doc.edges[edge].next;
+    }
+    opts.enabled = opts.gzip || opts.brotli || opts.zstd;
+    return true;
+}
+
+fn parse_compress_mapping(
+    doc: YamlDocument&,
+    val_id: i64,
+    opts: silly::CompressionOptions&,
+    result: ConfigResult&,
+) -> bool {
+    var seen_gzip = false;
+    var seen_brotli = false;
+    var seen_zstd = false;
+    var edge = doc.nodes[val_id].first;
+    while edge >= 0 {
+        let key_id = doc.edges[edge].key;
+        let key = yaml_text(doc, key_id);
+        let cval = doc.edges[edge].value;
+        if key == "gzip" {
+            if seen_gzip {
+                return compile_error(result, doc, key_id, "duplicate compress codec");
+            }
+            seen_gzip = true;
+            let spec = CompressCodecSpec {
+                min_q: 0,
+                max_q: 9,
+                default_q: 1
+            };
+            if !parse_compress_codec(doc, cval, spec, opts.gzip, opts.gzip_quality, result) {
+                return false;
+            }
+        } else if key == "brotli" || key == "br" {
+            if seen_brotli {
+                return compile_error(result, doc, key_id, "duplicate compress codec");
+            }
+            seen_brotli = true;
+            let spec = CompressCodecSpec {
+                min_q: 0,
+                max_q: 11,
+                default_q: 1
+            };
+            if !parse_compress_codec(doc, cval, spec, opts.brotli, opts.brotli_quality, result) {
+                return false;
+            }
+        } else if key == "zstd" {
+            if seen_zstd {
+                return compile_error(result, doc, key_id, "duplicate compress codec");
+            }
+            seen_zstd = true;
+            let spec = CompressCodecSpec {
+                min_q: 1,
+                max_q: 22,
+                default_q: 3
+            };
+            if !parse_compress_codec(doc, cval, spec, opts.zstd, opts.zstd_quality, result) {
+                return false;
+            }
+        } else {
+            return compile_error(result, doc, key_id, "unknown compress codec");
+        }
+        edge = doc.edges[edge].next;
+    }
+    opts.enabled = opts.gzip || opts.brotli || opts.zstd;
+    return true;
+}
+
 fn parse_compress_directive(doc: YamlDocument&, val_id: i64, settings: Settings&,
     result: ConfigResult&) -> bool {
         var opts = silly::CompressionOptions {
@@ -77,49 +188,21 @@ fn parse_compress_directive(doc: YamlDocument&, val_id: i64, settings: Settings&
                 settings.compression = opts;
                 return true;
             }
-            return compile_error(result, doc, val_id, "compress requires ON, OFF, or a codec mapping");
+            return compile_error(result, doc, val_id, "compress requires ON, OFF, sequence, or mapping");
+        }
+        if is_sequence(doc, val_id) {
+            if !parse_compress_sequence(doc, val_id, opts, result) {
+                return false;
+            }
+            settings.compression = opts;
+            return true;
         }
         if !is_mapping(doc, val_id) {
-            return compile_error(result, doc, val_id, "compress requires ON, OFF, or a codec mapping");
+            return compile_error(result, doc, val_id, "compress requires ON, OFF, sequence, or mapping");
         }
-        var edge = doc.nodes[val_id].first;
-        while edge >= 0 {
-            let key_id = doc.edges[edge].key;
-            let key = yaml_text(doc, key_id);
-            let cval = doc.edges[edge].value;
-            if key == "gzip" {
-                let spec = CompressCodecSpec {
-                    min_q: 0,
-                    max_q: 9,
-                    default_q: 1
-                };
-                if !parse_compress_codec(doc, cval, spec, opts.gzip, opts.gzip_quality, result) {
-                    return false;
-                }
-            } else if key == "brotli" {
-                let spec = CompressCodecSpec {
-                    min_q: 0,
-                    max_q: 11,
-                    default_q: 1
-                };
-                if !parse_compress_codec(doc, cval, spec, opts.brotli, opts.brotli_quality, result) {
-                    return false;
-                }
-            } else if key == "zstd" {
-                let spec = CompressCodecSpec {
-                    min_q: 1,
-                    max_q: 22,
-                    default_q: 3
-                };
-                if !parse_compress_codec(doc, cval, spec, opts.zstd, opts.zstd_quality, result) {
-                    return false;
-                }
-            } else {
-                return compile_error(result, doc, key_id, "unknown compress codec");
-            }
-            edge = doc.edges[edge].next;
+        if !parse_compress_mapping(doc, val_id, opts, result) {
+            return false;
         }
-        opts.enabled = opts.gzip || opts.brotli || opts.zstd;
         settings.compression = opts;
         return true;
     }

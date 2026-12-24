@@ -64,6 +64,53 @@ fn test_option_validation() {
     assert(silly::compression_codec_quality(q_opts, silly::CompressionCodec.Identity) == 0);
 }
 
+fn test_compression_hint_parsing_and_builder() {
+    assert(silly::parse_compression_hint("auto") == silly::CompressionHint.Auto);
+    assert(silly::parse_compression_hint("Auto") == silly::CompressionHint.Auto);
+    assert(silly::parse_compression_hint("off") == silly::CompressionHint.Disable);
+    assert(silly::parse_compression_hint("  OFF \t") == silly::CompressionHint.Disable);
+    assert(silly::parse_compression_hint("on") == silly::CompressionHint.Enable);
+    assert(silly::parse_compression_hint(" ON ") == silly::CompressionHint.Enable);
+    assert(silly::parse_compression_hint("gzip") == silly::CompressionHint.EnableGzip);
+    assert(silly::parse_compression_hint("GZIP") == silly::CompressionHint.EnableGzip);
+    assert(silly::parse_compression_hint("br") == silly::CompressionHint.EnableBrotli);
+    assert(silly::parse_compression_hint(" BR ") == silly::CompressionHint.EnableBrotli);
+    assert(silly::parse_compression_hint("zstd") == silly::CompressionHint.EnableZstd);
+    assert(silly::parse_compression_hint("ZSTD") == silly::CompressionHint.EnableZstd);
+    assert(silly::parse_compression_hint("") == silly::CompressionHint.Auto);
+    assert(silly::parse_compression_hint("   ") == silly::CompressionHint.Auto);
+    assert(silly::parse_compression_hint("deflate") == silly::CompressionHint.Auto);
+    assert(silly::parse_compression_hint("bogus") == silly::CompressionHint.Auto);
+
+    assert(silly::compression_hint_token(silly::CompressionHint.Auto) == "auto");
+    assert(silly::compression_hint_token(silly::CompressionHint.Disable) == "off");
+    assert(silly::compression_hint_token(silly::CompressionHint.Enable) == "on");
+    assert(silly::compression_hint_token(silly::CompressionHint.EnableGzip) == "gzip");
+    assert(silly::compression_hint_token(silly::CompressionHint.EnableBrotli) == "br");
+    assert(silly::compression_hint_token(silly::CompressionHint.EnableZstd) == "zstd");
+
+    let c_all = silly::compression_codecs(6, 4, 3, 256);
+    assert(silly::valid_compression_options(c_all));
+    assert(c_all.enabled);
+    assert(c_all.gzip);
+    assert(c_all.gzip_quality == 6);
+    assert(c_all.brotli);
+    assert(c_all.brotli_quality == 4);
+    assert(c_all.zstd);
+    assert(c_all.zstd_quality == 3);
+    assert(c_all.min_size == 256);
+
+    let c_off = silly::compression_codecs(-1, -1, -1);
+    assert(silly::valid_compression_options(c_off));
+    assert(!c_off.enabled);
+    assert(!c_off.gzip);
+    assert(!c_off.brotli);
+    assert(!c_off.zstd);
+
+    let c_bad = silly::compression_codecs(10, -1, -1);
+    assert(!silly::valid_compression_options(c_bad));
+}
+
 fn test_tie_break_and_q_values() {
     let opts = silly::compression_on();
     let pref_all = silly::parse_accept_encoding("gzip, zstd, br", true);
@@ -94,6 +141,39 @@ fn test_tie_break_and_q_values() {
     let pref_wild0 = silly::parse_accept_encoding("*;q=0", true);
     assert_codec(
         silly::negotiate_compression_codec(pref_wild0, opts, silly::SIDECAR_ALL, false),
+        silly::CompressionCodec.Identity);
+
+    assert_codec(
+        silly::negotiate_compression_codec(pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.Disable),
+        silly::CompressionCodec.Identity);
+    assert_codec(
+        silly::negotiate_compression_codec(pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.Enable),
+        silly::CompressionCodec.Brotli);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableGzip),
+        silly::CompressionCodec.Gzip);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableZstd),
+        silly::CompressionCodec.Zstd);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
+        silly::CompressionCodec.Brotli);
+
+    let pref_gzip_only = silly::parse_accept_encoding("gzip", true);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_gzip_only, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
+        silly::CompressionCodec.Identity);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_q0, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
+        silly::CompressionCodec.Identity);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, silly::compression_gzip_only(), silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
         silly::CompressionCodec.Identity);
 }
 
@@ -302,10 +382,13 @@ fn test_native_codec_ffi_roundtrip() {
 
 fn main() {
     test_option_validation();
+    test_compression_hint_parsing_and_builder();
     test_tie_break_and_q_values();
     test_availability_and_disabled();
     test_multi_header_and_overflow();
     test_eligibility_predicates();
+    test_extract_and_strip_compression_hints();
+    test_hint_eligibility_and_metadata_hardening();
     test_apply_compression_headers_and_trailers();
     test_apply_compression_headers_limits();
     test_router_compression_scope_inheritance();

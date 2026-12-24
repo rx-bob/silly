@@ -474,7 +474,7 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
             silly::run_controlled_stream_server_set<Route, SiteApp, silly::StaticTransfer>(
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_site, site_file_step, site_lifecycle)
-        } else if prepared.app.mounts.len == 0 {
+        } else if prepared.app.mounts.len == 0 && prepared.mime_maps.len == 0 {
             silly::run_controlled_stream_server_set<Route, SiteApp, silly_client::ProxyTransfer>(
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_pool_site, silly_client::proxy_step, site_lifecycle)
@@ -482,7 +482,9 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
             fn mixed_step(state: SiteTransfer&, event: silly::StreamEvent,
                 out: silly::ChunkWriter&) -> silly::StreamStep {
                     if state.proxy {
-                        return silly_client::proxy_step(state.upstream, event, out);
+                        let step = silly_client::proxy_step(state.upstream, event, out);
+                        apply_proxy_mime_metadata(prepared.app, state.mime_map_id, out);
+                        return step;
                     }
                     return site_file_step(state.file, event, out);
                 }

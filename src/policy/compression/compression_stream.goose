@@ -40,6 +40,48 @@ fn arm_stream_compressor<D>(comp: StreamCompressor&, driver: D&, request: const 
     comp.request_has_range = request_has_range(request.headers);
 }
 
+fn select_stream_compression_codec(
+    comp: StreamCompressor&,
+    response: Response&,
+    request_method: const u8[:],
+    stream_length: i64,
+    mime_known: bool,
+    mime_compressible: bool,
+) -> CompressionCodec {
+    if comp.request_has_range {
+        return CompressionCodec.Identity;
+    }
+    if !compression_status_method_eligible(response.status, request_method) {
+        return CompressionCodec.Identity;
+    }
+    if response_has_header(response, "Content-Encoding") {
+        return CompressionCodec.Identity;
+    }
+    if response_has_header(response, "Content-Range") {
+        return CompressionCodec.Identity;
+    }
+    if response_has_no_transform(response) {
+        return CompressionCodec.Identity;
+    }
+    if stream_length >= 0 && stream_length < comp.policy.min_size {
+        return CompressionCodec.Identity;
+    }
+    let hint, _ = extract_compression_hint(response);
+    if hint == CompressionHint.Disable {
+        return CompressionCodec.Identity;
+    }
+    if hint == CompressionHint.Auto && !compression_mime_eligible(response, mime_known, mime_compressible) {
+        return CompressionCodec.Identity;
+    }
+    return negotiate_compression_codec(
+        comp.encodings,
+        comp.policy,
+        runtime_available_codec_mask(),
+        comp.encoding_overflow,
+        hint,
+    );
+}
+
 fn activate_stream_compressor_with(
     comp: StreamCompressor&,
     response: Response&,
@@ -48,39 +90,19 @@ fn activate_stream_compressor_with(
     mime_known: bool,
     mime_compressible: bool,
 ) -> ResponseError {
-    if !comp.armed || !comp.policy.enabled || comp.request_has_range {
+    if !comp.armed || !comp.policy.enabled {
         return ResponseError.None;
     }
-    if !compression_status_method_eligible(response.status, request_method) {
-        return ResponseError.None;
-    }
-    if response_has_header(response, "Content-Encoding") {
-        return ResponseError.None;
-    }
-    if response_has_header(response, "Content-Range") {
-        return ResponseError.None;
-    }
-    if response_has_no_transform(response) {
-        return ResponseError.None;
-    }
-    if !compression_mime_eligible(response, mime_known, mime_compressible) {
-        return ResponseError.None;
-    }
-    if stream_length >= 0 && stream_length < comp.policy.min_size {
-        return ResponseError.None;
-    }
-    let codec = negotiate_compression_codec(
-        comp.encodings,
-        comp.policy,
-        runtime_available_codec_mask(),
-        comp.encoding_overflow,
-    );
+    let codec = select_stream_compression_codec(
+        comp, response, request_method, stream_length, mime_known, mime_compressible);
     if codec == CompressionCodec.Identity {
+        strip_compression_hints(response);
         return ResponseError.None;
     }
     let quality = compression_codec_quality(comp.policy, codec);
     let handle = compress_stream_open(codec, quality);
     if handle == 0 {
+        strip_compression_hints(response);
         return ResponseError.None;
     }
     let header_err = apply_compression_headers(response, codec);

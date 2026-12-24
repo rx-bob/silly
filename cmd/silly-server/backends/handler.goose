@@ -249,6 +249,7 @@ fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteA
     if pending.selected {
         sink.state.upstream = pending.state;
         sink.state.proxy = true;
+        sink.state.mime_map_id = action.mime_map_id;
         sink.selected = true;
         sink.input = pending.input;
         sink.duplex = pending.duplex;
