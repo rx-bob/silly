@@ -97,6 +97,8 @@ struct H2LaneResponse {
     options: ServerOptions,
     hooks: HookState&,
     policy: ResponsePolicyState,
+    request_env: RequestEnvView = RequestEnvView {
+    },
     peer_limit: i64,
     head_limit: i64,
     body_limit: i64,
@@ -155,6 +157,7 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
             hooks: hooks,
             date_cache: date_cache,
             policy: lane_response_policy(work.response_policy, driver.plan, work.rewrite_leaf),
+            request_env: request_env_view(driver.plan, work.rewrite_leaf),
             peer_limit: work.peer_header_list_limit,
             head_limit: start.options.response_head_bytes_max,
             body_limit: start.options.response_body_bytes_max,
@@ -194,6 +197,7 @@ fn h2_lane_response<R, A, H, L, E>(driver: LifecycleDriver<R, A> & , request: Re
             state: interim,
             bytes: EMPTY_INFORMATIONAL_STORAGE,
             rewrite_early: lane.policy.rewrite_early,
+            request_env: lane.request_env,
         };
         var ctx = Context<A, NoStream> {
             request: request,

@@ -177,13 +177,27 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
 
 fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & , selected: RouteMatch) {
     let entry = plan.entries[selected.route_id];
+    let env_leaf = header_rewrite_leaf(plan, entry.scope, selected.route_id,
+        route_path(plan, selected.route_id));
+    let env_view = request_env_view(plan, env_leaf);
     let offer = ctx.informational_output;
-    if offer && entry.early_count > 0 {
-        offer.state.configured_start = entry.early_start;
-        offer.state.configured_count = entry.early_count;
-        offer.configured_fields = plan.early_fields;
-        offer.configured_bytes = plan.bytes;
+    if offer {
+        offer.request_env = env_view;
+        if entry.early_count > 0 {
+            offer.state.configured_start = entry.early_start;
+            offer.state.configured_count = entry.early_count;
+            offer.configured_fields = plan.early_fields;
+            offer.configured_bytes = plan.bytes;
+        }
     }
+    var fallback_state = InformationalOutput {
+    };
+    var fallback_offer = InformationalOffer {
+        state: fallback_state,
+        bytes: EMPTY_INFORMATIONAL_STORAGE,
+        informational_active: false,
+        request_env: env_view,
+    };
     var routed = Context<A, S> {
         status_source: if entry.status_view == StatusView.None {
             null
@@ -200,7 +214,13 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
         request: ctx.request,
         response: ctx.response,
         app: ctx.app,
-        informational_output: ctx.informational_output,
+        informational_output: if offer {
+            ctx.informational_output
+        } else if env_view.commands.len > 0 {
+            fallback_offer
+        } else {
+            null
+        },
         stream_start: ctx.stream_start,
         audit: ctx.audit,
         logger: ctx.logger,

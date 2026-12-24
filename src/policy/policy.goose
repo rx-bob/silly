@@ -13,6 +13,7 @@ import .header_rewrite.header_rewrite_types;
 import .policy_ufcs;
 import .request_env.request_env_policy;
 import .request_env.request_env_types;
+import .request_env.request_env_view;
 import .response_policy;
 import .response_policy_headers;
 import .response_policy_types;

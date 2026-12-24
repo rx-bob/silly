@@ -252,6 +252,7 @@ fn build_application_informational(connection: Connection&, buffers: ConnectionB
         bytes: buffers.informational,
         rewrite_early: header_rewrite_program(
             buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
+        request_env: request_env_view(buffers.rewrite_plan, connection.rewrite_leaf),
     };
 }
 

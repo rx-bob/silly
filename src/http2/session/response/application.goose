@@ -185,11 +185,16 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
             state: request.informational,
             bytes: h2_informational_payload(owner, app.key.slot),
             rewrite_early: response_policy.rewrite_early,
+            request_env: request_env_view(driver, request.rewrite_leaf),
         };
         var tunnel_accept = TunnelAccept {
             ..
         };
         response.tunnel_accept .= tunnel_accept;
+        response.access_telemetry_mask = request.access_selection.fields;
+        if app.key.slot >= 0 && app.key.slot < turn.hooks.h2_access_telemetry.len {
+            interim.access_env .= turn.hooks.h2_access_telemetry[app.key.slot].env;
+        }
         let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
         if !allowed {
             release_tunnel_accept(tunnel_accept);
