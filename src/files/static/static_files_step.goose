@@ -118,6 +118,9 @@ fn start_static_regular_file<V, M>(state: StaticTransfer&, event: StreamEvent,
         metadata.suppress_content_encoding = true;
         if compressed {
             state.transfer.content_encoding.append(sidecar_header_value(info.encoding));
+        } else if info.gunzip {
+            state.transfer.gunzip.enabled = true;
+            state.transfer.range_enabled = false;
         }
         if state.transfer.content_type.len >= 5 && state.transfer.content_type[..5] == "text/" &&
             find(state.transfer.content_type, ";") < 0 {

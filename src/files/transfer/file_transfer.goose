@@ -6,6 +6,7 @@ import src.files.core.file_conditions;
 import src.files.core.file_metadata;
 import src.files.core.file_types;
 import src.files.core.files;
+import src.files.transfer.file_gunzip;
 import src.files.transfer.file_multipart;
 import src.files.transfer.file_range_response;
 import src.files.transfer.file_transfer_types;
@@ -40,6 +41,9 @@ fn file_step_with_validator<V>(state: FileTransfer&, event: StreamEvent, out: Ch
     }
     if state.static_metadata && !state.metadata_published {
         return publish_file_metadata(state, out, V);
+    }
+    if state.gunzip.enabled {
+        return step_file_gunzip(state, result.status, out);
     }
     if state.multipart.enabled && prepare_file_part(state.multipart, state.position, state.remaining, state.size,
         state.content_type) {
@@ -119,13 +123,14 @@ fn file_wait(state: FileTransfer&) -> StreamStep {
 
 fn file_transfer_failure(state: FileTransfer&, error: FileTransferError) -> StreamStep {
     state.error = error;
-
+    close_file_gunzip(state.gunzip);
     return StreamStep.Failed {
         reason: StreamError.Transport
     };
 }
 
 fn finish_file_transfer(state: FileTransfer&) {
+    close_file_gunzip(state.gunzip);
     if state.closed {
         return;
     }
@@ -149,22 +154,42 @@ fn publish_file_metadata<V>(state: FileTransfer&, out: ChunkWriter&) -> StreamSt
     if state.configured_etag.len != 0 {
         validator.etag = state.configured_etag;
     }
+    if state.gunzip.enabled {
+        weaken_strong_etag(validator.etag);
+    }
     if validator.etag.len != 0 && !valid_etag(validator.etag) {
         return file_transfer_failure(state, FileTransferError.InvalidState);
     }
     target.etag = validator.etag;
     target.last_modified = format_http_date(result.metadata.modified_seconds);
-    target.representation_length = result.metadata.size;
+    target.representation_length = if state.gunzip.enabled {
+        -1
+    } else {
+        result.metadata.size
+    };
     target.status = 200;
     target.content_encoding = state.content_encoding;
     if static_not_modified(state, result.metadata, validator) {
         target.status = 304;
     }
-    target.accept_ranges = state.range_enabled;
+    target.accept_ranges = !state.gunzip.enabled && state.range_enabled;
     target.mime_compressible = state.mime_compressible;
     target.mime_priority = state.mime_priority;
     target.mime_compressible_known = true;
-    if target.status == 200 && !select_file_ranges(state, result.metadata, validator, target) {
+    if state.gunzip.enabled {
+        if target.status == 200
+            && target.header_fields.len < target.header_fields.cap
+            && target.header_bytes.cap - target.header_bytes.len >= 17 {
+                target.header_fields.push(HeaderField {
+                    name_start: target.header_bytes.len,
+                    name_bytes: 13,
+                    value_start: target.header_bytes.len + 13,
+                    value_bytes: 4,
+                });
+                target.header_bytes.append("Accept-Ranges");
+                target.header_bytes.append("none");
+        }
+    } else if target.status == 200 && !select_file_ranges(state, result.metadata, validator, target) {
         return file_transfer_failure(state, FileTransferError.Native);
     }
     target.ready = true;
