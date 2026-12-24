@@ -113,6 +113,23 @@ fn run_prepared_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOpti
         return run_controlled_resolved_stream_server_set<R, A, S>(options, listeners, wake, false, plan, app, H, F, L);
     }
 
+fn stream_slot_count(options: ServerOptions) -> i64 {
+    let extra = if server_http2_enabled(options) {
+        server_http2_stream_capacity(options)
+    } else {
+        0
+    };
+    return options.connections_max + extra;
+}
+
+fn error_doc_pool_cap<R>(plan: RoutePlan<R>) -> i64 {
+    return if plan_error_docs_enabled(plan) {
+        ERROR_DOC_POOL_MAX
+    } else {
+        0
+    };
+}
+
 fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, managed: bool,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
@@ -126,19 +143,12 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
         if !ready.ok {
             return ready;
         }
-        let extra = if server_http2_enabled(options) {
-            server_http2_stream_capacity(options)
-        } else {
-            0
-        };
-        let count = options.connections_max + extra;
+        let count = stream_slot_count(options);
         var slots: StreamSlot<S>[..] = [..count];
-        slots.resize(count, StreamSlot<S> {
-        });
-        let ed_count = if plan_error_docs_enabled(plan) { ERROR_DOC_POOL_MAX } else { 0 };
+        slots.resize(count, default<StreamSlot<S>>());
+        let ed_count = error_doc_pool_cap(plan);
         var error_docs: ErrorDocSlot[..] = [..ed_count];
-        error_docs.resize(ed_count, ErrorDocSlot {
-        });
+        error_docs.resize(ed_count, default<ErrorDocSlot>());
         var driver = StreamDriver<R, A, S> {
             lifecycle: LifecycleDriver<R,
             A> {
@@ -164,7 +174,8 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
 
         fn drive_loop(storage: ServerStorage&, settings: ServerOptions, incoming: silly_transport::Descriptor[:],
             control: silly_transport::Descriptor, state: StreamDriver<R, A, S> & ) -> ServerResult {
-                let result = controlled_stream_loop(storage, settings, incoming, control, managed, state, dispatch, F, observe);
+                let result = controlled_stream_loop(
+                    storage, settings, incoming, control, managed, state, dispatch, F, observe);
                 for &slot in state.slots {
                     cancel_stream_slot(slot, F);
                 }
@@ -177,8 +188,7 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
             silly_transport::close(owned_wake);
             return access;
         }
-        var hooks = HookState {
-        };
+        var hooks = default<HookState>();
         observe_server(driver, hooks, ServerEvent.Start, observe);
         if hooks.failure != HookResult.Ok {
             observe_server(driver, hooks, ServerEvent.Stop, observe);
@@ -207,7 +217,8 @@ fn validate_stream_entry_set(options: ServerOptions, listeners: silly_transport:
             }
         }
         if options.error_log_system_error != 0 || !valid_server_options(options)
-            || silly_transport::silly_native_tls_inventory_fits(server_tls_provider(options), options.connections_max) == 0
+            || silly_transport::silly_native_tls_inventory_fits(
+            server_tls_provider(options), options.connections_max) == 0
             || wake.fd < 0 || invalid
             || issue.error != RouteError.None {
                 var wake_alias = false;
