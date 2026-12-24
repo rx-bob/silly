@@ -121,7 +121,7 @@ fn populate_eval_response(
     let _ = silly::add_header(resp, "Accept-Ranges", "bytes");
 
     let hint_tok = hint_token_for_subject(s);
-    let _ = silly::apply_header_rewrite(resp, silly::HeaderRewrite.Set, "X-Compress-Hint", hint_tok);
+    let _ = silly::add_header(resp, "X-Compress-Hint", hint_tok);
 
     if ae_val.len > 0 {
         req_headers.push(silly::HeaderView {

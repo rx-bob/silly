@@ -251,11 +251,6 @@ hosts:
       "/gz-alias":
         gzip: ON
         file.dir: {docroot}
-      "/status":
-        status: ON
-      "/status-off":
-        status: ON
-        header.set: "X-Compress-Hint: off"
       "/force-png":
         header.set: "X-Compress-Hint: on"
         file.dir: {docroot}
@@ -271,6 +266,11 @@ hosts:
           gzip: 9
           br: 4
         file.dir: {docroot}
+      "/status":
+        status: ON
+      "/status-off":
+        status: ON
+        header.set: "X-Compress-Hint: off"
       "/proxy":
         proxy.reverse.url: http://127.0.0.1:{up_port}
       "/unset-hint":
