@@ -12,6 +12,7 @@ import client.request;
 import config;
 import configuration.acme;
 import configuration.compression.parse;
+import configuration.expiry.parse;
 import configuration.extensions;
 import configuration.header_rewrites;
 import configuration.index.compile;
@@ -131,6 +132,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             path.min_size_declared = true;
         }
         path.compression = settings.compression;
+        if !apply_path_expiry(doc, id, settings, path, result) {
+            return false;
+        }
         if !read_header_rules(doc, id, config, result) {
             return false;
         }
@@ -228,6 +232,11 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
         if !read_compression_directives(doc, id, settings, host_compress_declared, host_min_size_declared, result) {
             return false;
         }
+        var host_expiry = ExpiryScopeState {
+        };
+        if !apply_host_expiry(doc, id, settings, host_expiry, result) {
+            return false;
+        }
         var host = HostConfig {
             mark: config_mark(doc, key),
             path_start: config.paths.len,
@@ -237,6 +246,9 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             compression: settings.compression,
             compression_declared: host_compress_declared,
             min_size_declared: host_min_size_declared,
+            expiry: host_expiry.policy,
+            expiry_declared: host_expiry.declared,
+            expiry_mark: host_expiry.mark,
         };
         if !read_header_rules(doc, id, config, result) {
             return false;
@@ -354,6 +366,7 @@ fn clear_config(config: Config&) {
     config.retain_bind_service = false;
     config.capabilities_mark = ConfigMark {
     };
+    clear_expiry_config(config);
     clear_response_identity_config(config);
 }
 
@@ -371,11 +384,10 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
             return result;
         }
     config.compression = global.compression;
-    if !read_header_rules(doc, doc.root, config, result) {
-        return result;
-    }
-    if !read_access_log_rules(doc, doc.root, config, result) {
-        return result;
+    if !apply_global_expiry(doc, global, config, result)
+        || !read_header_rules(doc, doc.root, config, result)
+        || !read_access_log_rules(doc, doc.root, config, result) {
+            return result;
     }
     config.global_access_log_count = config.access_logs.len - config.global_access_log_start;
     end_global_header_scope(config);

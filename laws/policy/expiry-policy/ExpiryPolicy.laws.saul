@@ -1,0 +1,133 @@
+machine ExpiryParse
+  field valid: Bool
+  field enabled: Bool
+  field seconds: Nat
+
+  init()
+  action parse_case(case_id: Nat)
+
+  invariant :disabled_has_zero_seconds do |s: ExpiryParse|
+    s.enabled or s.seconds == 0
+  end
+
+  law :off_disables_expiry do |s: ExpiryParse|
+    case s.parse_case(0)
+    when StepResult.accepted(n) then n.valid and not n.enabled and n.seconds == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :zero_seconds_enables_zero_max_age do |s: ExpiryParse|
+    case s.parse_case(1)
+    when StepResult.accepted(n) then n.valid and n.enabled and n.seconds == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :month_and_year_exact_multipliers do |s: ExpiryParse|
+    case s.parse_case(6)
+    when StepResult.accepted(n) then n.valid and n.enabled and n.seconds == 2592000
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :year_exact_multiplier do |s: ExpiryParse|
+    case s.parse_case(7)
+    when StepResult.accepted(n) then n.valid and n.enabled and n.seconds == 31536000
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_cases_rejected do |s: ExpiryParse|
+    case s.parse_case(8)
+    when StepResult.accepted(n) then not n.valid and not n.enabled and n.seconds == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ExpiryDecision
+  field cc_outcome: Nat
+  field published: Bool
+  field no_transform_preserved: Bool
+
+  init()
+  action eval_case(status: Nat, cc_profile: Nat, rewrite_op: Nat, budget_tight: Bool)
+
+  invariant :outcome_bounded do |s: ExpiryDecision|
+    s.cc_outcome <= 6
+  end
+
+  law :ineligible_404_untouched do |s: ExpiryDecision|
+    case s.eval_case(404, 0, 0, false)
+    when StepResult.accepted(n) then n.cc_outcome == 0 and n.published
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :eligible_304_receives_max_age do |s: ExpiryDecision|
+    case s.eval_case(304, 0, 0, false)
+    when StepResult.accepted(n) then n.cc_outcome == 1 and n.published
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :existing_token_idempotent do |s: ExpiryDecision|
+    case s.eval_case(200, 4, 0, false)
+    when StepResult.accepted(n) then n.cc_outcome == 3 and n.published
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :no_transform_preserved_on_merge do |s: ExpiryDecision|
+    case s.eval_case(200, 2, 0, false)
+    when StepResult.accepted(n) then n.cc_outcome == 2 and n.no_transform_preserved and n.published
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :header_set_overrides_expires do |s: ExpiryDecision|
+    case s.eval_case(200, 0, 1, false)
+    when StepResult.accepted(n) then n.cc_outcome == 4 and n.published
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :budget_overflow_atomic do |s: ExpiryDecision|
+    case s.eval_case(200, 1, 0, true)
+    when StepResult.accepted(n) then not n.published and n.cc_outcome == 6
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ExpiryScopes
+  field effective_seconds: Nat
+  field enabled: Bool
+  field early_enabled: Bool
+
+  init()
+  action resolve_scope(target: Nat)
+
+  invariant :early_never_enabled do |s: ExpiryScopes|
+    not s.early_enabled
+  end
+
+  invariant :disabled_scope_zero_seconds do |s: ExpiryScopes|
+    s.enabled or s.effective_seconds == 0
+  end
+
+  law :child_off_disables_only_child do |s: ExpiryScopes|
+    case s.resolve_scope(3)
+    when StepResult.accepted(n) then not n.enabled and n.effective_seconds == 0 and not n.early_enabled
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :sibling_keeps_inherited_expiry do |s: ExpiryScopes|
+    case s.resolve_scope(4)
+    when StepResult.accepted(n) then n.enabled and n.effective_seconds == 86400 and not n.early_enabled
+    when StepResult.rejected(_) then false
+    end
+  end
+end

@@ -58,6 +58,22 @@ fn apply_compression_policy(scope: silly::Router<Route>&, mark: ConfigMark,
         };
     }
 
+fn apply_expiry_policy(
+    scope: silly::Router<Route>&,
+    mark: ConfigMark,
+    expiry: silly::ExpiryPolicy,
+    declared: bool,
+) -> ConfigMark {
+    if declared {
+        scope.expires(expiry);
+        if scope.issue.error != silly::RouteError.None {
+            return mark;
+        }
+    }
+    return ConfigMark {
+    };
+}
+
 fn configure_status_route(
     scope: silly::Router<Route>&,
     config: Config&,
@@ -65,30 +81,34 @@ fn configure_status_route(
     act: ActionConfig,
     failing: ConfigMark&,
 ) -> bool {
-    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared || path.min_size_declared {
-        scope.scope(path.prefix) {
-            path_scope => {
-                failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
-                if path_scope.issue.error == silly::RouteError.None {
-                    failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
-                }
-                if path_scope.issue.error == silly::RouteError.None {
-                    failing = apply_compression_policy(
-                        path_scope,
-                        path.mark,
-                        path.compression,
-                        path.compression_declared,
-                        path.min_size_declared,
-                    );
-                }
-                if path_scope.issue.error == silly::RouteError.None {
-                    path_scope.status("", path.action_start, silly::StatusOptions {
-                        modules: act.status_modules,
-                        duration_stats: act.status_duration_stats || config.duration_stats,
-                    });
+    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
+        || path.min_size_declared || path.expiry_declared {
+            scope.scope(path.prefix) {
+                path_scope => {
+                    failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_compression_policy(
+                            path_scope,
+                            path.mark,
+                            path.compression,
+                            path.compression_declared,
+                            path.min_size_declared,
+                        );
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        path_scope.status("", path.action_start, silly::StatusOptions {
+                            modules: act.status_modules,
+                            duration_stats: act.status_duration_stats || config.duration_stats,
+                        });
+                    }
                 }
             }
-        }
     } else {
         scope.status(path.prefix, path.action_start, silly::StatusOptions {
             modules: act.status_modules,
@@ -109,32 +129,36 @@ fn configure_prometheus_route(
     act: ActionConfig,
     failing: ConfigMark&,
 ) -> bool {
-    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared || path.min_size_declared {
-        scope.scope(path.prefix) {
-            path_scope => {
-                failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
-                if path_scope.issue.error == silly::RouteError.None {
-                    failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
-                }
-                if path_scope.issue.error == silly::RouteError.None {
-                    failing = apply_compression_policy(
-                        path_scope,
-                        path.mark,
-                        path.compression,
-                        path.compression_declared,
-                        path.min_size_declared,
-                    );
-                }
-                if path_scope.issue.error == silly::RouteError.None {
-                    path_scope.prometheus("", path.action_start, silly::PrometheusOptions {
-                        modules: act.status_modules,
-                        duration_stats: act.status_duration_stats || config.duration_stats,
-                        max_hosts: act.prom_max_hosts,
-                        max_routes: act.prom_max_routes,
-                    });
+    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
+        || path.min_size_declared || path.expiry_declared {
+            scope.scope(path.prefix) {
+                path_scope => {
+                    failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_compression_policy(
+                            path_scope,
+                            path.mark,
+                            path.compression,
+                            path.compression_declared,
+                            path.min_size_declared,
+                        );
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        path_scope.prometheus("", path.action_start, silly::PrometheusOptions {
+                            modules: act.status_modules,
+                            duration_stats: act.status_duration_stats || config.duration_stats,
+                            max_hosts: act.prom_max_hosts,
+                            max_routes: act.prom_max_routes,
+                        });
+                    }
                 }
             }
-        }
     } else {
         scope.prometheus(path.prefix, path.action_start, silly::PrometheusOptions {
             modules: act.status_modules,
@@ -170,24 +194,29 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
             }
             actions.push(path.action_start + index);
         }
-        if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared || path.min_size_declared {
-            scope.scope(path.prefix) {
-                path_scope => {
-                    failing = apply_header_rewrites(path_scope, config,
-                        path.header_start, path.header_count);
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_access_logs(path_scope, config,
-                            path.access_log_start, path.access_log_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_compression_policy(path_scope, path.mark,
-                            path.compression, path.compression_declared, path.min_size_declared);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        path_scope.prefix("", actions, options);
+        if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
+            || path.min_size_declared || path.expiry_declared {
+                scope.scope(path.prefix) {
+                    path_scope => {
+                        failing = apply_header_rewrites(path_scope, config,
+                            path.header_start, path.header_count);
+                        if path_scope.issue.error == silly::RouteError.None {
+                            failing = apply_access_logs(path_scope, config,
+                                path.access_log_start, path.access_log_count);
+                        }
+                        if path_scope.issue.error == silly::RouteError.None {
+                            failing = apply_compression_policy(path_scope, path.mark,
+                                path.compression, path.compression_declared, path.min_size_declared);
+                        }
+                        if path_scope.issue.error == silly::RouteError.None {
+                            failing = apply_expiry_policy(path_scope, path.expiry_mark,
+                                path.expiry, path.expiry_declared);
+                        }
+                        if path_scope.issue.error == silly::RouteError.None {
+                            path_scope.prefix("", actions, options);
+                        }
                     }
                 }
-            }
         } else {
             scope.prefix(path.prefix, actions, options);
         }
@@ -220,6 +249,10 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
     if router.issue.error != silly::RouteError.None {
         return failing;
     }
+    failing = apply_expiry_policy(router, config.expiry_mark, config.expiry, config.expiry_declared);
+    if router.issue.error != silly::RouteError.None {
+        return failing;
+    }
     for index in config.hosts.len {
         let host = config.hosts[index];
         let name = str("site", index);
@@ -233,6 +266,9 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
             if scope.issue.error == silly::RouteError.None {
                 failing = apply_compression_policy(scope, host.mark, host.compression,
                     host.compression_declared, host.min_size_declared);
+            }
+            if scope.issue.error == silly::RouteError.None {
+                failing = apply_expiry_policy(scope, host.expiry_mark, host.expiry, host.expiry_declared);
             }
             if scope.issue.error == silly::RouteError.None {
                 for path in config.paths[host.path_start..host.path_start + host.path_count] {

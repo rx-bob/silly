@@ -128,6 +128,11 @@ root struct Config {
     },
     compression_declared: bool = false,
     min_size_declared: bool = false,
+    expiry: silly::ExpiryPolicy = silly::ExpiryPolicy {
+    },
+    expiry_declared: bool = false,
+    expiry_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct ConfigResult {

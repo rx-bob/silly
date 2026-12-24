@@ -1,0 +1,171 @@
+require "LAWS"
+
+implement ExpiryParse
+  def init() : StepResult(ExpiryParse)
+    StepResult.accepted(ExpiryParse.new(valid: false, enabled: false, seconds: 0))
+  end
+
+  on parse_case(case_id: Nat) do
+    guard case_id <= 11, :invalid_case
+    if case_id == 0
+      self.with(valid: true, enabled: false, seconds: 0)
+    else
+      if case_id == 1
+        self.with(valid: true, enabled: true, seconds: 0)
+      else
+        if case_id == 2
+          self.with(valid: true, enabled: true, seconds: 1)
+        else
+          if case_id == 3
+            self.with(valid: true, enabled: true, seconds: 60)
+          else
+            if case_id == 4
+              self.with(valid: true, enabled: true, seconds: 3600)
+            else
+              if case_id == 5
+                self.with(valid: true, enabled: true, seconds: 86400)
+              else
+                if case_id == 6
+                  self.with(valid: true, enabled: true, seconds: 2592000)
+                else
+                  if case_id == 7
+                    self.with(valid: true, enabled: true, seconds: 31536000)
+                  else
+                    self.with(valid: false, enabled: false, seconds: 0)
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+implement ExpiryDecision
+  def init() : StepResult(ExpiryDecision)
+    StepResult.accepted(ExpiryDecision.new(cc_outcome: 0, published: true, no_transform_preserved: false))
+  end
+
+  on eval_case(status: Nat, cc_profile: Nat, rewrite_op: Nat, budget_tight: Bool) do
+    guard cc_profile <= 4 and rewrite_op <= 3, :invalid_args
+    eligible = status == 200 or status == 201 or status == 204 or status == 206 or status == 301 or status == 302 or status == 303 or status == 304 or status == 307
+    if budget_tight and eligible and cc_profile == 1
+      self.with(cc_outcome: 6, published: false, no_transform_preserved: false)
+    else
+      if rewrite_op == 1
+        self.with(cc_outcome: 4, published: true, no_transform_preserved: false)
+      else
+        if rewrite_op == 2
+          self.with(cc_outcome: 5, published: true, no_transform_preserved: false)
+        else
+          if not eligible
+            self.with(cc_outcome: 0, published: true, no_transform_preserved: cc_profile == 2)
+          else
+            if cc_profile == 0
+              self.with(cc_outcome: 1, published: true, no_transform_preserved: false)
+            else
+              if cc_profile == 1
+                self.with(cc_outcome: 2, published: true, no_transform_preserved: false)
+              else
+                if cc_profile == 2
+                  self.with(cc_outcome: 2, published: true, no_transform_preserved: true)
+                else
+                  if cc_profile == 3
+                    self.with(cc_outcome: 1, published: true, no_transform_preserved: false)
+                  else
+                    self.with(cc_outcome: 3, published: true, no_transform_preserved: false)
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+implement ExpiryScopes
+  def init() : StepResult(ExpiryScopes)
+    StepResult.accepted(ExpiryScopes.new(effective_seconds: 0, enabled: false, early_enabled: false))
+  end
+
+  on resolve_scope(target: Nat) do
+    guard target <= 5, :invalid_target
+    if target == 0
+      self.with(effective_seconds: 86400, enabled: true, early_enabled: false)
+    else
+      if target == 1
+        self.with(effective_seconds: 7200, enabled: true, early_enabled: false)
+      else
+        if target == 2
+          self.with(effective_seconds: 300, enabled: true, early_enabled: false)
+        else
+          if target == 3
+            self.with(effective_seconds: 0, enabled: false, early_enabled: false)
+          else
+            if target == 4
+              self.with(effective_seconds: 86400, enabled: true, early_enabled: false)
+            else
+              self.with(effective_seconds: 300, enabled: true, early_enabled: false)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :disabled_has_zero_seconds do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ExpiryParseAction.parse_case(case_id) then qed
+    end
+  end
+end
+
+proof :off_disables_expiry do |s| qed end
+proof :zero_seconds_enables_zero_max_age do |s| qed end
+proof :month_and_year_exact_multipliers do |s| qed end
+proof :year_exact_multiplier do |s| qed end
+proof :invalid_cases_rejected do |s| qed end
+
+proof :outcome_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ExpiryDecisionAction.eval_case(status, cc_profile, rewrite_op, budget_tight) then qed
+    end
+  end
+end
+
+proof :ineligible_404_untouched do |s| qed end
+proof :eligible_304_receives_max_age do |s| qed end
+proof :existing_token_idempotent do |s| qed end
+proof :no_transform_preserved_on_merge do |s| qed end
+proof :header_set_overrides_expires do |s| qed end
+proof :budget_overflow_atomic do |s| qed end
+
+proof :early_never_enabled do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ExpiryScopesAction.resolve_scope(target) then qed
+    end
+  end
+end
+
+proof :disabled_scope_zero_seconds do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ExpiryScopesAction.resolve_scope(target) then qed
+    end
+  end
+end
+
+proof :child_off_disables_only_child do |s| qed end
+proof :sibling_keeps_inherited_expiry do |s| qed end

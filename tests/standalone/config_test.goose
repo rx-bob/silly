@@ -6,6 +6,7 @@ import silly from "../..";
 import std;
 
 import .compression.compression_config_test;
+import .expiry.expiry_config_test;
 import .mime.mime_config_test;
 import cli.config;
 import cli.configuration.types;
@@ -18,6 +19,7 @@ fn::main() {
     check_listen_forms();
     check_proxy_protocol();
     check_compression_directives();
+    check_expiry_directives();
     check_mime_directives();
     check_unix_forms();
     check_unix_validation();
