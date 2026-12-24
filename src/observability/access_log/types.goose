@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.observability.access_log.telemetry;
+import src.policy.request_env.request_env_types;
 import src.request.headers.header_index;
 
 enum AccessLogEscape {
@@ -228,4 +229,6 @@ struct AccessLogData {
     error: const u8[:] = "",
     headers: const HeaderView[:] = EMPTY_REQUEST_HEADERS,
     telemetry: const AccessTelemetry? = null,
+    request_env: RequestEnvView = RequestEnvView {
+    },
 }

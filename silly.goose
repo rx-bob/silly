@@ -202,6 +202,7 @@ import src.runtime.worker.worker_executor;
 import src.runtime.worker.worker_message;
 import src.runtime.worker.worker_options;
 import src.server.access_log.capture;
+import src.server.access_log.env_record;
 import src.server.access_log.h2_capture;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
