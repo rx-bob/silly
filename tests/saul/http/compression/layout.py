@@ -35,8 +35,11 @@ PREFIX_PRESERVED_STRUCTS = {
 }
 
 CAPPED_DIRS = [
+    "laws/http",
+    "src/files/mime",
     "src/policy",
     "src/policy/compression",
+    "cmd/silly-server/backends",
     "cmd/silly-server/configuration",
     "cmd/silly-server/configuration/compression",
     "tests/saul/http/compression",
@@ -200,6 +203,17 @@ def check_etiquette_caps() -> None:
         lines = len((ROOT / "native/compress_codecs.c").read_text().splitlines())
         assert lines <= 400, f"native/compress_codecs.c has {lines} lines (cap 400)"
         print(f"native/compress_codecs.c: {lines} lines (<= 400)")
+
+    # Zero native C changes since base commit 837365a
+    codecs_diff = subprocess.run(
+        ["git", "diff", "837365a", "--", "native/compress_codecs.c"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert not codecs_diff, "native/compress_codecs.c must have 0 changes for compression hints"
+    print("native/compress_codecs.c diff since 837365a: 0 lines")
 
     # Per-file Goose LOC caps (<= 500 lines per new .goose file, <= 600 lines per modified .goose file)
     numstat = subprocess.run(

@@ -66,6 +66,7 @@ def check_static_allocs() -> None:
     for rel in (
         "src/policy/compression/compression_types.goose",
         "src/policy/compression/compression_negotiate.goose",
+        "src/policy/compression/compression_hints.goose",
     ):
         src = (ROOT / rel).read_text()
         assert "[>..]" not in src, f"{rel} must not contain [>..] allocations"
@@ -126,6 +127,9 @@ hosts:
     paths:
       "/":
         file.dir: {docroot}
+      "/hint-off":
+        header.set: "X-Compress-Hint: off"
+        file.dir: {docroot}
 """)
 
         proc = subprocess.Popen([str(binary), "-c", str(cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -136,11 +140,15 @@ hosts:
             p50_on_no_ae = measure_keepalive_p50(port, "/hello.txt", {"Host": "on.local"})
             p50_on_png = measure_keepalive_p50(port, "/pic.png", {"Host": "on.local", "Accept-Encoding": "gzip"})
             p50_on_tiny = measure_keepalive_p50(port, "/tiny.txt", {"Host": "on.local", "Accept-Encoding": "gzip"})
+            p50_on_hint_off = measure_keepalive_p50(
+                port, "/hint-off/hello.txt", {"Host": "on.local", "Accept-Encoding": "gzip"}
+            )
 
             for label, val in [
                 ("no-AE", p50_on_no_ae),
                 ("png+AE", p50_on_png),
                 ("tiny+AE", p50_on_tiny),
+                ("hint-off+AE", p50_on_hint_off),
             ]:
                 ratio = val / p50_off
                 print(f"keep-alive p50 ({label}): off={p50_off*1e3:.3f}ms on={val*1e3:.3f}ms ratio={ratio:.3f}x")
