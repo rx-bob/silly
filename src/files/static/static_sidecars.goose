@@ -10,12 +10,15 @@ const SIDECAR_GZIP: u8 = 1;
 const SIDECAR_ZSTD: u8 = 2;
 const SIDECAR_BROTLI: u8 = 4;
 const SIDECAR_ALL: u8 = 7;
+const SIDECAR_COMPRESSED_ONLY: u8 = 8;
+const SIDECAR_GUNZIP: u8 = 16;
 
 enum SidecarPolicy {
     Inherit,
     Off,
     On,
     GzipOnly,
+    Gunzip,
 }
 
 fn effective_sidecar_policy(policy: SidecarPolicy, legacy_gzip: bool) -> SidecarPolicy {
@@ -31,7 +34,7 @@ fn effective_sidecar_policy(policy: SidecarPolicy, legacy_gzip: bool) -> Sidecar
 
 fn sidecar_policy_mask(policy: SidecarPolicy, legacy_gzip: bool) -> u8 {
     let effective = effective_sidecar_policy(policy, legacy_gzip);
-    if effective == SidecarPolicy.On {
+    if effective == SidecarPolicy.On || effective == SidecarPolicy.Gunzip {
         return SIDECAR_ALL;
     }
     if effective == SidecarPolicy.GzipOnly {
@@ -64,6 +67,29 @@ fn select_sidecar_mask(
         mask |= SIDECAR_GZIP;
     }
     return mask;
+}
+
+fn select_sidecar_open_mask(
+    pref: EncodingPreference,
+    policy: SidecarPolicy,
+    legacy_gzip: bool,
+    overflow: bool,
+) -> u8 {
+    if overflow || !pref.valid {
+        return SIDECAR_NONE;
+    }
+    let effective = effective_sidecar_policy(policy, legacy_gzip);
+    if effective == SidecarPolicy.Off {
+        return SIDECAR_NONE;
+    }
+    let codec = select_sidecar_mask(pref, policy, legacy_gzip, overflow);
+    if effective == SidecarPolicy.Gunzip {
+        return codec | SIDECAR_COMPRESSED_ONLY | SIDECAR_GUNZIP;
+    }
+    if codec != SIDECAR_NONE {
+        return codec | SIDECAR_COMPRESSED_ONLY;
+    }
+    return SIDECAR_NONE;
 }
 
 fn sidecar_path_compressible(

@@ -159,7 +159,7 @@ fn capture_static_encoding<A>(state: StaticTransfer&, ctx: Context<A, StaticTran
     }
     let preference = parse_accept_encoding(combined, present);
     state.identity_allowed = !overflow && preference.identity > 0;
-    state.sidecar_mask = select_sidecar_mask(
+    state.sidecar_mask = select_sidecar_open_mask(
         preference,
         state.mount.sidecar_policy,
         state.mount.gzip,
