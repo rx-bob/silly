@@ -175,21 +175,53 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
     }
 }
 
-fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & , selected: RouteMatch) {
-    let entry = plan.entries[selected.route_id];
-    let env_leaf = header_rewrite_leaf(plan, entry.scope, selected.route_id,
-        route_path(plan, selected.route_id));
-    let env_view = request_env_view(plan, env_leaf);
-    let offer = ctx.informational_output;
-    if offer {
-        offer.request_env = env_view;
-        if entry.early_count > 0 {
-            offer.state.configured_start = entry.early_start;
-            offer.state.configured_count = entry.early_count;
-            offer.configured_fields = plan.early_fields;
-            offer.configured_bytes = plan.bytes;
+fn bind_matched_offer<R>(plan: RoutePlan<R>&, entry: RouteEntry<R>, selected: RouteMatch,
+    offer: InformationalOffer?) -> RequestEnvView {
+        let env_leaf = header_rewrite_leaf(plan, entry.scope, selected.route_id,
+            route_path(plan, selected.route_id));
+        let env_view = request_env_view(plan, env_leaf);
+        if offer {
+            offer.request_env = env_view;
+            if entry.early_count > 0 {
+                offer.state.configured_start = entry.early_start;
+                offer.state.configured_count = entry.early_count;
+                offer.configured_fields = plan.early_fields;
+                offer.configured_bytes = plan.bytes;
+            }
+        }
+        return env_view;
+    }
+
+fn maybe_publish_automatic_early<R, A, S>(entry: RouteEntry<R>, offer: InformationalOffer?,
+    routed: Context<A, S> & ) {
+        let pending = routed.stream_start;
+        if offer && (entry.early_count > 0 || offer.rewrite_early.commands.len > 0)
+            && !offer.state.automatic_early_attempted && pending && pending.selected && pending.defer_headers
+            && routed.response.phase == ResponsePhase.Prepared && routed.response.mode == ResponseBodyMode.Stream {
+                offer.state.automatic_early_attempted = true;
+                check_informational_eligibility(offer.state, routed.request);
+                publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS, routed.response.limits.header_count_max);
         }
     }
+
+fn matched_upstream_headers<R>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
+    selected: RouteMatch) -> HeaderRewriteProgram {
+        if plan.upstream_rewrite_selections.len == 0 {
+            return HeaderRewriteProgram {
+            };
+        }
+        let leaf = if entry.is_prefix {
+            header_rewrite_leaf(plan, entry.scope, -1, "")
+        } else {
+            header_rewrite_leaf(plan, entry.scope, selected.route_id, route_path(plan, selected.route_id))
+        };
+        return upstream_header_rewrite_program(plan, leaf);
+    }
+
+fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & , selected: RouteMatch) {
+    let entry = plan.entries[selected.route_id];
+    let offer = ctx.informational_output;
+    let env_view = bind_matched_offer(plan, entry, selected, offer);
     var fallback_state = InformationalOutput {
     };
     var fallback_offer = InformationalOffer {
@@ -238,17 +270,7 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
             ""
         },
         endpoint_cache: ctx.endpoint_cache,
-        upstream_headers: if plan.upstream_rewrite_selections.len > 0 {
-            let leaf = if entry.is_prefix {
-                header_rewrite_leaf(plan, entry.scope, -1, "")
-            } else {
-                header_rewrite_leaf(plan, entry.scope, selected.route_id, route_path(plan, selected.route_id))
-            };
-            upstream_header_rewrite_program(plan, leaf)
-        } else {
-            HeaderRewriteProgram {
-            }
-        },
+        upstream_headers: matched_upstream_headers(plan, entry, selected),
         ..
     };
     if entry.is_prefix {
@@ -256,14 +278,7 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
     } else {
         coordinate_endpoint(routed, entry.action, H, C);
     }
-    let pending = routed.stream_start;
-    if offer && (entry.early_count > 0 || offer.rewrite_early.commands.len > 0)
-        && !offer.state.automatic_early_attempted && pending && pending.selected && pending.defer_headers
-        && routed.response.phase == ResponsePhase.Prepared && routed.response.mode == ResponseBodyMode.Stream {
-            offer.state.automatic_early_attempted = true;
-            check_informational_eligibility(offer.state, routed.request);
-            publish_informational(offer, 103, EMPTY_INFORMATIONAL_VIEWS, routed.response.limits.header_count_max);
-    }
+    maybe_publish_automatic_early(entry, offer, routed);
 }
 
 fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , selected: RouteMatch) {

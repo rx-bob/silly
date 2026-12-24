@@ -40,45 +40,54 @@ fn validate_snapshot(s: ValidateState&, accepted: bool) -> u8[>..] {
     if !accepted {
         return str("{\"status\":\"rejected\",\"reason\":\"invalid\"}");
     }
-    return str(
-        "{\"status\":\"accepted\",\"state\":{\"valid\":",
-        bstr(s.valid),
-        ",\"is_empty_val\":",
-        bstr(s.is_empty_val),
-        ",\"error_code\":",
-        s.error_code,
-        "}}",
-    );
+    return str("{\"status\":\"accepted\",\"state\":{\"valid\":", bstr(s.valid),
+        ",\"is_empty_val\":", bstr(s.is_empty_val), ",\"error_code\":", s.error_code, "}}");
 }
 
 fn scope_snapshot(s: ScopeState&, accepted: bool) -> u8[>..] {
     if !accepted {
         return str("{\"status\":\"rejected\",\"reason\":\"invalid\"}");
     }
-    return str(
-        "{\"status\":\"accepted\",\"state\":{\"present\":",
-        bstr(s.present),
-        ",\"val_code\":",
-        s.val_code,
-        ",\"entry_count\":",
-        s.entry_count,
-        ",\"unique_keys\":",
-        bstr(s.unique_keys),
-        "}}",
-    );
+    return str("{\"status\":\"accepted\",\"state\":{\"present\":", bstr(s.present),
+        ",\"val_code\":", s.val_code, ",\"entry_count\":", s.entry_count,
+        ",\"unique_keys\":", bstr(s.unique_keys), "}}");
 }
 
 fn access_log_snapshot(s: AccessLogState&, accepted: bool) -> u8[>..] {
     if !accepted {
         return str("{\"status\":\"rejected\",\"reason\":\"invalid\"}");
     }
-    return str(
-        "{\"status\":\"accepted\",\"state\":{\"rendered_code\":",
-        s.rendered_code,
-        ",\"used_fallback_sentinel\":",
-        bstr(s.used_fallback_sentinel),
-        "}}",
-    );
+    return str("{\"status\":\"accepted\",\"state\":{\"rendered_code\":", s.rendered_code,
+        ",\"used_fallback_sentinel\":", bstr(s.used_fallback_sentinel), "}}");
+}
+
+fn run_validate_overflow(s: ValidateState&) -> bool {
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    for idx in 65 {
+        var name: u8[>..] = [];
+        name.append("V_");
+        name.push('0' + ((idx / 10) as u8));
+        name.push('0' + ((idx % 10) as u8));
+        router.setenv(name[..], "x");
+    }
+    router.get("/over", 1);
+    let plan = silly::prepare(router);
+    s.valid = plan.issue.error == silly::RouteError.None;
+    s.is_empty_val = false;
+    s.error_code = if s.valid {
+        0
+    } else {
+        3
+    };
+    return true;
 }
 
 fn run_validate(s: ValidateState&, case_id: i64) -> bool {
@@ -86,32 +95,7 @@ fn run_validate(s: ValidateState&, case_id: i64) -> bool {
         return false;
     }
     if case_id == 7 {
-        var entries: silly::RouteEntry<i64>[>..] = [];
-        var segments: silly::RouteSegment[>..] = [];
-        var route_bytes: u8[>..] = [];
-        var router = silly::Router<i64> {
-            entries: entries,
-            segments: segments,
-            bytes: route_bytes,
-            ..
-        };
-        for idx in 65 {
-            var name: u8[>..] = [];
-            name.append("V_");
-            name.push('0' + ((idx / 10) as u8));
-            name.push('0' + ((idx % 10) as u8));
-            router.setenv(name[..], "x");
-        }
-        router.get("/over", 1);
-        let plan = silly::prepare(router);
-        s.valid = plan.issue.error == silly::RouteError.None;
-        s.is_empty_val = false;
-        s.error_code = if s.valid {
-            0
-        } else {
-            3
-        };
-        return true;
+        return run_validate_overflow(s);
     }
     var name_buf: u8[>..] = [];
     var val_buf: u8[>..] = [];
@@ -189,129 +173,32 @@ fn prefix_handler(ctx: silly::Context<i64, silly::NoStream> & , action: i64) {
 }
 
 fn encode_val(v: const u8[:]) -> i64 {
-    if v == "g1" {
-        return 1;
-    }
-    if v == "h2" {
-        return 2;
-    }
-    if v == "r3" {
-        return 3;
-    }
-    if v == "s4" {
-        return 4;
-    }
-    if v == "" {
-        return 5;
-    }
-    if v == "p6" {
-        return 6;
-    }
-    return 0;
+    return if v == "g1" {
+        1
+    } else if v == "h2" {
+        2
+    } else if v == "r3" {
+        3
+    } else if v == "s4" {
+        4
+    } else if v == "" {
+        5
+    } else if v == "p6" {
+        6
+    } else {
+        0
+    };
 }
 
-fn run_scope(s: ScopeState&, target_id: i64) -> bool {
-    if target_id < 0 || target_id > 8 {
-        return false;
-    }
-    if target_id == 5 {
-        var cfg = standalone::Config {
-        };
-        let yaml = "listen: 8080\nhosts:\n  localhost:\n    paths:\n      /:\n        file.dir: public\n        setenv:\n          SAME: s4\n        unsetenv: SAME\n";
-        let res = standalone::parse_config("site.conf", yaml, cfg);
-        assert(res.ok);
-        var entries: silly::RouteEntry<i64>[>..] = [];
-        var segments: silly::RouteSegment[>..] = [];
-        var route_bytes: u8[>..] = [];
-        var router = silly::Router<i64> {
-            entries: entries,
-            segments: segments,
-            bytes: route_bytes,
-            ..
-        };
-        let p = cfg.paths[0];
-        if ACTIVE_FAULT == 5 {
-            router.setenv("SAME", "s4");
-            router.unsetenv("SAME");
-        } else {
-            for i in p.env_count {
-                let rule = cfg.env_rules[p.env_start + i];
-                let name = cfg.env_bytes[rule.name_start..rule.name_start + rule.name_bytes];
-                if rule.unset {
-                    router.unsetenv(name);
-                } else {
-                    let val = cfg.env_bytes[rule.value_start..rule.value_start + rule.value_bytes];
-                    router.setenv(name, val);
-                }
-            }
-        }
-        router.get("/", 1);
-        let plan = silly::prepare(router);
-        assert(plan.issue.error == silly::RouteError.None);
-        let leaf = silly::header_rewrite_leaf(plan, 0, 0, "/");
-        let view = silly::request_env_view(plan, leaf);
-        let got = silly::request_env_get(view, "SAME");
-        s.present = got.present;
-        s.val_code = if got.present {
-            encode_val(got.value)
-        } else {
-            0
-        };
-        s.entry_count = silly::request_env_count(view);
-        s.unique_keys = check_unique(view);
-        return true;
-    }
-    if target_id == 8 {
-        var entries: silly::RouteEntry<i64>[>..] = [];
-        var segments: silly::RouteSegment[>..] = [];
-        var route_bytes: u8[>..] = [];
-        var router = silly::Router<i64> {
-            entries: entries,
-            segments: segments,
-            bytes: route_bytes,
-            ..
-        };
-        router.scope("/chain") {
-            c => {
-                c.setenv("STAGE", "p6");
-                let acts: i64[2] = [10, 11];
-                c.prefix("", acts[..]);
-            }
-        };
-        let plan = silly::prepare(router);
-        assert(plan.issue.error == silly::RouteError.None);
-        var fields: silly::HeaderField[>..] = [];
-        var headers: u8[>..] = [];
-        var output: u8[>..] = [];
-        var response = silly::Response {
-            limits: silly::Limits {
-            },
-            header_fields: fields,
-            header_bytes: headers,
-            output: output,
-        };
-        var app: i64 = 0;
-        let req = silly::Request {
-            method: "GET",
-            target: "/chain/x",
-            ..
-        };
-        var ctx = silly::Context<i64, silly::NoStream> {
-            request: req,
-            response: response,
-            app: app,
-        };
-        silly::dispatch_route(plan, ctx, prefix_handler);
-        s.present = output.len > 0;
-        s.val_code = if s.present {
-            encode_val(output[..])
-        } else {
-            0
-        };
-        s.entry_count = 1;
-        s.unique_keys = true;
-        return true;
-    }
+fn run_scope_yaml(s: ScopeState&) -> bool {
+    var cfg = standalone::Config {
+    };
+    let yaml = str(
+        "listen: 8080\nhosts:\n  localhost:\n    paths:\n      /:\n",
+        "        file.dir: public\n        setenv:\n          SAME: s4\n        unsetenv: SAME\n",
+    );
+    let res = standalone::parse_config("site.conf", yaml, cfg);
+    assert(res.ok);
     var entries: silly::RouteEntry<i64>[>..] = [];
     var segments: silly::RouteSegment[>..] = [];
     var route_bytes: u8[>..] = [];
@@ -321,6 +208,92 @@ fn run_scope(s: ScopeState&, target_id: i64) -> bool {
         bytes: route_bytes,
         ..
     };
+    let p = cfg.paths[0];
+    if ACTIVE_FAULT == 5 {
+        router.setenv("SAME", "s4");
+        router.unsetenv("SAME");
+    } else {
+        for i in p.env_count {
+            let rule = cfg.env_rules[p.env_start + i];
+            let name = cfg.env_bytes[rule.name_start..rule.name_start + rule.name_bytes];
+            if rule.unset {
+                router.unsetenv(name);
+            } else {
+                let val = cfg.env_bytes[rule.value_start..rule.value_start + rule.value_bytes];
+                router.setenv(name, val);
+            }
+        }
+    }
+    router.get("/", 1);
+    let plan = silly::prepare(router);
+    assert(plan.issue.error == silly::RouteError.None);
+    let leaf = silly::header_rewrite_leaf(plan, 0, 0, "/");
+    let view = silly::request_env_view(plan, leaf);
+    let got = silly::request_env_get(view, "SAME");
+    s.present = got.present;
+    s.val_code = if got.present {
+        encode_val(got.value)
+    } else {
+        0
+    };
+    s.entry_count = silly::request_env_count(view);
+    s.unique_keys = check_unique(view);
+    return true;
+}
+
+fn run_scope_prefix(s: ScopeState&) -> bool {
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    router.scope("/chain") {
+        c => {
+            c.setenv("STAGE", "p6");
+            let acts: i64[2] = [10, 11];
+            c.prefix("", acts[..]);
+        }
+    };
+    let plan = silly::prepare(router);
+    assert(plan.issue.error == silly::RouteError.None);
+    var fields: silly::HeaderField[>..] = [];
+    var headers: u8[>..] = [];
+    var output: u8[>..] = [];
+    var response = silly::Response {
+        limits: silly::Limits {
+        },
+        header_fields: fields,
+        header_bytes: headers,
+        output: output,
+    };
+    var app: i64 = 0;
+    let req = silly::Request {
+        method: "GET",
+        target: "/chain/x",
+        ..
+    };
+    var ctx = silly::Context<i64, silly::NoStream> {
+        request: req,
+        response: response,
+        app: app,
+    };
+    silly::dispatch_route(plan, ctx, prefix_handler);
+    s.present = output.len > 0;
+    s.val_code = if s.present {
+        encode_val(output[..])
+    } else {
+        0
+    };
+    s.entry_count = 1;
+    s.unique_keys = true;
+    return true;
+}
+
+fn register_scope_tree(router: silly::Router<i64>&) {
     router.setenv("GLOBAL_K", "g1");
     router.setenv("CaseKey", "g1");
     router.setenv("EMPTY", "");
@@ -348,6 +321,28 @@ fn run_scope(s: ScopeState&, target_id: i64) -> bool {
             };
         }
     };
+}
+
+fn run_scope(s: ScopeState&, target_id: i64) -> bool {
+    if target_id < 0 || target_id > 8 {
+        return false;
+    }
+    if target_id == 5 {
+        return run_scope_yaml(s);
+    }
+    if target_id == 8 {
+        return run_scope_prefix(s);
+    }
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    register_scope_tree(router);
     let plan = silly::prepare(router);
     assert(plan.issue.error == silly::RouteError.None);
     var leaf: i64 = 0;

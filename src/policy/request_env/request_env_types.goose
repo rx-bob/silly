@@ -99,7 +99,8 @@ fn request_env_count(view: RequestEnvView) -> i64 {
 }
 
 fn request_env_at(view: RequestEnvView, index: i64) -> RequestEnvEntry {
-    assert(index >= 0 && index < view.commands.len);
+    assert(index >= 0);
+    assert(index < view.commands.len);
     return request_env_entry_from(view.bytes, view.commands[index]);
 }
 

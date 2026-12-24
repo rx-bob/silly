@@ -225,6 +225,12 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         return true;
     }
 
+fn read_host_rules(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
+    return read_header_rules(doc, id, config, result)
+        && read_access_log_rules(doc, id, config, result)
+        && read_env_rules(doc, id, config, result);
+}
+
 fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
         var settings = Settings {
@@ -257,13 +263,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             expiry_mark: host_expiry.mark,
             env_start: config.env_rules.len,
         };
-        if !read_header_rules(doc, id, config, result) {
-            return false;
-        }
-        if !read_access_log_rules(doc, id, config, result) {
-            return false;
-        }
-        if !read_env_rules(doc, id, config, result) {
+        if !read_host_rules(doc, id, config, result) {
             return false;
         }
         let listen = member(doc, id, "listen");
@@ -308,6 +308,26 @@ fn compile_config(doc: YamlDocument&, config: Config&) -> ConfigResult {
         clear_config(config);
     }
     return result;
+}
+
+fn clear_config_process(config: Config&) {
+    config.error_log.clear();
+    config.pid_path.clear();
+    config.pid_mark = ConfigMark {
+    };
+    config.crash_path.clear();
+    config.crash_mark = ConfigMark {
+    };
+    config.crash_wait = false;
+    config.crash_wait_mark = ConfigMark {
+    };
+    config.user_name.clear();
+    config.user_mark = ConfigMark {
+    };
+    config.capabilities_explicit = false;
+    config.retain_bind_service = false;
+    config.capabilities_mark = ConfigMark {
+    };
 }
 
 fn clear_config(config: Config&) {
@@ -360,23 +380,7 @@ fn clear_config(config: Config&) {
     };
     config.tls_chain_path.clear();
     config.tls_key_path.clear();
-    config.error_log.clear();
-    config.pid_path.clear();
-    config.pid_mark = ConfigMark {
-    };
-    config.crash_path.clear();
-    config.crash_mark = ConfigMark {
-    };
-    config.crash_wait = false;
-    config.crash_wait_mark = ConfigMark {
-    };
-    config.user_name.clear();
-    config.user_mark = ConfigMark {
-    };
-    config.capabilities_explicit = false;
-    config.retain_bind_service = false;
-    config.capabilities_mark = ConfigMark {
-    };
+    clear_config_process(config);
     clear_expiry_config(config);
     clear_env_config(config);
     clear_response_identity_config(config);

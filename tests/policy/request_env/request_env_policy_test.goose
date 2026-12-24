@@ -60,16 +60,7 @@ fn check_validation() {
     assert(!silly::valid_request_env_value(long_val[..]));
 }
 
-fn check_scoping_and_sharing() {
-    var entries: silly::RouteEntry<i64>[>..] = [];
-    var segments: silly::RouteSegment[>..] = [];
-    var route_bytes: u8[>..] = [];
-    var router = silly::Router<i64> {
-        entries: entries,
-        segments: segments,
-        bytes: route_bytes,
-        ..
-    };
+fn register_scoping_routes(router: silly::Router<i64>&) {
     router.setenv("GLOBAL_KEY", "g1");
     router.setenv("SHARED", "from_global");
     router.setenv("EMPTY_VAR", "");
@@ -114,6 +105,19 @@ fn check_scoping_and_sharing() {
             };
         }
     };
+}
+
+fn check_scoping_and_sharing() {
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var route_bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: route_bytes,
+        ..
+    };
+    register_scoping_routes(router);
 
     let plan = silly::prepare(router);
     assert(plan.issue.error == silly::RouteError.None);

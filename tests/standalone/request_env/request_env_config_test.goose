@@ -24,7 +24,10 @@ fn check_request_env_directives() {
 
     var empty_cfg = standalone::Config {
     };
-    let empty_yaml = "listen: 8080\nsetenv: {}\nunsetenv: []\nhosts:\n  localhost:\n    paths:\n      /: {file.dir: public}\n";
+    let empty_yaml = str(
+        "listen: 8080\nsetenv: {}\nunsetenv: []\nhosts:\n",
+        "  localhost:\n    paths:\n      /: {file.dir: public}\n",
+    );
     assert(standalone::parse_config("site.conf", empty_yaml, empty_cfg).ok);
     assert(empty_cfg.global_env_count == 0);
 
@@ -34,12 +37,24 @@ fn check_request_env_directives() {
         "listen: 8080\nunsetenv: {A: B}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
         "listen: 8080\nsetenv: {1BAD: ok}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
         "listen: 8080\nsetenv: {'A=B': ok}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
-        "{\"listen\":8080,\"setenv\":{\"GOOD\":123},\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        str(
+        "{\"listen\":8080,\"setenv\":{\"GOOD\":123},",
+        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        ),
         "listen: 8080\nsetenv: {GOOD: [1]}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
-        "{\"listen\":8080,\"unsetenv\":123,\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        str(
+        "{\"listen\":8080,\"unsetenv\":123,",
+        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        ),
         "listen: 8080\nunsetenv: [1BAD]\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
-        "{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\nval\"},\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
-        "{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\u0000val\"},\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        str(
+        "{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\nval\"},",
+        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        ),
+        str(
+        "{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\u0000val\"},",
+        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
+        ),
     ];
     for input in invalid {
         var bad = standalone::Config {

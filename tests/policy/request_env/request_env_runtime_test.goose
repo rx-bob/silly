@@ -8,9 +8,12 @@ fn env_handler(ctx: silly::Context<i64, silly::NoStream> & , action: i64) {
         let g = ctx.env("GLOBAL_ENV");
         let h = ctx.env("HOST_ENV");
         let p = ctx.env("PATH_ENV");
-        assert(g.present && g.value == "gval");
-        assert(h.present && h.value == "hval");
-        assert(p.present && p.value == "pval");
+        assert(g.present);
+        assert(g.value == "gval");
+        assert(h.present);
+        assert(h.value == "hval");
+        assert(p.present);
+        assert(p.value == "pval");
         assert(!ctx.env("MISSING").present);
         assert(!silly::informational_enabled(ctx));
         assert(silly::request_env_count(ctx.request_env()) == 3);
@@ -19,19 +22,22 @@ fn env_handler(ctx: silly::Context<i64, silly::NoStream> & , action: i64) {
     }
     if action == 10 {
         let stage = ctx.env("STAGE");
-        assert(stage.present && stage.value == "chain_env");
+        assert(stage.present);
+        assert(stage.value == "chain_env");
         ctx.decline();
         return;
     }
     if action == 11 {
         let stage = ctx.env("STAGE");
-        assert(stage.present && stage.value == "chain_env");
+        assert(stage.present);
+        assert(stage.value == "chain_env");
         ctx.respond_text(200, stage.value);
         return;
     }
     if action == 20 {
         let stage = ctx.env("STAGE");
-        assert(stage.present && stage.value == "sibling_env");
+        assert(stage.present);
+        assert(stage.value == "sibling_env");
         ctx.respond_text(200, stage.value);
         return;
     }
