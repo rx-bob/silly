@@ -127,9 +127,9 @@ fn read_send_compressed_directives(doc: YamlDocument&, id: i64, settings: Settin
             if k == "file.send-compressed" || k == "file.send-gzip" {
                 let is_gzip = k == "file.send-gzip";
                 let err_msg = if is_gzip {
-                    "file.send-gzip requires ON or OFF"
+                    "file.send-gzip requires ON, OFF or gunzip"
                 } else {
-                    "file.send-compressed requires ON or OFF"
+                    "file.send-compressed requires ON, OFF or gunzip"
                 };
                 if !is_scalar(doc, item.value) {
                     return compile_error(result, doc, item.value, err_msg);
@@ -137,11 +137,13 @@ fn read_send_compressed_directives(doc: YamlDocument&, id: i64, settings: Settin
                 let value = yaml_text(doc, item.value);
                 if silly::header_name_equal(value, "ON") {
                     settings.send_compressed = true;
+                    settings.send_compressed_policy = silly::SidecarPolicy.On;
                 } else if silly::header_name_equal(value, "OFF") {
                     settings.send_compressed = false;
-                } else if !is_gzip && silly::header_name_equal(value, "gunzip") {
-                    return compile_error(result, doc, item.value,
-                        "file.send-compressed gunzip mode is not supported yet; requires ON or OFF");
+                    settings.send_compressed_policy = silly::SidecarPolicy.Off;
+                } else if silly::header_name_equal(value, "gunzip") {
+                    settings.send_compressed = true;
+                    settings.send_compressed_policy = silly::SidecarPolicy.Gunzip;
                 } else {
                     return compile_error(result, doc, item.value, err_msg);
                 }

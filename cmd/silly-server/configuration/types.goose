@@ -283,6 +283,7 @@ struct ActionConfig {
     mime_map_id: i64 = -1,
     index_list_id: i64 = -1,
     send_compressed: bool = true,
+    send_compressed_policy: silly::SidecarPolicy = silly::SidecarPolicy.On,
 }
 
 root struct Settings {
@@ -321,4 +322,5 @@ root struct Settings {
     send_compressed: bool = true,
     compression: silly::CompressionOptions = silly::CompressionOptions {
     },
+    send_compressed_policy: silly::SidecarPolicy = silly::SidecarPolicy.On,
 }

@@ -153,6 +153,7 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
         out.index_list = silly::index_list_clone(parent.index_list);
     }
     out.send_compressed = parent.send_compressed;
+    out.send_compressed_policy = parent.send_compressed_policy;
     out.compression = parent.compression;
 }
 
