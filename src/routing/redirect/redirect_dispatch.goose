@@ -193,8 +193,12 @@ fn trigger_internal_redirect<A, S>(ctx: Context<A, S> & , target: const u8[:], s
     if !valid_redirect_status(status) || target.len == 0 || target.len > REDIRECT_TARGET_BYTES_MAX {
         return false;
     }
-    let slot = ctx.informational.redirect_slot;
-    if slot == null {
+    let offer = ctx.informational_output;
+    if !offer {
+        return false;
+    }
+    let slot = offer.redirect_slot;
+    if !slot {
         return false;
     }
     let copied = redirect_copy_slice(slot.target_buf, target);
