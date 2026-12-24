@@ -56,7 +56,7 @@ fn driver_redirects_enabled<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
 }
 
 fn driver_redirects_enabled<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
-    return plan_redirects_enabled(driver.plan);
+    return plan_redirects_enabled(driver.lifecycle.plan);
 }
 
 fn driver_max_reprocesses(driver: NoState&) -> i64 {
@@ -76,7 +76,7 @@ fn driver_max_reprocesses<R, A>(driver: LifecycleDriver<R, A> & ) -> i64 {
 }
 
 fn driver_max_reprocesses<R, A, S>(driver: StreamDriver<R, A, S> & ) -> i64 {
-    return plan_max_reprocesses(driver.plan);
+    return plan_max_reprocesses(driver.lifecycle.plan);
 }
 
 fn driver_resolve_redirect(driver: NoState&, input: RedirectChainInput, out: RedirectResolved&) {
@@ -99,7 +99,7 @@ fn driver_resolve_redirect<R, A>(driver: LifecycleDriver<R, A> & , input: Redire
 
 fn driver_resolve_redirect<R, A, S>(driver: StreamDriver<R, A, S> & , input: RedirectChainInput,
     out: RedirectResolved&) {
-        resolve_redirect_chain(driver.plan, input, out);
+        resolve_redirect_chain(driver.lifecycle.plan, input, out);
     }
 
 fn apply_resolved_head(parsed: ParsedHead, resolved: RedirectResolved&) -> ParsedHead {

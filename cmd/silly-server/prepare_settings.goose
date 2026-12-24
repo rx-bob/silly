@@ -76,3 +76,22 @@ fn sidecar_policy_for(enabled: bool) -> silly::SidecarPolicy {
     }
     return silly::SidecarPolicy.Off;
 }
+
+fn prepare_ticket_file(prepared: PreparedSite&, config: Config&) -> PrepareResult {
+    if !prepared.ticket_enabled || !config.tickets.store_file || prepared.ticket_inherited {
+        return PrepareResult {
+            ok: true
+        };
+    }
+    if !prepared.ticket_test {
+        return prepare_failure_at(config, config.tickets.file_mark, "file ticket-store requires managed mode");
+    }
+    let stage = load_ticket_file(config.tickets.file_path, prepared.tickets.service_uid);
+    if stage == 0 {
+        return prepare_failure_at(config, config.tickets.file_mark, "invalid or unavailable private ticket-file");
+    }
+    silly_tls::silly_tls_ticket_file_set_free(stage);
+    return PrepareResult {
+        ok: true
+    };
+}

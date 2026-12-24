@@ -15,7 +15,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES_A: DirectiveEntry[55] = [
+const DIRECTIVES_A: DirectiveEntry[56] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -273,6 +273,11 @@ const DIRECTIVES_A: DirectiveEntry[55] = [
     },
     DirectiveEntry {
         name: "max-quic-connections",
+        scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "max-reprocesses",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
     },

@@ -212,7 +212,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     inherited: i64 = 0) -> PrepareResult {
         let unix = config.listen_kind == ListenKind.Unix;
         let listeners = listener_budget(unix, config.has_address, config.address);
-        let roots = config.actions.len - config.proxy_actions - config.status_actions;
+        let roots = config.actions.len - config.proxy_actions - config.status_actions - config.redirect_actions;
         let site_opts = static_site_options(prepared, config);
         let proc_count = process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
@@ -261,8 +261,9 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
         prepared.backend_bytes.append(config.backend_bytes);
     }
     for action in config.actions {
-        if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus {
-            continue;
+        if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus
+            || action.kind == ActionKind.Redirect {
+                continue;
         }
         let opened = silly::open_file_root(action.root_path);
         if !opened.ok {
@@ -478,23 +479,4 @@ fn close_prepared_site(site: PreparedSite&) -> bool {
     }
     site.owns_roots = false;
     return success;
-}
-
-fn prepare_ticket_file(prepared: PreparedSite&, config: Config&) -> PrepareResult {
-    if !prepared.ticket_enabled || !config.tickets.store_file || prepared.ticket_inherited {
-        return PrepareResult {
-            ok: true
-        };
-    }
-    if !prepared.ticket_test {
-        return prepare_failure_at(config, config.tickets.file_mark, "file ticket-store requires managed mode");
-    }
-    let stage = load_ticket_file(config.tickets.file_path, prepared.tickets.service_uid);
-    if stage == 0 {
-        return prepare_failure_at(config, config.tickets.file_mark, "invalid or unavailable private ticket-file");
-    }
-    silly_tls::silly_tls_ticket_file_set_free(stage);
-    return PrepareResult {
-        ok: true
-    };
 }
