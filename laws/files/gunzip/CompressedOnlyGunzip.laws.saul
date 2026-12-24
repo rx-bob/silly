@@ -1,0 +1,106 @@
+# CompressedOnlyGunzip formal state machine:
+# Policies (g_policy, c_policy, s_policy): 0 = Off, 1 = On, 2 = Gunzip
+# fs_orig: 0 = Missing(ENOENT), 1 = Regular, 2 = NonEnoentError(ELOOP/EACCES)
+# fs_br, fs_zst: 0 = Missing, 1 = Regular, 2 = SymlinkOrDir
+# fs_gz: 0 = Missing, 1 = RegularValid, 2 = SymlinkOrDir, 3 = RegularCorruptOrBomb
+# last_mode: 0 = Error/404/406, 1 = Original, 2 = DirectSidecar, 3 = Gunzip
+# last_encoding: 0 = Identity, 1 = Gzip, 2 = Zstd, 3 = Brotli
+machine CompressedOnlyGunzip
+  field g_policy: Nat
+  field c_policy: Nat
+  field s_policy: Nat
+  field mime_compressible: Bool
+
+  field fs_orig: Nat
+  field fs_br: Nat
+  field fs_zst: Nat
+  field fs_gz: Nat
+
+  field last_status: Nat
+  field last_mode: Nat
+  field last_encoding: Nat
+  field last_inflated: Bool
+  field last_has_cl: Bool
+  field last_accept_ranges_none: Bool
+  field last_vary: Bool
+  field active_slots: Nat
+
+  init()
+  action set_global_policy(policy: Nat)
+  action set_child_policy(policy: Nat)
+  action set_mime_compressible(compressible: Bool)
+  action set_files(orig: Nat, br: Nat, zst: Nat, gz: Nat)
+  action request_child(is_head: Bool, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool, inm_match: Bool, is_range: Bool)
+  action request_sibling(ae_br: Bool, ae_zstd: Bool, ae_gz: Bool)
+
+  invariant :state_bounded do |s: CompressedOnlyGunzip|
+    s.g_policy == 0 or s.g_policy == 1 or s.g_policy == 2
+  end
+
+  invariant :zero_leaked_slots do |s: CompressedOnlyGunzip|
+    s.active_slots == 0
+  end
+
+  law :off_never_serves_compressed_only do |s: CompressedOnlyGunzip, is_head: Bool, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool|
+    case s.request_child(is_head, ae_br, ae_zstd, ae_gz, ae_identity, false, false)
+    when StepResult.accepted(n) then s.c_policy != 0 or s.fs_orig != 0 or (n.last_status == 404 and n.last_mode == 0 and not n.last_inflated)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_enoent_orig_never_falls_back do |s: CompressedOnlyGunzip, is_head: Bool, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool|
+    case s.request_child(is_head, ae_br, ae_zstd, ae_gz, ae_identity, false, false)
+    when StepResult.accepted(n) then s.fs_orig != 2 or (n.last_status == 403 and n.last_mode == 0 and not n.last_inflated)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :on_mode_never_inflates do |s: CompressedOnlyGunzip, is_head: Bool, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool, inm_match: Bool, is_range: Bool|
+    case s.request_child(is_head, ae_br, ae_zstd, ae_gz, ae_identity, inm_match, is_range)
+    when StepResult.accepted(n) then s.c_policy != 1 or (n.last_mode != 3 and not n.last_inflated)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :gunzip_prefers_direct_variant_over_inflate do |s: CompressedOnlyGunzip, is_head: Bool, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool|
+    case s.request_child(is_head, ae_br, ae_zstd, ae_gz, true, false, false)
+    when StepResult.accepted(n) then (s.c_policy != 2 or s.fs_orig != 0 or not s.mime_compressible) or not ((ae_br and s.fs_br == 1) or (ae_zstd and s.fs_zst == 1) or (ae_gz and (s.fs_gz == 1 or s.fs_gz == 3))) or (n.last_mode == 2 and not n.last_inflated and n.last_has_cl)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :gunzip_only_inflates_regular_gz_when_orig_absent do |s: CompressedOnlyGunzip, is_head: Bool, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, ae_identity: Bool, inm_match: Bool, is_range: Bool|
+    case s.request_child(is_head, ae_br, ae_zstd, ae_gz, ae_identity, inm_match, is_range)
+    when StepResult.accepted(n) then (n.last_mode != 3) or (s.c_policy == 2 and s.fs_orig == 0 and s.mime_compressible and (s.fs_gz == 1 or s.fs_gz == 3) and ae_identity and not n.last_has_cl and n.last_encoding == 0 and n.last_vary)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :head_and_304_zero_inflation_and_headers do |s: CompressedOnlyGunzip, is_head: Bool, ae_br: Bool, ae_zstd: Bool, ae_gz: Bool, inm_match: Bool|
+    case s.request_child(is_head, ae_br, ae_zstd, ae_gz, true, inm_match, false)
+    when StepResult.accepted(n) then (not is_head and not inm_match) or (not n.last_inflated and n.active_slots == 0)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :gunzip_ignores_range do |s: CompressedOnlyGunzip|
+    case s.request_child(false, false, false, false, true, false, true)
+    when StepResult.accepted(n) then n.last_mode != 3 or (n.last_status != 206 and not n.last_has_cl and n.last_accept_ranges_none)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :corrupt_or_bomb_gz_aborts_cleanly_zero_leaks do |s: CompressedOnlyGunzip|
+    case s.request_child(false, false, false, false, true, false, false)
+    when StepResult.accepted(n) then (s.c_policy != 2 or s.fs_orig != 0 or not s.mime_compressible or s.fs_gz != 3) or (n.last_status == 500 and n.active_slots == 0)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :child_override_isolates_sibling_and_global do |s: CompressedOnlyGunzip, policy: Nat|
+    case s.set_child_policy(policy)
+    when StepResult.accepted(n) then n.g_policy == s.g_policy and n.s_policy == s.s_policy and n.c_policy == policy
+    when StepResult.rejected(_) then policy > 2
+    end
+  end
+end
