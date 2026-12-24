@@ -5,10 +5,22 @@ import cli.config;
 import cli.configuration.types;
 import cli.directives;
 
+fn assert_invalid_env_config(input: const u8[:]) {
+    var bad = standalone::Config {
+    };
+    let r = standalone::parse_config("site.conf", input, bad);
+    assert(!r.ok);
+}
+
 fn check_request_env_directives() {
     var cfg = standalone::Config {
     };
-    let yaml = "listen: 8080\nsetenv:\n  GLOBAL_A: g1\n  EMPTY_V: ''\nunsetenv:\n  - OLD_V\nhosts:\n  localhost:\n    setenv:\n      HOST_B: h1\n    unsetenv: GLOBAL_A\n    paths:\n      /:\n        file.dir: public\n        setenv:\n          SAME: from_set\n        unsetenv: SAME\n";
+    let yaml = str(
+        "listen: 8080\nsetenv:\n  GLOBAL_A: g1\n  EMPTY_V: ''\nunsetenv:\n  - OLD_V\n",
+        "hosts:\n  localhost:\n    setenv:\n      HOST_B: h1\n    unsetenv: GLOBAL_A\n",
+        "    paths:\n      /:\n        file.dir: public\n        setenv:\n",
+        "          SAME: from_set\n        unsetenv: SAME\n",
+    );
     let res = standalone::parse_config("site.conf", yaml, cfg);
     assert(res.ok);
     assert(cfg.global_env_count == 3);
@@ -31,35 +43,34 @@ fn check_request_env_directives() {
     assert(standalone::parse_config("site.conf", empty_yaml, empty_cfg).ok);
     assert(empty_cfg.global_env_count == 0);
 
-    let invalid = [
+    let host_tail = "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}";
+    assert_invalid_env_config(
         "listen: 8080\nsetenv: scalar\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+    );
+    assert_invalid_env_config(
         "listen: 8080\nsetenv: [a]\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+    );
+    assert_invalid_env_config(
         "listen: 8080\nunsetenv: {A: B}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+    );
+    assert_invalid_env_config(
         "listen: 8080\nsetenv: {1BAD: ok}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
+    );
+    assert_invalid_env_config(
         "listen: 8080\nsetenv: {'A=B': ok}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
-        str(
-        "{\"listen\":8080,\"setenv\":{\"GOOD\":123},",
-        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
-        ),
+    );
+    assert_invalid_env_config(str("{\"listen\":8080,\"setenv\":{\"GOOD\":123},", host_tail));
+    assert_invalid_env_config(
         "listen: 8080\nsetenv: {GOOD: [1]}\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
-        str(
-        "{\"listen\":8080,\"unsetenv\":123,",
-        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
-        ),
+    );
+    assert_invalid_env_config(str("{\"listen\":8080,\"unsetenv\":123,", host_tail));
+    assert_invalid_env_config(
         "listen: 8080\nunsetenv: [1BAD]\nhosts: {localhost: {paths: {/: {file.dir: public}}}}",
-        str(
-        "{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\nval\"},",
-        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
-        ),
-        str(
-        "{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\u0000val\"},",
-        "\"hosts\":{\"localhost\":{\"paths\":{\"/\":{\"file.dir\":\"public\"}}}}}",
-        ),
-    ];
-    for input in invalid {
-        var bad = standalone::Config {
-        };
-        let r = standalone::parse_config("site.conf", input, bad);
-        assert(!r.ok);
-    }
+    );
+    assert_invalid_env_config(
+        str("{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\nval\"},", host_tail),
+    );
+    assert_invalid_env_config(
+        str("{\"listen\":8080,\"setenv\":{\"GOOD\":\"bad\\u0000val\"},", host_tail),
+    );
 }
