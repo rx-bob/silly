@@ -1,6 +1,8 @@
 namespace silly;
 
 import src.policy.header_rewrite.header_rewrite;
+import src.routing.redirect.redirect_register;
+import src.routing.redirect.redirect_types;
 import src.routing.types.access_log_plan;
 import src.routing.types.route_prefix;
 import src.routing.types.route_types;
@@ -79,12 +81,7 @@ fn build_host_listeners<R>(router: Router<R>&) -> ListenerHostIndex[HOST_LISTENE
     return listeners;
 }
 
-fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
-    if !valid_route_limits(router.limits) {
-        route_fail(router, RouteError.InvalidLimits);
-    }
-    router.prepared = true;
-    host_scope_root(router);
+fn prepare_prefix_scopes<R>(router: Router<R>&) {
     sort_prefix_index(router.entries, router.prefix_index);
     for scope in router.host_scopes.len {
         router.host_scopes[scope].prefix_start = 0;
@@ -97,10 +94,20 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
         }
         router.host_scopes[scope].prefix_count += 1;
     }
+}
+
+fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
+    if !valid_route_limits(router.limits) {
+        route_fail(router, RouteError.InvalidLimits);
+    }
+    router.prepared = true;
+    host_scope_root(router);
+    prepare_prefix_scopes(router);
     prepare_header_rewrites(router);
     prepare_upstream_header_rewrites(router);
     let access = prepare_access_logs(router);
     sort_host_bindings(router);
+    let redirects_enabled = validate_redirect_entries(router);
     let host_listeners = build_host_listeners(router);
     var enabled = false;
     var compression_enabled = false;
@@ -118,6 +125,9 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     }
     if compression_enabled {
         plan_status_modules |= ROUTE_COMPRESSION_ENABLED_BIT;
+    }
+    if redirects_enabled {
+        plan_status_modules |= ROUTE_REDIRECT_ENABLED_BIT;
     }
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
