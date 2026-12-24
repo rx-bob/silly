@@ -34,7 +34,7 @@ const DIRECTIVES: DirectiveEntry[94] = [
     DirectiveEntry {
         name: "compress",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
-        shapes: [YamlKind.Scalar, YamlKind.Mapping]
+        shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
     },
     DirectiveEntry {
         name: "compress-minimum-size",
