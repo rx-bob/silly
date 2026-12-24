@@ -202,13 +202,11 @@ fn trace_eval_cases(replay: i64, s: compress_subject::CompressSubject&) {
 }
 
 fn trace_hint_and_metadata_cases(replay: i64, s: compress_subject::CompressSubject&) {
-    // H1. X-Compress-Hint: off blocks compressible MIME (active route strips hint)
     step_ctx(replay, "hint off ctx", s, compress_subject::ResponseContext {
     });
     step_hint(replay, "hint off", s, 1, false, false);
     step_eval(replay, "eval hint off", s, 1000, 1000, 1000);
 
-    // H2. X-Compress-Hint: on forces compression on non-compressible MIME
     step_ctx(replay, "hint on non-comp ctx", s, compress_subject::ResponseContext {
         mime_compressible: false,
         ..
@@ -216,19 +214,15 @@ fn trace_hint_and_metadata_cases(replay: i64, s: compress_subject::CompressSubje
     step_hint(replay, "hint on", s, 2, false, false);
     step_eval(replay, "eval hint on non-comp", s, 1000, 1000, 1000);
 
-    // H3. X-Compress-Hint: gzip overrides br > zstd > gzip
     step_hint(replay, "hint gzip", s, 3, false, false);
     step_eval(replay, "eval hint gzip", s, 1000, 1000, 1000);
 
-    // H4. X-Compress-Hint: br rejected when client only accepts gzip
     step_hint(replay, "hint br", s, 4, false, false);
     step_eval(replay, "eval hint br no ae", s, 0, 0, 1000);
 
-    // H5. X-Compress-Hint: zstd + weak ETag preserved + Vary deduped
     step_hint(replay, "hint zstd weak vary", s, 5, true, true);
     step_eval(replay, "eval hint zstd weak vary", s, 1000, 1000, 1000);
 
-    // H6. compress: OFF leaves hint untouched (zero-scan)
     step_child_policy(replay, "child off", s, compress_subject::PolicyState {
         br: false,
         zstd: false,
@@ -238,7 +232,6 @@ fn trace_hint_and_metadata_cases(replay: i64, s: compress_subject::CompressSubje
     step_hint(replay, "hint on disabled", s, 2, false, false);
     step_eval(replay, "eval disabled zero scan", s, 1000, 1000, 1000);
 
-    // Reset hint/metadata to default for downstream traces
     step_hint(replay, "reset hint", s, 0, false, false);
 }
 

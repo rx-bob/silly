@@ -246,7 +246,6 @@ fn plan_compression_headers(
 }
 
 fn mutate_compression_headers(response: Response&, head_count: i64, plan: CompressionHeaderPlan) {
-    // Single pass to compact Accept-Ranges / X-Compress-Hint and mutate Vary / ETag in-place
     var write_idx: i64 = 0;
     var vary_mutated = false;
     for i in head_count {

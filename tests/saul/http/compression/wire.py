@@ -388,21 +388,17 @@ hosts:
             drained = slow_reader_http1(port, "/big.txt", "comp.local")
             assert drained == big_text, f"slow-reader mismatch: {len(drained)} != {len(big_text)}"
 
-            # 7. Compression hints, H2O quality/sequence syntax, header rewrite ordering, proxy MIME
-            # Upstream X-Compress-Hint: on on image/png
             st, hdrs, body = req(port, "GET", "/proxy/hint-on.png", {"Host": "comp.local", "Accept-Encoding": "br, gzip"})
             assert st == 200 and hdrs.get("content-encoding") == "br"
             assert "x-compress-hint" not in hdrs
             assert decompress_body("br", body).startswith(b"\x89PNG")
 
-            # Upstream X-Compress-Hint: off on application/json
             st, hdrs, body = req(port, "GET", "/proxy/hint-off.json", {"Host": "comp.local", "Accept-Encoding": "br, gzip"})
             assert st == 200 and "content-encoding" not in hdrs
             assert "x-compress-hint" not in hdrs
             assert hdrs.get("etag") == '"up-strong"'
             assert hdrs.get("accept-ranges") == "bytes"
 
-            # Upstream X-Compress-Hint: gzip + weak ETag + Vary: *
             st, hdrs, body = req(port, "GET", "/proxy/hint-gzip.json", {"Host": "comp.local", "Accept-Encoding": "br, zstd, gzip"})
             assert st == 200 and hdrs.get("content-encoding") == "gzip"
             assert "x-compress-hint" not in hdrs
@@ -410,7 +406,6 @@ hosts:
             assert hdrs.get("vary") == "*"
             assert b'"hint":"gzip"' in decompress_body("gzip", body)
 
-            # Rank 29 header.set / header.unset ordering
             st, hdrs, _ = req(port, "GET", "/status-off", {"Host": "comp.local", "Accept-Encoding": "gzip"})
             assert st == 200 and "content-encoding" not in hdrs and "x-compress-hint" not in hdrs
 
@@ -421,7 +416,6 @@ hosts:
             st, hdrs, body = req(port, "GET", "/unset-hint/hint-off.json", {"Host": "comp.local", "Accept-Encoding": "gzip"})
             assert st == 200 and hdrs.get("content-encoding") == "gzip" and "x-compress-hint" not in hdrs
 
-            # H2O sequence [gzip, br] and gzip quality 0 vs 9 size comparison
             st, hdrs, body = req(port, "GET", "/seq-br-gz/hello.txt", {"Host": "comp.local", "Accept-Encoding": "zstd, br"})
             assert st == 200 and hdrs.get("content-encoding") == "br"
             st0, hdrs0, body0 = req(port, "GET", "/gz-q0/hello.txt", {"Host": "comp.local", "Accept-Encoding": "gzip"})
@@ -431,7 +425,6 @@ hosts:
             assert len(body9) < len(body0), f"expected q9 ({len(body9)}) < q0 ({len(body0)})"
             assert decompress_body("gzip", body0) == decompress_body("gzip", body9)
 
-            # Custom file.mime.addtypes on proxied responses
             st, hdrs, body = req(port, "GET", "/proxy/srpc", {"Host": "mime.local", "Accept-Encoding": "gzip"})
             assert st == 200 and hdrs.get("content-encoding") == "gzip"
             assert b"silly-rpc-frame-payload-" in decompress_body("gzip", body)
@@ -439,7 +432,6 @@ hosts:
             st, hdrs, body = req(port, "GET", "/proxy/plain.txt", {"Host": "mime.local", "Accept-Encoding": "gzip"})
             assert st == 200 and "content-encoding" not in hdrs
 
-            # HTTP/2 hint test
             st, hdrs, body = req_h2(port, "/proxy/hint-gzip.json", {"Host": "comp.local", "Accept-Encoding": "br, gzip"})
             assert st == 200 and hdrs.get("content-encoding") == "gzip" and "x-compress-hint" not in hdrs
 

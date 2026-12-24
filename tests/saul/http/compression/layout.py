@@ -204,7 +204,6 @@ def check_etiquette_caps() -> None:
         assert lines <= 400, f"native/compress_codecs.c has {lines} lines (cap 400)"
         print(f"native/compress_codecs.c: {lines} lines (<= 400)")
 
-    # Zero native C changes since base commit 837365a
     codecs_diff = subprocess.run(
         ["git", "diff", "837365a", "--", "native/compress_codecs.c"],
         cwd=ROOT,

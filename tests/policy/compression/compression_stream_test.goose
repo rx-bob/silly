@@ -346,7 +346,6 @@ fn test_stream_compressor_mid_close(plan: silly::RoutePlan<i32>&, req: silly::Re
 }
 
 fn test_stream_and_buffered_hints(plan: silly::RoutePlan<i32>&, req: silly::Request&, base_slots: i64) {
-    // Streaming: X-Compress-Hint: off on compressible text/plain skips & strips hint
     var c_off = silly::StreamCompressor {
     };
     silly::arm_stream_compressor(c_off, plan, req);
@@ -367,7 +366,6 @@ fn test_stream_and_buffered_hints(plan: silly::RoutePlan<i32>&, req: silly::Requ
     assert(!silly::response_has_header(r_off, "X-Compress-Hint"));
     assert(!silly::response_has_header(r_off, "Content-Encoding"));
 
-    // Streaming: X-Compress-Hint: gzip on image/png forces gzip & strips hint
     var c_gz = silly::StreamCompressor {
     };
     silly::arm_stream_compressor(c_gz, plan, req);
@@ -390,7 +388,6 @@ fn test_stream_and_buffered_hints(plan: silly::RoutePlan<i32>&, req: silly::Requ
     silly::close_stream_compressor(c_gz);
     assert(silly::compress_active_slots() == base_slots);
 
-    // Buffered: tiny body on active route still strips X-Compress-Hint
     var f_tiny: silly::HeaderField[>..] = [];
     var h_tiny: u8[>..] = [];
     var b_tiny: u8[>..] = [];
@@ -401,7 +398,6 @@ fn test_stream_and_buffered_hints(plan: silly::RoutePlan<i32>&, req: silly::Requ
     assert(!silly::response_has_header(r_tiny, "X-Compress-Hint"));
     assert(!silly::response_has_header(r_tiny, "Content-Encoding"));
 
-    // Buffered: disabled route leaves X-Compress-Hint untouched (zero-scan fast path)
     var ns = silly::NoState {
     };
     var f_dis: silly::HeaderField[>..] = [];

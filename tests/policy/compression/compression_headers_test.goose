@@ -336,7 +336,6 @@ fn test_hint_eligibility_and_metadata_hardening() {
         available_mask: silly::SIDECAR_ALL,
     };
 
-    // X-Compress-Hint: on overrides non-compressible image/png
     var f1: silly::HeaderField[>..] = [];
     var b1: u8[>..] = [];
     var o1: u8[>..] = [];
@@ -347,13 +346,11 @@ fn test_hint_eligibility_and_metadata_hardening() {
     assert(d1.eligible);
     assert(d1.codec == silly::CompressionCodec.Brotli);
 
-    // X-Compress-Hint: gzip selects gzip over br/zstd
     assert(silly::set_compression_hint(r1, silly::CompressionHint.EnableGzip) == silly::ResponseError.None);
     let d1_gz = silly::evaluate_compression_eligibility(opts, ctx_png, req_ae, r1);
     assert(d1_gz.eligible);
     assert(d1_gz.codec == silly::CompressionCodec.Gzip);
 
-    // X-Compress-Hint: off blocks compressible text/plain
     var f2: silly::HeaderField[>..] = [];
     var b2: u8[>..] = [];
     var o2: u8[>..] = [];
@@ -363,7 +360,6 @@ fn test_hint_eligibility_and_metadata_hardening() {
     let d2 = silly::evaluate_compression_eligibility(opts, ctx_png, req_ae, r2);
     assert(!d2.eligible);
 
-    // Safety gates outrank X-Compress-Hint: on (min_size, no-transform)
     let ctx_tiny = silly::CompressionEligibilityContext {
         status: 200,
         method: "GET",
@@ -382,7 +378,6 @@ fn test_hint_eligibility_and_metadata_hardening() {
 }
 
 fn test_metadata_hardening_vary_and_etag(limits: silly::Limits) {
-    // Empty Vary, OWS-prefixed strong ETag, and X-Compress-Hint stripping in apply_compression_headers
     var f3: silly::HeaderField[>..] = [];
     var b3: u8[>..] = [];
     var o3: u8[>..] = [];
@@ -395,7 +390,6 @@ fn test_metadata_hardening_vary_and_etag(limits: silly::Limits) {
     assert(find_head_header(r3, "ETag") == "W/\"ows-1\"");
     assert(!silly::response_has_header(r3, "X-Compress-Hint"));
 
-    // Multi-Vary deduplication + atomic HeaderCountLimit accounting for removed X-Compress-Hint
     var lim_cnt = silly::Limits {
         header_count_max: 3,
         header_bytes_max: 4096,
@@ -408,7 +402,6 @@ fn test_metadata_hardening_vary_and_etag(limits: silly::Limits) {
     assert(silly::add_header(r4, "Vary", "Origin") == silly::ResponseError.None);
     assert(silly::add_header(r4, "Vary", "Accept-Encoding") == silly::ResponseError.None);
     assert(silly::set_compression_hint(r4, silly::CompressionHint.Enable) == silly::ResponseError.None);
-    // 3 existing headers - 1 stripped hint + 1 Content-Encoding = 3 <= header_count_max(3)
     assert(silly::apply_compression_headers(r4, silly::CompressionCodec.Brotli) == silly::ResponseError.None);
     assert(find_head_header(r4, "Vary") == "Origin");
     assert(find_head_header(r4, "Content-Encoding") == "br");
