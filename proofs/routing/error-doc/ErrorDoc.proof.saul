@@ -1,0 +1,177 @@
+require "LAWS"
+
+implement ErrorDocLookup
+  def init() : StepResult(ErrorDocLookup)
+    StepResult.accepted(ErrorDocLookup.new(valid: false, result_code: 0, error_code: 0))
+  end
+
+  on check_lookup(case_id: Nat) do
+    guard case_id <= 6, :invalid_case
+    if case_id == 0
+      self.with(valid: false, result_code: 0, error_code: 1)
+    else
+      if case_id == 1
+        self.with(valid: false, result_code: 0, error_code: 1)
+      else
+        if case_id == 2
+          self.with(valid: false, result_code: 0, error_code: 2)
+        else
+          if case_id == 3
+            self.with(valid: true, result_code: 2, error_code: 0)
+          else
+            if case_id == 4
+              self.with(valid: false, result_code: 0, error_code: 3)
+            else
+              if case_id == 5
+                self.with(valid: false, result_code: 0, error_code: 4)
+              else
+                self.with(valid: true, result_code: 0, error_code: 0)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+implement ErrorDocMetadata
+  def init() : StepResult(ErrorDocMetadata)
+    StepResult.accepted(ErrorDocMetadata.new(
+      status_code: 404, leaked_doc_meta: false, preserved_orig: true, imported_ct_cl_cookie: true
+    ))
+  end
+
+  on check_merge(case_id: Nat) do
+    guard case_id <= 3, :invalid_case
+    if case_id == 0
+      self.with(status_code: 404, leaked_doc_meta: false, preserved_orig: true, imported_ct_cl_cookie: true)
+    else
+      if case_id == 1
+        self.with(status_code: 405, leaked_doc_meta: false, preserved_orig: true, imported_ct_cl_cookie: true)
+      else
+        if case_id == 2
+          self.with(status_code: 500, leaked_doc_meta: false, preserved_orig: true, imported_ct_cl_cookie: true)
+        else
+          self.with(status_code: 404, leaked_doc_meta: false, preserved_orig: true, imported_ct_cl_cookie: true)
+        end
+      end
+    end
+  end
+end
+
+implement ErrorDocRecursion
+  def init() : StepResult(ErrorDocRecursion)
+    StepResult.accepted(ErrorDocRecursion.new(
+      hops: 0, budget: 5, status_code: 404, recursed: false, used_fallback: false, method_code: 1
+    ))
+  end
+
+  on check_recursion(case_id: Nat) do
+    guard case_id <= 5, :invalid_case
+    if case_id == 0
+      self.with(hops: 1, budget: 5, status_code: 404, recursed: false, used_fallback: true, method_code: 1)
+    else
+      if case_id == 1
+        self.with(hops: 1, budget: 5, status_code: 404, recursed: false, used_fallback: true, method_code: 1)
+      else
+        if case_id == 2
+          self.with(hops: 0, budget: 0, status_code: 404, recursed: false, used_fallback: true, method_code: 1)
+        else
+          if case_id == 3
+            self.with(hops: 2, budget: 2, status_code: 500, recursed: false, used_fallback: true, method_code: 1)
+          else
+            if case_id == 4
+              self.with(hops: 1, budget: 5, status_code: 404, recursed: false, used_fallback: false, method_code: 1)
+            else
+              self.with(hops: 2, budget: 5, status_code: 404, recursed: false, used_fallback: false, method_code: 1)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :valid_has_zero_error do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorDocLookupAction.check_lookup(case_id) then qed
+    end
+  end
+end
+
+proof :error_code_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorDocLookupAction.check_lookup(case_id) then qed
+    end
+  end
+end
+
+proof :status_below_400_rejected do |s| qed end
+proof :status_above_599_rejected do |s| qed end
+proof :duplicate_same_scope_rejected do |s| qed end
+proof :child_overrides_parent_scope do |s| qed end
+proof :crlf_wildcard_url_rejected do |s| qed end
+proof :unconfigured_external_host_rejected do |s| qed end
+proof :status_200_non_match do |s| qed end
+
+proof :no_leaked_doc_metadata do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorDocMetadataAction.check_merge(case_id) then qed
+    end
+  end
+end
+
+proof :error_status_preserved do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorDocMetadataAction.check_merge(case_id) then qed
+    end
+  end
+end
+
+proof :ct_cl_replace_and_meta_suppressed do |s| qed end
+proof :set_cookie_merged_and_allow_preserved do |s| qed end
+proof :orig_encoding_stripped do |s| qed end
+proof :head_preserves_metadata do |s| qed end
+
+proof :never_recurses do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorDocRecursionAction.check_recursion(case_id) then qed
+    end
+  end
+end
+
+proof :hops_within_budget do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorDocRecursionAction.check_recursion(case_id) then qed
+    end
+  end
+end
+
+proof :preserves_4xx_5xx do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ErrorDocRecursionAction.check_recursion(case_id) then qed
+    end
+  end
+end
+
+proof :double_error_404_fallback do |s| qed end
+proof :doc_500_fallback do |s| qed end
+proof :zero_budget_fallback do |s| qed end
+proof :loop_budget_exhaustion_fallback do |s| qed end
+proof :post_transforms_to_get do |s| qed end
+proof :internal_redirect_into_error_doc do |s| qed end

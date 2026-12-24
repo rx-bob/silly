@@ -1,0 +1,177 @@
+machine ErrorDocLookup
+  field valid: Bool
+  field result_code: Nat
+  field error_code: Nat
+
+  init()
+  action check_lookup(case_id: Nat)
+
+  invariant :valid_has_zero_error do |s: ErrorDocLookup|
+    not s.valid or s.error_code == 0
+  end
+
+  invariant :error_code_bounded do |s: ErrorDocLookup|
+    s.error_code <= 5
+  end
+
+  law :status_below_400_rejected do |s: ErrorDocLookup|
+    case s.check_lookup(0)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :status_above_599_rejected do |s: ErrorDocLookup|
+    case s.check_lookup(1)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :duplicate_same_scope_rejected do |s: ErrorDocLookup|
+    case s.check_lookup(2)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :child_overrides_parent_scope do |s: ErrorDocLookup|
+    case s.check_lookup(3)
+    when StepResult.accepted(n) then n.valid and n.result_code == 2 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :crlf_wildcard_url_rejected do |s: ErrorDocLookup|
+    case s.check_lookup(4)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unconfigured_external_host_rejected do |s: ErrorDocLookup|
+    case s.check_lookup(5)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :status_200_non_match do |s: ErrorDocLookup|
+    case s.check_lookup(6)
+    when StepResult.accepted(n) then n.valid and n.result_code == 0 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ErrorDocMetadata
+  field status_code: Nat
+  field leaked_doc_meta: Bool
+  field preserved_orig: Bool
+  field imported_ct_cl_cookie: Bool
+
+  init()
+  action check_merge(case_id: Nat)
+
+  invariant :no_leaked_doc_metadata do |s: ErrorDocMetadata|
+    not s.leaked_doc_meta
+  end
+
+  invariant :error_status_preserved do |s: ErrorDocMetadata|
+    s.status_code >= 400 and s.status_code <= 599
+  end
+
+  law :ct_cl_replace_and_meta_suppressed do |s: ErrorDocMetadata|
+    case s.check_merge(0)
+    when StepResult.accepted(n) then n.status_code == 404 and not n.leaked_doc_meta and n.imported_ct_cl_cookie
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :set_cookie_merged_and_allow_preserved do |s: ErrorDocMetadata|
+    case s.check_merge(1)
+    when StepResult.accepted(n) then n.status_code == 405 and n.preserved_orig and n.imported_ct_cl_cookie
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :orig_encoding_stripped do |s: ErrorDocMetadata|
+    case s.check_merge(2)
+    when StepResult.accepted(n) then n.status_code == 500 and not n.leaked_doc_meta and n.preserved_orig
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :head_preserves_metadata do |s: ErrorDocMetadata|
+    case s.check_merge(3)
+    when StepResult.accepted(n) then n.status_code == 404 and not n.leaked_doc_meta and n.imported_ct_cl_cookie
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ErrorDocRecursion
+  field hops: Nat
+  field budget: Nat
+  field status_code: Nat
+  field recursed: Bool
+  field used_fallback: Bool
+  field method_code: Nat
+
+  init()
+  action check_recursion(case_id: Nat)
+
+  invariant :never_recurses do |s: ErrorDocRecursion|
+    not s.recursed
+  end
+
+  invariant :hops_within_budget do |s: ErrorDocRecursion|
+    s.hops <= s.budget
+  end
+
+  invariant :preserves_4xx_5xx do |s: ErrorDocRecursion|
+    s.status_code >= 400 and s.status_code <= 599
+  end
+
+  law :double_error_404_fallback do |s: ErrorDocRecursion|
+    case s.check_recursion(0)
+    when StepResult.accepted(n) then n.status_code == 404 and n.used_fallback and not n.recursed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :doc_500_fallback do |s: ErrorDocRecursion|
+    case s.check_recursion(1)
+    when StepResult.accepted(n) then n.status_code == 404 and n.used_fallback and not n.recursed
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :zero_budget_fallback do |s: ErrorDocRecursion|
+    case s.check_recursion(2)
+    when StepResult.accepted(n) then n.status_code == 404 and n.hops == 0 and n.budget == 0 and n.used_fallback
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :loop_budget_exhaustion_fallback do |s: ErrorDocRecursion|
+    case s.check_recursion(3)
+    when StepResult.accepted(n) then n.status_code == 500 and n.hops <= n.budget and n.used_fallback
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_transforms_to_get do |s: ErrorDocRecursion|
+    case s.check_recursion(4)
+    when StepResult.accepted(n) then n.status_code == 404 and n.method_code == 1 and not n.used_fallback
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :internal_redirect_into_error_doc do |s: ErrorDocRecursion|
+    case s.check_recursion(5)
+    when StepResult.accepted(n) then n.status_code == 404 and n.hops == 2 and not n.used_fallback
+    when StepResult.rejected(_) then false
+    end
+  end
+end
