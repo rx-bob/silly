@@ -142,6 +142,39 @@ fn test_tie_break_and_q_values() {
     assert_codec(
         silly::negotiate_compression_codec(pref_wild0, opts, silly::SIDECAR_ALL, false),
         silly::CompressionCodec.Identity);
+
+    assert_codec(
+        silly::negotiate_compression_codec(pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.Disable),
+        silly::CompressionCodec.Identity);
+    assert_codec(
+        silly::negotiate_compression_codec(pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.Enable),
+        silly::CompressionCodec.Brotli);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableGzip),
+        silly::CompressionCodec.Gzip);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableZstd),
+        silly::CompressionCodec.Zstd);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
+        silly::CompressionCodec.Brotli);
+
+    let pref_gzip_only = silly::parse_accept_encoding("gzip", true);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_gzip_only, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
+        silly::CompressionCodec.Identity);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_q0, opts, silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
+        silly::CompressionCodec.Identity);
+    assert_codec(
+        silly::negotiate_compression_codec(
+        pref_all, silly::compression_gzip_only(), silly::SIDECAR_ALL, false, silly::CompressionHint.EnableBrotli),
+        silly::CompressionCodec.Identity);
 }
 
 fn test_availability_and_disabled() {
@@ -355,6 +388,7 @@ fn main() {
     test_multi_header_and_overflow();
     test_eligibility_predicates();
     test_extract_and_strip_compression_hints();
+    test_hint_eligibility_and_metadata_hardening();
     test_apply_compression_headers_and_trailers();
     test_apply_compression_headers_limits();
     test_router_compression_scope_inheritance();

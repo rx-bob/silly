@@ -5,9 +5,35 @@ fn negotiate_compression_codec(
     opts: CompressionOptions,
     available_mask: u8,
     overflow: bool,
+    hint: CompressionHint = CompressionHint.Auto,
 ) -> CompressionCodec {
     if !opts.enabled || overflow || !pref.valid {
         return CompressionCodec.Identity;
+    }
+    match hint {
+        Disable => {
+            return CompressionCodec.Identity;
+        },
+        EnableGzip => {
+            if opts.gzip && (available_mask & SIDECAR_GZIP) != 0 && pref.gzip > 0 {
+                return CompressionCodec.Gzip;
+            }
+            return CompressionCodec.Identity;
+        },
+        EnableBrotli => {
+            if opts.brotli && (available_mask & SIDECAR_BROTLI) != 0 && pref.brotli > 0 {
+                return CompressionCodec.Brotli;
+            }
+            return CompressionCodec.Identity;
+        },
+        EnableZstd => {
+            if opts.zstd && (available_mask & SIDECAR_ZSTD) != 0 && pref.zstd > 0 {
+                return CompressionCodec.Zstd;
+            }
+            return CompressionCodec.Identity;
+        },
+        _ => {
+        },
     }
     var best = CompressionCodec.Identity;
     var best_q: i32 = 0;

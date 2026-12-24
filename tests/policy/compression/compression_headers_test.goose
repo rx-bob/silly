@@ -316,3 +316,101 @@ fn test_extract_and_strip_compression_hints() {
     assert(resp.header_bytes[tr0.name_start..tr0.name_start + tr0.name_bytes] == "X-Compress-Hint");
     assert(resp.header_bytes[tr1.name_start..tr1.name_start + tr1.name_bytes] == "X-Checksum");
 }
+
+fn test_hint_eligibility_and_metadata_hardening() {
+    let opts = silly::compression_on();
+    let req_ae: silly::HeaderView[1] = [
+        silly::HeaderView {
+            name: "Accept-Encoding",
+            value: "br, zstd, gzip",
+        },
+    ];
+    let limits = silly::Limits {
+    };
+    let ctx_png = silly::CompressionEligibilityContext {
+        status: 200,
+        method: "GET",
+        mime_known: false,
+        mime_compressible: false,
+        known_length: 256,
+        available_mask: silly::SIDECAR_ALL,
+    };
+
+    // X-Compress-Hint: on overrides non-compressible image/png
+    var f1: silly::HeaderField[>..] = [];
+    var b1: u8[>..] = [];
+    var o1: u8[>..] = [];
+    var r1 = make_preparing_response(limits, f1, b1, o1);
+    assert(silly::add_header(r1, "Content-Type", "image/png") == silly::ResponseError.None);
+    assert(silly::set_compression_hint(r1, silly::CompressionHint.Enable) == silly::ResponseError.None);
+    let d1 = silly::evaluate_compression_eligibility(opts, ctx_png, req_ae, r1);
+    assert(d1.eligible);
+    assert(d1.codec == silly::CompressionCodec.Brotli);
+
+    // X-Compress-Hint: gzip selects gzip over br/zstd
+    assert(silly::set_compression_hint(r1, silly::CompressionHint.EnableGzip) == silly::ResponseError.None);
+    let d1_gz = silly::evaluate_compression_eligibility(opts, ctx_png, req_ae, r1);
+    assert(d1_gz.eligible);
+    assert(d1_gz.codec == silly::CompressionCodec.Gzip);
+
+    // X-Compress-Hint: off blocks compressible text/plain
+    var f2: silly::HeaderField[>..] = [];
+    var b2: u8[>..] = [];
+    var o2: u8[>..] = [];
+    var r2 = make_preparing_response(limits, f2, b2, o2);
+    assert(silly::add_header(r2, "Content-Type", "text/plain") == silly::ResponseError.None);
+    assert(silly::set_compression_hint(r2, silly::CompressionHint.Disable) == silly::ResponseError.None);
+    let d2 = silly::evaluate_compression_eligibility(opts, ctx_png, req_ae, r2);
+    assert(!d2.eligible);
+
+    // Safety gates outrank X-Compress-Hint: on (min_size, no-transform)
+    let ctx_tiny = silly::CompressionEligibilityContext {
+        status: 200,
+        method: "GET",
+        mime_known: false,
+        mime_compressible: false,
+        known_length: 32,
+        available_mask: silly::SIDECAR_ALL,
+    };
+    let d_tiny = silly::evaluate_compression_eligibility(opts, ctx_tiny, req_ae, r1);
+    assert(!d_tiny.eligible);
+    assert(silly::add_header(r1, "Cache-Control", "no-transform") == silly::ResponseError.None);
+    let d_nt = silly::evaluate_compression_eligibility(opts, ctx_png, req_ae, r1);
+    assert(!d_nt.eligible);
+
+    test_metadata_hardening_vary_and_etag(limits);
+}
+
+fn test_metadata_hardening_vary_and_etag(limits: silly::Limits) {
+    // Empty Vary, OWS-prefixed strong ETag, and X-Compress-Hint stripping in apply_compression_headers
+    var f3: silly::HeaderField[>..] = [];
+    var b3: u8[>..] = [];
+    var o3: u8[>..] = [];
+    var r3 = make_preparing_response(limits, f3, b3, o3);
+    assert(silly::add_header(r3, "Vary", "   ") == silly::ResponseError.None);
+    assert(silly::add_header(r3, "ETag", " \"ows-1\"") == silly::ResponseError.None);
+    assert(silly::set_compression_hint(r3, silly::CompressionHint.EnableGzip) == silly::ResponseError.None);
+    assert(silly::apply_compression_headers(r3, silly::CompressionCodec.Gzip) == silly::ResponseError.None);
+    assert(find_head_header(r3, "Vary") == "Accept-Encoding");
+    assert(find_head_header(r3, "ETag") == "W/\"ows-1\"");
+    assert(!silly::response_has_header(r3, "X-Compress-Hint"));
+
+    // Multi-Vary deduplication + atomic HeaderCountLimit accounting for removed X-Compress-Hint
+    var lim_cnt = silly::Limits {
+        header_count_max: 3,
+        header_bytes_max: 4096,
+        header_line_bytes_max: 1024,
+    };
+    var f4: silly::HeaderField[>..] = [];
+    var b4: u8[>..] = [];
+    var o4: u8[>..] = [];
+    var r4 = make_preparing_response(lim_cnt, f4, b4, o4);
+    assert(silly::add_header(r4, "Vary", "Origin") == silly::ResponseError.None);
+    assert(silly::add_header(r4, "Vary", "Accept-Encoding") == silly::ResponseError.None);
+    assert(silly::set_compression_hint(r4, silly::CompressionHint.Enable) == silly::ResponseError.None);
+    // 3 existing headers - 1 stripped hint + 1 Content-Encoding = 3 <= header_count_max(3)
+    assert(silly::apply_compression_headers(r4, silly::CompressionCodec.Brotli) == silly::ResponseError.None);
+    assert(find_head_header(r4, "Vary") == "Origin");
+    assert(find_head_header(r4, "Content-Encoding") == "br");
+    assert(!silly::response_has_header(r4, "X-Compress-Hint"));
+}

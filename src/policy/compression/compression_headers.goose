@@ -1,5 +1,6 @@
 namespace silly;
 
+import .compression_hints;
 import .compression_negotiate;
 import .compression_types;
 import src.files.mime.mime_types;
@@ -123,16 +124,21 @@ fn evaluate_compression_eligibility(
         return CompressionDecision {
         };
     }
-    if !compression_mime_eligible(response, ctx.mime_known, ctx.mime_compressible) {
-        return CompressionDecision {
-        };
-    }
     if ctx.known_length >= 0 && ctx.known_length < opts.min_size {
         return CompressionDecision {
         };
     }
+    let hint, _ = extract_compression_hint(response);
+    if hint == CompressionHint.Disable {
+        return CompressionDecision {
+        };
+    }
+    if hint == CompressionHint.Auto && !compression_mime_eligible(response, ctx.mime_known, ctx.mime_compressible) {
+        return CompressionDecision {
+        };
+    }
     let parsed = parse_request_accept_encoding(request_headers);
-    let codec = negotiate_compression_codec(parsed.pref, opts, ctx.available_mask, parsed.overflow);
+    let codec = negotiate_compression_codec(parsed.pref, opts, ctx.available_mask, parsed.overflow, hint);
     match codec {
         Identity => {
             return CompressionDecision {
@@ -163,7 +169,9 @@ struct CompressionHeaderPlan {
     err: ResponseError = ResponseError.None,
     vary_index: i64 = -1,
     vary_satisfied: bool = false,
+    vary_empty: bool = false,
     accept_ranges_count: i64 = 0,
+    hint_count: i64 = 0,
 }
 
 fn plan_compression_headers(
@@ -181,16 +189,20 @@ fn plan_compression_headers(
         let val = response_head_field_value(response, i);
         if header_name_equal(name, "Accept-Ranges") {
             plan.accept_ranges_count += 1;
+        } else if header_name_equal(name, "X-Compress-Hint") {
+            plan.hint_count += 1;
         } else if header_name_equal(name, "Vary") {
             if plan.vary_index < 0 {
                 plan.vary_index = i;
+                plan.vary_empty = trim_http_space(val).len == 0;
             }
             if header_rewrite_token(val, "*") || header_rewrite_token(val, "Accept-Encoding") {
                 plan.vary_satisfied = true;
             }
         } else if header_name_equal(name, "ETag") {
-            if val.len > 0 && val[0] == '"' {
-                let new_val_len = val.len + 2;
+            let trimmed = trim_http_space(val);
+            if trimmed.len > 0 && trimmed[0] == '"' {
+                let new_val_len = trimmed.len + 2;
                 if name.len + 4 + new_val_len > response.limits.header_line_bytes_max {
                     plan.err = ResponseError.HeaderBytesLimit;
                     return plan;
@@ -206,7 +218,10 @@ fn plan_compression_headers(
     } else if !plan.vary_satisfied {
         let vary_name = response_head_field_name(response, plan.vary_index);
         let vary_val = response_head_field_value(response, plan.vary_index);
-        let new_vary_len = vary_val.len + 17; // ", Accept-Encoding" (17)
+        var new_vary_len: i64 = 15;
+        if !plan.vary_empty {
+            new_vary_len = vary_val.len + 17; // ", Accept-Encoding" (17)
+        }
         if vary_name.len + 4 + new_vary_len > response.limits.header_line_bytes_max {
             plan.err = ResponseError.HeaderBytesLimit;
             return plan;
@@ -218,7 +233,8 @@ fn plan_compression_headers(
         plan.err = ResponseError.HeaderBytesLimit;
         return plan;
     }
-    if response.header_fields.len - plan.accept_ranges_count + extra_fields > response.limits.header_count_max {
+    let removed = plan.accept_ranges_count + plan.hint_count;
+    if response.header_fields.len - removed + extra_fields > response.limits.header_count_max {
         plan.err = ResponseError.HeaderCountLimit;
         return plan;
     }
@@ -230,38 +246,46 @@ fn plan_compression_headers(
 }
 
 fn mutate_compression_headers(response: Response&, head_count: i64, plan: CompressionHeaderPlan) {
-    // Single pass to compact Accept-Ranges and mutate Vary / ETag in-place
+    // Single pass to compact Accept-Ranges / X-Compress-Hint and mutate Vary / ETag in-place
     var write_idx: i64 = 0;
     var vary_mutated = false;
     for i in head_count {
         let name = response_head_field_name(response, i);
-        if header_name_equal(name, "Accept-Ranges") {
+        if header_name_equal(name, "Accept-Ranges") || header_name_equal(name, "X-Compress-Hint") {
             continue;
         }
         var field = response.header_fields[i];
         if header_name_equal(name, "Vary") && !plan.vary_satisfied && !vary_mutated {
             let old_val = response.header_bytes[field.value_start..field.value_start + field.value_bytes];
-            let new_start = append_bytes_to_response(response, old_val, ", Accept-Encoding");
-            field.value_start = new_start;
-            field.value_bytes = old_val.len + 17;
+            if plan.vary_empty {
+                let new_start = append_bytes_to_response(response, "", "Accept-Encoding");
+                field.value_start = new_start;
+                field.value_bytes = 15;
+            } else {
+                let new_start = append_bytes_to_response(response, old_val, ", Accept-Encoding");
+                field.value_start = new_start;
+                field.value_bytes = old_val.len + 17;
+            }
             vary_mutated = true;
         } else if header_name_equal(name, "ETag") {
             let old_val = response.header_bytes[field.value_start..field.value_start + field.value_bytes];
-            if old_val.len > 0 && old_val[0] == '"' {
-                let new_start = append_bytes_to_response(response, "W/", old_val);
+            let trimmed = trim_http_space(old_val);
+            if trimmed.len > 0 && trimmed[0] == '"' {
+                let new_start = append_bytes_to_response(response, "W/", trimmed);
                 field.value_start = new_start;
-                field.value_bytes = old_val.len + 2;
+                field.value_bytes = trimmed.len + 2;
             }
         }
         response.header_fields[write_idx] = field;
         write_idx += 1;
     }
 
-    if plan.accept_ranges_count > 0 {
+    let removed = plan.accept_ranges_count + plan.hint_count;
+    if removed > 0 {
         for t in response.trailer_count {
             response.header_fields[write_idx + t] = response.header_fields[head_count + t];
         }
-        for _ in plan.accept_ranges_count {
+        for _ in removed {
             response.header_fields.pop();
         }
     }
