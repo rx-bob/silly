@@ -223,6 +223,53 @@ fn mime_lookup_path(compiled: CompiledMimeMap, path: const u8[:]) -> MimeLookupR
     };
 }
 
+fn mime_base_media_type(content_type: const u8[:]) -> const u8[:] {
+    var end = content_type.len;
+    for i in content_type.len {
+        if content_type[i] == ';' {
+            end = i;
+            break;
+        }
+    }
+    var start: i64 = 0;
+    while start < end && (content_type[start] == ' ' || content_type[start] == '\t') {
+        start += 1;
+    }
+    while end > start && (content_type[end - 1] == ' ' || content_type[end - 1] == '\t') {
+        end -= 1;
+    }
+    return content_type[start..end];
+}
+
+fn mime_lookup_media_type(compiled: CompiledMimeMap, content_type: const u8[:]) -> MimeLookupResult {
+    let base = mime_base_media_type(content_type);
+    if base.len > 0 {
+        for i in compiled.entries.len {
+            let entry_base = mime_base_media_type(compiled.entries[i].media_type[..]);
+            if mime_eq_ignore_case(entry_base, base) {
+                return MimeLookupResult {
+                    media_type: compiled.entries[i].media_type[..],
+                    attributes: compiled.entries[i].attributes,
+                    matched: true,
+                };
+            }
+        }
+        let default_base = mime_base_media_type(compiled.default_type);
+        if mime_eq_ignore_case(default_base, base) {
+            return MimeLookupResult {
+                media_type: compiled.default_type,
+                attributes: compiled.default_attributes,
+                matched: true,
+            };
+        }
+    }
+    return MimeLookupResult {
+        media_type: base,
+        attributes: default_mime_attributes(content_type),
+        matched: false,
+    };
+}
+
 fn mime_format_content_type<Buffer>(
     output: Buffer&,
     media_type: const u8[:],

@@ -103,6 +103,7 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
             prepared.site_actions.push(SiteAction {
                 mount: mount,
                 pool: pool,
+                mime_map_id: act.mime_map_id,
                 proxy_fallback: index < last_proxy,
                 keepalive_timeout_ms: act.keepalive_timeout_ms,
                 tunnel: act.tunnel,

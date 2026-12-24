@@ -172,7 +172,7 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             return compile_error(result, doc, proxy,
                 "proxy.proxy-protocol requires proxy.timeout.keepalive to be 0");
         }
-        config.actions.push(ActionConfig {
+        var action = ActionConfig {
             pool: index,
             mark: config_mark(doc, proxy),
             keepalive_timeout_ms: settings.keepalive_timeout_ms,
@@ -196,7 +196,11 @@ fn compile_proxy_action(doc: YamlDocument&, id: i64, proxy: i64, settings: Setti
             http3_ecn: settings.http3_ecn,
             http3_max_concurrent_streams: settings.http3_max_concurrent_streams,
             ..
-        });
+        };
+        if !retain_mime_map(config, action, settings, doc, proxy, result) {
+            return false;
+        }
+        config.actions.push(action);
         config.proxy_actions += 1;
         return true;
     }

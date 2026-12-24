@@ -16,6 +16,7 @@ type Route = i64;
 struct SiteAction {
     mount: i64 = -1,
     pool: i64 = -1,
+    mime_map_id: i64 = -1,
     proxy_fallback: bool = false,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     tunnel: bool = false,
@@ -131,3 +132,37 @@ fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: cons
             state.transfer.mime_priority = resolved.attributes.priority;
         }
     }
+
+fn apply_proxy_mime_metadata(
+    app: SiteApp&,
+    mime_map_id: i64,
+    out: silly::ChunkWriter&,
+) {
+    if mime_map_id < 0 || mime_map_id >= app.mime_maps.len {
+        return;
+    }
+    let meta .= out.metadata;
+    guard meta else {
+        return;
+    }
+    if !meta.ready || meta.mime_compressible_known {
+        return;
+    }
+    for i in meta.header_fields.len {
+        let field = meta.header_fields[i];
+        let name = meta.header_bytes[field.name_start..field.name_start + field.name_bytes];
+        if silly::header_name_equal(name, "Content-Type") {
+            let ct = meta.header_bytes[field.value_start..field.value_start + field.value_bytes];
+            let span = app.mime_maps[mime_map_id];
+            let compiled = silly::CompiledMimeMap {
+                entries: app.mime_entries[span.entry_start..span.entry_start + span.entry_count],
+                default_type: span.default_type[..],
+                default_attributes: span.default_attributes,
+            };
+            let resolved = silly::mime_lookup_media_type(compiled, ct);
+            meta.mime_compressible = resolved.attributes.is_compressible;
+            meta.mime_compressible_known = true;
+            return;
+        }
+    }
+}
