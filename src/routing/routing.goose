@@ -1,6 +1,8 @@
 namespace silly;
 
+import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_register;
+import src.routing.redirect.redirect_resolve;
 import src.routing.redirect.redirect_substitute;
 import src.routing.redirect.redirect_types;
 import src.routing.router.completion_router;

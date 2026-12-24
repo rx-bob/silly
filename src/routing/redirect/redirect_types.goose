@@ -73,6 +73,23 @@ struct RedirectResolved {
     },
 }
 
+struct InternalRedirectSlot {
+    active: bool = false,
+    reprocessed: bool = false,
+    status: i32 = 302,
+    hops: i64 = 0,
+    target_buf: u8[REDIRECT_TARGET_BYTES_MAX] = [0; REDIRECT_TARGET_BYTES_MAX],
+    target_len: i64 = 0,
+    method_buf: u8[32] = [0; 32],
+    method_len: i64 = 0,
+    host_buf: u8[256] = [0; 256],
+    host_len: i64 = 0,
+    host_selection: HostSelection = HostSelection {
+    },
+    route_id: i64 = -1,
+    raw_suffix_start: i64 = -1,
+}
+
 enum RedirectHostKind {
     None,
     Exact,

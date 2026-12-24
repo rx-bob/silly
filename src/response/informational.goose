@@ -7,6 +7,7 @@ import src.observability.access_log.telemetry;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.header_rewrite.header_rewrite_fields;
 import src.policy.request_env.request_env_types;
+import src.routing.redirect.redirect_types;
 
 enum SendInformational {
     ExceptH1,
@@ -70,6 +71,7 @@ struct InformationalOffer {
     informational_active: bool = true,
     request_env: RequestEnvView = RequestEnvView {
     },
+    redirect_slot: InternalRedirectSlot? = null,
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {
