@@ -1,0 +1,157 @@
+machine RedirectSubstitute
+  field valid: Bool
+  field result_code: Nat
+  field error_code: Nat
+
+  init()
+  action check_sub(case_id: Nat)
+
+  invariant :valid_has_zero_error do |s: RedirectSubstitute|
+    not s.valid or s.error_code == 0
+  end
+
+  invariant :error_code_bounded do |s: RedirectSubstitute|
+    s.error_code <= 3
+  end
+
+  law :no_double_slash_join do |s: RedirectSubstitute|
+    case s.check_sub(0)
+    when StepResult.accepted(n) then n.valid and n.result_code == 1 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :host_only_slash_insertion do |s: RedirectSubstitute|
+    case s.check_sub(1)
+    when StepResult.accepted(n) then n.valid and n.result_code == 2 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :query_preserve_and_merge do |s: RedirectSubstitute|
+    case s.check_sub(2)
+    when StepResult.accepted(n) then n.valid and n.result_code == 3 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :wildcard_host_label_sub do |s: RedirectSubstitute|
+    case s.check_sub(3)
+    when StepResult.accepted(n) then n.valid and n.result_code == 4 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :wildcard_path_guard_non_wc do |s: RedirectSubstitute|
+    case s.check_sub(4)
+    when StepResult.accepted(n) then n.valid and n.result_code == 5 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :crlf_rejected do |s: RedirectSubstitute|
+    case s.check_sub(5)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_status_rejected do |s: RedirectSubstitute|
+    case s.check_sub(6)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine InternalRedirectBudget
+  field hops: Nat
+  field budget: Nat
+  field status_code: Nat
+  field history_count: Nat
+  field history_dropped: Nat
+  field terminal: Bool
+
+  init()
+  action check_budget(case_id: Nat)
+
+  invariant :hops_within_budget do |s: InternalRedirectBudget|
+    s.hops <= s.budget
+  end
+
+  invariant :history_bounded do |s: InternalRedirectBudget|
+    s.history_count <= 8
+  end
+
+  invariant :exhaustion_emits_502 do |s: InternalRedirectBudget|
+    s.status_code == 200 or s.status_code == 502
+  end
+
+  law :zero_budget_immediately_502 do |s: InternalRedirectBudget|
+    case s.check_budget(0)
+    when StepResult.accepted(n) then n.status_code == 502 and n.hops == 0 and n.budget == 0 and n.terminal
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :chain_within_budget_succeeds do |s: InternalRedirectBudget|
+    case s.check_budget(1)
+    when StepResult.accepted(n) then n.status_code == 200 and n.hops == 2 and n.budget == 3 and n.terminal
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :cycle_terminates_at_budget do |s: InternalRedirectBudget|
+    case s.check_budget(2)
+    when StepResult.accepted(n) then n.status_code == 502 and n.hops == 3 and n.budget == 3 and n.terminal
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :external_target_on_internal_rejected do |s: InternalRedirectBudget|
+    case s.check_budget(3)
+    when StepResult.accepted(n) then n.status_code == 502 and n.terminal
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine RedirectPolicyMethod
+  field method_code: Nat
+  field policy_code: Nat
+
+  init()
+  action check_policy(case_id: Nat)
+
+  invariant :method_code_bounded do |s: RedirectPolicyMethod|
+    s.method_code <= 3
+  end
+
+  law :head_preserved_on_302 do |s: RedirectPolicyMethod|
+    case s.check_policy(0)
+    when StepResult.accepted(n) then n.method_code == 1 and n.policy_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_becomes_get_on_302 do |s: RedirectPolicyMethod|
+    case s.check_policy(1)
+    when StepResult.accepted(n) then n.method_code == 0 and n.policy_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_preserved_on_307 do |s: RedirectPolicyMethod|
+    case s.check_policy(2)
+    when StepResult.accepted(n) then n.method_code == 2 and n.policy_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :target_policy_replaces_source do |s: RedirectPolicyMethod|
+    case s.check_policy(3)
+    when StepResult.accepted(n) then n.policy_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+end

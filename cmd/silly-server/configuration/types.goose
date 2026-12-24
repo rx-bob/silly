@@ -34,6 +34,7 @@ enum ActionKind {
     Proxy,
     Status,
     Prometheus,
+    Redirect,
 }
 
 struct ConfigSource {
@@ -311,6 +312,10 @@ struct ActionConfig {
     index_list_id: i64 = -1,
     send_compressed: bool = true,
     send_compressed_policy: silly::SidecarPolicy = silly::SidecarPolicy.On,
+    redirect_url_start: i64 = -1,
+    redirect_url_bytes: i64 = 0,
+    redirect_status: i32 = 302,
+    redirect_internal: bool = false,
 }
 
 root struct Settings {

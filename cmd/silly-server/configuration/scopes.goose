@@ -20,6 +20,7 @@ import configuration.listen;
 import configuration.members;
 import configuration.mime.compile;
 import configuration.ocsp;
+import configuration.redirect.parse;
 import configuration.request_env.parse;
 import configuration.scopes.policy;
 import configuration.status.compile;
@@ -113,6 +114,34 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
         return true;
     }
 
+fn compile_file_action(doc: YamlDocument&, id: i64, settings: Settings&,
+    config: Config&, result: ConfigResult&) -> bool {
+        var action = ActionConfig {
+            mark: config_mark(doc, member(doc, id, "file.dir")),
+            keepalive_timeout_ms: settings.keepalive_timeout_ms,
+            tunnel: settings.tunnel,
+            tunnel_io_timeout_ms: settings.tunnel_io_timeout_ms,
+            expect: settings.expect,
+            forward_close_connection: settings.forward_close_connection,
+            directory_policy: settings.listing,
+            send_compressed: settings.send_compressed,
+            send_compressed_policy: settings.send_compressed_policy,
+        };
+        let root = member(doc, id, "file.dir");
+        if !read_resource(doc, root, action.root_path) {
+            return compile_error(result, doc, id, "path requires nonempty file.dir");
+        }
+        if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
+            return compile_error(result, doc, id, "compiled action or extension budget exceeded");
+        }
+        if !retain_mime_map(config, action, settings, doc, id, result)
+            || !retain_index_list(config, action, settings, doc, id, result) {
+                return false;
+        }
+        config.actions.push(action);
+        return true;
+    }
+
 fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConfig&,
     config: Config&, result: ConfigResult&) -> bool {
         var settings = Settings {
@@ -142,45 +171,28 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
         if !read_env_rules(doc, id, config, result) {
             return false;
         }
+        let redirect_node = member(doc, id, "redirect");
+        if redirect_node >= 0 {
+            return compile_redirect_action(doc, id, redirect_node, config, result);
+        }
         let status_node = member(doc, id, "status");
         let prom_node = member(doc, id, "prometheus");
         if status_node >= 0 && prom_node >= 0 {
             return compile_error(result, doc, prom_node, "path cannot declare both status and prometheus");
         }
-        if status_node >= 0 {
-            return compile_status_or_prometheus_action(doc, id, status_node, false, config, result);
-        }
-        if prom_node >= 0 {
-            return compile_status_or_prometheus_action(doc, id, prom_node, true, config, result);
+        if status_node >= 0 || prom_node >= 0 {
+            return compile_status_or_prometheus_action(doc, id,
+                if status_node >= 0 {
+                    status_node
+                } else {
+                    prom_node
+                }, prom_node >= 0, config, result);
         }
         let proxy = member(doc, id, "proxy.reverse.url");
         if proxy >= 0 {
             return compile_proxy_action(doc, id, proxy, settings, config, result);
         }
-        var action = ActionConfig {
-            mark: config_mark(doc, member(doc, id, "file.dir")),
-            keepalive_timeout_ms: settings.keepalive_timeout_ms,
-            tunnel: settings.tunnel,
-            tunnel_io_timeout_ms: settings.tunnel_io_timeout_ms,
-            expect: settings.expect,
-            forward_close_connection: settings.forward_close_connection,
-            directory_policy: settings.listing,
-            send_compressed: settings.send_compressed,
-            send_compressed_policy: settings.send_compressed_policy,
-        };
-        let root = member(doc, id, "file.dir");
-        if !read_resource(doc, root, action.root_path) {
-            return compile_error(result, doc, id, "path requires nonempty file.dir");
-        }
-        if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
-            return compile_error(result, doc, id, "compiled action or extension budget exceeded");
-        }
-        if !retain_mime_map(config, action, settings, doc, id, result)
-            || !retain_index_list(config, action, settings, doc, id, result) {
-                return false;
-        }
-        config.actions.push(action);
-        return true;
+        return compile_file_action(doc, id, settings, config, result);
     }
 
 fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
@@ -383,6 +395,7 @@ fn clear_config(config: Config&) {
     clear_config_process(config);
     clear_expiry_config(config);
     clear_env_config(config);
+    clear_redirect_config(config);
     clear_response_identity_config(config);
 }
 
@@ -415,7 +428,8 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
         || !read_process_policy(doc, config, result) || !read_privilege_policy(doc, config, result)
         || !read_ticket_settings(doc, config.tickets, result)
         || !read_ocsp_cap(doc, config, result)
-        || !read_http3_settings(doc, config.http3, result) {
+        || !read_http3_settings(doc, config.http3, result)
+        || !read_max_reprocesses(doc, config, result) {
             return result;
     }
     let listener = member(doc, doc.root, "listen");

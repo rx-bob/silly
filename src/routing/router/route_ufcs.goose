@@ -1,3 +1,5 @@
+import src.routing.redirect.redirect_register;
+import src.routing.redirect.redirect_types;
 import src.routing.router.early_hints;
 import src.routing.router.prefix.registration;
 import src.routing.router.router;
@@ -123,3 +125,17 @@ fn prometheus<R>(router: silly::Router<R>&, path: u8[:], action: R,
     }) {
         silly::prometheus(router, path, action, options);
     }
+
+fn max_reprocesses<R>(router: silly::Router<R>&, limit: i64) {
+    silly::max_reprocesses(router, limit);
+}
+
+fn redirect<R>(router: silly::Router<R>&, path: u8[:], url: u8[:],
+    options: silly::RedirectOptions = silly::RedirectOptions {
+    }) {
+        silly::redirect(router, path, url, options);
+    }
+
+fn internal_redirect<R>(router: silly::Router<R>&, path: u8[:], url: u8[:], status: i32 = 302) {
+    silly::internal_redirect(router, path, url, status);
+}

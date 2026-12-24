@@ -14,6 +14,8 @@ import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
 import src.request.headers.headers;
 import src.response.response;
+import src.routing.redirect.redirect_dispatch;
+import src.routing.redirect.redirect_types;
 import src.runtime.core.runtime_control;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
@@ -102,8 +104,12 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
                 bytes: body[..request.request_count],
             }
         };
+        var resolved = RedirectResolved {
+        };
+        let eff_parsed = resolve_h1_dispatch_head(
+            driver, request.completion.listener_id, request.tls, parsed, resolved);
         let app_request = h2_build_app_request(request, session, H2AppRequestInputs {
-            parsed: parsed,
+            parsed: eff_parsed,
             views: views,
             index: index,
             body_state: body_state,

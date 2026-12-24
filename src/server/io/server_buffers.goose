@@ -6,6 +6,8 @@ import src.http.response.response_identity;
 import src.http3.session.options;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
+import src.routing.redirect.redirect_dispatch;
+import src.routing.redirect.redirect_types;
 import src.server.access_log.response_capture;
 import src.server.connection.connection;
 import src.server.core.server_executor;
@@ -58,10 +60,14 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
         request_head_error(connection, buffers, options, parsed.result, E);
         return;
     }
-    let request = build_buffered_request(connection, buffers, parsed, fields, index, driver);
+    var resolved = RedirectResolved {
+    };
+    let eff_parsed = resolve_h1_dispatch_head(
+        driver, connection.listener_id, connection.tls_provider != 0, parsed, resolved);
+    let request = build_buffered_request(connection, buffers, eff_parsed, fields, index, driver);
     let wire_options = ResponseWireOptions {
         http_minor: parsed.http_minor,
-        request_method: parsed.method,
+        request_method: eff_parsed.method,
         close: connection.close_after_reply,
         ..
     };

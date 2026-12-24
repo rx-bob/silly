@@ -118,6 +118,9 @@ struct RouteEntry<R> {
     is_prefix: bool = false,
     prefix_action_start: i64 = -1,
     prefix_action_count: i64 = 0,
+    redirect_url_start: i64 = -1,
+    redirect_url_bytes: i64 = 0,
+    redirect_flags: i32 = 0,
 }
 
 struct HostScope {

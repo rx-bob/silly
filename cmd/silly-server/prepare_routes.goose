@@ -199,6 +199,56 @@ fn configure_prometheus_route(
     return true;
 }
 
+fn configure_redirect_route(
+    scope: silly::Router<Route>&,
+    config: Config&,
+    path: PathConfig,
+    act: ActionConfig,
+    failing: ConfigMark&,
+) -> bool {
+    let url = config.redirect_urls[act.redirect_url_start..act.redirect_url_start + act.redirect_url_bytes];
+    let opts = silly::RedirectOptions {
+        status: act.redirect_status,
+        internal: act.redirect_internal,
+    };
+    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
+        || path.min_size_declared || path.expiry_declared || path.env_count > 0 {
+            scope.scope(path.prefix) {
+                path_scope => {
+                    failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_compression_policy(
+                            path_scope,
+                            path.mark,
+                            path.compression,
+                            path.compression_declared,
+                            path.min_size_declared,
+                        );
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_request_env_rules(path_scope, config, path.env_start, path.env_count);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        path_scope.redirect("", url, opts);
+                    }
+                }
+            }
+    } else {
+        scope.redirect(path.prefix, url, opts);
+    }
+    if scope.issue.error != silly::RouteError.None {
+        failing = path.mark;
+        return false;
+    }
+    return true;
+}
+
 fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: PathConfig,
     failing: ConfigMark&) -> bool {
         if path.action_count == 1 {
@@ -208,6 +258,9 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
             }
             if act.kind == ActionKind.Prometheus {
                 return configure_prometheus_route(scope, config, path, act, failing);
+            }
+            if act.kind == ActionKind.Redirect {
+                return configure_redirect_route(scope, config, path, act, failing);
             }
         }
         var actions: Route[..64] = [];
@@ -256,16 +309,8 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
         return true;
     }
 
-fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
-    var failing = ConfigMark {
-    };
-    for action in config.actions {
-        if action.pool >= 0 && action.tunnel {
-            silly::allow_connect(router, true);
-            break;
-        }
-    }
-    failing = apply_header_rewrites(router, config, config.global_header_start, config.global_header_count);
+fn configure_global_policies(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
+    var failing = apply_header_rewrites(router, config, config.global_header_start, config.global_header_count);
     if router.issue.error != silly::RouteError.None {
         return failing;
     }
@@ -282,7 +327,23 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
     if router.issue.error != silly::RouteError.None {
         return failing;
     }
-    failing = apply_request_env_rules(router, config, config.global_env_start, config.global_env_count);
+    return apply_request_env_rules(router, config, config.global_env_start, config.global_env_count);
+}
+
+fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
+    var failing = ConfigMark {
+    };
+    router.max_reprocesses(config.max_reprocesses);
+    if router.issue.error != silly::RouteError.None {
+        return config.max_reprocesses_mark;
+    }
+    for action in config.actions {
+        if action.pool >= 0 && action.tunnel {
+            silly::allow_connect(router, true);
+            break;
+        }
+    }
+    failing = configure_global_policies(router, config);
     if router.issue.error != silly::RouteError.None {
         return failing;
     }

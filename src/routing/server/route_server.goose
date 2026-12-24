@@ -4,6 +4,9 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.routing.redirect.redirect_resolve;
+import src.routing.redirect.redirect_substitute;
+import src.routing.redirect.redirect_types;
 import src.routing.router.router;
 import src.routing.server.route_policy;
 import src.routing.server.route_state_server;
@@ -144,7 +147,14 @@ fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & )
     return match_host_route(plan, host, ctx.request.method, ctx.request.target);
 }
 
-fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
+fn reset_reprocessed_response(response: Response&) {
+    response.trailer_count = 0;
+    response.phase = ResponsePhase.Empty;
+    response.error = ResponseError.None;
+    response.status = 0;
+}
+
+fn dispatch_route_once<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
     let selected = resolve_dispatched_match(plan, ctx);
     let audit = ctx.audit;
     if audit {
@@ -172,6 +182,92 @@ fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<
         route_empty_reply(ctx, 414);
     } else {
         route_empty_reply(ctx, 400);
+    }
+}
+
+fn dispatch_route_with_slot<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ,
+    slot: InternalRedirectSlot&) {
+        let offer = ctx.informational_output;
+        if !offer {
+            dispatch_route_once(plan, ctx, H, C);
+            return;
+        }
+        var local_offer = InformationalOffer {
+            state: offer.state,
+            bytes: offer.bytes,
+            configured_fields: offer.configured_fields,
+            configured_bytes: offer.configured_bytes,
+            rewrite_early: offer.rewrite_early,
+            access_env: offer.access_env,
+            informational_active: offer.informational_active,
+            request_env: offer.request_env,
+            redirect_slot: slot,
+        };
+        var local_ctx = ctx;
+        local_ctx.informational_output .= local_offer;
+        dispatch_route_once(plan, local_ctx, H, C);
+    }
+
+fn dispatch_route_with_cleanup<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
+    if !ctx.informational_output || !plan_redirects_enabled(plan) {
+        dispatch_route_once(plan, ctx, H, C);
+        return;
+    }
+    var slot = InternalRedirectSlot {
+    };
+    dispatch_route_with_slot(plan, ctx, slot, H, C);
+    if !slot.active {
+        return;
+    }
+    var hops: i64 = 0;
+    let budget = plan_max_reprocesses(plan);
+    while slot.active {
+        slot.active = false;
+        reset_reprocessed_response(ctx.response);
+        if hops >= budget {
+            route_empty_reply(ctx, 502);
+            break;
+        }
+        hops += 1;
+        var resolved = RedirectResolved {
+        };
+        let next_method = redirect_effective_method(slot.status, ctx.request.method);
+        let auth = request_authority(ctx.request.target, ctx.request.headers);
+        resolve_redirect_chain(plan, RedirectChainInput {
+            method: next_method,
+            target: slot.target_buf[..slot.target_len],
+            host: HostContext {
+                listener_id: ctx.request.listener_id,
+                authority: auth,
+                port: if ctx.request.tls {
+                    443
+                } else {
+                    80
+                },
+            },
+            is_tls: ctx.request.tls,
+            starting_hops: hops,
+        }, resolved);
+        if resolved.status == RedirectStatus.LimitExceeded || resolved.status == RedirectStatus.InvalidTarget {
+            route_empty_reply(ctx, 502);
+            break;
+        }
+        if resolved.status == RedirectStatus.PathLimit {
+            route_empty_reply(ctx, 414);
+            break;
+        }
+        slot.reprocessed = true;
+        slot.hops = resolved.hops;
+        var next_req = ctx.request;
+        next_req.method = resolved.method_buf[..resolved.method_len];
+        next_req.target = resolved.target_buf[..resolved.target_len];
+        next_req.host_selection = resolved.host_selection;
+        next_req.route_id = resolved.route_id;
+        next_req.raw_suffix_start = resolved.raw_suffix_start;
+        var next_ctx = ctx;
+        next_ctx.request .= next_req;
+        dispatch_route_with_slot(plan, next_ctx, slot, H, C);
+        hops = resolved.hops;
     }
 }
 
@@ -216,6 +312,30 @@ fn matched_upstream_headers<R>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
             header_rewrite_leaf(plan, entry.scope, selected.route_id, route_path(plan, selected.route_id))
         };
         return upstream_header_rewrite_program(plan, leaf);
+    }
+
+fn dispatch_external_redirect<R, A, S>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
+    selected: RouteMatch, routed: Context<A, S> & ) {
+        let dest_url = plan.bytes[entry.redirect_url_start..entry.redirect_url_start + entry.redirect_url_bytes];
+        let auth = request_authority(routed.request.target, routed.request.headers);
+        var loc_buf: u8[REDIRECT_TARGET_BYTES_MAX] = [0; REDIRECT_TARGET_BYTES_MAX];
+        let loc_len = substitute_redirect_target(plan, RedirectSubInput {
+            dest_url: dest_url,
+            parsed_dest: parse_redirect_url(dest_url),
+            raw_target: routed.request.target,
+            raw_suffix_start: selected.raw_suffix_start,
+            authority: auth,
+            host_selection: routed.request.host_selection,
+        }, loc_buf);
+        if loc_len > 0 {
+            let status = entry_redirect_status(entry.redirect_flags);
+            if begin_response(routed.response, status) == ResponseError.None
+                && add_header(routed.response, "Location", loc_buf[..loc_len]) == ResponseError.None {
+                    prepare_response(routed.response);
+            }
+        } else {
+            route_empty_reply(routed, 502);
+        }
     }
 
 fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & , selected: RouteMatch) {
@@ -273,7 +393,9 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
         upstream_headers: matched_upstream_headers(plan, entry, selected),
         ..
     };
-    if entry.is_prefix {
+    if entry_is_redirect(entry.redirect_flags) && !entry_redirect_internal(entry.redirect_flags) {
+        dispatch_external_redirect(plan, entry, selected, routed);
+    } else if entry.is_prefix {
         dispatch_prefix_actions(plan, routed, entry, H, C);
     } else {
         coordinate_endpoint(routed, entry.action, H, C);

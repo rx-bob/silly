@@ -137,6 +137,11 @@ root struct Config {
     env_bytes: u8[>..] = [],
     global_env_start: i64 = 0,
     global_env_count: i64 = 0,
+    max_reprocesses: i64 = silly::DEFAULT_MAX_REPROCESSES,
+    max_reprocesses_mark: ConfigMark = ConfigMark {
+    },
+    redirect_actions: i64 = 0,
+    redirect_urls: u8[>..] = [],
 }
 
 struct ConfigResult {
