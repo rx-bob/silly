@@ -1,0 +1,130 @@
+machine RequestEnvValidate
+  field valid: Bool
+  field is_empty_val: Bool
+  field error_code: Nat
+
+  init()
+  action check_case(case_id: Nat)
+
+  invariant :valid_has_zero_error do |s: RequestEnvValidate|
+    not s.valid or s.error_code == 0
+  end
+
+  invariant :error_code_bounded do |s: RequestEnvValidate|
+    s.error_code <= 3
+  end
+
+  law :empty_value_accepted_as_present do |s: RequestEnvValidate|
+    case s.check_case(1)
+    when StepResult.accepted(n) then n.valid and n.is_empty_val and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :equals_in_name_rejected do |s: RequestEnvValidate|
+    case s.check_case(2)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :newline_in_value_rejected do |s: RequestEnvValidate|
+    case s.check_case(5)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :scope_overflow_rejected do |s: RequestEnvValidate|
+    case s.check_case(7)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine RequestEnvScopes
+  field present: Bool
+  field val_code: Nat
+  field entry_count: Nat
+  field unique_keys: Bool
+
+  init()
+  action resolve_case(target_id: Nat)
+
+  invariant :unique_and_bounded do |s: RequestEnvScopes|
+    s.unique_keys and s.entry_count <= 64
+  end
+
+  invariant :absent_has_zero_val do |s: RequestEnvScopes|
+    s.present or s.val_code == 0
+  end
+
+  law :sibling_isolated_from_child_unset do |s: RequestEnvScopes|
+    case s.resolve_case(3)
+    when StepResult.accepted(n) then n.present and n.val_code == 2 and n.unique_keys
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :same_scope_unset_before_set do |s: RequestEnvScopes|
+    case s.resolve_case(5)
+    when StepResult.accepted(n) then n.present and n.val_code == 4 and n.unique_keys
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :case_sensitive_lookup do |s: RequestEnvScopes|
+    case s.resolve_case(6)
+    when StepResult.accepted(n) then not n.present and n.val_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :empty_value_distinct_from_unset do |s: RequestEnvScopes|
+    case s.resolve_case(7)
+    when StepResult.accepted(n) then n.present and n.val_code == 5
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :prefix_fallthrough_preserves_env do |s: RequestEnvScopes|
+    case s.resolve_case(8)
+    when StepResult.accepted(n) then n.present and n.val_code == 6
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine RequestEnvAccessLog
+  field rendered_code: Nat
+  field used_fallback_sentinel: Bool
+
+  init()
+  action log_case(case_id: Nat)
+
+  invariant :rendered_code_bounded do |s: RequestEnvAccessLog|
+    s.rendered_code <= 6
+  end
+
+  law :unset_uses_sentinel do |s: RequestEnvAccessLog|
+    case s.log_case(0)
+    when StepResult.accepted(n) then n.rendered_code == 1 and n.used_fallback_sentinel
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :runtime_log_env_overrides_configured do |s: RequestEnvAccessLog|
+    case s.log_case(3)
+    when StepResult.accepted(n) then n.rendered_code == 4 and not n.used_fallback_sentinel
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :empty_value_not_sentinel do |s: RequestEnvAccessLog|
+    case s.log_case(4)
+    when StepResult.accepted(n) then n.rendered_code == 5 and not n.used_fallback_sentinel
+    when StepResult.rejected(_) then false
+    end
+  end
+end

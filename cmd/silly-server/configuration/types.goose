@@ -173,6 +173,8 @@ struct HostConfig {
     expiry_declared: bool = false,
     expiry_mark: ConfigMark = ConfigMark {
     },
+    env_start: i64 = 0,
+    env_count: i64 = 0,
 }
 
 struct PathConfig {
@@ -195,6 +197,21 @@ struct PathConfig {
     },
     expiry_declared: bool = false,
     expiry_mark: ConfigMark = ConfigMark {
+    },
+    env_start: i64 = 0,
+    env_count: i64 = 0,
+}
+
+const CONFIG_ENV_RULES_MAX: i64 = 2048;
+const CONFIG_ENV_BYTES_MAX: i64 = 65536;
+
+struct RequestEnvRuleConfig {
+    unset: bool = false,
+    name_start: i64 = 0,
+    name_bytes: i64 = 0,
+    value_start: i64 = 0,
+    value_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
     },
 }
 

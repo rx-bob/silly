@@ -6,6 +6,7 @@ import src.http2.hpack.hpack;
 import src.observability.access_log.telemetry;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.header_rewrite.header_rewrite_fields;
+import src.policy.request_env.request_env_types;
 
 enum SendInformational {
     ExceptH1,
@@ -66,6 +67,9 @@ struct InformationalOffer {
     rewrite_early: HeaderRewriteProgram = HeaderRewriteProgram {
     },
     access_env: AccessEnvVars? = null,
+    informational_active: bool = true,
+    request_env: RequestEnvView = RequestEnvView {
+    },
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {
@@ -102,6 +106,9 @@ fn informational<A, S>(ctx: Context<A, S> & , status: i32, fields: HeaderView[:]
     guard target else {
         return InformationalResult.Inactive;
     }
+    if !target.informational_active {
+        return InformationalResult.Inactive;
+    }
     check_informational_eligibility(target.state, ctx.request);
     return publish_informational(target, status, fields, ctx.response.limits.header_count_max);
 }
@@ -116,6 +123,9 @@ fn check_informational_eligibility(target: InformationalOutput&, request: Reques
 fn informational_enabled<A, S>(ctx: Context<A, S> & ) -> bool {
     let target = ctx.informational_output;
     guard target else {
+        return false;
+    }
+    if !target.informational_active {
         return false;
     }
     check_informational_eligibility(target.state, ctx.request);

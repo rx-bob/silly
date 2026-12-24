@@ -7,6 +7,7 @@ import src.http.core.http_headers;
 import src.http.response.http_writer;
 import src.limits;
 import src.policy.expiry.expiry_headers;
+import src.policy.request_env.request_env_types;
 import src.request.headers.headers;
 import src.response.response;
 
@@ -232,7 +233,7 @@ fn rewrite_join(work: HeaderRewriteWork&, sources: HeaderRewriteSources, index: 
 
 fn rewrite_command_allowed(command: HeaderRewriteCommand, name: u8[:],
     policy: HeaderRewritePolicy) -> ResponseError {
-        if command.operation == HeaderRewrite.Expires {
+        if command.operation == HeaderRewrite.Expires || is_env_rewrite_op(command.operation) {
             return ResponseError.InvalidHeader;
         }
         if command.operation == HeaderRewrite.CookieUnset

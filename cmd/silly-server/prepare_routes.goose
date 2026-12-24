@@ -74,6 +74,25 @@ fn apply_expiry_policy(
     };
 }
 
+fn apply_request_env_rules(scope: silly::Router<Route>&, config: Config&, start: i64,
+    count: i64) -> ConfigMark {
+        for index in count {
+            let rule = config.env_rules[start + index];
+            let name = config.env_bytes[rule.name_start..rule.name_start + rule.name_bytes];
+            if rule.unset {
+                scope.unsetenv(name);
+            } else {
+                let value = config.env_bytes[rule.value_start..rule.value_start + rule.value_bytes];
+                scope.setenv(name, value);
+            }
+            if scope.issue.error != silly::RouteError.None {
+                return rule.mark;
+            }
+        }
+        return ConfigMark {
+        };
+    }
+
 fn configure_status_route(
     scope: silly::Router<Route>&,
     config: Config&,
@@ -82,7 +101,7 @@ fn configure_status_route(
     failing: ConfigMark&,
 ) -> bool {
     if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-        || path.min_size_declared || path.expiry_declared {
+        || path.min_size_declared || path.expiry_declared || path.env_count > 0 {
             scope.scope(path.prefix) {
                 path_scope => {
                     failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
@@ -100,6 +119,9 @@ fn configure_status_route(
                     }
                     if path_scope.issue.error == silly::RouteError.None {
                         failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_request_env_rules(path_scope, config, path.env_start, path.env_count);
                     }
                     if path_scope.issue.error == silly::RouteError.None {
                         path_scope.status("", path.action_start, silly::StatusOptions {
@@ -130,7 +152,7 @@ fn configure_prometheus_route(
     failing: ConfigMark&,
 ) -> bool {
     if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-        || path.min_size_declared || path.expiry_declared {
+        || path.min_size_declared || path.expiry_declared || path.env_count > 0 {
             scope.scope(path.prefix) {
                 path_scope => {
                     failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
@@ -148,6 +170,9 @@ fn configure_prometheus_route(
                     }
                     if path_scope.issue.error == silly::RouteError.None {
                         failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
+                    }
+                    if path_scope.issue.error == silly::RouteError.None {
+                        failing = apply_request_env_rules(path_scope, config, path.env_start, path.env_count);
                     }
                     if path_scope.issue.error == silly::RouteError.None {
                         path_scope.prometheus("", path.action_start, silly::PrometheusOptions {
@@ -195,7 +220,7 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
             actions.push(path.action_start + index);
         }
         if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-            || path.min_size_declared || path.expiry_declared {
+            || path.min_size_declared || path.expiry_declared || path.env_count > 0 {
                 scope.scope(path.prefix) {
                     path_scope => {
                         failing = apply_header_rewrites(path_scope, config,
@@ -211,6 +236,10 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
                         if path_scope.issue.error == silly::RouteError.None {
                             failing = apply_expiry_policy(path_scope, path.expiry_mark,
                                 path.expiry, path.expiry_declared);
+                        }
+                        if path_scope.issue.error == silly::RouteError.None {
+                            failing = apply_request_env_rules(path_scope, config,
+                                path.env_start, path.env_count);
                         }
                         if path_scope.issue.error == silly::RouteError.None {
                             path_scope.prefix("", actions, options);
@@ -253,6 +282,10 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
     if router.issue.error != silly::RouteError.None {
         return failing;
     }
+    failing = apply_request_env_rules(router, config, config.global_env_start, config.global_env_count);
+    if router.issue.error != silly::RouteError.None {
+        return failing;
+    }
     for index in config.hosts.len {
         let host = config.hosts[index];
         let name = str("site", index);
@@ -269,6 +302,9 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
             }
             if scope.issue.error == silly::RouteError.None {
                 failing = apply_expiry_policy(scope, host.expiry_mark, host.expiry, host.expiry_declared);
+            }
+            if scope.issue.error == silly::RouteError.None {
+                failing = apply_request_env_rules(scope, config, host.env_start, host.env_count);
             }
             if scope.issue.error == silly::RouteError.None {
                 for path in config.paths[host.path_start..host.path_start + host.path_count] {

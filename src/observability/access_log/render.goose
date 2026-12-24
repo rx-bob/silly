@@ -97,14 +97,14 @@ fn access_resp_header_value(headers: const AccessRespHeaders&, name: const u8[:]
 }
 
 fn access_env_var_value(env: const AccessEnvVars&, name: const u8[:]) -> FieldValue {
-    var idx: i64 = 0;
-    while idx < env.count {
+    var idx = env.count - 1;
+    while idx >= 0 {
         let entry = env.entries[idx];
         let entry_name = env.storage[entry.name_start..entry.name_start + entry.name_bytes];
         if bytes_eq(entry_name, name) {
             return access_present(env.storage[entry.val_start..entry.val_start + entry.val_bytes]);
         }
-        idx += 1;
+        idx -= 1;
     }
     return FieldValue {
     };
@@ -202,20 +202,26 @@ fn access_core_field_value(field: AccessLogField, data: AccessLogData, buf: u8[:
 
 fn access_render_telemetry_op(out: AccessRecordWriter&, source: const u8[:], op: AccessLogOperation,
     data: AccessLogData, escape: AccessLogEscape) -> bool {
+        let spec = source[op.start..op.start + op.bytes];
         let t .= data.telemetry;
+        if op.kind == AccessLogOpKind.EnvVar {
+            if t != null {
+                let runtime_val = access_env_var_value(t.env, spec);
+                if runtime_val.present {
+                    return access_render_value(out, runtime_val, op.quoted, escape);
+                }
+            }
+            return access_render_value(out, request_env_get(data.request_env, spec), op.quoted, escape);
+        }
         guard t else {
             return access_render_value(out, FieldValue {
             }, op.quoted, escape);
         }
-        let spec = source[op.start..op.start + op.bytes];
         if op.kind == AccessLogOpKind.RespHeader {
             return access_render_value(out, access_resp_header_value(t.final_resp_headers, spec), op.quoted, escape);
         }
         if op.kind == AccessLogOpKind.OrigRespHeader {
             return access_render_value(out, access_resp_header_value(t.orig_resp_headers, spec), op.quoted, escape);
-        }
-        if op.kind == AccessLogOpKind.EnvVar {
-            return access_render_value(out, access_env_var_value(t.env, spec), op.quoted, escape);
         }
         var tbuf: u8[128] = [0; 128];
         let n = format_wall_time_into(t.timing.wall_us, spec, tbuf);

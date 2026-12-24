@@ -1,5 +1,8 @@
-import.context;
-import.endpoint;
+import .context;
+import .endpoint;
+import src.policy.request_env.request_env_types;
+import src.policy.request_env.request_env_view;
+import src.request.forms.request;
 
 fn respond_text<A, S>(ctx: silly::Context<A, S> & , status: i32, payload: u8[:]) -> silly::ResponseError {
     return silly::respond_text(ctx, status, payload);
@@ -43,5 +46,13 @@ fn actual_peer_ip<A, S>(ctx: silly::Context<A, S> & ) -> const u8[:] {
 
 fn resolve_forwarding_endpoints<A, S>(ctx: silly::Context<A, S> & , need_peer: bool,
     need_local: bool) -> silly::ForwardingEndpoints {
-    return silly::resolve_forwarding_endpoints(ctx, need_peer, need_local);
+        return silly::resolve_forwarding_endpoints(ctx, need_peer, need_local);
+    }
+
+fn env<A, S>(ctx: silly::Context<A, S> & , name: const u8[:]) -> silly::FieldValue {
+    return silly::env(ctx, name);
+}
+
+fn request_env<A, S>(ctx: silly::Context<A, S> & ) -> silly::RequestEnvView {
+    return silly::request_env(ctx);
 }

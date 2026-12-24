@@ -20,6 +20,7 @@ import configuration.listen;
 import configuration.members;
 import configuration.mime.compile;
 import configuration.ocsp;
+import configuration.request_env.parse;
 import configuration.scopes.policy;
 import configuration.status.compile;
 import configuration.tickets;
@@ -138,6 +139,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
         if !read_header_rules(doc, id, config, result) {
             return false;
         }
+        if !read_env_rules(doc, id, config, result) {
+            return false;
+        }
         let status_node = member(doc, id, "status");
         let prom_node = member(doc, id, "prometheus");
         if status_node >= 0 && prom_node >= 0 {
@@ -188,6 +192,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
             proxy_header_start: config.proxy_header_rewrites.len,
             access_log_start: config.access_logs.len,
             compression: settings.compression,
+            env_start: config.env_rules.len,
         };
         if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
             return compile_error(result, doc, key, "invalid path prefix");
@@ -212,12 +217,19 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         path.action_count = config.actions.len - path.action_start;
         end_path_header_scope(path, config);
         end_path_access_log_scope(path, config);
+        end_path_env_scope(path, config);
         if path.action_count == 0 {
             return compile_error(result, doc, id, "path requires at least one action");
         }
         config.paths.push(path);
         return true;
     }
+
+fn read_host_rules(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
+    return read_header_rules(doc, id, config, result)
+        && read_access_log_rules(doc, id, config, result)
+        && read_env_rules(doc, id, config, result);
+}
 
 fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
@@ -249,11 +261,9 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             expiry: host_expiry.policy,
             expiry_declared: host_expiry.declared,
             expiry_mark: host_expiry.mark,
+            env_start: config.env_rules.len,
         };
-        if !read_header_rules(doc, id, config, result) {
-            return false;
-        }
-        if !read_access_log_rules(doc, id, config, result) {
+        if !read_host_rules(doc, id, config, result) {
             return false;
         }
         let listen = member(doc, id, "listen");
@@ -278,6 +288,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
         }
         end_host_header_scope(host, config);
         end_host_access_log_scope(host, config);
+        end_host_env_scope(host, config);
         var edge = doc.nodes[paths].first;
         while edge >= 0 {
             if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
@@ -297,6 +308,26 @@ fn compile_config(doc: YamlDocument&, config: Config&) -> ConfigResult {
         clear_config(config);
     }
     return result;
+}
+
+fn clear_config_process(config: Config&) {
+    config.error_log.clear();
+    config.pid_path.clear();
+    config.pid_mark = ConfigMark {
+    };
+    config.crash_path.clear();
+    config.crash_mark = ConfigMark {
+    };
+    config.crash_wait = false;
+    config.crash_wait_mark = ConfigMark {
+    };
+    config.user_name.clear();
+    config.user_mark = ConfigMark {
+    };
+    config.capabilities_explicit = false;
+    config.retain_bind_service = false;
+    config.capabilities_mark = ConfigMark {
+    };
 }
 
 fn clear_config(config: Config&) {
@@ -349,24 +380,9 @@ fn clear_config(config: Config&) {
     };
     config.tls_chain_path.clear();
     config.tls_key_path.clear();
-    config.error_log.clear();
-    config.pid_path.clear();
-    config.pid_mark = ConfigMark {
-    };
-    config.crash_path.clear();
-    config.crash_mark = ConfigMark {
-    };
-    config.crash_wait = false;
-    config.crash_wait_mark = ConfigMark {
-    };
-    config.user_name.clear();
-    config.user_mark = ConfigMark {
-    };
-    config.capabilities_explicit = false;
-    config.retain_bind_service = false;
-    config.capabilities_mark = ConfigMark {
-    };
+    clear_config_process(config);
     clear_expiry_config(config);
+    clear_env_config(config);
     clear_response_identity_config(config);
 }
 
@@ -386,11 +402,13 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     config.compression = global.compression;
     if !apply_global_expiry(doc, global, config, result)
         || !read_header_rules(doc, doc.root, config, result)
-        || !read_access_log_rules(doc, doc.root, config, result) {
+        || !read_access_log_rules(doc, doc.root, config, result)
+        || !read_env_rules(doc, doc.root, config, result) {
             return result;
     }
     config.global_access_log_count = config.access_logs.len - config.global_access_log_start;
     end_global_header_scope(config);
+    end_global_env_scope(config);
     if !read_named_pools(doc, config, result)
         || !read_response_identity(doc, config, result)
         || !read_acme(doc, config.acme, result)

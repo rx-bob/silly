@@ -11,6 +11,8 @@ enum HeaderRewrite {
     CookieUnset,
     CookieUnsetUnless,
     Expires,
+    EnvSet,
+    EnvUnset,
 }
 
 enum HeaderRewritePolicy {
@@ -47,6 +49,8 @@ struct HeaderRewriteSelection {
     final: HeaderRewriteSpan = HeaderRewriteSpan {
     },
     early: HeaderRewriteSpan = HeaderRewriteSpan {
+    },
+    env: HeaderRewriteSpan = HeaderRewriteSpan {
     },
 }
 

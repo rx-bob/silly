@@ -200,6 +200,7 @@ fn emit_access_records_with_clock<D, Q, Render, Clock>(connection: Connection&, 
     if (connection.access_selection.fields & ACCESS_FIELD_DURATION) != 0 && connection.access_started_us >= 0 {
         duration = access_duration_us(connection.access_started_us, Clock());
     }
+    let req_env = resolve_access_request_env(driver, connection.rewrite_leaf, connection.access_selection.fields);
     var lengths: i64[ACCESS_LOG_SELECTION_MAX] = [-2; ACCESS_LOG_SELECTION_MAX];
     for id in connection.access_selection.ids {
         let declaration = plan.declarations[id];
@@ -207,7 +208,8 @@ fn emit_access_records_with_clock<D, Q, Render, Clock>(connection: Connection&, 
         let start = format_id * ACCESS_LOG_RECORD_MAX;
         let scratch = hooks.access_render_bytes[start..start + ACCESS_LOG_RECORD_MAX];
         if lengths[format_id] == -2 {
-            lengths[format_id] = render_access_record(scratch, connection, hooks, plan, id, duration, Render);
+            lengths[format_id] = render_access_record(scratch, connection, hooks,
+                access_record_spec(plan, id, duration, req_env), Render);
         }
         if lengths[format_id] >= 0 {
             Q(hooks.access_log_registry, hooks.access_sink_ids[id], scratch[..lengths[format_id]]);
@@ -238,8 +240,8 @@ fn access_duration_us(start: i64, end: i64) -> i64 {
     };
 }
 
-fn render_access_record<Render>(scratch: u8[:], connection: Connection&, hooks: HookState&, plan: AccessLogPlan,
-    id: i64, duration: i64) -> i64 {
+fn render_access_record<Render>(scratch: u8[:], connection: Connection&, hooks: HookState&,
+    spec: AccessRecordSpec) -> i64 {
         let head = access_head(connection, hooks);
         var fields: HeaderView[>..] = [];
         capture_access_header_views(connection, hooks, head, fields);
@@ -259,14 +261,15 @@ fn render_access_record<Render>(scratch: u8[:], connection: Connection&, hooks: 
             timestamp: connection.access_timestamp,
             status: connection.completion.status,
             payload_bytes: connection.access_payload_bytes,
-            duration_us: duration,
+            duration_us: spec.duration,
             error: connection.first_request_failure,
             headers: fields,
             telemetry: telemetry,
+            request_env: spec.request_env,
             ..
         };
-        return Render(scratch, access_log_format_text(plan, id),
-            plan.formats[plan.declarations[id].format_id], data);
+        return Render(scratch, access_log_format_text(spec.plan, spec.id),
+            spec.plan.formats[spec.plan.declarations[spec.id].format_id], data);
     }
 
 fn access_head(connection: Connection&, hooks: HookState&) -> const u8[:] {
@@ -472,6 +475,7 @@ fn h2_emit_access_records<D>(request: H2RequestSlot&, request_slot: i64, connect
             },
             headers: fields,
             telemetry: telemetry,
+            request_env: resolve_access_request_env(driver, request.rewrite_leaf, request.access_selection.fields),
         };
         var lengths: i64[ACCESS_LOG_SELECTION_MAX] = [-2; ACCESS_LOG_SELECTION_MAX];
         for id in request.access_selection.ids {

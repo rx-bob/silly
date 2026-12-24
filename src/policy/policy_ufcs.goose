@@ -6,6 +6,7 @@ import .expiry.expiry_types;
 import .header_rewrite.header_rewrite;
 import .header_rewrite.header_rewrite_types;
 import .header_rewrite.upstream_rules;
+import .request_env.request_env_policy;
 import .response_policy;
 import .response_policy_types;
 import src.routing.types.route_types;
@@ -48,6 +49,18 @@ fn expires_seconds<R>(router: silly::Router<R>&, seconds: i64) {
 
 fn expires_spec<R>(router: silly::Router<R>&, spec: u8[:]) {
     silly::expires_spec(router, spec);
+}
+
+fn setenv<R>(router: silly::Router<R>&, name: const u8[:], value: const u8[:]) {
+    silly::setenv(router, name, value);
+}
+
+fn unsetenv<R>(router: silly::Router<R>&, name: const u8[:]) {
+    silly::unsetenv(router, name);
+}
+
+fn unsetenv_many<R>(router: silly::Router<R>&, names: const u8[:][:]) {
+    silly::unsetenv_many(router, names);
 }
 
 fn rewrite_header<R>(router: silly::Router<R>&, operation: silly::HeaderRewrite,
