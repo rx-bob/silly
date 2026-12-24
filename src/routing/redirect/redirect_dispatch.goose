@@ -210,3 +210,34 @@ fn trigger_internal_redirect<A, S>(ctx: Context<A, S> & , target: const u8[:], s
     slot.target_len = copied;
     return true;
 }
+
+fn reset_reprocessed_response(response: Response&) {
+    response.trailer_count = 0;
+    response.phase = ResponsePhase.Empty;
+    response.error = ResponseError.None;
+    response.status = 0;
+}
+
+fn dispatch_external_redirect<R, A, S>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
+    selected: RouteMatch, routed: Context<A, S> & ) {
+        let dest_url = plan.bytes[entry.redirect_url_start..entry.redirect_url_start + entry.redirect_url_bytes];
+        let auth = request_authority(routed.request.target, routed.request.headers);
+        var loc_buf: u8[REDIRECT_TARGET_BYTES_MAX] = [0; REDIRECT_TARGET_BYTES_MAX];
+        let loc_len = substitute_redirect_target(plan, RedirectSubInput {
+            dest_url: dest_url,
+            parsed_dest: parse_redirect_url(dest_url),
+            raw_target: routed.request.target,
+            raw_suffix_start: selected.raw_suffix_start,
+            authority: auth,
+            host_selection: routed.request.host_selection,
+        }, loc_buf);
+        if loc_len > 0 {
+            let status = entry_redirect_status(entry.redirect_flags);
+            if begin_response(routed.response, status) == ResponseError.None
+                && add_header(routed.response, "Location", loc_buf[..loc_len]) == ResponseError.None {
+                    prepare_response(routed.response);
+            }
+        } else {
+            route_empty_reply(routed, 502);
+        }
+    }
