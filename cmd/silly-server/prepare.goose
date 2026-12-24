@@ -253,16 +253,14 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
         };
     }
 
-fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
-    if config.proxy_actions > 0 {
-        prepare_proxy_routes(prepared, config);
-        prepared.backend_pools.append(config.backend_pools);
-        prepared.backend_members.append(config.backend_members);
-        prepared.backend_bytes.append(config.backend_bytes);
-    }
+fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResult {
     for action in config.actions {
         if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus
             || action.kind == ActionKind.Redirect {
+                if config.proxy_actions == 0 {
+                    prepared.app.mounts.push(silly::FileMount {
+                    });
+                }
                 continue;
         }
         let opened = silly::open_file_root(action.root_path);
@@ -285,6 +283,23 @@ fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -
         if !silly::valid_file_mount(mount) {
             return prepare_failure_at(config, action.mark, "invalid static file mount settings");
         }
+    }
+    return PrepareResult {
+        ok: true,
+        ..
+    };
+}
+
+fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
+    if config.proxy_actions > 0 {
+        prepare_proxy_routes(prepared, config);
+        prepared.backend_pools.append(config.backend_pools);
+        prepared.backend_members.append(config.backend_members);
+        prepared.backend_bytes.append(config.backend_bytes);
+    }
+    let mounted = prepare_file_mounts(prepared, config);
+    if !mounted.ok {
+        return mounted;
     }
     let tickets_checked = prepare_ticket_file(prepared, config);
     if !tickets_checked.ok {
@@ -473,8 +488,10 @@ fn close_prepared_site(site: PreparedSite&) -> bool {
     var success = true;
     if site.owns_roots {
         for i in site.app.mounts.len {
-            let result = silly::close_file_root(site.app.mounts[i].root);
-            success = success && result.ok;
+            if site.app.mounts[i].root.fd >= 0 {
+                let result = silly::close_file_root(site.app.mounts[i].root);
+                success = success && result.ok;
+            }
         }
     }
     site.owns_roots = false;

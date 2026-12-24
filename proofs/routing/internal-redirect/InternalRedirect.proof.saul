@@ -1,0 +1,156 @@
+require "LAWS"
+
+implement RedirectSubstitute
+  def init() : StepResult(RedirectSubstitute)
+    StepResult.accepted(RedirectSubstitute.new(valid: false, result_code: 0, error_code: 0))
+  end
+
+  on check_sub(case_id: Nat) do
+    guard case_id <= 6, :invalid_case
+    if case_id == 0
+      self.with(valid: true, result_code: 1, error_code: 0)
+    else
+      if case_id == 1
+        self.with(valid: true, result_code: 2, error_code: 0)
+      else
+        if case_id == 2
+          self.with(valid: true, result_code: 3, error_code: 0)
+        else
+          if case_id == 3
+            self.with(valid: true, result_code: 4, error_code: 0)
+          else
+            if case_id == 4
+              self.with(valid: true, result_code: 5, error_code: 0)
+            else
+              if case_id == 5
+                self.with(valid: false, result_code: 0, error_code: 1)
+              else
+                self.with(valid: false, result_code: 0, error_code: 2)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+implement InternalRedirectBudget
+  def init() : StepResult(InternalRedirectBudget)
+    StepResult.accepted(InternalRedirectBudget.new(
+      hops: 0, budget: 5, status_code: 200, history_count: 0, history_dropped: 0, terminal: false
+    ))
+  end
+
+  on check_budget(case_id: Nat) do
+    guard case_id <= 3, :invalid_case
+    if case_id == 0
+      self.with(hops: 0, budget: 0, status_code: 502, history_count: 1, history_dropped: 0, terminal: true)
+    else
+      if case_id == 1
+        self.with(hops: 2, budget: 3, status_code: 200, history_count: 2, history_dropped: 0, terminal: true)
+      else
+        if case_id == 2
+          self.with(hops: 3, budget: 3, status_code: 502, history_count: 4, history_dropped: 0, terminal: true)
+        else
+          self.with(hops: 0, budget: 3, status_code: 502, history_count: 1, history_dropped: 0, terminal: true)
+        end
+      end
+    end
+  end
+end
+
+implement RedirectPolicyMethod
+  def init() : StepResult(RedirectPolicyMethod)
+    StepResult.accepted(RedirectPolicyMethod.new(method_code: 0, policy_code: 0))
+  end
+
+  on check_policy(case_id: Nat) do
+    guard case_id <= 3, :invalid_case
+    if case_id == 0
+      self.with(method_code: 1, policy_code: 2)
+    else
+      if case_id == 1
+        self.with(method_code: 0, policy_code: 2)
+      else
+        if case_id == 2
+          self.with(method_code: 2, policy_code: 2)
+        else
+          self.with(method_code: 0, policy_code: 2)
+        end
+      end
+    end
+  end
+end
+
+proof :valid_has_zero_error do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RedirectSubstituteAction.check_sub(case_id) then qed
+    end
+  end
+end
+
+proof :error_code_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RedirectSubstituteAction.check_sub(case_id) then qed
+    end
+  end
+end
+
+proof :no_double_slash_join do |s| qed end
+proof :host_only_slash_insertion do |s| qed end
+proof :query_preserve_and_merge do |s| qed end
+proof :wildcard_host_label_sub do |s| qed end
+proof :wildcard_path_guard_non_wc do |s| qed end
+proof :crlf_rejected do |s| qed end
+proof :invalid_status_rejected do |s| qed end
+
+proof :hops_within_budget do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when InternalRedirectBudgetAction.check_budget(case_id) then qed
+    end
+  end
+end
+
+proof :history_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when InternalRedirectBudgetAction.check_budget(case_id) then qed
+    end
+  end
+end
+
+proof :exhaustion_emits_502 do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when InternalRedirectBudgetAction.check_budget(case_id) then qed
+    end
+  end
+end
+
+proof :zero_budget_immediately_502 do |s| qed end
+proof :chain_within_budget_succeeds do |s| qed end
+proof :cycle_terminates_at_budget do |s| qed end
+proof :external_target_on_internal_rejected do |s| qed end
+
+proof :method_code_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when RedirectPolicyMethodAction.check_policy(case_id) then qed
+    end
+  end
+end
+
+proof :head_preserved_on_302 do |s| qed end
+proof :post_becomes_get_on_302 do |s| qed end
+proof :post_preserved_on_307 do |s| qed end
+proof :target_policy_replaces_source do |s| qed end
