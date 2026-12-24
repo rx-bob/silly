@@ -168,6 +168,11 @@ struct HostConfig {
     },
     compression_declared: bool = false,
     min_size_declared: bool = false,
+    expiry: silly::ExpiryPolicy = silly::ExpiryPolicy {
+    },
+    expiry_declared: bool = false,
+    expiry_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct PathConfig {
@@ -186,6 +191,11 @@ struct PathConfig {
     },
     compression_declared: bool = false,
     min_size_declared: bool = false,
+    expiry: silly::ExpiryPolicy = silly::ExpiryPolicy {
+    },
+    expiry_declared: bool = false,
+    expiry_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct AccessLogRuleConfig {
@@ -323,4 +333,6 @@ root struct Settings {
     compression: silly::CompressionOptions = silly::CompressionOptions {
     },
     send_compressed_policy: silly::SidecarPolicy = silly::SidecarPolicy.On,
+    expiry: silly::ExpiryPolicy = silly::ExpiryPolicy {
+    },
 }

@@ -155,6 +155,7 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
     out.send_compressed = parent.send_compressed;
     out.send_compressed_policy = parent.send_compressed_policy;
     out.compression = parent.compression;
+    out.expiry = parent.expiry;
 }
 
 fn sort_extensions(entries: silly::StaticExtension[>..]&) {
