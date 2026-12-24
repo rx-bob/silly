@@ -67,10 +67,20 @@ fn step_sibling(replay: i64, name: u8[:], s: gunzip_subject::GunzipSubject&, br:
     finish(replay, name, s, gunzip_subject::request_sibling(s, br, zst, gz));
 }
 
-fn step_files(replay: i64, name: u8[:], s: gunzip_subject::GunzipSubject&, o: i64, b: i64, z: i64, g: i64) {
-    let input = str("{\"name\":\"set_files\",\"args\":[", o, ",", b, ",", z, ",", g, "]}");
+struct FileState {
+    orig: i64 = 0,
+    br: i64 = 0,
+    zst: i64 = 0,
+    gz: i64 = 0,
+}
+
+fn step_files(replay: i64, name: u8[:], s: gunzip_subject::GunzipSubject&, fs: FileState) {
+    let input = str(
+        "{\"name\":\"set_files\",\"args\":[",
+        fs.orig, ",", fs.br, ",", fs.zst, ",", fs.gz, "]}",
+    );
     begin(replay, input);
-    finish(replay, name, s, gunzip_subject::set_files(s, o, b, z, g));
+    finish(replay, name, s, gunzip_subject::set_files(s, fs.orig, fs.br, fs.zst, fs.gz));
 }
 
 fn step_global(replay: i64, name: u8[:], s: gunzip_subject::GunzipSubject&, p: i64) {
@@ -86,7 +96,10 @@ fn step_child_policy(replay: i64, name: u8[:], s: gunzip_subject::GunzipSubject&
 }
 
 fn run_trace(replay: i64, s: gunzip_subject::GunzipSubject&) {
-    step_files(replay, "only_gz", s, 0, 0, 0, 1);
+    step_files(replay, "only_gz", s, FileState {
+        gz: 1,
+        ..
+    });
     step_global(replay, "global_off", s, 0);
     step_child(replay, "off_no_fallback", s, gunzip_subject::RequestArgs {
         ae_gz: true,
@@ -129,13 +142,21 @@ fn run_trace(replay: i64, s: gunzip_subject::GunzipSubject&) {
         ..
     });
 
-    step_files(replay, "non_enoent_orig", s, 2, 1, 0, 1);
+    step_files(replay, "non_enoent_orig", s, FileState {
+        orig: 2,
+        br: 1,
+        gz: 1,
+        ..
+    });
     step_child(replay, "non_enoent_no_fallback", s, gunzip_subject::RequestArgs {
         ae_br: true,
         ..
     });
 
-    step_files(replay, "corrupt_gz", s, 0, 0, 0, 3);
+    step_files(replay, "corrupt_gz", s, FileState {
+        gz: 3,
+        ..
+    });
     step_child(replay, "corrupt_gz_abort", s, gunzip_subject::RequestArgs {
         ..
     });

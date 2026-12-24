@@ -282,16 +282,94 @@ fn run_gunzip_body(s: GunzipSubject&, file: silly::OwnedFile) -> bool {
     return false;
 }
 
+fn set_error_result(s: GunzipSubject&, status: i64) {
+    s.last_status = status;
+    s.last_mode = 0;
+    s.last_encoding = 0;
+    s.last_inflated = false;
+    s.last_has_cl = false;
+    s.last_accept_ranges_none = false;
+    s.last_vary = false;
+    s.active_slots = silly::silly_compress_active_slots();
+}
+
+fn finish_gunzip_request(s: GunzipSubject&, file: silly::OwnedFile, args: RequestArgs) {
+    if !args.ae_identity {
+        silly::close_file(file);
+        set_error_result(s, 406);
+        return;
+    }
+    s.last_mode = 3;
+    s.last_encoding = 0;
+    s.last_vary = true;
+    s.last_has_cl = s.fault == 6;
+    if args.inm_match {
+        silly::close_file(file);
+        s.last_status = 304;
+        s.last_inflated = s.fault == 5;
+        s.last_accept_ranges_none = false;
+    } else if args.is_head {
+        silly::close_file(file);
+        s.last_status = 200;
+        s.last_inflated = s.fault == 5;
+        s.last_accept_ranges_none = true;
+    } else {
+        let ok = run_gunzip_body(s, file);
+        s.last_inflated = true;
+        s.last_accept_ranges_none = true;
+        s.last_status = if !ok {
+            500
+        } else if s.fault == 6 && args.is_range {
+            206
+        } else {
+            200
+        };
+    }
+    s.active_slots = silly::silly_compress_active_slots();
+}
+
+fn finish_direct_request(
+    s: GunzipSubject&,
+    info: silly::StaticFileInfo,
+    policy_i: i64,
+    args: RequestArgs,
+) {
+    let enc = if info.encoding == silly::SidecarEncoding.Brotli {
+        3
+    } else if info.encoding == silly::SidecarEncoding.Zstd {
+        2
+    } else if info.encoding == silly::SidecarEncoding.Gzip {
+        1
+    } else {
+        0
+    };
+    if enc == 0 && !args.ae_identity {
+        set_error_result(s, 406);
+        return;
+    }
+    s.last_mode = if enc > 0 {
+        2
+    } else {
+        1
+    };
+    s.last_encoding = enc;
+    s.last_inflated = false;
+    s.last_has_cl = true;
+    s.last_accept_ranges_none = false;
+    s.last_vary = policy_i != 0 && s.mime_compressible;
+    s.last_status = if args.inm_match {
+        304
+    } else if args.is_range && !args.is_head {
+        206
+    } else {
+        200
+    };
+    s.active_slots = silly::silly_compress_active_slots();
+}
+
 fn exec_request(s: GunzipSubject&, policy_i: i64, args: RequestArgs) {
     if s.fs_orig == 2 && s.fault != 2 {
-        s.last_status = 403;
-        s.last_mode = 0;
-        s.last_encoding = 0;
-        s.last_inflated = false;
-        s.last_has_cl = false;
-        s.last_accept_ranges_none = false;
-        s.last_vary = false;
-        s.active_slots = silly::silly_compress_active_slots();
+        set_error_result(s, 403);
         return;
     }
     let ae = build_ae(args);
@@ -324,99 +402,17 @@ fn exec_request(s: GunzipSubject&, policy_i: i64, args: RequestArgs) {
     }
     if status.status == silly::FileStatus.Failed {
         silly::close_file(opened.file);
-        s.last_status = 404;
-        s.last_mode = 0;
-        s.last_encoding = 0;
-        s.last_inflated = false;
-        s.last_has_cl = false;
-        s.last_accept_ranges_none = false;
-        s.last_vary = false;
-        s.active_slots = silly::silly_compress_active_slots();
+        set_error_result(s, 404);
         return;
     }
     let info = silly::static_file_info(opened.file);
     assert(info.ok);
     if info.gunzip {
-        if !args.ae_identity {
-            silly::close_file(opened.file);
-            s.last_status = 406;
-            s.last_mode = 0;
-            s.last_encoding = 0;
-            s.last_inflated = false;
-            s.last_has_cl = false;
-            s.last_accept_ranges_none = false;
-            s.last_vary = false;
-            s.active_slots = silly::silly_compress_active_slots();
-            return;
-        }
-        s.last_mode = 3;
-        s.last_encoding = 0;
-        s.last_vary = true;
-        s.last_has_cl = s.fault == 6;
-        if args.inm_match {
-            silly::close_file(opened.file);
-            s.last_status = 304;
-            s.last_inflated = s.fault == 5;
-            s.last_accept_ranges_none = false;
-        } else if args.is_head {
-            silly::close_file(opened.file);
-            s.last_status = 200;
-            s.last_inflated = s.fault == 5;
-            s.last_accept_ranges_none = true;
-        } else {
-            let ok = run_gunzip_body(s, opened.file);
-            s.last_inflated = true;
-            s.last_accept_ranges_none = true;
-            s.last_status = if !ok {
-                500
-            } else if s.fault == 6 && args.is_range {
-                206
-            } else {
-                200
-            };
-        }
-        s.active_slots = silly::silly_compress_active_slots();
+        finish_gunzip_request(s, opened.file, args);
         return;
     }
     silly::close_file(opened.file);
-    let enc = if info.encoding == silly::SidecarEncoding.Brotli {
-        3
-    } else if info.encoding == silly::SidecarEncoding.Zstd {
-        2
-    } else if info.encoding == silly::SidecarEncoding.Gzip {
-        1
-    } else {
-        0
-    };
-    if enc == 0 && !args.ae_identity {
-        s.last_status = 406;
-        s.last_mode = 0;
-        s.last_encoding = 0;
-        s.last_inflated = false;
-        s.last_has_cl = false;
-        s.last_accept_ranges_none = false;
-        s.last_vary = false;
-        s.active_slots = silly::silly_compress_active_slots();
-        return;
-    }
-    s.last_mode = if enc > 0 {
-        2
-    } else {
-        1
-    };
-    s.last_encoding = enc;
-    s.last_inflated = false;
-    s.last_has_cl = true;
-    s.last_accept_ranges_none = false;
-    s.last_vary = policy_i != 0 && s.mime_compressible;
-    s.last_status = if args.inm_match {
-        304
-    } else if args.is_range && !args.is_head {
-        206
-    } else {
-        200
-    };
-    s.active_slots = silly::silly_compress_active_slots();
+    finish_direct_request(s, info, policy_i, args);
 }
 
 fn request_child(s: GunzipSubject&, args: RequestArgs) -> bool {
