@@ -5,10 +5,26 @@ enum {
     FILES_SIDECAR_GZIP = 1,
     FILES_SIDECAR_ZSTD = 2,
     FILES_SIDECAR_BROTLI = 4,
-    FILES_SIDECAR_ALL = 7
+    FILES_SIDECAR_ALL = 7,
+    FILES_SIDECAR_COMPRESSED_ONLY = 8,
+    FILES_SIDECAR_GUNZIP = 16,
+    FILES_SIDECAR_MASK_MAX = 31
 };
 
-enum { FILES_ENC_IDENTITY = 0, FILES_ENC_GZIP = 1, FILES_ENC_ZSTD = 2, FILES_ENC_BROTLI = 3 };
+enum {
+    FILES_ENC_IDENTITY = 0,
+    FILES_ENC_GZIP = 1,
+    FILES_ENC_ZSTD = 2,
+    FILES_ENC_BROTLI = 3,
+    FILES_ENC_GUNZIP = 4
+};
+
+struct files_sidecar_probe {
+    int flag;
+    const char *suffix;
+    size_t suffix_len;
+    int code;
+};
 
 static int files_sidecar_fresh(
     const struct files_slot *original, const struct files_slot *sidecar) {
@@ -24,6 +40,41 @@ static int files_sidecar_fresh(
     return lag <= 0 || (original->freshness_ms > 0 && lag < original->freshness_ms * 1000000);
 }
 
+static int files_probe_sidecar(int root, struct files_slot *slot,
+    const struct files_sidecar_probe *probe, int check_fresh, int64_t *size) {
+    size_t length = strlen(slot->path);
+    if (length > FILES_PATH - probe->suffix_len) {
+        return -1;
+    }
+    int probe_root = fcntl(root, F_DUPFD_CLOEXEC, 0);
+    if (probe_root < 0) {
+        return -1;
+    }
+    char path[FILES_PATH + 1];
+    memcpy(path, slot->path, length);
+    memcpy(path + length, probe->suffix, probe->suffix_len + 1);
+    struct files_slot candidate = { 0 };
+    int64_t candidate_size = 0;
+    int candidate_error = 0;
+    int fd = files_walk(probe_root, path, &candidate_size, &candidate_error, &candidate);
+    if (fd < 0) {
+        return -1;
+    }
+    if (check_fresh && !files_sidecar_fresh(slot, &candidate)) {
+        files_close(fd);
+        return -1;
+    }
+    slot->modified_seconds = candidate.modified_seconds;
+    slot->modified_nanoseconds = candidate.modified_nanoseconds;
+    slot->device = candidate.device;
+    slot->inode = candidate.inode;
+    slot->observed_seconds = candidate.observed_seconds;
+    slot->directory = 0;
+    slot->compressed = probe->code;
+    *size = candidate_size;
+    return fd;
+}
+
 static int files_open_job(int root, struct files_slot *slot, int64_t *size, int *error) {
     if (!slot->static_mode || !slot->want_gzip) {
         return files_walk(root, slot->path, size, error, slot);
@@ -35,62 +86,62 @@ static int files_open_job(int root, struct files_slot *slot, int64_t *size, int 
         return -1;
     }
     int original = files_walk(copy, slot->path, size, error, slot);
-    size_t length = strlen(slot->path);
-    if (original < 0 || slot->directory) {
-        files_close(root);
-        return original;
-    }
-
-    static const struct {
-        int flag;
-        const char *suffix;
-        size_t suffix_len;
-        int code;
-    } probes[4] = {
+    static const struct files_sidecar_probe probes[4] = {
         { FILES_SIDECAR_BROTLI, ".br", 3, FILES_ENC_BROTLI },
         { FILES_SIDECAR_ZSTD, ".zst", 4, FILES_ENC_ZSTD },
         { FILES_SIDECAR_ZSTD, ".zstd", 5, FILES_ENC_ZSTD },
         { FILES_SIDECAR_GZIP, ".gz", 3, FILES_ENC_GZIP },
     };
-
-    char path[FILES_PATH + 1];
+    if (original >= 0) {
+        if (slot->directory || (slot->want_gzip & FILES_SIDECAR_ALL) == 0) {
+            files_close(root);
+            return original;
+        }
+        for (int i = 0; i < 4; ++i) {
+            if ((slot->want_gzip & probes[i].flag) == 0) {
+                continue;
+            }
+            int fd = files_probe_sidecar(root, slot, &probes[i], 1, size);
+            if (fd >= 0) {
+                files_close(original);
+                files_close(root);
+                return fd;
+            }
+        }
+        files_close(root);
+        return original;
+    }
+    size_t length = strlen(slot->path);
+    if (*error != ENOENT || (slot->want_gzip & FILES_SIDECAR_COMPRESSED_ONLY) == 0 || length == 0 ||
+        slot->path[length - 1] == '/') {
+        files_close(root);
+        return -1;
+    }
     for (int i = 0; i < 4; ++i) {
         if ((slot->want_gzip & probes[i].flag) == 0) {
             continue;
         }
-        if (length > FILES_PATH - probes[i].suffix_len) {
-            continue;
+        int fd = files_probe_sidecar(root, slot, &probes[i], 0, size);
+        if (fd >= 0) {
+            files_close(root);
+            *error = 0;
+            return fd;
         }
-        int probe_root = fcntl(root, F_DUPFD_CLOEXEC, 0);
-        if (probe_root < 0) {
-            break;
+    }
+    if ((slot->want_gzip & FILES_SIDECAR_GUNZIP) != 0 &&
+        (slot->want_gzip & FILES_SIDECAR_GZIP) == 0) {
+        static const struct files_sidecar_probe gunzip_probe = { FILES_SIDECAR_GUNZIP, ".gz", 3,
+            FILES_ENC_GUNZIP };
+        int fd = files_probe_sidecar(root, slot, &gunzip_probe, 0, size);
+        if (fd >= 0) {
+            files_close(root);
+            *error = 0;
+            return fd;
         }
-        memcpy(path, slot->path, length);
-        memcpy(path + length, probes[i].suffix, probes[i].suffix_len + 1);
-        struct files_slot candidate = { 0 };
-        int64_t candidate_size = 0;
-        int candidate_error = 0;
-        int fd = files_walk(probe_root, path, &candidate_size, &candidate_error, &candidate);
-        if (fd < 0) {
-            continue;
-        }
-        if (!files_sidecar_fresh(slot, &candidate)) {
-            files_close(fd);
-            continue;
-        }
-        files_close(original);
-        files_close(root);
-        slot->modified_seconds = candidate.modified_seconds;
-        slot->modified_nanoseconds = candidate.modified_nanoseconds;
-        slot->device = candidate.device;
-        slot->inode = candidate.inode;
-        slot->observed_seconds = candidate.observed_seconds;
-        slot->compressed = probes[i].code;
-        *size = candidate_size;
-        return fd;
     }
     files_close(root);
-    return original;
+    *error = ENOENT;
+    return -1;
 }
 
 static int files_list_job(int fd, struct files_slot *slot) {

@@ -2,6 +2,7 @@ namespace silly;
 
 import src.files.core.file_types;
 import src.files.mime.mime_types;
+import src.files.transfer.file_gunzip;
 import src.files.transfer.file_multipart;
 
 enum FileTransferError {
@@ -11,6 +12,7 @@ enum FileTransferError {
     UnexpectedEnd,
     OutputLimit,
     InvalidState,
+    InflateError,
 }
 struct FileTransfer {
     file: OwnedFile = OwnedFile {
@@ -46,4 +48,6 @@ struct FileTransfer {
     },
     mime_compressible: bool = false,
     mime_priority: MimePriority = MimePriority.Normal,
+    gunzip: FileGunzip = FileGunzip {
+    },
 }

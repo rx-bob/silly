@@ -484,7 +484,7 @@ static void check_sidecar_open(int64_t epoch, int32_t root, const char *rel, int
 
 static void sidecars(int64_t epoch, int32_t root) {
     assert(silly_files_static_open(epoch, root, bytes("original"), -1, 0) == -EINVAL);
-    assert(silly_files_static_open(epoch, root, bytes("original"), 8, 0) == -EINVAL);
+    assert(silly_files_static_open(epoch, root, bytes("original"), 32, 0) == -EINVAL);
 
     char p_orig[PATH_MAX], p_br[PATH_MAX], p_zst[PATH_MAX], p_zstd[PATH_MAX], p_gz[PATH_MAX];
     path(p_orig, sizeof p_orig, root_path, "sc.txt");

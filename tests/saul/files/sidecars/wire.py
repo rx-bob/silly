@@ -71,11 +71,10 @@ def main() -> None:
         out = subprocess.check_output([str(binary), "--list-directives"], text=True).strip().splitlines()
         assert out == directives_fixture.expected_directives(), "directive list mismatch"
 
-        # 2. --mode=test rejections (gunzip, invalid scalar, non-scalar)
+        # 2. --mode=test rejections (invalid scalar, non-scalar)
         docroot = work / "www"
         (docroot / "idx").mkdir(parents=True)
         for bad_name, bad_val in [
-            ("gunzip", "file.send-compressed: gunzip"),
             ("bad_sc", "file.send-compressed: MAYBE"),
             ("bad_gz", "file.send-gzip: 123"),
             ("seq", "file.send-compressed:\n  - ON"),

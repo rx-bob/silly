@@ -16,6 +16,7 @@ struct StaticFileInfo {
     gzip: bool = false,
     error: i32 = 0,
     encoding: SidecarEncoding = SidecarEncoding.Identity,
+    gunzip: bool = false,
 }
 
 fn open_static_file(executor: FileExecutor, root: FileRoot, path: u8[:],
@@ -69,6 +70,7 @@ fn static_file_info(file: OwnedFile) -> StaticFileInfo {
             0
         },
         encoding: sidecar_encoding_from_info(raw),
+        gunzip: raw == 6,
     };
 }
 

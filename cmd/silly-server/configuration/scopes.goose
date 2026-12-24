@@ -158,6 +158,7 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             forward_close_connection: settings.forward_close_connection,
             directory_policy: settings.listing,
             send_compressed: settings.send_compressed,
+            send_compressed_policy: settings.send_compressed_policy,
         };
         let root = member(doc, id, "file.dir");
         if !read_resource(doc, root, action.root_path) {
