@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.policy.response_policy;
+import src.routing.error_doc.error_doc_types;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_contract;
@@ -57,6 +58,8 @@ struct StreamDriver<R, A, S> {
     A>,
     slots: StreamSlot<S>[:],
     current: i64 = 0,
+    error_docs: ErrorDocSlot[:] = EMPTY_ERROR_DOC_SLOTS,
+    error_doc_active_count: i64 = 0,
 }
 
 fn body_admission<R, A, S>(driver: StreamDriver<R, A, S> & , parsed: ParsedHead, cap: i64) -> BodyAdmission {

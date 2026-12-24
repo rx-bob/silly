@@ -14,6 +14,8 @@ import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
 import src.request.headers.headers;
 import src.response.response;
+import src.routing.error_doc.error_doc_merge;
+import src.routing.error_doc.error_doc_stream;
 import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_types;
 import src.runtime.core.runtime_control;
@@ -173,18 +175,22 @@ fn h2_application_tunnel_reply(owner: H2OwnerStorage&, session: H2ConnectionStat
         return true;
     }
 
+fn h2_bind_response_telemetry(request: H2RequestSlot&, turn: H2Turn&, slot: i64, response: Response&,
+    tunnel_accept: TunnelAccept&, interim: InformationalOffer&) {
+        response.tunnel_accept .= tunnel_accept;
+        response.access_telemetry_mask = request.access_selection.fields;
+        if slot >= 0 && slot < turn.hooks.h2_access_telemetry.len {
+            interim.access_env .= turn.hooks.h2_access_telemetry[slot].env;
+        }
+    }
+
 fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,
     driver: D&, app: H2ApplicationRequest) -> bool {
         let request .= owner.requests[app.key.slot];
         var fields: HeaderField[>..] = [];
         var headers: u8[>..] = [];
         var output: u8[>..] = [];
-        var response = Response {
-            limits: turn.options.limits,
-            header_fields: fields,
-            header_bytes: headers,
-            output: output,
-        };
+        var response = application_reply_response(turn.options.limits, fields, headers, output);
         h2_application_init_informational(request, session, turn);
         let response_policy = full_response_policy(request.policy, driver, request.rewrite_leaf);
         var interim = InformationalOffer {
@@ -193,14 +199,8 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
             rewrite_early: response_policy.rewrite_early,
             request_env: request_env_view(driver, request.rewrite_leaf),
         };
-        var tunnel_accept = TunnelAccept {
-            ..
-        };
-        response.tunnel_accept .= tunnel_accept;
-        response.access_telemetry_mask = request.access_selection.fields;
-        if app.key.slot >= 0 && app.key.slot < turn.hooks.h2_access_telemetry.len {
-            interim.access_env .= turn.hooks.h2_access_telemetry[app.key.slot].env;
-        }
+        var tunnel_accept = default<TunnelAccept>();
+        h2_bind_response_telemetry(request, turn, app.key.slot, response, tunnel_accept, interim);
         let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
         if !allowed {
             release_tunnel_accept(tunnel_accept);
@@ -216,6 +216,15 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
             E(response, h2_application_reply_prepare_recovery(response, request, turn, failure));
         }
         let deferred_identity = identity_deferred(driver, response);
+        if !deferred_identity && driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
+            var ed_fields: HeaderField[>..] = [];
+            var ed_bytes: u8[>..] = [];
+            var ed_output: u8[>..] = [];
+            var ed_resp = application_reply_response(turn.options.limits, ed_fields, ed_bytes, ed_output);
+            if fetch_buffered_error_doc(driver, app.request, response.status, 0, ed_resp, H) {
+                let _ = merge_error_doc_buffered(response, ed_resp);
+            }
+        }
         let policy_ok = response_failure(response, driver_streaming(driver)).error == ResponseError.None
             && (deferred_identity
             || (apply_response_policy(response, response_policy) == ResponseError.None

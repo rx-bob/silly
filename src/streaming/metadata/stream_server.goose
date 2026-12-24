@@ -4,6 +4,7 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.routing.error_doc.error_doc_types;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
 import src.streaming.core.stream_context;
@@ -134,6 +135,10 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
         var slots: StreamSlot<S>[..] = [..count];
         slots.resize(count, StreamSlot<S> {
         });
+        let ed_count = if plan_error_docs_enabled(plan) { ERROR_DOC_POOL_MAX } else { 0 };
+        var error_docs: ErrorDocSlot[..] = [..ed_count];
+        error_docs.resize(ed_count, ErrorDocSlot {
+        });
         var driver = StreamDriver<R, A, S> {
             lifecycle: LifecycleDriver<R,
             A> {
@@ -142,6 +147,7 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
                 ..
             },
             slots: slots,
+            error_docs: error_docs,
             ..
         };
         fn dispatch(state: StreamDriver<R, A, S> & , ctx: BufferedContext&) {

@@ -4,6 +4,7 @@ import src.routing.error_doc.error_doc_dispatch;
 import src.routing.error_doc.error_doc_lookup;
 import src.routing.error_doc.error_doc_merge;
 import src.routing.error_doc.error_doc_register;
+import src.routing.error_doc.error_doc_stream;
 import src.routing.error_doc.error_doc_types;
 import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_register;

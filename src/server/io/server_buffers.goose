@@ -6,6 +6,7 @@ import src.http.response.response_identity;
 import src.http3.session.options;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
+import src.routing.error_doc.error_doc_stream;
 import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_types;
 import src.server.access_log.response_capture;
@@ -162,12 +163,8 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         var response = application_reply_response(options.limits, fields, headers, output);
         prepare_application_informational(connection, options, wire_options);
         var interim = build_application_informational(connection, buffers);
-        var app = NoState {
-            ..
-        };
-        var tunnel_accept = TunnelAccept {
-            ..
-        };
+        var app = default<NoState>();
+        var tunnel_accept = default<TunnelAccept>();
         bind_application_reply_telemetry(connection, buffers.hooks, response, tunnel_accept, interim);
         var ctx = BufferedContext {
             status_source: buffers.hooks.status_source,
@@ -192,6 +189,15 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         }
         var policy_error = ResponseError.None;
         if !identity_deferred(driver, response) {
+            if driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
+                var ed_fields: HeaderField[>..] = [];
+                var ed_bytes: u8[>..] = [];
+                var ed_output: u8[>..] = [];
+                var ed_resp = application_reply_response(options.limits, ed_fields, ed_bytes, ed_output);
+                if fetch_buffered_error_doc(driver, request, response.status, 0, ed_resp, H) {
+                    let _ = merge_error_doc_buffered(response, ed_resp);
+                }
+            }
             capture_http1_orig_response(buffers.hooks, connection, response);
             policy_error = apply_response_policy(response, connection.response_policy);
             if policy_error == ResponseError.None {
@@ -211,12 +217,8 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
             release_tunnel_accept(tunnel_accept);
             return policy_failure_result(policy_error, connection.rewrite_failed);
         }
-        if tunnel_accept.selected && tunnel_accept.status == 101 {
-            response.status = 101;
-        }
-        var staged_wire = wire_options;
-        staged_wire.http3_config = options.http3_config;
-        maybe_arm_deferred_stream_compressor(driver, request, response);
+        let staged_wire = prepare_staged_wire(driver, request, response, wire_options,
+            options.http3_config, tunnel_accept);
         let error = stage_application_reply(
             driver, connection, buffers, response, staged_wire, options.response_head_bytes_max);
         return finish_staged_application_reply(connection, buffers, response, tunnel_accept, error);
