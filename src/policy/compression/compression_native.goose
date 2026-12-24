@@ -1,5 +1,7 @@
 namespace silly;
 
+const COMPRESS_CODEC_GUNZIP: i32 = 4;
+
 const COMPRESS_FLUSH_NONE: i32 = 0;
 const COMPRESS_FLUSH_SYNC: i32 = 1;
 const COMPRESS_FLUSH_FINISH: i32 = 2;
@@ -96,6 +98,10 @@ fn compress_stream_step(
 
 fn compress_stream_close(handle: i64) {
     silly_compress_stream_close(handle);
+}
+
+fn gunzip_stream_open() -> i64 {
+    return silly_compress_stream_open(COMPRESS_CODEC_GUNZIP, 0);
 }
 
 fn compress_active_slots() -> i64 {

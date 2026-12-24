@@ -8,6 +8,7 @@
 #define SILLY_CODEC_GZIP 1
 #define SILLY_CODEC_ZSTD 2
 #define SILLY_CODEC_BROTLI 3
+#define SILLY_CODEC_GUNZIP 4
 #define SILLY_FLUSH_NONE 0
 #define SILLY_FLUSH_SYNC 1
 #define SILLY_FLUSH_FINISH 2
@@ -140,7 +141,7 @@ static void init_zstd(void) {
 }
 
 int32_t silly_compress_codec_available(int32_t codec) {
-    if (codec == SILLY_CODEC_GZIP) {
+    if (codec == SILLY_CODEC_GZIP || codec == SILLY_CODEC_GUNZIP) {
         return 1;
     }
     if (codec == SILLY_CODEC_ZSTD) {
@@ -203,6 +204,9 @@ static int init_stream_slot(struct compress_slot *s, struct silly_codec_spec spe
         int q = (spec.quality < 0 || spec.quality > 9) ? 1 : spec.quality;
         return deflateInit2(&s->zs, q, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK;
     }
+    if (spec.codec == SILLY_CODEC_GUNZIP) {
+        return inflateInit2(&s->zs, 15 + 16) == Z_OK;
+    }
     if (spec.codec == SILLY_CODEC_BROTLI) {
         s->br = g_brotli.create(NULL, NULL, NULL);
         if (!s->br) {
@@ -229,6 +233,8 @@ static int init_stream_slot(struct compress_slot *s, struct silly_codec_spec spe
 static void close_slot_resources(struct compress_slot *s) {
     if (s->codec == SILLY_CODEC_GZIP) {
         deflateEnd(&s->zs);
+    } else if (s->codec == SILLY_CODEC_GUNZIP) {
+        inflateEnd(&s->zs);
     } else if (s->codec == SILLY_CODEC_BROTLI && s->br) {
         g_brotli.destroy(s->br);
     } else if (s->codec == SILLY_CODEC_ZSTD && s->zstd) {
@@ -298,10 +304,54 @@ static int32_t step_zstd(struct compress_slot *s, struct silly_bytes_in in,
     return SILLY_STEP_OK;
 }
 
+static int32_t step_gunzip(struct compress_slot *s, struct silly_bytes_in in,
+    struct silly_bytes_out out, int32_t flush_mode, struct silly_step_counts counts) {
+    if (in.len > INT32_MAX || out.len > INT32_MAX) {
+        return SILLY_STEP_ERROR;
+    }
+    s->zs.next_in = (Bytef *)(uintptr_t)in.data;
+    s->zs.avail_in = (uInt)in.len;
+    s->zs.next_out = (Bytef *)out.data;
+    s->zs.avail_out = (uInt)out.len;
+    int rc = inflate(&s->zs, Z_NO_FLUSH);
+    int64_t consumed = in.len - (int64_t)s->zs.avail_in;
+    int64_t produced = out.len - (int64_t)s->zs.avail_out;
+    set_counts(counts.consumed, consumed, counts.produced, produced);
+    if (rc == Z_STREAM_END) {
+        if (s->zs.avail_in > 0 || flush_mode != SILLY_FLUSH_FINISH) {
+            if (inflateReset(&s->zs) != Z_OK) {
+                return SILLY_STEP_ERROR;
+            }
+            return (s->zs.avail_in > 0 || s->zs.avail_out == 0) ? SILLY_STEP_MORE_OUTPUT
+                                                                : SILLY_STEP_OK;
+        }
+        return SILLY_STEP_DONE;
+    }
+    if (rc == Z_OK) {
+        if (consumed == 0 && produced == 0) {
+            return SILLY_STEP_ERROR;
+        }
+        if (flush_mode == SILLY_FLUSH_FINISH && s->zs.avail_in == 0 && s->zs.avail_out > 0) {
+            return SILLY_STEP_ERROR;
+        }
+        return (s->zs.avail_out == 0) ? SILLY_STEP_MORE_OUTPUT : SILLY_STEP_OK;
+    }
+    if (rc == Z_BUF_ERROR) {
+        if (flush_mode == SILLY_FLUSH_FINISH) {
+            return SILLY_STEP_ERROR;
+        }
+        return (s->zs.avail_out == 0) ? SILLY_STEP_MORE_OUTPUT : SILLY_STEP_OK;
+    }
+    return SILLY_STEP_ERROR;
+}
+
 static int32_t step_slot(struct compress_slot *s, struct silly_bytes_in in,
     struct silly_bytes_out out, int32_t flush_mode, struct silly_step_counts counts) {
     if (s->codec == SILLY_CODEC_GZIP) {
         return step_gzip(s, in, out, flush_mode, counts);
+    }
+    if (s->codec == SILLY_CODEC_GUNZIP) {
+        return step_gunzip(s, in, out, flush_mode, counts);
     }
     if (s->codec == SILLY_CODEC_BROTLI) {
         return step_brotli(s, in, out, flush_mode, counts);
