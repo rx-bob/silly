@@ -11,6 +11,7 @@ def expected_directives():
         "crash-handler.wait-pipe-close",
         "duration-stats",
         "error-log",
+        "expires",
         "extension",
         "file.custom-handler",
         "file.dir",

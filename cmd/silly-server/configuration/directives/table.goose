@@ -15,7 +15,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES: DirectiveEntry[94] = [
+const DIRECTIVES: DirectiveEntry[95] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -59,6 +59,11 @@ const DIRECTIVES: DirectiveEntry[94] = [
     DirectiveEntry {
         name: "error-log",
         scopes: [DirectiveScope.Global],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "expires",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
