@@ -92,10 +92,12 @@ def expected_directives():
         "proxy.tunnel",
         "send-server-name",
         "server-name",
+        "setenv",
         "silly.file",
         "ssl-session-resumption",
         "stash",
         "status",
+        "unsetenv",
         "user",
     ]
     if sys.platform.startswith("linux"):
