@@ -276,3 +276,43 @@ fn test_apply_compression_headers_limits() {
     assert(resp_l.header_fields.len == 1);
     assert(find_head_header(resp_l, "Vary") == "Origin");
 }
+
+fn test_extract_and_strip_compression_hints() {
+    let limits = silly::Limits {
+    };
+    var fields: silly::HeaderField[>..] = [];
+    var bytes: u8[>..] = [];
+    var out: u8[>..] = [];
+    var resp = make_preparing_response(limits, fields, bytes, out);
+
+    assert(silly::add_header(resp, "Content-Type", "text/plain") == silly::ResponseError.None);
+    let h0, c0 = silly::extract_compression_hint(resp);
+    assert(h0 == silly::CompressionHint.Auto);
+    assert(c0 == 0);
+    silly::strip_compression_hints(resp);
+    assert(resp.header_fields.len == 1);
+
+    assert(silly::set_compression_hint(resp, silly::CompressionHint.Enable) == silly::ResponseError.None);
+    assert(silly::add_header(resp, "x-compress-hint", " off ") == silly::ResponseError.None);
+    assert(silly::add_trailer(resp, "X-Compress-Hint", "gzip") == silly::ResponseError.None);
+    assert(silly::add_trailer(resp, "X-Checksum", "ok") == silly::ResponseError.None);
+
+    let h1, c1 = silly::extract_compression_hint(resp);
+    assert(h1 == silly::CompressionHint.Disable);
+    assert(c1 == 2);
+
+    assert(silly::add_header(resp, "X-Compress-Hint", "BR") == silly::ResponseError.None);
+    let h2, c2 = silly::extract_compression_hint(resp);
+    assert(h2 == silly::CompressionHint.EnableBrotli);
+    assert(c2 == 3);
+
+    silly::strip_compression_hints(resp);
+    assert(!silly::response_has_header(resp, "X-Compress-Hint"));
+    assert(silly::response_head_count(resp) == 1);
+    assert(find_head_header(resp, "Content-Type") == "text/plain");
+    assert(resp.trailer_count == 2);
+    let tr0 = resp.header_fields[1];
+    let tr1 = resp.header_fields[2];
+    assert(resp.header_bytes[tr0.name_start..tr0.name_start + tr0.name_bytes] == "X-Compress-Hint");
+    assert(resp.header_bytes[tr1.name_start..tr1.name_start + tr1.name_bytes] == "X-Checksum");
+}
