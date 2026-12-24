@@ -133,6 +133,10 @@ root struct Config {
     expiry_declared: bool = false,
     expiry_mark: ConfigMark = ConfigMark {
     },
+    env_rules: RequestEnvRuleConfig[>..] = [],
+    env_bytes: u8[>..] = [],
+    global_env_start: i64 = 0,
+    global_env_count: i64 = 0,
 }
 
 struct ConfigResult {

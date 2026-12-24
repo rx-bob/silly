@@ -8,6 +8,7 @@ import std;
 import .compression.compression_config_test;
 import .expiry.expiry_config_test;
 import .mime.mime_config_test;
+import .request_env.request_env_config_test;
 import cli.config;
 import cli.configuration.types;
 import cli.configuration.unix_listener;
@@ -21,6 +22,7 @@ fn::main() {
     check_compression_directives();
     check_expiry_directives();
     check_mime_directives();
+    check_request_env_directives();
     check_unix_forms();
     check_unix_validation();
     check_layered();
