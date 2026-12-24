@@ -46,7 +46,7 @@ fn format_max_age(out: u8[..32]&, seconds: i64) -> bool {
     var digits: u8[..20] = [];
     var rem = seconds;
     while rem > 0 {
-        digits.push(u8('0') + u8(rem % 10));
+        digits.push('0' + ((rem % 10) as u8));
         rem = rem / 10;
     }
     var idx = digits.len - 1;
@@ -128,7 +128,7 @@ fn parse_expiry_spec(input: u8[:]) -> ExpiryPolicy, bool {
     var pos: i64 = 0;
     var num: i64 = 0;
     while pos < trimmed.len && trimmed[pos] >= '0' && trimmed[pos] <= '9' {
-        let digit = i64(trimmed[pos] - '0');
+        let digit = (trimmed[pos] - '0') as i64;
         if num > (EXPIRY_MAX_I64 - digit) / 10 {
             return ExpiryPolicy {
             }, false;

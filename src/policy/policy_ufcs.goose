@@ -1,6 +1,8 @@
 import .compression.compression_policy;
 import .compression.compression_types;
 import .cors_types;
+import .expiry.expiry_policy;
+import .expiry.expiry_types;
 import .header_rewrite.header_rewrite;
 import .header_rewrite.header_rewrite_types;
 import .header_rewrite.upstream_rules;
@@ -30,6 +32,22 @@ fn compress<R>(router: silly::Router<R>&, policy: silly::CompressionOptions) {
 
 fn compress_minimum_size<R>(router: silly::Router<R>&, min_size: i64) {
     silly::compress_minimum_size(router, min_size);
+}
+
+fn expires<R>(router: silly::Router<R>&, policy: silly::ExpiryPolicy) {
+    silly::expires(router, policy);
+}
+
+fn expires_off<R>(router: silly::Router<R>&) {
+    silly::expires_off(router);
+}
+
+fn expires_seconds<R>(router: silly::Router<R>&, seconds: i64) {
+    silly::expires_seconds(router, seconds);
+}
+
+fn expires_spec<R>(router: silly::Router<R>&, spec: u8[:]) {
+    silly::expires_spec(router, spec);
 }
 
 fn rewrite_header<R>(router: silly::Router<R>&, operation: silly::HeaderRewrite,

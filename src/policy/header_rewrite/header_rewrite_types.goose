@@ -10,6 +10,7 @@ enum HeaderRewrite {
     UnsetUnless,
     CookieUnset,
     CookieUnsetUnless,
+    Expires,
 }
 
 enum HeaderRewritePolicy {

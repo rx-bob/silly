@@ -191,11 +191,39 @@ fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRew
     var count: i64 = 0;
     for declaration in router.rewrite_declarations {
         if declaration.scope == leaf
+            && declaration.command.operation != HeaderRewrite.Expires
             && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                 count += 1;
         }
     }
     return count;
+}
+
+fn scope_has_local_expiry<R>(router: Router<R>&, leaf: i64) -> bool {
+    for declaration in router.rewrite_declarations {
+        if declaration.scope == leaf && declaration.command.operation == HeaderRewrite.Expires {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn resolve_lineage_expiry<R>(router: Router<R>&, lineage: const i64[:]) -> i64 {
+    var winning: i64 = -1;
+    for step in lineage.len {
+        let scope = lineage[lineage.len - step - 1];
+        for decl_idx in router.rewrite_declarations.len {
+            let declaration = router.rewrite_declarations[decl_idx];
+            if declaration.scope == scope && declaration.command.operation == HeaderRewrite.Expires {
+                if declaration.command.value_bytes == 0 {
+                    winning = -1;
+                } else {
+                    winning = decl_idx;
+                }
+            }
+        }
+    }
+    return winning;
 }
 
 fn preflight_header_rewrite_phase<R>(router: Router<R>&, counts: HeaderRewriteSelection[:],
@@ -211,18 +239,34 @@ fn preflight_header_rewrite_phase<R>(router: Router<R>&, counts: HeaderRewriteSe
             };
         }
         let local = header_rewrite_local_count(router, leaf, phase);
-        if local == 0 {
+        let local_expiry = phase == HeaderRewritePhase.Final && scope_has_local_expiry(router, leaf);
+        if local == 0 && !local_expiry {
             return HeaderRewriteSpan {
                 count: inherited,
                 ..
             };
         }
-        if inherited > remaining || local > remaining - inherited {
+        var lineage: i64[..] = [..router.access_log_path_scopes.len];
+        var current = leaf;
+        for step in router.access_log_path_scopes.len {
+            if current < 0 {
+                break;
+            }
+            lineage.push(current);
+            current = router.access_log_path_scopes[current].parent;
+        }
+        var count: i64 = 0;
+        if phase == HeaderRewritePhase.Final && resolve_lineage_expiry(router, lineage) >= 0 {
+            count += 1;
+        }
+        for step in lineage.len {
+            count += header_rewrite_local_count(router, lineage[step], phase);
+        }
+        if count > remaining {
             route_fail(router, RouteError.PolicyLimit);
             return HeaderRewriteSpan {
             };
         }
-        let count = inherited + local;
         remaining -= count;
         return HeaderRewriteSpan {
             count: count,
@@ -250,7 +294,8 @@ fn preflight_header_rewrites<R>(router: Router<R>&) -> bool {
 fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
     phase: HeaderRewritePhase) -> HeaderRewriteSpan {
         let parent = router.access_log_path_scopes[leaf].parent;
-        let has_local = header_rewrite_local_count(router, leaf, phase) != 0;
+        let has_local = header_rewrite_local_count(router, leaf, phase) != 0
+            || (phase == HeaderRewritePhase.Final && scope_has_local_expiry(router, leaf));
         if !has_local {
             if parent < 0 {
                 return HeaderRewriteSpan {
@@ -277,10 +322,18 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
         }
         assert(current < 0);
         let start = router.rewrite_commands.len;
+        if phase == HeaderRewritePhase.Final {
+            let expiry_idx = resolve_lineage_expiry(router, lineage);
+            if expiry_idx >= 0 {
+                assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
+                router.rewrite_commands.push(router.rewrite_declarations[expiry_idx].command);
+            }
+        }
         for step in lineage.len {
             let index = lineage.len - step - 1;
             for declaration in router.rewrite_declarations {
                 if declaration.scope == lineage[index]
+                    && declaration.command.operation != HeaderRewrite.Expires
                     && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                         assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
                         router.rewrite_commands.push(declaration.command);
