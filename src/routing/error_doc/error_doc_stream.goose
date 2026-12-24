@@ -130,6 +130,143 @@ fn maybe_merge_error_doc_stream_head<R, A, S>(driver: StreamDriver<R, A, S> & , 
         return err;
     }
 
+fn driver_has_active_error_doc(driver: NoState&) -> bool {
+    return false;
+}
+
+fn driver_has_active_error_doc<R>(driver: RoutePlan<R>&) -> bool {
+    return false;
+}
+
+fn driver_has_active_error_doc<R, A>(driver: RouteDriver<R, A> & ) -> bool {
+    return false;
+}
+
+fn driver_has_active_error_doc<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
+    return false;
+}
+
+fn driver_has_active_error_doc<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
+    return driver.error_doc_active_count > 0
+        && error_doc_pool_find(driver.error_docs, driver.current, -1) >= 0;
+}
+
+fn driver_resume_error_doc_request(driver: NoState&, orig: Request) -> Request {
+    return orig;
+}
+
+fn driver_resume_error_doc_request<R>(driver: RoutePlan<R>&, orig: Request) -> Request {
+    return orig;
+}
+
+fn driver_resume_error_doc_request<R, A>(driver: RouteDriver<R, A> & , orig: Request) -> Request {
+    return orig;
+}
+
+fn driver_resume_error_doc_request<R, A>(driver: LifecycleDriver<R, A> & , orig: Request) -> Request {
+    return orig;
+}
+
+fn driver_resume_error_doc_request<R, A, S>(driver: StreamDriver<R, A, S> & , orig: Request) -> Request {
+    if driver.error_doc_active_count == 0 {
+        return orig;
+    }
+    let idx = error_doc_pool_find(driver.error_docs, driver.current, -1);
+    if idx < 0 {
+        return orig;
+    }
+    let slot .= driver.error_docs[idx];
+    return Request {
+        listener_id: orig.listener_id,
+        http_version: orig.http_version,
+        tls: orig.tls,
+        host: slot.target_host_buf[..slot.target_host_len],
+        host_selection: slot.target_host_selection,
+        route_id: slot.target_route_id,
+        raw_suffix_start: slot.target_raw_suffix_start,
+        method: slot.fetch_method_buf[..slot.fetch_method_len],
+        target: slot.target_buf[..slot.target_len],
+        ..
+    };
+}
+
+fn driver_park_error_doc(driver: NoState&, connection: Connection&, options: ServerOptions,
+    orig_response: Response&, target: ErrorDocTarget&) -> bool {
+        return false;
+    }
+
+fn driver_park_error_doc<R>(driver: RoutePlan<R>&, connection: Connection&, options: ServerOptions,
+    orig_response: Response&, target: ErrorDocTarget&) -> bool {
+        return false;
+    }
+
+fn driver_park_error_doc<R, A>(driver: RouteDriver<R, A> & , connection: Connection&,
+    options: ServerOptions, orig_response: Response&, target: ErrorDocTarget&) -> bool {
+        return false;
+    }
+
+fn driver_park_error_doc<R, A>(driver: LifecycleDriver<R, A> & , connection: Connection&,
+    options: ServerOptions, orig_response: Response&, target: ErrorDocTarget&) -> bool {
+        return false;
+    }
+
+fn driver_park_error_doc<R, A, S>(driver: StreamDriver<R, A, S> & , connection: Connection&,
+    options: ServerOptions, orig_response: Response&, target: ErrorDocTarget&) -> bool {
+        if !driver.slots[driver.current].start.prefix_pending {
+            return false;
+        }
+        let idx = error_doc_pool_acquire(driver.error_docs, driver.error_doc_active_count,
+            driver.current, -1);
+        if idx < 0 {
+            return false;
+        }
+        let slot .= driver.error_docs[idx];
+        snapshot_error_doc_orig(slot, orig_response);
+        slot.target_route_id = target.route_id;
+        slot.target_raw_suffix_start = target.raw_suffix_start;
+        slot.target_host_selection = target.host_selection;
+        slot.target_len = redirect_copy_slice(slot.target_buf, target.target_buf[..target.target_len]);
+        slot.target_host_len = redirect_copy_slice(slot.target_host_buf,
+            target.host_buf[..target.host_len]);
+        slot.fetch_method_len = redirect_copy_slice(slot.fetch_method_buf,
+            target.method_buf[..target.method_len]);
+        slot.hops = target.hops;
+        return park_prefix_reply(driver, connection, options);
+    }
+
+fn driver_finish_resumed_error_doc(driver: NoState&, response: Response&) -> bool {
+    return false;
+}
+
+fn driver_finish_resumed_error_doc<R>(driver: RoutePlan<R>&, response: Response&) -> bool {
+    return false;
+}
+
+fn driver_finish_resumed_error_doc<R, A>(driver: RouteDriver<R, A> & , response: Response&) -> bool {
+    return false;
+}
+
+fn driver_finish_resumed_error_doc<R, A>(driver: LifecycleDriver<R, A> & , response: Response&) -> bool {
+    return false;
+}
+
+fn driver_finish_resumed_error_doc<R, A, S>(driver: StreamDriver<R, A, S> & , response: Response&) -> bool {
+    if driver.error_doc_active_count == 0 {
+        return false;
+    }
+    let idx = error_doc_pool_find(driver.error_docs, driver.current, -1);
+    if idx < 0 {
+        return false;
+    }
+    if response.phase == ResponsePhase.Prepared && response.status == 200 {
+        let _ = merge_error_doc_stream_headers(driver.error_docs[idx], response);
+    } else {
+        restore_error_doc_fallback(driver.error_docs[idx], response);
+    }
+    error_doc_pool_release(driver.error_docs, driver.error_doc_active_count, driver.current, -1);
+    return true;
+}
+
 fn is_buffered_error_doc_candidate(response: const Response&) -> bool {
     return response.phase == ResponsePhase.Prepared
         && response.mode == ResponseBodyMode.Buffered
@@ -138,15 +275,13 @@ fn is_buffered_error_doc_candidate(response: const Response&) -> bool {
 }
 
 fn fetch_buffered_error_doc<D, H>(driver: D&, request: const Request&, orig_status: i32,
-    prior_hops: i64, doc_response: Response&) -> bool {
+    prior_hops: i64, doc_response: Response&, target: ErrorDocTarget&) -> bool {
         if !driver_error_docs_enabled(driver) {
             return false;
         }
         if orig_status < ERROR_DOC_STATUS_MIN || orig_status > ERROR_DOC_STATUS_MAX {
             return false;
         }
-        var target = ErrorDocTarget {
-        };
         if !driver_error_doc_resolve(driver, request, orig_status, prior_hops, target) {
             return false;
         }

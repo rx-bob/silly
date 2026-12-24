@@ -221,7 +221,8 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
             var ed_bytes: u8[>..] = [];
             var ed_output: u8[>..] = [];
             var ed_resp = application_reply_response(turn.options.limits, ed_fields, ed_bytes, ed_output);
-            if fetch_buffered_error_doc(driver, app.request, response.status, 0, ed_resp, H) {
+            var ed_target = default<ErrorDocTarget>();
+            if fetch_buffered_error_doc(driver, app.request, response.status, 0, ed_resp, ed_target, H) {
                 let _ = merge_error_doc_buffered(response, ed_resp);
             }
         }

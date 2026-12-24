@@ -5,6 +5,7 @@ import std;
 import src.http.response.response_identity;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy_headers;
+import src.routing.error_doc.error_doc_stream;
 import src.streaming.core.stream_driver;
 
 fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,
@@ -31,8 +32,8 @@ fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,
         return ResponseError.None;
     }
 
-fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
-    buffers: ConnectionBuffers) -> ResponseError {
+fn finalize_stream_head<R, A, S>(driver: StreamDriver<R, A, S> & , slot: StreamSlot<S>&,
+    connection: Connection&, buffers: ConnectionBuffers) -> ResponseError {
         let metadata = slot.producer.continuation.metadata;
         var fields: HeaderField[>..] = [];
         var bytes: u8[>..] = [];
@@ -50,6 +51,10 @@ fn finalize_stream_head<S>(slot: StreamSlot<S>&, connection: Connection&,
         let error = restore_stream_headers(slot, response);
         if error != ResponseError.None {
             return error;
+        }
+        let ed_error = maybe_merge_error_doc_stream_head(driver, driver.current, -1, response);
+        if ed_error != ResponseError.None {
+            return ed_error;
         }
         var options = ResponseWireOptions {
             http_minor: connection.http_minor,
