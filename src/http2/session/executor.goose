@@ -8,6 +8,8 @@ import src.http2.session.responses;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
+import src.routing.redirect.redirect_dispatch;
+import src.routing.redirect.redirect_types;
 import src.runtime.execution.executor;
 import src.runtime.execution.executor_response;
 import src.runtime.execution.executor_types;
@@ -131,6 +133,10 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
         var views: HeaderView[>..] = [];
         h2_request_views(decoded, parsed, cookie, views);
         let index = h2_request_index(views);
+        var resolved = RedirectResolved {
+        };
+        let eff_parsed = resolve_h1_dispatch_head(
+            driver, work.listener_id, work.tls, parsed, resolved);
         let request = Request {
             server_timing: work.response_policy.server_timing,
             listener_id: work.listener_id,
@@ -143,8 +149,8 @@ fn execute_h2_lane_work<R, A, H, L, E>(start: LaneStart, work: ExecWork, driver:
             host_selection: work.host_selection,
             route_id: work.completion.route_id,
             raw_suffix_start: work.completion.raw_suffix_start,
-            method: parsed.method,
-            target: parsed.target,
+            method: eff_parsed.method,
+            target: eff_parsed.target,
             headers: views,
             header_index: index,
             body_framing: parsed.framing,

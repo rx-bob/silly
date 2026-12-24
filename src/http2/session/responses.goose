@@ -15,6 +15,8 @@ import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
 import src.request.headers.headers;
 import src.response.response;
+import src.routing.redirect.redirect_dispatch;
+import src.routing.redirect.redirect_types;
 import src.runtime.core.runtime_control;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
@@ -31,7 +33,10 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
         return false;
     }
     let parsed = head.parsed;
-    let admission, auth_denied = h2_admit_request(request, connection, options, driver, head);
+    var resolved = RedirectResolved {
+    };
+    let admission, auth_denied = h2_admit_request(request, connection, options, driver, head, resolved);
+    let eff_parsed = apply_resolved_head(parsed, resolved);
     request.admission = admission;
     request.completion.listener_id = connection.listener_id;
     request.completion.http2 = true;
@@ -51,7 +56,7 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
         request.admission.status = 417;
     }
     let response_policy = if auth_denied {
-        let selected_policy = resolve_response_policy(driver, parsed, views, admission);
+        let selected_policy = resolve_response_policy(driver, eff_parsed, views, admission);
         ResponsePolicyState {
             rewrite_leaf: selected_policy.rewrite_leaf,
             rewrite_final: selected_policy.rewrite_final,
@@ -61,7 +66,7 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
             ..
         }
     } else {
-        resolve_response_policy(driver, parsed, views, admission)
+        resolve_response_policy(driver, eff_parsed, views, admission)
     };
     request.rewrite_leaf = response_policy.rewrite_leaf;
     request.policy = flat_response_policy(response_policy);
@@ -75,7 +80,7 @@ fn h2_prepare_request<D>(request: H2RequestSlot&, connection: Connection&, optio
 }
 
 fn h2_admit_request<D>(request: H2RequestSlot&, connection: Connection&, options: ServerOptions,
-    driver: D&, head: H2RequestHead) -> BodyAdmission, bool {
+    driver: D&, head: H2RequestHead, resolved: RedirectResolved&) -> BodyAdmission, bool {
         var limit_status: i32 = 0;
         if request.headers.fields.len > options.limits.header_count_max
             || request.headers.bytes.len > options.limits.header_bytes_max
@@ -94,7 +99,12 @@ fn h2_admit_request<D>(request: H2RequestSlot&, connection: Connection&, options
         let secure = parsed.target_scheme == TargetScheme.Https
             || (parsed.method == "CONNECT" && connection.tls_session != 0);
         let host = effective_host_context(parsed, connection.listener_id, secure);
-        var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
+        var admission = if driver_redirects_enabled(driver) {
+            admit_resolved_redirect(driver, parsed, options.body_limits.bytes_max, host,
+                error_destination(options), resolved)
+        } else {
+            body_admission(driver, parsed, options.body_limits.bytes_max, host)
+        };
         let auth_denied = !client_auth_scope_allowed(connection, driver, admission);
         if auth_denied {
             admission = BodyAdmission {

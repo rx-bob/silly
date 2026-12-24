@@ -3,6 +3,8 @@ namespace silly;
 import std;
 
 import src.policy.response_policy;
+import src.routing.redirect.redirect_dispatch;
+import src.routing.redirect.redirect_types;
 import src.server.access_log.capture;
 import src.server.connection.connection;
 import src.server.core.server_access_log;
@@ -26,7 +28,15 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
         let fields = head.fields;
         let index = head.index;
         let host = effective_host_context(parsed, connection.listener_id, connection.tls_provider != 0);
-        var admission = body_admission(driver, parsed, options.body_limits.bytes_max, host);
+        var resolved = RedirectResolved {
+        };
+        var admission = if driver_redirects_enabled(driver) {
+            admit_resolved_redirect(driver, parsed, options.body_limits.bytes_max, host,
+                error_destination(options), resolved)
+        } else {
+            body_admission(driver, parsed, options.body_limits.bytes_max, host)
+        };
+        let eff_parsed = apply_resolved_head(parsed, resolved);
         if parsed.method == "CONNECT" && !options.tunnel.enabled && admission.status == 0 {
             admission.complete_response = true;
             admission.streamed = false;
@@ -60,7 +70,7 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
         select_access_capture(connection, driver, parsed, index, buffers, admission);
         capture_http1_request_telemetry(buffers.hooks, connection, parsed, index, fields,
             driver_canonical_host(driver, connection.host_selection));
-        if begin_http1_body_select_policy(connection, driver, parsed, fields, admission, auth_denied) {
+        if begin_http1_body_select_policy(connection, driver, eff_parsed, fields, admission, auth_denied) {
             request_error(connection, buffers, options, ResponseFailure {
                 kind: ResponseFailureKind.Admission,
                 status: 421,
@@ -73,7 +83,7 @@ fn begin_http1_body<D, H, E, O>(connection: Connection&, buffers: ConnectionBuff
                 && parsed.framing != BodyFraming.Chunked && parsed.content_length <= 0 {
                     connection.timing[0].body_ms = connection.timing[0].head_ms;
             }
-            if finish_policy_request(connection, buffers, options, parsed, E) {
+            if finish_policy_request(connection, buffers, options, eff_parsed, E) {
                 return;
             }
         }

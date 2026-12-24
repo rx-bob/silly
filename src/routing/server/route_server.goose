@@ -4,6 +4,8 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.routing.redirect.redirect_substitute;
+import src.routing.redirect.redirect_types;
 import src.routing.router.router;
 import src.routing.server.route_policy;
 import src.routing.server.route_state_server;
@@ -218,6 +220,30 @@ fn matched_upstream_headers<R>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
         return upstream_header_rewrite_program(plan, leaf);
     }
 
+fn dispatch_external_redirect<R, A, S>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
+    selected: RouteMatch, routed: Context<A, S> & ) {
+        let dest_url = plan.bytes[entry.redirect_url_start..entry.redirect_url_start + entry.redirect_url_bytes];
+        let auth = request_authority(routed.request.target, routed.request.headers);
+        var loc_buf: u8[REDIRECT_TARGET_BYTES_MAX] = [0; REDIRECT_TARGET_BYTES_MAX];
+        let loc_len = substitute_redirect_target(plan, RedirectSubInput {
+            dest_url: dest_url,
+            parsed_dest: parse_redirect_url(dest_url),
+            raw_target: routed.request.target,
+            raw_suffix_start: selected.raw_suffix_start,
+            authority: auth,
+            host_selection: routed.request.host_selection,
+        }, loc_buf);
+        if loc_len > 0 {
+            let status = entry_redirect_status(entry.redirect_flags);
+            if begin_response(routed.response, status) == ResponseError.None
+                && set_header(routed.response, "Location", loc_buf[..loc_len]) == ResponseError.None {
+                    prepare_response(routed.response);
+            }
+        } else {
+            route_empty_reply(routed, 502);
+        }
+    }
+
 fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & , selected: RouteMatch) {
     let entry = plan.entries[selected.route_id];
     let offer = ctx.informational_output;
@@ -273,7 +299,9 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
         upstream_headers: matched_upstream_headers(plan, entry, selected),
         ..
     };
-    if entry.is_prefix {
+    if entry_is_redirect(entry.redirect_flags) && !entry_redirect_internal(entry.redirect_flags) {
+        dispatch_external_redirect(plan, entry, selected, routed);
+    } else if entry.is_prefix {
         dispatch_prefix_actions(plan, routed, entry, H, C);
     } else {
         coordinate_endpoint(routed, entry.action, H, C);

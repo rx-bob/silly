@@ -3,6 +3,8 @@ namespace silly;
 import src.http2.session.connection;
 import src.http2.session.responses;
 import src.http2.session.streaming;
+import src.routing.redirect.redirect_dispatch;
+import src.routing.redirect.redirect_types;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_transport;
 
@@ -76,6 +78,10 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
         h2_request_views(request.headers, parsed, cookie, views);
         let header_index = h2_request_index(views);
         let body = h2_request_payload(storage.http2, index);
+        var resolved = RedirectResolved {
+        };
+        let eff_parsed = resolve_h1_dispatch_head(
+            driver, request.completion.listener_id, request.tls, parsed, resolved);
         let app_request = Request {
             server_timing: request.policy.server_timing,
             listener_id: request.completion.listener_id,
@@ -88,8 +94,8 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
             host_selection: request.admission.host,
             route_id: request.admission.route_id,
             raw_suffix_start: request.admission.raw_suffix_start,
-            method: parsed.method,
-            target: parsed.target,
+            method: eff_parsed.method,
+            target: eff_parsed.target,
             headers: views,
             header_index: header_index,
             body_framing: parsed.framing,

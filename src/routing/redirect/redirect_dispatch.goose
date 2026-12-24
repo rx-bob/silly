@@ -173,6 +173,22 @@ fn admit_resolved_redirect<D>(driver: D&, parsed: ParsedHead, cap: i64, host: Ho
         return body_admission(driver, parsed, cap, host);
     }
 
+fn resolve_h1_dispatch_head<D>(driver: D&, listener_id: i64, is_tls: bool,
+    parsed: ParsedHead, resolved: RedirectResolved&) -> ParsedHead {
+        if !driver_redirects_enabled(driver) {
+            return parsed;
+        }
+        let host = effective_host_context(parsed, listener_id, is_tls);
+        driver_resolve_redirect(driver, RedirectChainInput {
+            method: parsed.method,
+            target: parsed.target,
+            host: host,
+            is_tls: is_tls,
+            starting_hops: 0,
+        }, resolved);
+        return apply_resolved_head(parsed, resolved);
+    }
+
 fn trigger_internal_redirect<A, S>(ctx: Context<A, S> & , target: const u8[:], status: i32 = 302) -> bool {
     if !valid_redirect_status(status) || target.len == 0 || target.len > REDIRECT_TARGET_BYTES_MAX {
         return false;
