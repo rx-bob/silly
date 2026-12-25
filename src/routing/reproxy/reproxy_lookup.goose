@@ -1,0 +1,236 @@
+namespace silly;
+
+import src.policy.header_rewrite.header_rewrite;
+import src.routing.redirect.redirect_resolve;
+import src.routing.redirect.redirect_substitute;
+import src.routing.redirect.redirect_types;
+import src.routing.reproxy.reproxy_types;
+import src.routing.types.route_match;
+import src.routing.types.route_types;
+
+fn reproxy_enabled_for_leaf<R>(plan: RoutePlan<R>, leaf: i64) -> bool {
+    if !plan_reproxy_enabled(plan) {
+        return false;
+    }
+    if leaf < 0 || leaf >= plan.rewrite_selections.len {
+        return false;
+    }
+    return plan.rewrite_selections[leaf].reproxy;
+}
+
+fn reproxy_effective_method<R>(plan: RoutePlan<R>, scope: i64, orig_status: i32,
+    orig_method: const u8[:], target: const u8[:], is_remote: bool) -> const u8[:] {
+        if orig_status == 307 || orig_status == 308 {
+            return orig_method;
+        }
+        if !is_remote && orig_method == "HEAD" {
+            let matched = match_scoped_route(plan, scope, "HEAD", target);
+            if matched.result == RouteMatchResult.Matched {
+                return "HEAD";
+            }
+        }
+        return "GET";
+    }
+
+fn reproxy_target_path_only(target: u8[:]) -> u8[:] {
+    var end = target.len;
+    for index in target.len {
+        if target[index] == '?' {
+            end = index;
+            break;
+        }
+    }
+    return target[..end];
+}
+
+fn reproxy_copy_from_redirect<R>(plan: RoutePlan<R>, redir: RedirectResolved,
+    out: ReproxyTarget&) -> bool {
+        let tlen = redirect_copy_slice(out.target_buf, redir.target_buf[..redir.target_len]);
+        let hlen = redirect_copy_slice(out.host_buf, redir.host_buf[..redir.host_len]);
+        let mlen = redirect_copy_slice(out.method_buf, redir.method_buf[..redir.method_len]);
+        if tlen < 0 || hlen < 0 || mlen < 0 || redir.route_id < 0 {
+            out.kind = ReproxyTargetKind.Invalid;
+            return false;
+        }
+        out.kind = ReproxyTargetKind.Internal;
+        out.route_id = redir.route_id;
+        out.raw_suffix_start = redir.raw_suffix_start;
+        out.host_selection = redir.host_selection;
+        out.is_https = redir.is_tls;
+        out.target_len = tlen;
+        out.host_len = hlen;
+        out.method_len = mlen;
+        out.leaf = header_rewrite_leaf(plan, redir.host_selection.scope, redir.route_id,
+            reproxy_target_path_only(out.target_buf[..out.target_len]));
+        return true;
+    }
+
+fn reproxy_build_remote_url(url: const u8[:], parsed: ParsedRedirectUrl,
+    out: ReproxyTarget&) -> bool {
+        let scheme_len = if parsed.is_https {
+            8
+        } else {
+            7
+        };
+        let auth_end = parsed.path_start;
+        let auth = url[scheme_len..auth_end];
+        let hlen = redirect_copy_slice(out.host_buf, auth);
+        if hlen < 0 {
+            return false;
+        }
+        out.host_len = hlen;
+        if parsed.path_bytes > 0 {
+            let tlen = redirect_copy_slice(out.target_buf, url);
+            if tlen < 0 {
+                return false;
+            }
+            out.target_len = tlen;
+            return true;
+        }
+        let prefix = url[..auth_end];
+        let suffix = url[auth_end..];
+        if prefix.len + 1 + suffix.len > out.target_buf.len {
+            return false;
+        }
+        var pos: i64 = 0;
+        for index in prefix.len {
+            out.target_buf[pos] = prefix[index];
+            pos += 1;
+        }
+        out.target_buf[pos] = '/';
+        pos += 1;
+        for index in suffix.len {
+            out.target_buf[pos] = suffix[index];
+            pos += 1;
+        }
+        out.target_len = pos;
+        return true;
+    }
+
+fn reproxy_finish_internal<R>(plan: RoutePlan<R>, cur_scope: i64, cur_host: HostContext,
+    cur_is_tls: bool, out: ReproxyTarget&) -> bool {
+        if plan_redirects_enabled(plan) {
+            var redir = RedirectResolved {
+            };
+            resolve_redirect_chain(plan, RedirectChainInput {
+                method: out.method_buf[..out.method_len],
+                target: out.target_buf[..out.target_len],
+                host: HostContext {
+                    listener_id: cur_host.listener_id,
+                    authority: out.host_buf[..out.host_len],
+                    port: cur_host.port,
+                },
+                is_tls: cur_is_tls,
+                starting_hops: 0,
+            }, redir);
+            if redir.status == RedirectStatus.External || redir.status == RedirectStatus.LimitExceeded
+                || redir.status == RedirectStatus.InvalidTarget || redir.status == RedirectStatus.PathLimit {
+                    out.kind = ReproxyTargetKind.Invalid;
+                    return false;
+            }
+            if redir.status == RedirectStatus.Internal {
+                return reproxy_copy_from_redirect(plan, redir, out);
+            }
+        }
+        let matched = match_scoped_route(plan, cur_scope, out.method_buf[..out.method_len],
+            out.target_buf[..out.target_len]);
+        if matched.result != RouteMatchResult.Matched || matched.route_id < 0 {
+            out.kind = ReproxyTargetKind.Invalid;
+            return false;
+        }
+        out.kind = ReproxyTargetKind.Internal;
+        out.route_id = matched.route_id;
+        out.raw_suffix_start = matched.raw_suffix_start;
+        out.leaf = header_rewrite_leaf(plan, cur_scope, matched.route_id,
+            reproxy_target_path_only(out.target_buf[..out.target_len]));
+        return true;
+    }
+
+fn resolve_reproxy_target<R>(plan: RoutePlan<R>, input: ReproxyTargetInput,
+    out: ReproxyTarget&) -> bool {
+        out = ReproxyTarget {
+        };
+        if !valid_reproxy_url(input.url) {
+            out.kind = ReproxyTargetKind.Invalid;
+            return false;
+        }
+        let parsed = parse_redirect_url(input.url);
+        out.preserve_body = input.orig_status == 307 || input.orig_status == 308;
+        if parsed.absolute {
+            var hop_out = RedirectResolved {
+            };
+            var local_host = input.orig_host;
+            var local_tls = input.is_tls;
+            let target_len = resolve_absolute_internal_hop(plan, input.url, local_host, local_tls, hop_out);
+            if target_len >= 0 {
+                let tcopy = redirect_copy_slice(out.target_buf, hop_out.target_buf[..target_len]);
+                let hcopy = redirect_copy_slice(out.host_buf, hop_out.host_buf[..hop_out.host_len]);
+                if tcopy >= 0 && hcopy >= 0 {
+                    let check_host = HostContext {
+                        listener_id: local_host.listener_id,
+                        authority: out.host_buf[..hcopy],
+                        port: local_host.port,
+                    };
+                    let sel = host_select(plan, check_host);
+                    if sel.status == HostSelectStatus.MatchedBinding {
+                        out.target_len = tcopy;
+                        out.host_len = hcopy;
+                        out.host_selection = sel;
+                        out.is_https = local_tls;
+                        let method = reproxy_effective_method(plan, sel.scope, input.orig_status,
+                            input.orig_method, out.target_buf[..out.target_len], false);
+                        let mcopy = redirect_copy_slice(out.method_buf, method);
+                        if mcopy < 0 {
+                            out.kind = ReproxyTargetKind.Invalid;
+                            return false;
+                        }
+                        out.method_len = mcopy;
+                        return reproxy_finish_internal(plan, sel.scope, check_host, local_tls, out);
+                    }
+                }
+            }
+            if !reproxy_build_remote_url(input.url, parsed, out) {
+                out.kind = ReproxyTargetKind.Invalid;
+                return false;
+            }
+            out.kind = ReproxyTargetKind.Remote;
+            out.route_id = REPROXY_REMOTE_ROUTE_ID;
+            out.is_https = parsed.is_https;
+            let method = reproxy_effective_method(plan, 0, input.orig_status, input.orig_method, "", true);
+            let mcopy = redirect_copy_slice(out.method_buf, method);
+            if mcopy < 0 {
+                out.kind = ReproxyTargetKind.Invalid;
+                return false;
+            }
+            out.method_len = mcopy;
+            return true;
+        }
+        var norm_buf: u8[REPROXY_TARGET_BYTES_MAX] = [0; REPROXY_TARGET_BYTES_MAX];
+        let norm_len = normalize_internal_target(input.url, norm_buf);
+        if norm_len < 0 {
+            out.kind = ReproxyTargetKind.Invalid;
+            return false;
+        }
+        let tcopy = redirect_copy_slice(out.target_buf, norm_buf[..norm_len]);
+        let hcopy = redirect_copy_slice(out.host_buf, input.orig_host.authority);
+        if tcopy < 0 || hcopy < 0 {
+            out.kind = ReproxyTargetKind.Invalid;
+            return false;
+        }
+        out.target_len = tcopy;
+        out.host_len = hcopy;
+        out.is_https = input.is_tls;
+        out.host_selection = HostSelection {
+            status: HostSelectStatus.MatchedBinding,
+            scope: input.orig_scope,
+        };
+        let method = reproxy_effective_method(plan, input.orig_scope, input.orig_status,
+            input.orig_method, out.target_buf[..out.target_len], false);
+        let mcopy = redirect_copy_slice(out.method_buf, method);
+        if mcopy < 0 {
+            out.kind = ReproxyTargetKind.Invalid;
+            return false;
+        }
+        out.method_len = mcopy;
+        return reproxy_finish_internal(plan, input.orig_scope, input.orig_host, input.is_tls, out);
+    }
