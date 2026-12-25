@@ -41,6 +41,16 @@ struct ReproxyHopInput {
     orig_status: i32 = 200,
 }
 
+struct ReproxyBufferedState {
+    local_slot: ReproxySlot = ReproxySlot {
+    },
+    pool_idx: i64 = -1,
+    cur_scope: i64 = 0,
+    cur_leaf: i64 = -1,
+    cur_remote: bool = false,
+    did_reproxy: bool = false,
+}
+
 enum ReproxyTargetKind {
     None,
     Internal,

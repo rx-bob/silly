@@ -7,6 +7,7 @@ import src.routing.redirect.redirect_types;
 import src.routing.reproxy.reproxy_types;
 import src.routing.types.route_match;
 import src.routing.types.route_types;
+import src.streaming.core.stream_driver;
 
 fn reproxy_enabled_for_leaf<R>(plan: RoutePlan<R>, leaf: i64) -> bool {
     if !plan_reproxy_enabled(plan) {
@@ -375,3 +376,27 @@ fn reproxy_request_leaf<R>(plan: RoutePlan<R>, request: const Request&) -> i64 {
     }
     return header_rewrite_leaf(plan, scope, request.route_id, path_buf[..plen]);
 }
+
+fn reproxy_init_buffered_state<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
+    stream_id: i64, request: const Request&, st: ReproxyBufferedState&) {
+        let plan .= driver.lifecycle.plan;
+        st.pool_idx = reproxy_pool_find(driver.reproxies, owner_slot, stream_id);
+        st.cur_scope = if request.host_selection.scope >= 0 {
+            request.host_selection.scope
+        } else {
+            0
+        };
+        st.cur_leaf = reproxy_request_leaf(plan, request);
+        st.cur_remote = false;
+        st.did_reproxy = st.pool_idx >= 0;
+        if st.pool_idx >= 0 {
+            st.local_slot = driver.reproxies[st.pool_idx];
+            st.cur_remote = st.local_slot.is_remote;
+            if st.local_slot.target_host_selection.scope >= 0 {
+                st.cur_scope = st.local_slot.target_host_selection.scope;
+            }
+            if st.local_slot.target_leaf >= 0 {
+                st.cur_leaf = st.local_slot.target_leaf;
+            }
+        }
+    }

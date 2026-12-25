@@ -22,16 +22,6 @@ import src.server.connection.connection;
 import src.server.core.server_options;
 import src.streaming.core.stream_driver;
 
-struct ReproxyBufferedState {
-    local_slot: ReproxySlot = ReproxySlot {
-    },
-    pool_idx: i64 = -1,
-    cur_scope: i64 = 0,
-    cur_leaf: i64 = -1,
-    cur_remote: bool = false,
-    did_reproxy: bool = false,
-}
-
 fn driver_reproxy_enabled(driver: NoState&) -> bool {
     return false;
 }
@@ -124,30 +114,6 @@ fn driver_resume_h2_reproxy_request<R, A, S>(driver: StreamDriver<R, A, S> & , o
             }
         }
         return orig;
-    }
-
-fn reproxy_init_buffered_state<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
-    stream_id: i64, request: const Request&, st: ReproxyBufferedState&) {
-        let plan .= driver.lifecycle.plan;
-        st.pool_idx = reproxy_pool_find(driver.reproxies, owner_slot, stream_id);
-        st.cur_scope = if request.host_selection.scope >= 0 {
-            request.host_selection.scope
-        } else {
-            0
-        };
-        st.cur_leaf = reproxy_request_leaf(plan, request);
-        st.cur_remote = false;
-        st.did_reproxy = st.pool_idx >= 0;
-        if st.pool_idx >= 0 {
-            st.local_slot = driver.reproxies[st.pool_idx];
-            st.cur_remote = st.local_slot.is_remote;
-            if st.local_slot.target_host_selection.scope >= 0 {
-                st.cur_scope = st.local_slot.target_host_selection.scope;
-            }
-            if st.local_slot.target_leaf >= 0 {
-                st.cur_leaf = st.local_slot.target_leaf;
-            }
-        }
     }
 
 fn reproxy_save_slot<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64, stream_id: i64,
