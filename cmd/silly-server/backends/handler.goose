@@ -57,6 +57,10 @@ fn handle_mixed_site(ctx: silly::Context<SiteApp, SiteTransfer> & , route: Route
         let _ = silly::serve_status(ctx);
         return;
     }
+    if silly::is_remote_reproxy_request(ctx.request) {
+        start_site_remote_reproxy(ctx);
+        return;
+    }
     let action = ctx.app.actions[route];
     if action.pool >= 0 {
         start_site_proxy(ctx, action);
@@ -132,6 +136,10 @@ fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & 
     }
     if ctx.status_view != silly::StatusView.None {
         let _ = silly::serve_status(ctx);
+        return;
+    }
+    if silly::is_remote_reproxy_request(ctx.request) {
+        prepare_remote_reproxy(ctx);
         return;
     }
     prepare_pool_response(ctx, ctx.app.actions[route]);
@@ -250,6 +258,74 @@ fn start_site_proxy(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteA
         sink.state.upstream = pending.state;
         sink.state.proxy = true;
         sink.state.mime_map_id = action.mime_map_id;
+        sink.selected = true;
+        sink.input = pending.input;
+        sink.duplex = pending.duplex;
+        sink.defer_headers = pending.defer_headers;
+        sink.pending_bytes_max = pending.pending_bytes_max;
+    }
+}
+
+fn build_remote_reproxy_options(
+    ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> &
+    ) -> silly_client::ProxyOptions {
+        return silly_client::ProxyOptions {
+            client: ctx.app.client,
+            target_url: ctx.request.target,
+            pool: null,
+            host: silly_client::ProxyHost.Target,
+            authorization: silly_client::ProxyAuthorization.None,
+            emit_via_header: ctx.app.emit_via_header,
+            emit_x_forwarded_headers: ctx.app.emit_x_forwarded_headers,
+            preserve_x_forwarded_proto: ctx.app.preserve_x_forwarded_proto,
+            location_rewrite: silly_client::LocationRewriteOptions {
+                mode: silly_client::LocationRewriteMode.Disabled,
+                ..
+            },
+            tls: silly_client::UpstreamTlsOptions {
+                verify_peer: silly_client::UpstreamTlsVerify.Verify,
+                ..
+            },
+            ..
+        };
+}
+
+fn prepare_remote_reproxy(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & ) {
+    let options = build_remote_reproxy_options(ctx);
+    let result = silly_client::proxy_response(ctx, options);
+    if result != silly::ResponseError.None {
+        silly::fail_response(ctx.response, result);
+    }
+}
+
+fn start_site_remote_reproxy(ctx: silly::Context<SiteApp, SiteTransfer> & ) {
+    let sink = ctx.stream_start;
+    guard sink else {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    var pending = silly::StreamStart<silly_client::ProxyTransfer> {
+    };
+    var leaf = silly::Context<SiteApp, silly_client::ProxyTransfer> {
+        request: ctx.request,
+        response: ctx.response,
+        app: ctx.app,
+        informational_output: ctx.informational_output,
+        stream_start: pending,
+        audit: ctx.audit,
+        logger: ctx.logger,
+        prefix_attempt: ctx.prefix_attempt,
+        prefix_suffix_start: ctx.prefix_suffix_start,
+        mount_prefix: ctx.mount_prefix,
+        endpoint_cache: ctx.endpoint_cache,
+        upstream_headers: ctx.upstream_headers,
+        ..
+    };
+    prepare_remote_reproxy(leaf);
+    if pending.selected {
+        sink.state.upstream = pending.state;
+        sink.state.proxy = true;
+        sink.state.mime_map_id = -1;
         sink.selected = true;
         sink.input = pending.input;
         sink.duplex = pending.duplex;

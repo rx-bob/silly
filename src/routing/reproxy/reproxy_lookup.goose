@@ -234,3 +234,118 @@ fn resolve_reproxy_target<R>(plan: RoutePlan<R>, input: ReproxyTargetInput,
         out.method_len = mcopy;
         return reproxy_finish_internal(plan, input.orig_scope, input.orig_host, input.is_tls, out);
     }
+
+fn reproxy_build_subrequest(orig: Request, target: ReproxyTarget&, replay_body: const u8[:],
+    has_replay: bool) -> Request {
+        let body_state: RequestBody = if target.preserve_body {
+            if has_replay {
+                RequestBody.Buffered {
+                    bytes: replay_body,
+                }
+            } else {
+                orig.body_state
+            }
+        } else {
+            RequestBody.Buffered {
+                bytes: "",
+            }
+        };
+        let framing = if target.preserve_body {
+            orig.body_framing
+        } else {
+            BodyFraming.None
+        };
+        return Request {
+            server_timing: orig.server_timing,
+            listener_id: orig.listener_id,
+            client_addr: orig.client_addr,
+            actual_peer_addr: orig.actual_peer_addr,
+            dst_addr: orig.dst_addr,
+            http_version: orig.http_version,
+            tls: target.is_https,
+            host: target.host_buf[..target.host_len],
+            host_selection: target.host_selection,
+            route_id: target.route_id,
+            raw_suffix_start: target.raw_suffix_start,
+            method: target.method_buf[..target.method_len],
+            target: target.target_buf[..target.target_len],
+            headers: orig.headers,
+            header_index: orig.header_index,
+            body_framing: framing,
+            body_state: body_state,
+        };
+    }
+
+fn reproxy_request_from_slot(orig: Request, slot: ReproxySlot&) -> Request {
+    let body_state: RequestBody = if slot.preserve_body {
+        if slot.replay_body_len > 0 {
+            RequestBody.Buffered {
+                bytes: slot.replay_body[..slot.replay_body_len],
+            }
+        } else {
+            orig.body_state
+        }
+    } else {
+        RequestBody.Buffered {
+            bytes: "",
+        }
+    };
+    let framing = if slot.preserve_body {
+        orig.body_framing
+    } else {
+        BodyFraming.None
+    };
+    return Request {
+        server_timing: orig.server_timing,
+        listener_id: orig.listener_id,
+        client_addr: orig.client_addr,
+        actual_peer_addr: orig.actual_peer_addr,
+        dst_addr: orig.dst_addr,
+        http_version: orig.http_version,
+        tls: slot.is_https,
+        host: slot.target_host_buf[..slot.target_host_len],
+        host_selection: slot.target_host_selection,
+        route_id: slot.target_route_id,
+        raw_suffix_start: slot.target_raw_suffix_start,
+        method: slot.fetch_method_buf[..slot.fetch_method_len],
+        target: slot.target_buf[..slot.target_len],
+        headers: orig.headers,
+        header_index: orig.header_index,
+        body_framing: framing,
+        body_state: body_state,
+    };
+}
+
+fn reproxy_store_target_in_slot(slot: ReproxySlot&, target: ReproxyTarget&, orig_method: const u8[:]) {
+    slot.is_remote = target.kind == ReproxyTargetKind.Remote;
+    slot.is_https = target.is_https;
+    slot.preserve_body = target.preserve_body;
+    slot.target_route_id = target.route_id;
+    slot.target_raw_suffix_start = target.raw_suffix_start;
+    slot.target_host_selection = target.host_selection;
+    slot.target_leaf = target.leaf;
+    let mlen = redirect_copy_slice(slot.fetch_method_buf, target.method_buf[..target.method_len]);
+    slot.fetch_method_len = if mlen >= 0 {
+        mlen
+    } else {
+        0
+    };
+    let omlen = redirect_copy_slice(slot.orig_client_method_buf, orig_method);
+    slot.orig_client_method_len = if omlen >= 0 {
+        omlen
+    } else {
+        0
+    };
+    let tlen = redirect_copy_slice(slot.target_buf, target.target_buf[..target.target_len]);
+    slot.target_len = if tlen >= 0 {
+        tlen
+    } else {
+        0
+    };
+    let hlen = redirect_copy_slice(slot.target_host_buf, target.host_buf[..target.host_len]);
+    slot.target_host_len = if hlen >= 0 {
+        hlen
+    } else {
+        0
+    };
+}
