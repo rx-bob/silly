@@ -1,0 +1,204 @@
+machine ReproxyConfig
+  field valid: Bool
+  field result_code: Nat
+  field error_code: Nat
+
+  init()
+  action check_config(case_id: Nat)
+
+  invariant :valid_has_zero_error do |s: ReproxyConfig|
+    not s.valid or s.error_code == 0
+  end
+
+  invariant :error_code_bounded do |s: ReproxyConfig|
+    s.error_code <= 5
+  end
+
+  invariant :result_code_bounded do |s: ReproxyConfig|
+    s.result_code <= 5
+  end
+
+  law :default_off_and_five_delegations do |s: ReproxyConfig|
+    case s.check_config(0)
+    when StepResult.accepted(n) then n.valid and n.result_code == 5 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :child_overrides_parent_reproxy_scope do |s: ReproxyConfig|
+    case s.check_config(1)
+    when StepResult.accepted(n) then n.valid and n.result_code == 1 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :out_of_range_max_delegations_rejected do |s: ReproxyConfig|
+    case s.check_config(2)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_root_max_delegations_rejected do |s: ReproxyConfig|
+    case s.check_config(3)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :crlf_nul_url_rejected do |s: ReproxyConfig|
+    case s.check_config(4)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :file_scheme_wildcard_url_rejected do |s: ReproxyConfig|
+    case s.check_config(5)
+    when StepResult.accepted(n) then not n.valid and n.error_code == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :internal_target_classified do |s: ReproxyConfig|
+    case s.check_config(6)
+    when StepResult.accepted(n) then n.valid and n.result_code == 2 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :remote_target_classified do |s: ReproxyConfig|
+    case s.check_config(7)
+    when StepResult.accepted(n) then n.valid and n.result_code == 3 and n.error_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ReproxyMethodAndHeaders
+  field method_code: Nat
+  field body_preserved: Bool
+  field reproxy_stripped: Bool
+  field cookie_count: Nat
+
+  init()
+  action check_headers(case_id: Nat)
+
+  invariant :reproxy_always_stripped do |s: ReproxyMethodAndHeaders|
+    s.reproxy_stripped
+  end
+
+  invariant :method_code_valid do |s: ReproxyMethodAndHeaders|
+    s.method_code >= 1 and s.method_code <= 4
+  end
+
+  invariant :cookie_count_bounded do |s: ReproxyMethodAndHeaders|
+    s.cookie_count <= 16
+  end
+
+  law :post_200_downgrades_to_get do |s: ReproxyMethodAndHeaders|
+    case s.check_headers(0)
+    when StepResult.accepted(n) then n.method_code == 1 and not n.body_preserved and n.reproxy_stripped
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_302_downgrades_to_get do |s: ReproxyMethodAndHeaders|
+    case s.check_headers(1)
+    when StepResult.accepted(n) then n.method_code == 1 and not n.body_preserved and n.reproxy_stripped
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_307_preserves_method_and_body do |s: ReproxyMethodAndHeaders|
+    case s.check_headers(2)
+    when StepResult.accepted(n) then n.method_code == 2 and n.body_preserved and n.reproxy_stripped
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :put_308_preserves_method_and_body do |s: ReproxyMethodAndHeaders|
+    case s.check_headers(3)
+    when StepResult.accepted(n) then n.method_code == 3 and n.body_preserved and n.reproxy_stripped
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :head_preserves_framing_safety do |s: ReproxyMethodAndHeaders|
+    case s.check_headers(4)
+    when StepResult.accepted(n) then n.method_code == 4 and not n.body_preserved and n.reproxy_stripped
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :multi_hop_set_cookie_preserved do |s: ReproxyMethodAndHeaders|
+    case s.check_headers(5)
+    when StepResult.accepted(n) then n.reproxy_stripped and n.cookie_count == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ReproxyDelegation
+  field delegations: Nat
+  field budget: Nat
+  field status_code: Nat
+  field active_slots: Nat
+
+  init()
+  action check_delegation(case_id: Nat)
+
+  invariant :zero_leaked_slots do |s: ReproxyDelegation|
+    s.active_slots == 0
+  end
+
+  invariant :delegations_bounded do |s: ReproxyDelegation|
+    s.delegations <= s.budget + 1
+  end
+
+  invariant :status_valid do |s: ReproxyDelegation|
+    s.status_code == 200 or s.status_code == 502
+  end
+
+  law :zero_budget_immediate_502 do |s: ReproxyDelegation|
+    case s.check_delegation(0)
+    when StepResult.accepted(n) then n.budget == 0 and n.status_code == 502 and n.active_slots == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :self_loop_terminates_at_budget do |s: ReproxyDelegation|
+    case s.check_delegation(1)
+    when StepResult.accepted(n) then n.delegations == n.budget + 1 and n.status_code == 502 and n.active_slots == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :chain_within_budget_succeeds do |s: ReproxyDelegation|
+    case s.check_delegation(2)
+    when StepResult.accepted(n) then n.delegations == n.budget and n.status_code == 200 and n.active_slots == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :chain_exceeding_budget_502 do |s: ReproxyDelegation|
+    case s.check_delegation(3)
+    when StepResult.accepted(n) then n.delegations == n.budget + 1 and n.status_code == 502 and n.active_slots == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_url_returns_502 do |s: ReproxyDelegation|
+    case s.check_delegation(4)
+    when StepResult.accepted(n) then n.status_code == 502 and n.active_slots == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :independent_from_max_reprocesses do |s: ReproxyDelegation|
+    case s.check_delegation(5)
+    when StepResult.accepted(n) then n.status_code == 200 and n.active_slots == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
