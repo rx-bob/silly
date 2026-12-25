@@ -90,8 +90,6 @@ struct ErrorDocSlot {
     hops: i64 = 0,
 }
 
-const EMPTY_ERROR_DOC_SLOTS: ErrorDocSlot[0] = [];
-
 fn is_error_doc_op(op: HeaderRewrite) -> bool {
     return op == HeaderRewrite.ErrorDoc;
 }

@@ -161,7 +161,10 @@ hosts:
             "error-doc:\n  status: 404\n  url: /404.html\n  extra: 1\n",
         ]
         for snippet in invalid_cases:
-            cfg = f"listen:\n  host: 127.0.0.1\n  port: 8080\n{snippet}hosts:\n  \"localhost:80\":\n    paths:\n      /:\n        file.dir: {td}\n"
+            cfg = (
+                f"listen:\n  host: 127.0.0.1\n  port: 8080\n{snippet}"
+                f"hosts:\n  \"localhost:80\":\n    paths:\n      /:\n        file.dir: {td}\n"
+            )
             res = run_mode_test(server_bin, cfg)
             assert res.returncode != 0, f"expected invalid config to fail:\n{snippet}"
 

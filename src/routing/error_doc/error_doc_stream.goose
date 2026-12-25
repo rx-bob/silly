@@ -231,7 +231,12 @@ fn driver_park_error_doc<R, A, S>(driver: StreamDriver<R, A, S> & , connection: 
         slot.fetch_method_len = redirect_copy_slice(slot.fetch_method_buf,
             target.method_buf[..target.method_len]);
         slot.hops = target.hops;
-        return park_prefix_reply(driver, connection, options);
+        if !park_prefix_reply(driver, connection, options) {
+            error_doc_pool_release(driver.error_docs, driver.error_doc_active_count,
+                driver.current, -1);
+            return false;
+        }
+        return true;
     }
 
 fn driver_finish_resumed_error_doc(driver: NoState&, response: Response&) -> bool {

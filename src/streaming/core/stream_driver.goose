@@ -58,7 +58,7 @@ struct StreamDriver<R, A, S> {
     A>,
     slots: StreamSlot<S>[:],
     current: i64 = 0,
-    error_docs: ErrorDocSlot[:] = EMPTY_ERROR_DOC_SLOTS,
+    error_docs: ErrorDocSlot[:],
     error_doc_active_count: i64 = 0,
 }
 
