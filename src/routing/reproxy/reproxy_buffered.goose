@@ -329,32 +329,6 @@ fn apply_buffered_reproxy_and_error_doc<D, H>(driver: D&, connection: Connection
         return 0;
     }
 
-fn run_buffered_reproxy_or_error_doc<D, H>(driver: D&, connection: Connection&,
-    options: ServerOptions, request: Request, response: Response&) -> bool {
-        if !driver_reproxy_enabled(driver) && !driver_error_docs_enabled(driver) {
-            return false;
-        }
-        var rp_f: HeaderField[>..] = [];
-        var rp_h: u8[>..] = [];
-        var rp_o: u8[>..] = [];
-        var rp_resp = Response {
-            limits: options.limits,
-            header_fields: rp_f,
-            header_bytes: rp_h,
-            output: rp_o,
-            ..
-        };
-        let rp_rc = apply_buffered_reproxy_and_error_doc(
-            driver, connection, options, request, response, rp_resp, H);
-        if rp_rc == 2 {
-            return true;
-        }
-        if rp_rc == 1 {
-            copy_reproxy_response(response, rp_resp);
-        }
-        return false;
-    }
-
 fn apply_buffered_reproxy_h2<H>(driver: NoState&, ctx: ReproxyH2Context,
     request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
         return 0;

@@ -190,10 +190,20 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         }
         var policy_error = ResponseError.None;
         if !identity_deferred(driver, response) {
-            if run_buffered_reproxy_or_error_doc(
-                driver, connection, options, request, response, H) {
+            if driver_reproxy_enabled(driver) || driver_error_docs_enabled(driver) {
+                var rp_f: HeaderField[>..] = [];
+                var rp_h: u8[>..] = [];
+                var rp_o: u8[>..] = [];
+                var rp_resp = application_reply_response(options.limits, rp_f, rp_h, rp_o);
+                let rp_rc = apply_buffered_reproxy_and_error_doc(
+                    driver, connection, options, request, response, rp_resp, H);
+                if rp_rc == 2 {
                     return default<ResponseFailure>();
                 }
+                if rp_rc == 1 {
+                    copy_reproxy_response(response, rp_resp);
+                }
+            }
             if !identity_deferred(driver, response) {
                 capture_http1_orig_response(buffers.hooks, connection, response);
                 policy_error = apply_response_policy(response, connection.response_policy);
