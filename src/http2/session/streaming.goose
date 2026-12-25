@@ -364,6 +364,27 @@ fn h2_remove_producer(owner: H2StreamOwner&, index: i64) {
     }
 }
 
+fn h2_try_stream_reproxy<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
+    driver: StreamDriver<R, A, S> & , index: i64, now: i64) -> bool {
+        let slot .= driver.slots[options.connections_max + index];
+        if !slot.deferred || !slot.producer.continuation.metadata.ready {
+            return false;
+        }
+        let key = storage.http2.streams.slots[index].key;
+        let session .= storage.http2.connections[key.connection_slot];
+        let rp_act = intercept_h2_stream_reproxy(
+            driver, slot, storage.http2, session, key, options, F);
+        if rp_act == ReproxyStreamAction.Redispatch {
+            service_h2_pending_reproxy(storage, options, driver, index, now, H, F, O);
+            return true;
+        }
+        if rp_act == ReproxyStreamAction.Handled {
+            h2_remove_producer(storage.http2.streams, index);
+            return true;
+        }
+        return false;
+    }
+
 fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) {
         let active = storage.http2.streams.producer_active;
@@ -393,17 +414,8 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 continue;
             }
             let session .= storage.http2.connections[key.connection_slot];
-            if slot.deferred && slot.producer.continuation.metadata.ready {
-                let rp_act = intercept_h2_stream_reproxy(
-                    driver, slot, storage.http2, session, key, options, F);
-                if rp_act == ReproxyStreamAction.Redispatch {
-                    service_h2_pending_reproxy(storage, options, driver, index, now, H, F, O);
-                    continue;
-                }
-                if rp_act == ReproxyStreamAction.Handled {
-                    h2_remove_producer(storage.http2.streams, index);
-                    continue;
-                }
+            if h2_try_stream_reproxy(storage, options, driver, index, now, H, F, O) {
+                continue;
             }
             let server_timer_before = h2_stream_after_timer(slot);
             if !h2_advance_stream(slot, storage.http2, session, key, H2StreamAdvance {

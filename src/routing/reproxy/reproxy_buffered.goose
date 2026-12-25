@@ -164,20 +164,20 @@ fn reproxy_save_slot<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
         }
     }
 
-fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions, request: const Request&,
-    url: const u8[:], orig_status: i32, st: ReproxyBufferedState&, target: ReproxyTarget&) -> i64 {
+fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, hop: ReproxyHopInput, request: const Request&,
+    st: ReproxyBufferedState&, target: ReproxyTarget&) -> i64 {
         st.did_reproxy = true;
         st.local_slot.delegations += 1;
         if st.local_slot.delegations > plan_max_delegations(plan) {
-            emit_reproxy_diagnostic(error_destination(options),
+            emit_reproxy_diagnostic(error_destination(hop.options),
                 "delegation_limit_exceeded", st.local_slot.delegations);
             return -1;
         }
         let auth = request_authority(request.target, request.headers);
-        let ok = url.len > 0 && resolve_reproxy_target(plan, ReproxyTargetInput {
-            url: url,
+        let ok = hop.url.len > 0 && resolve_reproxy_target(plan, ReproxyTargetInput {
+            url: hop.url,
             orig_scope: st.cur_scope,
-            orig_status: orig_status,
+            orig_status: hop.orig_status,
             orig_method: request.method,
             orig_host: HostContext {
                 listener_id: request.listener_id,
@@ -191,7 +191,7 @@ fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions, request: c
             is_tls: request.tls,
         }, target);
         if !ok {
-            emit_reproxy_diagnostic(error_destination(options),
+            emit_reproxy_diagnostic(error_destination(hop.options),
                 "invalid_reproxy_url", st.local_slot.delegations);
             return -1;
         }
@@ -266,8 +266,11 @@ fn apply_buffered_reproxy_h1<R, A, S, H>(driver: StreamDriver<R, A, S> & , conne
             } else {
                 ""
             };
-            let hop = reproxy_prepare_hop(driver.lifecycle.plan, options, request,
-                url_slice, cur_resp.status, st, target);
+            let hop = reproxy_prepare_hop(driver.lifecycle.plan, ReproxyHopInput {
+                options: options,
+                url: url_slice,
+                orig_status: cur_resp.status,
+            }, request, st, target);
             if hop < 0 {
                 build_reproxy_502_response(cur_resp);
                 break;
@@ -360,33 +363,57 @@ fn apply_buffered_reproxy_and_error_doc<D, H>(driver: D&, connection: Connection
         return 0;
     }
 
-fn apply_buffered_reproxy_h2<H>(driver: NoState&, owner_slot: i64, stream_id: i64,
-    options: ServerOptions, request: const Request&, response: const Response&,
-    out_resp: Response&) -> i64 {
+fn run_buffered_reproxy_or_error_doc<D, H>(driver: D&, connection: Connection&,
+    options: ServerOptions, request: Request, response: Response&) -> bool {
+        if !driver_reproxy_enabled(driver) && !driver_error_docs_enabled(driver) {
+            return false;
+        }
+        var rp_f: HeaderField[>..] = [];
+        var rp_h: u8[>..] = [];
+        var rp_o: u8[>..] = [];
+        var rp_resp = Response {
+            limits: options.limits,
+            header_fields: rp_f,
+            header_bytes: rp_h,
+            output: rp_o,
+            ..
+        };
+        let rp_rc = apply_buffered_reproxy_and_error_doc(
+            driver, connection, options, request, response, rp_resp, H);
+        if rp_rc == 2 {
+            return true;
+        }
+        if rp_rc == 1 {
+            copy_reproxy_response(response, rp_resp);
+        }
+        return false;
+    }
+
+fn apply_buffered_reproxy_h2<H>(driver: NoState&, ctx: ReproxyH2Context,
+    request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
         return 0;
     }
 
-fn apply_buffered_reproxy_h2<R, H>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64,
-    options: ServerOptions, request: const Request&, response: const Response&,
-    out_resp: Response&) -> i64 {
+fn apply_buffered_reproxy_h2<R, H>(driver: RoutePlan<R>&, ctx: ReproxyH2Context,
+    request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
         return 0;
     }
 
-fn apply_buffered_reproxy_h2<R, A, H>(driver: RouteDriver<R, A> & , owner_slot: i64,
-    stream_id: i64, options: ServerOptions, request: const Request&,
-    response: const Response&, out_resp: Response&) -> i64 {
+fn apply_buffered_reproxy_h2<R, A, H>(driver: RouteDriver<R, A> & , ctx: ReproxyH2Context,
+    request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
         return 0;
     }
 
-fn apply_buffered_reproxy_h2<R, A, H>(driver: LifecycleDriver<R, A> & , owner_slot: i64,
-    stream_id: i64, options: ServerOptions, request: const Request&,
-    response: const Response&, out_resp: Response&) -> i64 {
+fn apply_buffered_reproxy_h2<R, A, H>(driver: LifecycleDriver<R, A> & , ctx: ReproxyH2Context,
+    request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
         return 0;
     }
 
-fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
-    stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&,
-    out_resp: Response&) -> i64 {
+fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: ReproxyH2Context,
+    request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+        let owner_slot = ctx.owner_slot;
+        let stream_id = ctx.stream_id;
+        let options = ctx.options;
         if !plan_reproxy_enabled(driver.lifecycle.plan) {
             return 0;
         }
@@ -426,8 +453,11 @@ fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , owner
             } else {
                 ""
             };
-            let hop = reproxy_prepare_hop(driver.lifecycle.plan, options, request,
-                url_slice, cur_resp.status, st, target);
+            let hop = reproxy_prepare_hop(driver.lifecycle.plan, ReproxyHopInput {
+                options: options,
+                url: url_slice,
+                orig_status: cur_resp.status,
+            }, request, st, target);
             if hop < 0 {
                 build_reproxy_502_response(cur_resp);
                 break;

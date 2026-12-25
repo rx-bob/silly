@@ -5,6 +5,7 @@ import src.policy.header_rewrite.header_rewrite_types;
 import src.request.forms.request;
 import src.routing.redirect.redirect_types;
 import src.routing.types.route_types;
+import src.server.core.server_options;
 
 const DEFAULT_MAX_DELEGATIONS: i64 = 5;
 const MAX_DELEGATIONS_CAP: i64 = 64;
@@ -24,6 +25,20 @@ const ROUTE_MAX_DELEGATIONS_MASK: i64 = 255;
 
 struct ReproxyOptions {
     enabled: bool = true,
+}
+
+struct ReproxyH2Context {
+    owner_slot: i64 = -1,
+    stream_id: i64 = -1,
+    options: ServerOptions = ServerOptions {
+    },
+}
+
+struct ReproxyHopInput {
+    options: ServerOptions = ServerOptions {
+    },
+    url: const u8[:] = "",
+    orig_status: i32 = 200,
 }
 
 enum ReproxyTargetKind {

@@ -11,7 +11,8 @@ fn test_pool_lifecycle() {
     assert(silly::reproxy_pool_find(pool, 3, -1) == s1);
 
     let s2 = silly::reproxy_pool_acquire(pool, active, 4, 7);
-    assert(s2 >= 0 && s2 != s1);
+    assert(s2 >= 0);
+    assert(s2 != s1);
     assert(active == 2);
     assert(silly::reproxy_pool_find(pool, 4, 7) == s2);
 

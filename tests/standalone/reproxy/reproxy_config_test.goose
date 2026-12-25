@@ -18,11 +18,14 @@ fn test_valid_reproxy_yaml() {
     let res = standalone::parse_config("test.yaml", yaml, cfg);
     assert(res.ok);
     assert(cfg.max_delegations == 8);
-    assert(cfg.reproxy_declared && cfg.reproxy_enabled);
+    assert(cfg.reproxy_declared);
+    assert(cfg.reproxy_enabled);
     assert(cfg.hosts.len == 1);
-    assert(cfg.hosts[0].reproxy_declared && !cfg.hosts[0].reproxy_enabled);
+    assert(cfg.hosts[0].reproxy_declared);
+    assert(!cfg.hosts[0].reproxy_enabled);
     assert(cfg.paths.len == 2);
-    assert(cfg.paths[0].reproxy_declared && cfg.paths[0].reproxy_enabled);
+    assert(cfg.paths[0].reproxy_declared);
+    assert(cfg.paths[0].reproxy_enabled);
     assert(!cfg.paths[1].reproxy_declared);
 
     var entries: silly::RouteEntry<standalone::Route>[>..] = [];

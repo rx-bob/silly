@@ -100,6 +100,27 @@ fn prepare_prefix_scopes<R>(router: Router<R>&) {
     }
 }
 
+fn compute_plan_status_modules<R>(router: Router<R>&, compression_enabled: bool,
+    redirects_enabled: bool, error_docs_enabled: bool, reproxy_enabled: bool) -> i64 {
+        var bits = router.status_modules;
+        if router.allow_connect {
+            bits |= ROUTE_ALLOW_CONNECT_BIT;
+        }
+        if compression_enabled {
+            bits |= ROUTE_COMPRESSION_ENABLED_BIT;
+        }
+        if redirects_enabled {
+            bits |= ROUTE_REDIRECT_ENABLED_BIT;
+        }
+        if error_docs_enabled {
+            bits |= ROUTE_ERROR_DOC_ENABLED_BIT;
+        }
+        if reproxy_enabled {
+            bits |= ROUTE_REPROXY_ENABLED_BIT;
+        }
+        return bits;
+    }
+
 fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     if !valid_route_limits(router.limits) {
         route_fail(router, RouteError.InvalidLimits);
@@ -125,22 +146,8 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
             compression_enabled = true;
         }
     }
-    var plan_status_modules = router.status_modules;
-    if router.allow_connect {
-        plan_status_modules |= ROUTE_ALLOW_CONNECT_BIT;
-    }
-    if compression_enabled {
-        plan_status_modules |= ROUTE_COMPRESSION_ENABLED_BIT;
-    }
-    if redirects_enabled {
-        plan_status_modules |= ROUTE_REDIRECT_ENABLED_BIT;
-    }
-    if error_docs_enabled {
-        plan_status_modules |= ROUTE_ERROR_DOC_ENABLED_BIT;
-    }
-    if reproxy_enabled {
-        plan_status_modules |= ROUTE_REPROXY_ENABLED_BIT;
-    }
+    let plan_status_modules = compute_plan_status_modules(
+        router, compression_enabled, redirects_enabled, error_docs_enabled, reproxy_enabled);
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
         entries: router.entries,

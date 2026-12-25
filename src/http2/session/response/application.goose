@@ -219,21 +219,9 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         }
         var deferred_identity = identity_deferred(driver, response);
         if !deferred_identity && driver_reproxy_enabled(driver) {
-            let h2_owner_slot = turn.options.connections_max + app.key.slot;
-            var rp_f: HeaderField[>..] = [];
-            var rp_h: u8[>..] = [];
-            var rp_o: u8[>..] = [];
-            var rp_resp = application_reply_response(turn.options.limits, rp_f, rp_h, rp_o);
-            let rp_rc = apply_buffered_reproxy_h2(driver, h2_owner_slot, app.key.stream_id,
-                turn.options, app.request, response, rp_resp, H);
-            if rp_rc == 2 {
-                if park_h2_prefix_reply(driver, owner, app.key, turn) {
-                    release_tunnel_accept(tunnel_accept);
-                    return true;
-                }
-                release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
-            } else if rp_rc == 1 {
-                copy_reproxy_response(response, rp_resp);
+            if h2_apply_buffered_reproxy(driver, owner, turn, app, response, H) {
+                release_tunnel_accept(tunnel_accept);
+                return true;
             }
             deferred_identity = identity_deferred(driver, response);
         }
@@ -270,6 +258,30 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
             }
         }
         return h2_application_stage_reply(owner, session, turn, driver, app, response);
+    }
+
+fn h2_apply_buffered_reproxy<D, H>(driver: D&, owner: H2OwnerStorage&, turn: H2Turn&,
+    app: H2ApplicationRequest, response: Response&) -> bool {
+        let h2_owner_slot = turn.options.connections_max + app.key.slot;
+        var rp_f: HeaderField[>..] = [];
+        var rp_h: u8[>..] = [];
+        var rp_o: u8[>..] = [];
+        var rp_resp = application_reply_response(turn.options.limits, rp_f, rp_h, rp_o);
+        let ctx = ReproxyH2Context {
+            owner_slot: h2_owner_slot,
+            stream_id: app.key.stream_id,
+            options: turn.options,
+        };
+        let rp_rc = apply_buffered_reproxy_h2(driver, ctx, app.request, response, rp_resp, H);
+        if rp_rc == 2 {
+            if park_h2_prefix_reply(driver, owner, app.key, turn) {
+                return true;
+            }
+            release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
+        } else if rp_rc == 1 {
+            copy_reproxy_response(response, rp_resp);
+        }
+        return false;
     }
 
 fn h2_application_stage_reply<D>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,

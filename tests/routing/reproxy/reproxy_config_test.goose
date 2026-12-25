@@ -147,7 +147,9 @@ fn test_url_validation_and_target_resolution() {
     assert(!silly::valid_reproxy_url("/bad#frag"));
     assert(!silly::valid_reproxy_url("/bad\\path"));
     assert(!silly::valid_reproxy_url("/bad path"));
+}
 
+fn test_target_resolution() {
     var e1: silly::RouteEntry<i64>[>..] = [];
     var s1: silly::RouteSegment[>..] = [];
     var b1: u8[>..] = [];
@@ -263,5 +265,6 @@ fn main() {
     test_max_delegations_validation();
     test_scope_inheritance_and_all_off();
     test_url_validation_and_target_resolution();
+    test_target_resolution();
     test_header_stripping_and_cookies();
 }
