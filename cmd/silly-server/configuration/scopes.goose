@@ -22,6 +22,7 @@ import configuration.members;
 import configuration.mime.compile;
 import configuration.ocsp;
 import configuration.redirect.parse;
+import configuration.reproxy.parse;
 import configuration.request_env.parse;
 import configuration.scopes.policy;
 import configuration.status.compile;
@@ -236,6 +237,9 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         end_path_access_log_scope(path, config);
         end_path_env_scope(path, config);
         end_path_error_doc_scope(path, config);
+        if !read_path_reproxy(doc, id, path, result) {
+            return false;
+        }
         if path.action_count == 0 {
             return compile_error(result, doc, id, "path requires at least one action");
         }
@@ -283,7 +287,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             env_start: config.env_rules.len,
             error_doc_start: config.error_docs.len,
         };
-        if !read_host_rules(doc, id, config, result) {
+        if !read_host_rules(doc, id, config, result) || !read_host_reproxy(doc, id, host, result) {
             return false;
         }
         let listen = member(doc, id, "listen");
@@ -405,6 +409,7 @@ fn clear_config(config: Config&) {
     clear_expiry_config(config);
     clear_env_config(config);
     clear_error_doc_config(config);
+    clear_reproxy_config(config);
     clear_redirect_config(config);
     clear_response_identity_config(config);
 }
@@ -415,7 +420,8 @@ fn read_global_policy_rules(doc: YamlDocument&, global: Settings&, config: Confi
             || !read_header_rules(doc, doc.root, config, result)
             || !read_access_log_rules(doc, doc.root, config, result)
             || !read_env_rules(doc, doc.root, config, result)
-            || !read_error_doc_rules(doc, doc.root, config, result) {
+            || !read_error_doc_rules(doc, doc.root, config, result)
+            || !read_global_reproxy(doc, config, result) {
                 return false;
         }
         config.global_access_log_count = config.access_logs.len - config.global_access_log_start;

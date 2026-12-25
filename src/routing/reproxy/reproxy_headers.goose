@@ -9,6 +9,57 @@ import src.server.core.server_diagnostics;
 import src.server.core.server_options;
 import src.streaming.metadata.stream_metadata_types;
 
+fn peek_reproxy_url(response: const Response&, out_buf: u8[:], out_len: i64&) -> bool {
+    out_len = 0;
+    let header_count = response.header_fields.len - response.trailer_count;
+    for index in header_count {
+        let field = response.header_fields[index];
+        let name = response.header_bytes[field.name_start..field.name_start + field.name_bytes];
+        if header_name_equal(name, "X-Reproxy-URL") {
+            let value = response.header_bytes[field.value_start..field.value_start + field.value_bytes];
+            if value.len <= out_buf.len {
+                for pos in value.len {
+                    out_buf[pos] = value[pos];
+                }
+                out_len = value.len;
+            } else {
+                out_len = -1;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+fn append_reproxy_response(dst: Response&, src: const Response&) {
+    dst.trailer_count = src.trailer_count;
+    dst.status = src.status;
+    dst.phase = src.phase;
+    dst.mode = src.mode;
+    dst.error = src.error;
+    for field in src.header_fields {
+        dst.header_fields.push(field);
+    }
+    dst.header_bytes.append(src.header_bytes);
+    dst.output.append(src.output);
+}
+
+fn copy_reproxy_response(dst: Response&, src: const Response&) {
+    dst.header_fields.clear();
+    dst.header_bytes.clear();
+    dst.output.clear();
+    dst.trailer_count = src.trailer_count;
+    dst.status = src.status;
+    dst.phase = src.phase;
+    dst.mode = src.mode;
+    dst.error = src.error;
+    for field in src.header_fields {
+        dst.header_fields.push(field);
+    }
+    dst.header_bytes.append(src.header_bytes);
+    dst.output.append(src.output);
+}
+
 fn find_and_strip_reproxy_url(response: Response&, out_buf: u8[:], out_len: i64&) -> bool {
     out_len = 0;
     var found = false;

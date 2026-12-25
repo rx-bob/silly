@@ -145,8 +145,9 @@ fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
         }
         let cur_scope = if rp.target_host_selection.scope >= 0 {
             rp.target_host_selection.scope
-        } else if connection.admission.host.scope >= 0 {
-            connection.admission.host.scope
+        } else if connection.rewrite_leaf >= 0
+            && connection.rewrite_leaf < plan.rewrite_path_scopes.len {
+                plan.rewrite_path_scopes[connection.rewrite_leaf].host_scope
         } else {
             0
         };

@@ -146,6 +146,13 @@ root struct Config {
     error_doc_bytes: u8[>..] = [],
     global_error_doc_start: i64 = 0,
     global_error_doc_count: i64 = 0,
+    max_delegations: i64 = silly::DEFAULT_MAX_DELEGATIONS,
+    max_delegations_mark: ConfigMark = ConfigMark {
+    },
+    reproxy_declared: bool = false,
+    reproxy_enabled: bool = false,
+    reproxy_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct ConfigResult {

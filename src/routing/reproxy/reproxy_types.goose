@@ -153,3 +153,45 @@ fn valid_reproxy_url(url: const u8[:]) -> bool {
     }
     return true;
 }
+
+fn reproxy_pool_acquire(pool: ReproxySlot[:], active_count: i64&, owner_slot: i64,
+    stream_id: i64) -> i64 {
+        for index in pool.len {
+            if !pool[index].active {
+                pool[index] = ReproxySlot {
+                    active: true,
+                    owner_slot: owner_slot,
+                    stream_id: stream_id,
+                };
+                active_count += 1;
+                return index;
+            }
+        }
+        return -1;
+    }
+
+fn reproxy_pool_find(pool: ReproxySlot[:], owner_slot: i64, stream_id: i64) -> i64 {
+    for index in pool.len {
+        if pool[index].active && pool[index].owner_slot == owner_slot
+            && pool[index].stream_id == stream_id {
+                return index;
+        }
+    }
+    return -1;
+}
+
+fn reproxy_pool_release(pool: ReproxySlot[:], active_count: i64&, owner_slot: i64,
+    stream_id: i64) {
+        for index in pool.len {
+            if pool[index].active && pool[index].owner_slot == owner_slot
+                && pool[index].stream_id == stream_id {
+                    pool[index].active = false;
+                    pool[index].owner_slot = -1;
+                    pool[index].stream_id = -1;
+                    pool[index].pending_dispatch = false;
+                    if active_count > 0 {
+                        active_count -= 1;
+                    }
+            }
+        }
+    }

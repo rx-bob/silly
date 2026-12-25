@@ -154,9 +154,9 @@ fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & )
 fn dispatch_route_once<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
     if is_remote_reproxy_request(ctx.request) {
         if plan_remote_reproxy_enabled(plan) {
-            H(ctx, default<R>());
+            endpoint(ctx, default<R>(), H);
         } else {
-            build_reproxy_502_response(ctx.response);
+            route_empty_reply(ctx, 502);
         }
         return;
     }

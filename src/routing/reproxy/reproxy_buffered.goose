@@ -32,48 +32,6 @@ struct ReproxyBufferedState {
     did_reproxy: bool = false,
 }
 
-fn reproxy_pool_acquire(pool: ReproxySlot[:], active_count: i64&, owner_slot: i64,
-    stream_id: i64) -> i64 {
-        for index in pool.len {
-            if !pool[index].active {
-                pool[index] = ReproxySlot {
-                    active: true,
-                    owner_slot: owner_slot,
-                    stream_id: stream_id,
-                };
-                active_count += 1;
-                return index;
-            }
-        }
-        return -1;
-    }
-
-fn reproxy_pool_find(pool: ReproxySlot[:], owner_slot: i64, stream_id: i64) -> i64 {
-    for index in pool.len {
-        if pool[index].active && pool[index].owner_slot == owner_slot
-            && pool[index].stream_id == stream_id {
-                return index;
-        }
-    }
-    return -1;
-}
-
-fn reproxy_pool_release(pool: ReproxySlot[:], active_count: i64&, owner_slot: i64,
-    stream_id: i64) {
-        for index in pool.len {
-            if pool[index].active && pool[index].owner_slot == owner_slot
-                && pool[index].stream_id == stream_id {
-                    pool[index].active = false;
-                    pool[index].owner_slot = -1;
-                    pool[index].stream_id = -1;
-                    pool[index].pending_dispatch = false;
-                    if active_count > 0 {
-                        active_count -= 1;
-                    }
-            }
-        }
-    }
-
 fn driver_reproxy_enabled(driver: NoState&) -> bool {
     return false;
 }
@@ -350,29 +308,19 @@ fn reproxy_save_slot<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
     }
 
 fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions, request: const Request&,
-    response: Response&, st: ReproxyBufferedState&, target: ReproxyTarget&) -> bool {
-        if !st.cur_remote && !reproxy_enabled_for_leaf(plan, st.cur_leaf) {
-            return false;
-        }
-        var url_buf: u8[REPROXY_URL_BYTES_MAX] = [0; REPROXY_URL_BYTES_MAX];
-        var url_len: i64 = 0;
-        if !find_and_strip_reproxy_url(response, url_buf, url_len) || st.cur_remote {
-            return false;
-        }
+    url: const u8[:], orig_status: i32, st: ReproxyBufferedState&, target: ReproxyTarget&) -> i64 {
         st.did_reproxy = true;
-        snapshot_reproxy_set_cookies(st.local_slot, response);
         st.local_slot.delegations += 1;
         if st.local_slot.delegations > plan_max_delegations(plan) {
             emit_reproxy_diagnostic(error_destination(options),
                 "delegation_limit_exceeded", st.local_slot.delegations);
-            build_reproxy_502_response(response);
-            return false;
+            return -1;
         }
         let auth = request_authority(request.target, request.headers);
-        let ok = url_len > 0 && resolve_reproxy_target(plan, ReproxyTargetInput {
-            url: url_buf[..url_len],
+        let ok = url.len > 0 && resolve_reproxy_target(plan, ReproxyTargetInput {
+            url: url,
             orig_scope: st.cur_scope,
-            orig_status: response.status,
+            orig_status: orig_status,
             orig_method: request.method,
             orig_host: HostContext {
                 listener_id: request.listener_id,
@@ -388,42 +336,86 @@ fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions, request: c
         if !ok {
             emit_reproxy_diagnostic(error_destination(options),
                 "invalid_reproxy_url", st.local_slot.delegations);
-            build_reproxy_502_response(response);
-            return false;
+            return -1;
         }
         reproxy_store_target_in_slot(st.local_slot, target, request.method);
-        return true;
+        return 1;
     }
 
-fn apply_buffered_reproxy_h1<D, H>(driver: D&, connection: Connection&, options: ServerOptions,
-    request: const Request&, response: Response&) -> bool {
-        return false;
-    }
+fn apply_buffered_reproxy_h1<H>(driver: NoState&, connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
+
+fn apply_buffered_reproxy_h1<R, H>(driver: RoutePlan<R>&, connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
+
+fn apply_buffered_reproxy_h1<R, A, H>(driver: RouteDriver<R, A> & , connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
+
+fn apply_buffered_reproxy_h1<R, A, H>(driver: LifecycleDriver<R, A> & , connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
 
 fn apply_buffered_reproxy_h1<R, A, S, H>(driver: StreamDriver<R, A, S> & , connection: Connection&,
-    options: ServerOptions, request: const Request&, response: Response&) -> bool {
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
         if !plan_reproxy_enabled(driver.lifecycle.plan) {
-            return false;
+            return 0;
         }
         let owner_slot = driver.current;
         var st = ReproxyBufferedState {
         };
         reproxy_init_buffered_state(driver, owner_slot, -1, request, st);
+        var url_peek: u8[1] = [0; 1];
+        var url_peek_len: i64 = 0;
+        if !st.did_reproxy && !peek_reproxy_url(response, url_peek, url_peek_len) {
+            return 0;
+        }
+        var cur_f: HeaderField[>..] = [];
+        var cur_h: u8[>..] = [];
+        var cur_o: u8[>..] = [];
+        var cur_resp = Response {
+            limits: options.limits,
+            header_fields: cur_f,
+            header_bytes: cur_h,
+            output: cur_o,
+            ..
+        };
+        append_reproxy_response(cur_resp, response);
         while true {
-            var target = ReproxyTarget {
-            };
-            if !reproxy_prepare_hop(driver.lifecycle.plan, options, request, response, st, target) {
+            if !st.cur_remote && !reproxy_enabled_for_leaf(driver.lifecycle.plan, st.cur_leaf) {
                 break;
             }
+            var url_buf: u8[REPROXY_URL_BYTES_MAX] = [0; REPROXY_URL_BYTES_MAX];
+            var url_len: i64 = 0;
+            if !find_and_strip_reproxy_url(cur_resp, url_buf, url_len) || st.cur_remote {
+                break;
+            }
+            snapshot_reproxy_set_cookies(st.local_slot, cur_resp);
+            var target = ReproxyTarget {
+            };
+            let url_slice = if url_len > 0 {
+                url_buf[..url_len]
+            } else {
+                ""
+            };
+            let hop = reproxy_prepare_hop(driver.lifecycle.plan, options, request,
+                url_slice, cur_resp.status, st, target);
+            if hop < 0 {
+                build_reproxy_502_response(cur_resp);
+                break;
+            }
+            reproxy_reset_response(cur_resp);
             let sub_req = reproxy_build_subrequest(request, target,
                 st.local_slot.replay_body[..st.local_slot.replay_body_len],
                 st.local_slot.replay_body_len > 0);
-            reproxy_reset_response(response);
             var app = default<NoState>();
             var sub_ctx = BufferedContext {
                 status_source: null,
                 request: sub_req,
-                response: response,
+                response: cur_resp,
                 app: app,
                 audit: connection.completion,
                 logger: options.resolved_logger,
@@ -432,11 +424,12 @@ fn apply_buffered_reproxy_h1<R, A, S, H>(driver: StreamDriver<R, A, S> & , conne
             H(driver, sub_ctx);
             if park_prefix_reply(driver, connection, options) {
                 reproxy_save_slot(driver, owner_slot, -1, st);
-                return true;
+                return 2;
             }
-            if identity_deferred(driver, response) {
+            if identity_deferred(driver, cur_resp) {
                 reproxy_save_slot(driver, owner_slot, -1, st);
-                return false;
+                append_reproxy_response(out_resp, cur_resp);
+                return 1;
             }
             st.cur_remote = target.kind == ReproxyTargetKind.Remote;
             if target.host_selection.scope >= 0 {
@@ -445,83 +438,148 @@ fn apply_buffered_reproxy_h1<R, A, S, H>(driver: StreamDriver<R, A, S> & , conne
             st.cur_leaf = target.leaf;
         }
         if st.did_reproxy {
-            merge_reproxy_set_cookies(st.local_slot, response);
+            merge_reproxy_set_cookies(st.local_slot, cur_resp);
             if st.pool_idx >= 0 {
                 reproxy_pool_release(driver.reproxies, driver.reproxy_active_count, owner_slot, -1);
             }
+            append_reproxy_response(out_resp, cur_resp);
+            return 1;
         }
-        return false;
+        return 0;
     }
 
 fn apply_buffered_reproxy_and_error_doc<D, H>(driver: D&, connection: Connection&,
-    options: ServerOptions, request: const Request&, response: Response&) -> bool {
-        if apply_buffered_reproxy_h1(driver, connection, options, request, response, H) {
-            return true;
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
+        let rp = apply_buffered_reproxy_h1(driver, connection, options, request, response, out_resp, H);
+        if rp != 0 {
+            return rp;
         }
-        if identity_deferred(driver, response) {
-            return false;
-        }
-        let resumed_ed = driver_finish_resumed_error_doc(driver, response);
-        if !resumed_ed && driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
-            var ed_fields: HeaderField[>..] = [];
-            var ed_bytes: u8[>..] = [];
-            var ed_output: u8[>..] = [];
-            var ed_resp = Response {
+        if driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
+            var cur_f: HeaderField[>..] = [];
+            var cur_h: u8[>..] = [];
+            var cur_o: u8[>..] = [];
+            var cur_resp = Response {
                 limits: options.limits,
-                header_fields: ed_fields,
-                header_bytes: ed_bytes,
-                output: ed_output,
+                header_fields: cur_f,
+                header_bytes: cur_h,
+                output: cur_o,
                 ..
             };
-            var ed_target = default<ErrorDocTarget>();
-            if fetch_buffered_error_doc(driver, request, response.status, 0, ed_resp, ed_target, H) {
-                let _ = merge_error_doc_buffered(response, ed_resp);
-            } else if driver_park_error_doc(driver, connection, options, response, ed_target) {
-                return true;
+            append_reproxy_response(cur_resp, response);
+            let resumed_ed = driver_finish_resumed_error_doc(driver, cur_resp);
+            if !resumed_ed {
+                var ed_fields: HeaderField[>..] = [];
+                var ed_bytes: u8[>..] = [];
+                var ed_output: u8[>..] = [];
+                var ed_resp = Response {
+                    limits: options.limits,
+                    header_fields: ed_fields,
+                    header_bytes: ed_bytes,
+                    output: ed_output,
+                    ..
+                };
+                var ed_target = default<ErrorDocTarget>();
+                if fetch_buffered_error_doc(driver, request, cur_resp.status, 0, ed_resp, ed_target, H) {
+                    let _ = merge_error_doc_buffered(cur_resp, ed_resp);
+                    append_reproxy_response(out_resp, cur_resp);
+                    return 1;
+                } else if driver_park_error_doc(driver, connection, options, cur_resp, ed_target) {
+                    return 2;
+                }
+            } else {
+                append_reproxy_response(out_resp, cur_resp);
+                return 1;
             }
         }
-        return false;
+        return 0;
     }
 
-fn apply_buffered_reproxy_h2<D, H>(driver: D&, owner_slot: i64, stream_id: i64,
-    options: ServerOptions, request: const Request&, response: Response&) -> bool {
-        return false;
-    }
+fn apply_buffered_reproxy_h2<H>(driver: NoState&, owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
+
+fn apply_buffered_reproxy_h2<R, H>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
+
+fn apply_buffered_reproxy_h2<R, A, H>(driver: RouteDriver<R, A> & , owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
+
+fn apply_buffered_reproxy_h2<R, A, H>(driver: LifecycleDriver<R, A> & , owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
+    return 0;
+}
 
 fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
-    stream_id: i64, options: ServerOptions, request: const Request&, response: Response&) -> bool {
+    stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
         if !plan_reproxy_enabled(driver.lifecycle.plan) {
-            return false;
+            return 0;
         }
         var st = ReproxyBufferedState {
         };
         reproxy_init_buffered_state(driver, owner_slot, stream_id, request, st);
+        var url_peek: u8[1] = [0; 1];
+        var url_peek_len: i64 = 0;
+        if !st.did_reproxy && !peek_reproxy_url(response, url_peek, url_peek_len) {
+            return 0;
+        }
+        var cur_f: HeaderField[>..] = [];
+        var cur_h: u8[>..] = [];
+        var cur_o: u8[>..] = [];
+        var cur_resp = Response {
+            limits: options.limits,
+            header_fields: cur_f,
+            header_bytes: cur_h,
+            output: cur_o,
+            ..
+        };
+        append_reproxy_response(cur_resp, response);
         while true {
-            var target = ReproxyTarget {
-            };
-            if !reproxy_prepare_hop(driver.lifecycle.plan, options, request, response, st, target) {
+            if !st.cur_remote && !reproxy_enabled_for_leaf(driver.lifecycle.plan, st.cur_leaf) {
                 break;
             }
+            var url_buf: u8[REPROXY_URL_BYTES_MAX] = [0; REPROXY_URL_BYTES_MAX];
+            var url_len: i64 = 0;
+            if !find_and_strip_reproxy_url(cur_resp, url_buf, url_len) || st.cur_remote {
+                break;
+            }
+            snapshot_reproxy_set_cookies(st.local_slot, cur_resp);
+            var target = ReproxyTarget {
+            };
+            let url_slice = if url_len > 0 {
+                url_buf[..url_len]
+            } else {
+                ""
+            };
+            let hop = reproxy_prepare_hop(driver.lifecycle.plan, options, request,
+                url_slice, cur_resp.status, st, target);
+            if hop < 0 {
+                build_reproxy_502_response(cur_resp);
+                break;
+            }
+            reproxy_reset_response(cur_resp);
             let sub_req = reproxy_build_subrequest(request, target,
                 st.local_slot.replay_body[..st.local_slot.replay_body_len],
                 st.local_slot.replay_body_len > 0);
-            reproxy_reset_response(response);
             var app = default<NoState>();
             var sub_ctx = BufferedContext {
                 status_source: null,
                 request: sub_req,
-                response: response,
+                response: cur_resp,
                 app: app,
                 logger: options.resolved_logger,
             };
             H(driver, sub_ctx);
             if prefix_reply_pending(driver) {
                 reproxy_save_slot(driver, owner_slot, stream_id, st);
-                return true;
+                return 2;
             }
-            if identity_deferred(driver, response) {
+            if identity_deferred(driver, cur_resp) {
                 reproxy_save_slot(driver, owner_slot, stream_id, st);
-                return false;
+                append_reproxy_response(out_resp, cur_resp);
+                return 1;
             }
             st.cur_remote = target.kind == ReproxyTargetKind.Remote;
             if target.host_selection.scope >= 0 {
@@ -530,11 +588,13 @@ fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , owner
             st.cur_leaf = target.leaf;
         }
         if st.did_reproxy {
-            merge_reproxy_set_cookies(st.local_slot, response);
+            merge_reproxy_set_cookies(st.local_slot, cur_resp);
             if st.pool_idx >= 0 {
                 reproxy_pool_release(
                     driver.reproxies, driver.reproxy_active_count, owner_slot, stream_id);
             }
+            append_reproxy_response(out_resp, cur_resp);
+            return 1;
         }
-        return false;
+        return 0;
     }

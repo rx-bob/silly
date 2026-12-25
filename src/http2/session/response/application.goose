@@ -19,6 +19,7 @@ import src.routing.error_doc.error_doc_stream;
 import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_types;
 import src.routing.reproxy.reproxy_buffered;
+import src.routing.reproxy.reproxy_headers;
 import src.runtime.core.runtime_control;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
@@ -219,14 +220,21 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         var deferred_identity = identity_deferred(driver, response);
         if !deferred_identity && driver_reproxy_enabled(driver) {
             let h2_owner_slot = turn.options.connections_max + app.key.slot;
-            if apply_buffered_reproxy_h2(driver, h2_owner_slot, app.key.stream_id,
-                turn.options, app.request, response, H) {
-                    if park_h2_prefix_reply(driver, owner, app.key, turn) {
-                        release_tunnel_accept(tunnel_accept);
-                        return true;
-                    }
-                    release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
+            var rp_f: HeaderField[>..] = [];
+            var rp_h: u8[>..] = [];
+            var rp_o: u8[>..] = [];
+            var rp_resp = application_reply_response(turn.options.limits, rp_f, rp_h, rp_o);
+            let rp_rc = apply_buffered_reproxy_h2(driver, h2_owner_slot, app.key.stream_id,
+                turn.options, app.request, response, rp_resp, H);
+            if rp_rc == 2 {
+                if park_h2_prefix_reply(driver, owner, app.key, turn) {
+                    release_tunnel_accept(tunnel_accept);
+                    return true;
                 }
+                release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
+            } else if rp_rc == 1 {
+                copy_reproxy_response(response, rp_resp);
+            }
             deferred_identity = identity_deferred(driver, response);
         }
         if !deferred_identity && driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
