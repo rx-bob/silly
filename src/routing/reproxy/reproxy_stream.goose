@@ -59,9 +59,14 @@ fn render_h1_reproxy_502(connection: Connection&, buffers: ConnectionBuffers,
         build_reproxy_502_response(response);
         merge_reproxy_set_cookies(slot, response);
         let _ = select_response_identity(response, buffers.identity, buffers.date_cache);
+        let req_method: const u8[:] = if slot.orig_client_method_len > 0 {
+            slot.orig_client_method_buf[..slot.orig_client_method_len]
+        } else {
+            "GET"
+        };
         let wire_options = ResponseWireOptions {
             http_minor: connection.http_minor,
-            request_method: slot.orig_client_method_buf[..slot.orig_client_method_len],
+            request_method: req_method,
             close: connection.close_after_reply,
             ..
         };
@@ -199,6 +204,23 @@ fn service_pending_reproxy<R, A, S, H, O>(storage: ServerStorage&, options: Serv
         let connection .= storage.connections[driver.current];
         let buffers = connection_buffers(storage, options, driver.current, header_rewrite_view(driver));
         build_reply(connection, buffers, options, driver, H, default_response_error, O);
+    }
+
+fn reproxy_input_capture<R, A, S>(driver: StreamDriver<R, A, S> & ,
+    connection: Connection&, deferred: bool) -> ReproxySlot? {
+        if !deferred || !plan_reproxy_enabled(driver.lifecycle.plan)
+            || !reproxy_enabled_for_leaf(driver.lifecycle.plan, connection.rewrite_leaf) {
+                return null;
+        }
+        var idx = reproxy_pool_find(driver.reproxies, driver.current, -1);
+        if idx < 0 {
+            idx = reproxy_pool_acquire(
+                driver.reproxies, driver.reproxy_active_count, driver.current, -1);
+            if idx < 0 {
+                return null;
+            }
+        }
+        return driver.reproxies[idx];
     }
 
 fn reproxy_capture_stream_input<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,

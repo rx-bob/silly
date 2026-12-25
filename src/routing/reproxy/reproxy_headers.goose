@@ -215,6 +215,17 @@ fn merge_reproxy_set_cookies(slot: ReproxySlot&, response: Response&) {
     }
 }
 
+fn reproxy_reset_response(response: Response&) {
+    response.header_fields.clear();
+    response.header_bytes.clear();
+    response.output.clear();
+    response.trailer_count = 0;
+    response.status = 200;
+    response.phase = ResponsePhase.Empty;
+    response.mode = ResponseBodyMode.Buffered;
+    response.error = ResponseError.None;
+}
+
 fn build_reproxy_502_response(response: Response&) {
     response.header_fields.clear();
     response.header_bytes.clear();

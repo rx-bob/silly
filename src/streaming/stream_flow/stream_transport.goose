@@ -228,6 +228,9 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         let was_writable = stream_wants_write(slot, connection);
         if connection.tls_operation != 2 {
             advance_stream_output(driver, connection, buffers, options, now, F);
+            if !slot.active {
+                return;
+            }
         }
         if producer.render_error {
             report_request_failure(connection, error_destination(options), "producer_failure", true, 500,

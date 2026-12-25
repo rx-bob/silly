@@ -372,6 +372,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
                         now: now,
                         events: events,
                         offer: offer,
+                        capture: reproxy_input_capture(driver, connection, slot.deferred),
                     }, F);
             }
             if !was_writable && stream_wants_write(slot, connection) {

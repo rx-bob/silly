@@ -314,7 +314,8 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
             actions.push(path.action_start + index);
         }
         if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-            || path.min_size_declared || path.expiry_declared || path.env_count > 0 || path.error_doc_count > 0 {
+            || path.min_size_declared || path.expiry_declared || path.env_count > 0
+            || path.error_doc_count > 0 || path.reproxy_declared {
                 scope.scope(path.prefix) {
                     path_scope => {
                         failing = apply_header_rewrites(path_scope, config,

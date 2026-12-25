@@ -349,3 +349,24 @@ fn reproxy_store_target_in_slot(slot: ReproxySlot&, target: ReproxyTarget&, orig
         0
     };
 }
+
+fn reproxy_request_leaf<R>(plan: RoutePlan<R>, request: const Request&) -> i64 {
+    let scope = if request.host_selection.scope >= 0 {
+        request.host_selection.scope
+    } else {
+        0
+    };
+    var path_end = request.target.len;
+    for index in request.target.len {
+        if request.target[index] == '?' {
+            path_end = index;
+            break;
+        }
+    }
+    var path_buf: u8[REPROXY_TARGET_BYTES_MAX] = [0; REPROXY_TARGET_BYTES_MAX];
+    let plen = redirect_copy_slice(path_buf, request.target[..path_end]);
+    if plen < 0 {
+        return -1;
+    }
+    return header_rewrite_leaf(plan, scope, request.route_id, path_buf[..plen]);
+}

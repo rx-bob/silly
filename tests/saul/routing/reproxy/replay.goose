@@ -80,15 +80,24 @@ fn replay_delegation(bundle: i64) {
 }
 
 fn main() {
-    var err: u8[>..] = [];
-    let bundle = saul::open_bundle("laws/routing/reproxy/Reproxy.laws.saul",
-        "proofs/routing/reproxy/Reproxy.proof.saul", err);
-    if bundle == 0 {
-        print("bundle open failed: ", err, "\n");
-        assert(false);
-    }
+    var laws: u8[>..] = [];
+    var proof: u8[>..] = [];
+    assert(read_file("laws/routing/reproxy/Reproxy.laws.saul", laws));
+    assert(read_file("proofs/routing/reproxy/Reproxy.proof.saul", proof));
+    var reply: u8[>..] = [];
+    let config = saul::Configuration {
+        machine: "ReproxyConfig",
+        laws_name: "routing/reproxy/Reproxy.laws.saul",
+        laws: laws,
+        has_proof: true,
+        proof_name: "routing/reproxy/Reproxy.proof.saul",
+        proof: proof,
+    };
+    let bundle, code = saul::open(config, reply);
+    assert(code == 0);
+    defer saul::bundle_free(bundle);
     replay_config(bundle);
     replay_headers(bundle);
     replay_delegation(bundle);
-    saul::bundle_free(bundle);
+    print("reproxy saul replay passed\n");
 }

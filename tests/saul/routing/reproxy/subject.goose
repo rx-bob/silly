@@ -422,39 +422,37 @@ fn run_delegation(s: DelegationState&, case_id: i64) -> bool {
     return true;
 }
 
+fn bstr(v: bool) -> const u8[:] {
+    return if v {
+        "true"
+    } else {
+        "false"
+    };
+}
+
 fn config_snapshot(s: ConfigState, ok: bool) -> u8[>..] {
-    return str("{\"ok\":", if ok {
-        "true"
-    } else {
-        "false"
-    }, ",\"state\":{\"valid\":", if s.valid {
-        "true"
-    } else {
-        "false"
-    }, ",\"result_code\":", s.result_code, ",\"error_code\":", s.error_code, "}}");
+    if !ok {
+        return str("{\"status\":\"rejected\",\"reason\":\"invalid\"}");
+    }
+    return str("{\"status\":\"accepted\",\"state\":{\"valid\":", bstr(s.valid),
+        ",\"result_code\":", s.result_code, ",\"error_code\":", s.error_code, "}}");
 }
 
 fn header_snapshot(s: HeaderState, ok: bool) -> u8[>..] {
-    return str("{\"ok\":", if ok {
-        "true"
-    } else {
-        "false"
-    }, ",\"state\":{\"method_code\":", s.method_code, ",\"body_preserved\":", if s.body_preserved {
-        "true"
-    } else {
-        "false"
-    }, ",\"reproxy_stripped\":", if s.reproxy_stripped {
-        "true"
-    } else {
-        "false"
-    }, ",\"cookie_count\":", s.cookie_count, "}}");
+    if !ok {
+        return str("{\"status\":\"rejected\",\"reason\":\"invalid\"}");
+    }
+    return str("{\"status\":\"accepted\",\"state\":{\"method_code\":", s.method_code,
+        ",\"body_preserved\":", bstr(s.body_preserved),
+        ",\"reproxy_stripped\":", bstr(s.reproxy_stripped),
+        ",\"cookie_count\":", s.cookie_count, "}}");
 }
 
 fn delegation_snapshot(s: DelegationState, ok: bool) -> u8[>..] {
-    return str("{\"ok\":", if ok {
-        "true"
-    } else {
-        "false"
-    }, ",\"state\":{\"delegations\":", s.delegations, ",\"budget\":", s.budget,
-        ",\"status_code\":", s.status_code, ",\"active_slots\":", s.active_slots, "}}");
+    if !ok {
+        return str("{\"status\":\"rejected\",\"reason\":\"invalid\"}");
+    }
+    return str("{\"status\":\"accepted\",\"state\":{\"delegations\":", s.delegations,
+        ",\"budget\":", s.budget, ",\"status_code\":", s.status_code,
+        ",\"active_slots\":", s.active_slots, "}}");
 }

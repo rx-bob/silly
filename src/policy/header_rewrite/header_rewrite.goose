@@ -357,6 +357,7 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
                     && declaration.command.operation != HeaderRewrite.Expires
                     && !is_env_rewrite_op(declaration.command.operation)
                     && !is_error_doc_op(declaration.command.operation)
+                    && !is_reproxy_op(declaration.command.operation)
                     && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                         assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
                         router.rewrite_commands.push(declaration.command);

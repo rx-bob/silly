@@ -100,59 +100,31 @@ fn driver_resume_h2_reproxy_request(driver: NoState&, owner_slot: i64, stream_id
     return orig;
 }
 
-fn driver_resume_h2_reproxy_request<R>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64, orig: Request) -> Request {
-    return orig;
-}
+fn driver_resume_h2_reproxy_request<R>(driver: RoutePlan<R>&, owner_slot: i64,
+    stream_id: i64, orig: Request) -> Request {
+        return orig;
+    }
 
-fn driver_resume_h2_reproxy_request<R, A>(driver: RouteDriver<R, A> & , owner_slot: i64, stream_id: i64, orig: Request) -> Request {
-    return orig;
-}
+fn driver_resume_h2_reproxy_request<R, A>(driver: RouteDriver<R, A> & , owner_slot: i64,
+    stream_id: i64, orig: Request) -> Request {
+        return orig;
+    }
 
-fn driver_resume_h2_reproxy_request<R, A>(driver: LifecycleDriver<R, A> & , owner_slot: i64, stream_id: i64, orig: Request) -> Request {
-    return orig;
-}
+fn driver_resume_h2_reproxy_request<R, A>(driver: LifecycleDriver<R, A> & , owner_slot: i64,
+    stream_id: i64, orig: Request) -> Request {
+        return orig;
+    }
 
-fn driver_resume_h2_reproxy_request<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64, stream_id: i64, orig: Request) -> Request {
-    if driver.reproxy_active_count > 0 {
-        let idx = reproxy_pool_find(driver.reproxies, owner_slot, stream_id);
-        if idx >= 0 {
-            return reproxy_request_from_slot(orig, driver.reproxies[idx]);
+fn driver_resume_h2_reproxy_request<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
+    stream_id: i64, orig: Request) -> Request {
+        if driver.reproxy_active_count > 0 {
+            let idx = reproxy_pool_find(driver.reproxies, owner_slot, stream_id);
+            if idx >= 0 {
+                return reproxy_request_from_slot(orig, driver.reproxies[idx]);
+            }
         }
+        return orig;
     }
-    return orig;
-}
-
-fn reproxy_reset_response(response: Response&) {
-    response.header_fields.clear();
-    response.header_bytes.clear();
-    response.output.clear();
-    response.trailer_count = 0;
-    response.status = 200;
-    response.phase = ResponsePhase.Empty;
-    response.mode = ResponseBodyMode.Buffered;
-    response.error = ResponseError.None;
-}
-
-fn reproxy_request_leaf<R>(plan: RoutePlan<R>, request: const Request&) -> i64 {
-    let scope = if request.host_selection.scope >= 0 {
-        request.host_selection.scope
-    } else {
-        0
-    };
-    var path_end = request.target.len;
-    for index in request.target.len {
-        if request.target[index] == '?' {
-            path_end = index;
-            break;
-        }
-    }
-    var path_buf: u8[REPROXY_TARGET_BYTES_MAX] = [0; REPROXY_TARGET_BYTES_MAX];
-    let plen = redirect_copy_slice(path_buf, request.target[..path_end]);
-    if plen < 0 {
-        return -1;
-    }
-    return header_rewrite_leaf(plan, scope, request.route_id, path_buf[..plen]);
-}
 
 fn reproxy_init_buffered_state<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
     stream_id: i64, request: const Request&, st: ReproxyBufferedState&) {
@@ -227,21 +199,29 @@ fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions, request: c
         return 1;
     }
 
-fn apply_buffered_reproxy_h1<H>(driver: NoState&, connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h1<H>(driver: NoState&, connection: Connection&,
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
+        return 0;
+    }
 
-fn apply_buffered_reproxy_h1<R, H>(driver: RoutePlan<R>&, connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h1<R, H>(driver: RoutePlan<R>&, connection: Connection&,
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
+        return 0;
+    }
 
-fn apply_buffered_reproxy_h1<R, A, H>(driver: RouteDriver<R, A> & , connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h1<R, A, H>(driver: RouteDriver<R, A> & , connection: Connection&,
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
+        return 0;
+    }
 
-fn apply_buffered_reproxy_h1<R, A, H>(driver: LifecycleDriver<R, A> & , connection: Connection&, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h1<R, A, H>(driver: LifecycleDriver<R, A> & , connection: Connection&,
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
+        return 0;
+    }
 
 fn apply_buffered_reproxy_h1<R, A, S, H>(driver: StreamDriver<R, A, S> & , connection: Connection&,
     options: ServerOptions, request: const Request&, response: const Response&,
@@ -380,21 +360,29 @@ fn apply_buffered_reproxy_and_error_doc<D, H>(driver: D&, connection: Connection
         return 0;
     }
 
-fn apply_buffered_reproxy_h2<H>(driver: NoState&, owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h2<H>(driver: NoState&, owner_slot: i64, stream_id: i64,
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
+        return 0;
+    }
 
-fn apply_buffered_reproxy_h2<R, H>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h2<R, H>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64,
+    options: ServerOptions, request: const Request&, response: const Response&,
+    out_resp: Response&) -> i64 {
+        return 0;
+    }
 
-fn apply_buffered_reproxy_h2<R, A, H>(driver: RouteDriver<R, A> & , owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h2<R, A, H>(driver: RouteDriver<R, A> & , owner_slot: i64,
+    stream_id: i64, options: ServerOptions, request: const Request&,
+    response: const Response&, out_resp: Response&) -> i64 {
+        return 0;
+    }
 
-fn apply_buffered_reproxy_h2<R, A, H>(driver: LifecycleDriver<R, A> & , owner_slot: i64, stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&, out_resp: Response&) -> i64 {
-    return 0;
-}
+fn apply_buffered_reproxy_h2<R, A, H>(driver: LifecycleDriver<R, A> & , owner_slot: i64,
+    stream_id: i64, options: ServerOptions, request: const Request&,
+    response: const Response&, out_resp: Response&) -> i64 {
+        return 0;
+    }
 
 fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
     stream_id: i64, options: ServerOptions, request: const Request&, response: const Response&,
