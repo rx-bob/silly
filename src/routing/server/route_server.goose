@@ -4,6 +4,8 @@ import quill from "../../../vendors/quill";
 
 import std;
 
+import src.routing.error_doc.error_doc_dispatch;
+import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_resolve;
 import src.routing.redirect.redirect_substitute;
 import src.routing.redirect.redirect_types;
@@ -145,13 +147,6 @@ fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & )
         authority: request_authority(ctx.request.target, ctx.request.headers),
     };
     return match_host_route(plan, host, ctx.request.method, ctx.request.target);
-}
-
-fn reset_reprocessed_response(response: Response&) {
-    response.trailer_count = 0;
-    response.phase = ResponsePhase.Empty;
-    response.error = ResponseError.None;
-    response.status = 0;
 }
 
 fn dispatch_route_once<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
@@ -312,30 +307,6 @@ fn matched_upstream_headers<R>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
             header_rewrite_leaf(plan, entry.scope, selected.route_id, route_path(plan, selected.route_id))
         };
         return upstream_header_rewrite_program(plan, leaf);
-    }
-
-fn dispatch_external_redirect<R, A, S>(plan: RoutePlan<R>&, entry: RouteEntry<R>,
-    selected: RouteMatch, routed: Context<A, S> & ) {
-        let dest_url = plan.bytes[entry.redirect_url_start..entry.redirect_url_start + entry.redirect_url_bytes];
-        let auth = request_authority(routed.request.target, routed.request.headers);
-        var loc_buf: u8[REDIRECT_TARGET_BYTES_MAX] = [0; REDIRECT_TARGET_BYTES_MAX];
-        let loc_len = substitute_redirect_target(plan, RedirectSubInput {
-            dest_url: dest_url,
-            parsed_dest: parse_redirect_url(dest_url),
-            raw_target: routed.request.target,
-            raw_suffix_start: selected.raw_suffix_start,
-            authority: auth,
-            host_selection: routed.request.host_selection,
-        }, loc_buf);
-        if loc_len > 0 {
-            let status = entry_redirect_status(entry.redirect_flags);
-            if begin_response(routed.response, status) == ResponseError.None
-                && add_header(routed.response, "Location", loc_buf[..loc_len]) == ResponseError.None {
-                    prepare_response(routed.response);
-            }
-        } else {
-            route_empty_reply(routed, 502);
-        }
     }
 
 fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & , selected: RouteMatch) {

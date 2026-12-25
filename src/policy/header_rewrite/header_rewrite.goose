@@ -7,6 +7,8 @@ import src.policy.request_env.request_env_policy;
 import src.policy.request_env.request_env_types;
 import src.policy.response_policy;
 import src.request.headers.headers;
+import src.routing.error_doc.error_doc_register;
+import src.routing.error_doc.error_doc_types;
 import src.routing.router.access_log_declaration;
 import src.routing.server.route_driver;
 import src.routing.types.access_log_plan;
@@ -43,8 +45,9 @@ fn header_rewrite_protected(name: u8[:]) -> bool {
 fn header_rewrite_non_env_count<R>(router: Router<R>&) -> i64 {
     var count: i64 = 0;
     for declaration in router.rewrite_declarations {
-        if !is_env_rewrite_op(declaration.command.operation) {
-            count += 1;
+        if !is_env_rewrite_op(declaration.command.operation)
+            && !is_error_doc_op(declaration.command.operation) {
+                count += 1;
         }
     }
     return count;
@@ -205,6 +208,7 @@ fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRew
         if declaration.scope == leaf
             && declaration.command.operation != HeaderRewrite.Expires
             && !is_env_rewrite_op(declaration.command.operation)
+            && !is_error_doc_op(declaration.command.operation)
             && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                 count += 1;
         }
@@ -348,6 +352,7 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
                 if declaration.scope == lineage[index]
                     && declaration.command.operation != HeaderRewrite.Expires
                     && !is_env_rewrite_op(declaration.command.operation)
+                    && !is_error_doc_op(declaration.command.operation)
                     && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                         assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
                         router.rewrite_commands.push(declaration.command);
@@ -387,6 +392,14 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
             return;
         }
         router.rewrite_selections[leaf].env = env;
+    }
+    var error_doc_compiled_total: i64 = 0;
+    for leaf in router.access_log_path_scopes.len {
+        let ed = prepare_error_doc_leaf(router, leaf, error_doc_compiled_total);
+        if router.issue.error != RouteError.None {
+            return;
+        }
+        router.rewrite_selections[leaf].error_doc = ed;
     }
 }
 

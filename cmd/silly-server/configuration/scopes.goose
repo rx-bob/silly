@@ -12,6 +12,7 @@ import client.request;
 import config;
 import configuration.acme;
 import configuration.compression.parse;
+import configuration.error_doc.parse;
 import configuration.expiry.parse;
 import configuration.extensions;
 import configuration.header_rewrites;
@@ -171,6 +172,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
         if !read_env_rules(doc, id, config, result) {
             return false;
         }
+        if !read_error_doc_rules(doc, id, config, result) {
+            return false;
+        }
         let redirect_node = member(doc, id, "redirect");
         if redirect_node >= 0 {
             return compile_redirect_action(doc, id, redirect_node, config, result);
@@ -205,6 +209,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
             access_log_start: config.access_logs.len,
             compression: settings.compression,
             env_start: config.env_rules.len,
+            error_doc_start: config.error_docs.len,
         };
         if !copy_bounded(path.prefix, yaml_text(doc, key), path.prefix.cap) || path.prefix[0] != '/' {
             return compile_error(result, doc, key, "invalid path prefix");
@@ -230,6 +235,7 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         end_path_header_scope(path, config);
         end_path_access_log_scope(path, config);
         end_path_env_scope(path, config);
+        end_path_error_doc_scope(path, config);
         if path.action_count == 0 {
             return compile_error(result, doc, id, "path requires at least one action");
         }
@@ -240,7 +246,8 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
 fn read_host_rules(doc: YamlDocument&, id: i64, config: Config&, result: ConfigResult&) -> bool {
     return read_header_rules(doc, id, config, result)
         && read_access_log_rules(doc, id, config, result)
-        && read_env_rules(doc, id, config, result);
+        && read_env_rules(doc, id, config, result)
+        && read_error_doc_rules(doc, id, config, result);
 }
 
 fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
@@ -274,6 +281,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             expiry_declared: host_expiry.declared,
             expiry_mark: host_expiry.mark,
             env_start: config.env_rules.len,
+            error_doc_start: config.error_docs.len,
         };
         if !read_host_rules(doc, id, config, result) {
             return false;
@@ -301,6 +309,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
         end_host_header_scope(host, config);
         end_host_access_log_scope(host, config);
         end_host_env_scope(host, config);
+        end_host_error_doc_scope(host, config);
         var edge = doc.nodes[paths].first;
         while edge >= 0 {
             if !compile_path(doc, doc.edges[edge].key, doc.edges[edge].value, settings, config, result) {
@@ -395,9 +404,26 @@ fn clear_config(config: Config&) {
     clear_config_process(config);
     clear_expiry_config(config);
     clear_env_config(config);
+    clear_error_doc_config(config);
     clear_redirect_config(config);
     clear_response_identity_config(config);
 }
+
+fn read_global_policy_rules(doc: YamlDocument&, global: Settings&, config: Config&,
+    result: ConfigResult&) -> bool {
+        if !apply_global_expiry(doc, global, config, result)
+            || !read_header_rules(doc, doc.root, config, result)
+            || !read_access_log_rules(doc, doc.root, config, result)
+            || !read_env_rules(doc, doc.root, config, result)
+            || !read_error_doc_rules(doc, doc.root, config, result) {
+                return false;
+        }
+        config.global_access_log_count = config.access_logs.len - config.global_access_log_start;
+        end_global_header_scope(config);
+        end_global_env_scope(config);
+        end_global_error_doc_scope(config);
+        return true;
+    }
 
 fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     retain_sources(doc, config);
@@ -413,15 +439,9 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
             return result;
         }
     config.compression = global.compression;
-    if !apply_global_expiry(doc, global, config, result)
-        || !read_header_rules(doc, doc.root, config, result)
-        || !read_access_log_rules(doc, doc.root, config, result)
-        || !read_env_rules(doc, doc.root, config, result) {
-            return result;
+    if !read_global_policy_rules(doc, global, config, result) {
+        return result;
     }
-    config.global_access_log_count = config.access_logs.len - config.global_access_log_start;
-    end_global_header_scope(config);
-    end_global_env_scope(config);
     if !read_named_pools(doc, config, result)
         || !read_response_identity(doc, config, result)
         || !read_acme(doc, config.acme, result)

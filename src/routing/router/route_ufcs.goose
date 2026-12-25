@@ -1,3 +1,5 @@
+import src.routing.error_doc.error_doc_register;
+import src.routing.error_doc.error_doc_types;
 import src.routing.redirect.redirect_register;
 import src.routing.redirect.redirect_types;
 import src.routing.router.early_hints;
@@ -138,4 +140,16 @@ fn redirect<R>(router: silly::Router<R>&, path: u8[:], url: u8[:],
 
 fn internal_redirect<R>(router: silly::Router<R>&, path: u8[:], url: u8[:], status: i32 = 302) {
     silly::internal_redirect(router, path, url, status);
+}
+
+fn error_doc<R>(router: silly::Router<R>&, status: i32, url: const u8[:]) {
+    silly::error_doc(router, status, url);
+}
+
+fn error_doc<R>(router: silly::Router<R>&, options: silly::ErrorDocOptions) {
+    silly::error_doc(router, options);
+}
+
+fn error_docs<R>(router: silly::Router<R>&, statuses: const i32[:], url: const u8[:]) {
+    silly::error_docs(router, statuses, url);
 }

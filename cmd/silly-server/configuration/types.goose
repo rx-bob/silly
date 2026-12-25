@@ -176,6 +176,8 @@ struct HostConfig {
     },
     env_start: i64 = 0,
     env_count: i64 = 0,
+    error_doc_start: i64 = 0,
+    error_doc_count: i64 = 0,
 }
 
 struct PathConfig {
@@ -201,6 +203,19 @@ struct PathConfig {
     },
     env_start: i64 = 0,
     env_count: i64 = 0,
+    error_doc_start: i64 = 0,
+    error_doc_count: i64 = 0,
+}
+
+const CONFIG_ERROR_DOCS_MAX: i64 = 2048;
+const CONFIG_ERROR_DOC_BYTES_MAX: i64 = 65536;
+
+struct ErrorDocRuleConfig {
+    status: i32 = 0,
+    url_start: i64 = 0,
+    url_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
 }
 
 const CONFIG_ENV_RULES_MAX: i64 = 2048;

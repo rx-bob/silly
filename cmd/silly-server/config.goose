@@ -142,6 +142,10 @@ root struct Config {
     },
     redirect_actions: i64 = 0,
     redirect_urls: u8[>..] = [],
+    error_docs: ErrorDocRuleConfig[>..] = [],
+    error_doc_bytes: u8[>..] = [],
+    global_error_doc_start: i64 = 0,
+    global_error_doc_count: i64 = 0,
 }
 
 struct ConfigResult {

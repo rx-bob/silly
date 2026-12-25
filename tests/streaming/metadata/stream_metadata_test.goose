@@ -45,14 +45,29 @@ fn advance(slot: silly::StreamSlot<State>&) {
     };
     var connection = silly::Connection {
     };
-    silly::advance_stream_output(slot, connection, silly::ConnectionBuffers {
-            input: empty,
-            head: head,
-            body: empty,
-            request: empty,
-            staging: empty,
-            hooks: hooks,
-        }, 0, silly::EMPTY_INFORMATIONAL_FIELDS, "", step);
+    var plan = default<silly::RoutePlan<i64>>();
+    var app = silly::NoState {
+    };
+    var slots: silly::StreamSlot<State>[1] = [slot];
+    var error_docs: silly::ErrorDocSlot[0] = [];
+    var driver = silly::StreamDriver<i64, silly::NoState, State> {
+        lifecycle: silly::LifecycleDriver<i64, silly::NoState> {
+            plan: plan,
+            app: app,
+        },
+        slots: slots,
+        current: 0,
+        error_docs: error_docs,
+    };
+    silly::advance_stream_output(driver, connection, silly::ConnectionBuffers {
+        input: empty,
+        head: head,
+        body: empty,
+        request: empty,
+        staging: empty,
+        hooks: hooks,
+    }, 0, step);
+    slot = slots[0];
 }
 
 fn retention_limits() {
@@ -76,11 +91,11 @@ fn retention_limits() {
     };
     for index in 129 {
         fields.push(silly::HeaderField {
-                name_start: 0,
-                name_bytes: 0,
-                value_start: 0,
-                value_bytes: 0
-            });
+            name_start: 0,
+            name_bytes: 0,
+            value_start: 0,
+            value_bytes: 0
+        });
     }
     assert(silly::retain_stream_head(slot, response, options, 1024) == silly::ResponseError.HeaderCountLimit);
     assert(slot.retained_fields.len == 0);
@@ -93,11 +108,11 @@ fn retention_limits() {
     bytes.clear();
     bytes.append("X-Testvalue");
     fields.push(silly::HeaderField {
-            name_start: 0,
-            name_bytes: 6,
-            value_start: 6,
-            value_bytes: 5
-        });
+        name_start: 0,
+        name_bytes: 6,
+        value_start: 6,
+        value_bytes: 5
+    });
     assert(silly::retain_stream_head(slot, response, options, 1024) == silly::ResponseError.None);
     assert(slot.request_method == "GET");
     bytes[0] = 'Y';
@@ -177,7 +192,7 @@ fn range_headers() {
     assert(silly::add_header(response, "Content-Type", "text/plain") == silly::ResponseError.None);
     assert(silly::add_header(response, "X-Test", "kept") == silly::ResponseError.None);
     assert(silly::retain_stream_head(slot, response, silly::ResponseWireOptions {
-        }, 1024)
+    }, 1024)
         == silly::ResponseError.None);
     slot.producer.continuation.metadata.content_type.append("multipart/byteranges; boundary=test");
     slot.producer.continuation.metadata.content_range.append("bytes 0-1/9");
@@ -215,7 +230,7 @@ fn multipart_suppression() {
     assert(silly::add_header(response, "Content-Encoding", "gzip") == silly::ResponseError.None);
     assert(silly::add_header(response, "Vary", "Origin") == silly::ResponseError.None);
     assert(silly::retain_stream_head(slot, response, silly::ResponseWireOptions {
-        }, 1024)
+    }, 1024)
         == silly::ResponseError.None);
     slot.producer.continuation.metadata.suppress_content_range = true;
     slot.producer.continuation.metadata.suppress_content_encoding = true;
@@ -247,23 +262,23 @@ fn generic_headers(replace: bool) {
     };
     assert(silly::add_header(response, "X-Handler", "kept") == silly::ResponseError.None);
     assert(silly::retain_stream_head(slot, response, silly::ResponseWireOptions {
-        }, 1024)
+    }, 1024)
         == silly::ResponseError.None);
     let metadata .= slot.producer.continuation.metadata;
     metadata.replace_headers = replace;
     metadata.header_bytes.append("X-UpstreamoneX-Upstreamtwo");
     metadata.header_fields.push(silly::HeaderField {
-            name_start: 0,
-            name_bytes: 10,
-            value_start: 10,
-            value_bytes: 3
-        });
+        name_start: 0,
+        name_bytes: 10,
+        value_start: 10,
+        value_bytes: 3
+    });
     metadata.header_fields.push(silly::HeaderField {
-            name_start: 13,
-            name_bytes: 10,
-            value_start: 23,
-            value_bytes: 3
-        });
+        name_start: 13,
+        name_bytes: 10,
+        value_start: 23,
+        value_bytes: 3
+    });
     fields.clear();
     bytes.clear();
     assert(silly::restore_stream_headers(slot, response) == silly::ResponseError.None);

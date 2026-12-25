@@ -1,6 +1,8 @@
 namespace silly;
 
 import src.policy.header_rewrite.header_rewrite;
+import src.routing.error_doc.error_doc_register;
+import src.routing.error_doc.error_doc_types;
 import src.routing.redirect.redirect_register;
 import src.routing.redirect.redirect_types;
 import src.routing.types.access_log_plan;
@@ -108,6 +110,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     let access = prepare_access_logs(router);
     sort_host_bindings(router);
     let redirects_enabled = validate_redirect_entries(router);
+    let error_docs_enabled = validate_error_doc_entries(router);
     let host_listeners = build_host_listeners(router);
     var enabled = false;
     var compression_enabled = false;
@@ -128,6 +131,9 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     }
     if redirects_enabled {
         plan_status_modules |= ROUTE_REDIRECT_ENABLED_BIT;
+    }
+    if error_docs_enabled {
+        plan_status_modules |= ROUTE_ERROR_DOC_ENABLED_BIT;
     }
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,

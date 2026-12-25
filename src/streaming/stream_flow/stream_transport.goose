@@ -4,6 +4,7 @@ import std;
 
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
+import src.routing.error_doc.error_doc_stream;
 import src.server.core.server_access_log;
 import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
@@ -60,6 +61,7 @@ fn finish_stream_connection<R, A, S, F, O>(driver: StreamDriver<R, A, S> & ,
         if connection.streamed_input && connection.reader.status != BodyStatus.Complete {
             connection.close_after_reply = true;
         }
+        release_driver_error_doc(driver, driver.current, -1);
         cancel_stream_slot(driver.slots[driver.current], F);
         finish_transfer(connection, driver, hooks, outcome, O);
         if outcome != TransferOutcome.Delivered {
@@ -221,8 +223,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         }
         let was_writable = stream_wants_write(slot, connection);
         if connection.tls_operation != 2 {
-            advance_stream_output(slot, connection, buffers, now, driver.lifecycle.plan.early_fields,
-                driver.lifecycle.plan.bytes, F);
+            advance_stream_output(driver, connection, buffers, now, F);
         }
         if producer.render_error {
             report_request_failure(connection, error_destination(options), "producer_failure", true, 500,
@@ -378,13 +379,14 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
         return false;
     }
 
-fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
-    buffers: ConnectionBuffers, now: i64, configured_fields: const HeaderField[:], configured_bytes: const u8[:]) {
+fn advance_stream_output<R, A, S, F>(driver: StreamDriver<R, A, S> & , connection: Connection&,
+    buffers: ConnectionBuffers, now: i64) {
+        let slot .= driver.slots[driver.current];
         var offer = InformationalOffer {
             state: connection.informational,
             bytes: connection.informational_bytes,
-            configured_fields: configured_fields,
-            configured_bytes: configured_bytes,
+            configured_fields: driver.lifecycle.plan.early_fields,
+            configured_bytes: driver.lifecycle.plan.bytes,
             rewrite_early: header_rewrite_program(buffers.rewrite_plan, connection.rewrite_leaf,
                 HeaderRewritePhase.Early),
         };
@@ -406,7 +408,7 @@ fn advance_stream_output<S, F>(slot: StreamSlot<S>&, connection: Connection&,
             if !producer.continuation.metadata.ready {
                 return;
             }
-            if finalize_stream_head(slot, connection, buffers) != ResponseError.None {
+            if finalize_stream_head(driver, slot, connection, buffers) != ResponseError.None {
                 stream_failure_policy(producer);
                 return;
             }

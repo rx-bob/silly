@@ -128,3 +128,14 @@ fn tls_observe_ready(connection: Connection&, generation: u64, events: i32) {
             connection.tls_ready = true;
     }
 }
+
+fn prepare_staged_wire<D>(driver: D&, request: const Request&, response: Response&,
+    wire_options: ResponseWireOptions, options: ServerOptions, tunnel_accept: TunnelAccept) -> ResponseWireOptions {
+        if tunnel_accept.selected && tunnel_accept.status == 101 {
+            response.status = 101;
+        }
+        var staged_wire = wire_options;
+        staged_wire.http3_config = options.http3_config;
+        maybe_arm_deferred_stream_compressor(driver, request, response);
+        return staged_wire;
+    }

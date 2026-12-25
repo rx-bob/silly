@@ -10,6 +10,7 @@ def expected_directives():
         "crash-handler",
         "crash-handler.wait-pipe-close",
         "duration-stats",
+        "error-doc",
         "error-log",
         "expires",
         "extension",
