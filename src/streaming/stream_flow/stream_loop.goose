@@ -4,6 +4,8 @@ import std;
 
 import src.observability.status.snapshot;
 import src.policy.header_rewrite.header_rewrite;
+import src.routing.reproxy.reproxy_buffered;
+import src.routing.reproxy.reproxy_stream;
 import src.server.io.server_buffers;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
@@ -319,6 +321,9 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
                 service_pending_prefix(storage, options, driver, now, H, F, O);
             } else if slot.active {
                 service_active_stream(storage, options, driver, now, F, O);
+                if driver_has_pending_reproxy(driver) {
+                    service_pending_reproxy(storage, options, driver, H, O);
+                }
             } else {
                 service_connection(storage, options, now, driver, index, server_timer, H, default_response_error, O);
                 if slot.start.selected {

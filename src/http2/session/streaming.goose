@@ -6,6 +6,9 @@ import src.http2.session.response.stream_head;
 import src.http2.session.responses;
 import src.http2.session.streaming.stage;
 import src.policy.header_rewrite.header_rewrite;
+import src.routing.reproxy.reproxy_buffered;
+import src.routing.reproxy.reproxy_stream;
+import src.routing.reproxy.reproxy_types;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_driver;
@@ -380,6 +383,7 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 || transfer.connection_generation != key.connection_generation
                 || transfer.request_generation != key.slot_generation
                 || storage.http2.requests[index].cancelled {
+                    release_driver_reproxy(driver, options.connections_max + index, key.stream_id);
                     cancel_stream_slot(slot, F);
                     h2_remove_producer(storage.http2.streams, index);
                     continue;
@@ -389,6 +393,18 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 continue;
             }
             let session .= storage.http2.connections[key.connection_slot];
+            if slot.deferred && slot.producer.continuation.metadata.ready {
+                let rp_act = intercept_h2_stream_reproxy(
+                    driver, slot, storage.http2, session, key, options, F);
+                if rp_act == ReproxyStreamAction.Redispatch {
+                    service_h2_pending_reproxy(storage, options, driver, index, now, H, F, O);
+                    continue;
+                }
+                if rp_act == ReproxyStreamAction.Handled {
+                    h2_remove_producer(storage.http2.streams, index);
+                    continue;
+                }
+            }
             let server_timer_before = h2_stream_after_timer(slot);
             if !h2_advance_stream(slot, storage.http2, session, key, H2StreamAdvance {
                 now: now,
@@ -399,6 +415,7 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 response_policy: full_response_policy(request.policy, driver.lifecycle.plan, request.rewrite_leaf),
             }, storage.hooks, F) {
                 let before_final = slot.deferred && !request.response_started && !request.header_started;
+                release_driver_reproxy(driver, options.connections_max + index, key.stream_id);
                 cancel_stream_slot(slot, F);
                 h2_remove_producer(storage.http2.streams, index);
                 if before_final {

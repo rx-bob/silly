@@ -15,6 +15,7 @@ import src.routing.reproxy.reproxy_buffered;
 import src.routing.reproxy.reproxy_headers;
 import src.routing.reproxy.reproxy_lookup;
 import src.routing.reproxy.reproxy_register;
+import src.routing.reproxy.reproxy_stream;
 import src.routing.reproxy.reproxy_types;
 import src.routing.router.completion_router;
 import src.routing.router.route_ufcs;

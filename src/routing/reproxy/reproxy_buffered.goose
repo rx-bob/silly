@@ -219,36 +219,31 @@ fn driver_resume_reproxy_or_error_doc<R, A, S>(driver: StreamDriver<R, A, S> & ,
     return driver_resume_error_doc_request(driver, orig);
 }
 
-fn driver_resume_h2_reproxy_request(driver: NoState&, owner_slot: i64, stream_id: i64,
-    orig: Request) -> Request {
-        return orig;
-    }
+fn driver_resume_h2_reproxy_request(driver: NoState&, owner_slot: i64, stream_id: i64, orig: Request) -> Request {
+    return orig;
+}
 
-fn driver_resume_h2_reproxy_request<R>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64,
-    orig: Request) -> Request {
-        return orig;
-    }
+fn driver_resume_h2_reproxy_request<R>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64, orig: Request) -> Request {
+    return orig;
+}
 
-fn driver_resume_h2_reproxy_request<R, A>(driver: RouteDriver<R, A> & , owner_slot: i64,
-    stream_id: i64, orig: Request) -> Request {
-        return orig;
-    }
+fn driver_resume_h2_reproxy_request<R, A>(driver: RouteDriver<R, A> & , owner_slot: i64, stream_id: i64, orig: Request) -> Request {
+    return orig;
+}
 
-fn driver_resume_h2_reproxy_request<R, A>(driver: LifecycleDriver<R, A> & , owner_slot: i64,
-    stream_id: i64, orig: Request) -> Request {
-        return orig;
-    }
+fn driver_resume_h2_reproxy_request<R, A>(driver: LifecycleDriver<R, A> & , owner_slot: i64, stream_id: i64, orig: Request) -> Request {
+    return orig;
+}
 
-fn driver_resume_h2_reproxy_request<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
-    stream_id: i64, orig: Request) -> Request {
-        if driver.reproxy_active_count > 0 {
-            let idx = reproxy_pool_find(driver.reproxies, owner_slot, stream_id);
-            if idx >= 0 {
-                return reproxy_request_from_slot(orig, driver.reproxies[idx]);
-            }
+fn driver_resume_h2_reproxy_request<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64, stream_id: i64, orig: Request) -> Request {
+    if driver.reproxy_active_count > 0 {
+        let idx = reproxy_pool_find(driver.reproxies, owner_slot, stream_id);
+        if idx >= 0 {
+            return reproxy_request_from_slot(orig, driver.reproxies[idx]);
         }
-        return orig;
     }
+    return orig;
+}
 
 fn reproxy_store_target_in_slot(slot: ReproxySlot&, target: ReproxyTarget&, orig_method: const u8[:]) {
     slot.is_remote = target.kind == ReproxyTargetKind.Remote;
