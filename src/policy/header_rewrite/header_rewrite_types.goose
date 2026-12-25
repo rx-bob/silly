@@ -14,6 +14,7 @@ enum HeaderRewrite {
     EnvSet,
     EnvUnset,
     ErrorDoc,
+    Reproxy,
 }
 
 enum HeaderRewritePolicy {
@@ -55,6 +56,7 @@ struct HeaderRewriteSelection {
     },
     error_doc: HeaderRewriteSpan = HeaderRewriteSpan {
     },
+    reproxy: bool = false,
 }
 
 const EMPTY_HEADER_REWRITE_COMMANDS: HeaderRewriteCommand[0] = [];
