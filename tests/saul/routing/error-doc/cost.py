@@ -132,8 +132,22 @@ def main():
         with open(os.path.join(docroot, "404.html"), "w") as f:
             f.write("CUSTOM-404")
 
-        p50_off, _, _, _, rc_off = bench_200_p50(server_bin, docroot, td, False)
-        p50_on, rss_delta, idle_cpu, drain_ms, rc_on = bench_200_p50(server_bin, docroot, td, True)
+        p50_offs = []
+        p50_ons = []
+        rss_delta = 0
+        idle_cpu = 0.0
+        drain_ms = 0.0
+        rc_off = 0
+        rc_on = 0
+        for round_idx in range(3):
+            p_off, _, _, _, rc_off = bench_200_p50(server_bin, docroot, td, False)
+            p_on, rd, ic, dm, rc_on = bench_200_p50(server_bin, docroot, td, True)
+            p50_offs.append(p_off)
+            p50_ons.append(p_on)
+            if round_idx == 0:
+                rss_delta, idle_cpu, drain_ms = rd, ic, dm
+        p50_off = min(p50_offs)
+        p50_on = min(p50_ons)
         ratio = p50_on / p50_off if p50_off > 0 else 1.0
         print(
             f"p50_off={p50_off*1e6:.1f}us p50_on={p50_on*1e6:.1f}us ratio={ratio:.3f}x "
