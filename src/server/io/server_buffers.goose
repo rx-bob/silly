@@ -9,6 +9,7 @@ import src.policy.header_rewrite.header_rewrite;
 import src.routing.error_doc.error_doc_stream;
 import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_types;
+import src.routing.reproxy.reproxy_buffered;
 import src.server.access_log.response_capture;
 import src.server.connection.connection;
 import src.server.core.server_executor;
@@ -166,7 +167,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         var app = default<NoState>();
         var tunnel_accept = default<TunnelAccept>();
         bind_application_reply_telemetry(connection, buffers.hooks, response, tunnel_accept, interim);
-        let dispatch_req = driver_resume_error_doc_request(driver, request);
+        let dispatch_req = driver_resume_reproxy_or_error_doc(driver, request);
         var ctx = BufferedContext {
             status_source: buffers.hooks.status_source,
             request: dispatch_req,
@@ -188,32 +189,26 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         }
         var policy_error = ResponseError.None;
         if !identity_deferred(driver, response) {
-            let resumed_ed = driver_finish_resumed_error_doc(driver, response);
-            if !resumed_ed && driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
-                var ed_fields: HeaderField[>..] = [];
-                var ed_bytes: u8[>..] = [];
-                var ed_output: u8[>..] = [];
-                var ed_resp = application_reply_response(options.limits, ed_fields, ed_bytes, ed_output);
-                var ed_target = default<ErrorDocTarget>();
-                if fetch_buffered_error_doc(driver, request, response.status, 0, ed_resp, ed_target, H) {
-                    let _ = merge_error_doc_buffered(response, ed_resp);
-                } else if driver_park_error_doc(driver, connection, options, response, ed_target) {
+            if apply_buffered_reproxy_and_error_doc(
+                driver, connection, options, request, response, H) {
                     return default<ResponseFailure>();
                 }
-            }
-            capture_http1_orig_response(buffers.hooks, connection, response);
-            policy_error = apply_response_policy(response, connection.response_policy);
-            if policy_error == ResponseError.None {
-                policy_error = apply_application_header_rewrite(connection, buffers.rewrite_plan, response);
-            }
-            if policy_error == ResponseError.None {
-                policy_error = Select(driver, response, buffers);
-            }
-            if policy_error == ResponseError.None {
-                policy_error = maybe_compress_buffered_response(driver, request, response);
-            }
-            if policy_error == ResponseError.None {
-                policy_error = maybe_activate_stream_compressor(driver, request, response);
+            if !identity_deferred(driver, response) {
+                capture_http1_orig_response(buffers.hooks, connection, response);
+                policy_error = apply_response_policy(response, connection.response_policy);
+                if policy_error == ResponseError.None {
+                    policy_error = apply_application_header_rewrite(
+                        connection, buffers.rewrite_plan, response);
+                }
+                if policy_error == ResponseError.None {
+                    policy_error = Select(driver, response, buffers);
+                }
+                if policy_error == ResponseError.None {
+                    policy_error = maybe_compress_buffered_response(driver, request, response);
+                }
+                if policy_error == ResponseError.None {
+                    policy_error = maybe_activate_stream_compressor(driver, request, response);
+                }
             }
         }
         if policy_error != ResponseError.None {

@@ -18,6 +18,7 @@ import src.routing.error_doc.error_doc_merge;
 import src.routing.error_doc.error_doc_stream;
 import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_types;
+import src.routing.reproxy.reproxy_buffered;
 import src.runtime.core.runtime_control;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
@@ -215,7 +216,19 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
             release_tunnel_accept(tunnel_accept);
             E(response, h2_application_reply_prepare_recovery(response, request, turn, failure));
         }
-        let deferred_identity = identity_deferred(driver, response);
+        var deferred_identity = identity_deferred(driver, response);
+        if !deferred_identity && driver_reproxy_enabled(driver) {
+            let h2_owner_slot = turn.options.connections_max + app.key.slot;
+            if apply_buffered_reproxy_h2(driver, h2_owner_slot, app.key.stream_id,
+                turn.options, app.request, response, H) {
+                    if park_h2_prefix_reply(driver, owner, app.key, turn) {
+                        release_tunnel_accept(tunnel_accept);
+                        return true;
+                    }
+                    release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
+                }
+            deferred_identity = identity_deferred(driver, response);
+        }
         if !deferred_identity && driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
             var ed_fields: HeaderField[>..] = [];
             var ed_bytes: u8[>..] = [];
@@ -313,8 +326,10 @@ fn h2_invoke_response<D, H, O>(request: H2RequestSlot&, response: Response&, tur
         } else {
             var state = NoState {
             };
+            let dispatch_req = driver_resume_h2_reproxy_request(
+                driver, turn.options.connections_max + app.key.slot, app.key.stream_id, app.request);
             var ctx = BufferedContext {
-                request: app.request,
+                request: dispatch_req,
                 response: response,
                 app: state,
                 informational_output: interim,

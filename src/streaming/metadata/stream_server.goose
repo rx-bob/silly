@@ -5,6 +5,7 @@ import quill from "../../../vendors/quill";
 import std;
 
 import src.routing.error_doc.error_doc_types;
+import src.routing.reproxy.reproxy_types;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
 import src.streaming.core.stream_context;
@@ -130,6 +131,14 @@ fn error_doc_pool_cap<R>(plan: RoutePlan<R>) -> i64 {
     };
 }
 
+fn reproxy_pool_cap<R>(plan: RoutePlan<R>) -> i64 {
+    return if plan_reproxy_enabled(plan) {
+        REPROXY_POOL_MAX
+    } else {
+        0
+    };
+}
+
 fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, managed: bool,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
@@ -149,6 +158,9 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
         let ed_count = error_doc_pool_cap(plan);
         var error_docs: ErrorDocSlot[..] = [..ed_count];
         error_docs.resize(ed_count, default<ErrorDocSlot>());
+        let rp_count = reproxy_pool_cap(plan);
+        var reproxies: ReproxySlot[..] = [..rp_count];
+        reproxies.resize(rp_count, default<ReproxySlot>());
         var driver = StreamDriver<R, A, S> {
             lifecycle: LifecycleDriver<R,
             A> {
@@ -158,6 +170,7 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
             },
             slots: slots,
             error_docs: error_docs,
+            reproxies: reproxies,
             ..
         };
         fn dispatch(state: StreamDriver<R, A, S> & , ctx: BufferedContext&) {

@@ -5,6 +5,7 @@ import src.http2.session.responses;
 import src.http2.session.streaming;
 import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_types;
+import src.routing.reproxy.reproxy_buffered;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_transport;
 
@@ -63,6 +64,7 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
         let request .= storage.http2.requests[index];
         if !h2_stream_current(storage.http2.streams, key)
             || !prefix_lookup_current(slot, key.connection_generation, key.slot_generation) || request.cancelled {
+                release_driver_reproxy(driver, options.connections_max + index, key.stream_id);
                 cancel_stream_slot(slot, F);
                 h2_remove_producer(storage.http2.streams, index);
                 return;
@@ -160,6 +162,7 @@ fn cancel_h2_prefix_reply<R, A, S, O>(owner: H2OwnerStorage&, key: H2StreamKey,
             return;
         }
         cancel_prefix_lookup(slot);
+        release_driver_reproxy(driver, slot_index, key.stream_id);
         let completion .= owner.requests[key.slot].completion;
         completion.handler_outcome = HandlerOutcome.Failed {
             error: ResponseError.Transport
