@@ -162,6 +162,8 @@ import src.routing.redirect.redirect_register;
 import src.routing.redirect.redirect_resolve;
 import src.routing.redirect.redirect_substitute;
 import src.routing.redirect.redirect_types;
+import src.routing.reproxy.reproxy_register;
+import src.routing.reproxy.reproxy_types;
 import src.routing.router.access_log_declaration;
 import src.routing.router.completion_router;
 import src.routing.router.early_hints;

@@ -2,6 +2,8 @@ import src.routing.error_doc.error_doc_register;
 import src.routing.error_doc.error_doc_types;
 import src.routing.redirect.redirect_register;
 import src.routing.redirect.redirect_types;
+import src.routing.reproxy.reproxy_register;
+import src.routing.reproxy.reproxy_types;
 import src.routing.router.early_hints;
 import src.routing.router.prefix.registration;
 import src.routing.router.router;
@@ -152,4 +154,20 @@ fn error_doc<R>(router: silly::Router<R>&, options: silly::ErrorDocOptions) {
 
 fn error_docs<R>(router: silly::Router<R>&, statuses: const i32[:], url: const u8[:]) {
     silly::error_docs(router, statuses, url);
+}
+
+fn reproxy<R>(router: silly::Router<R>&, enabled: bool = true) {
+    silly::reproxy(router, enabled);
+}
+
+fn reproxy<R>(router: silly::Router<R>&, options: silly::ReproxyOptions) {
+    silly::reproxy(router, options);
+}
+
+fn reproxy_remote_enabled<R>(router: silly::Router<R>&, enabled: bool = true) {
+    silly::reproxy_remote_enabled(router, enabled);
+}
+
+fn max_delegations<R>(router: silly::Router<R>&, limit: i64) {
+    silly::max_delegations(router, limit);
 }
