@@ -226,7 +226,6 @@ fn retain_compiled_extensions(
 
 fn copy_ext(
     config: Config&,
-    dst: CompiledExtensionData&,
     extensions: silly::StaticExtension[>..]&,
     mime_maps: CompiledMimeSpan[>..]&,
     mime_entries: silly::MimeEntry[>..]&,
@@ -234,12 +233,17 @@ fn copy_ext(
     extensions.append(config.extensions);
     mime_maps.append(config.mime_maps);
     mime_entries.append(config.mime_entries);
-    dst.ext_maps.clear();
-    dst.ext_entries.clear();
-    dst.ext_env_rules.clear();
-    dst.ext_env_bytes.clear();
-    dst.ext_maps.append(config.ext_maps);
-    dst.ext_entries.append(config.ext_entries);
-    dst.ext_env_rules.append(config.ext_env_rules);
-    dst.ext_env_bytes.append(config.ext_env_bytes);
+}
+
+fn copy_ext_maps(
+    config: Config&,
+    ext_maps: CompiledExtensionSpan[>..]&,
+    ext_entries: silly::ExtensionHandlerEntry[>..]&,
+    ext_env_rules: silly::ExtensionEnvRule[>..]&,
+    ext_env_bytes: u8[>..]&,
+) {
+    ext_maps.append(config.ext_maps);
+    ext_entries.append(config.ext_entries);
+    ext_env_rules.append(config.ext_env_rules);
+    ext_env_bytes.append(config.ext_env_bytes);
 }

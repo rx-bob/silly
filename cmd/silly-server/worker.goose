@@ -15,6 +15,7 @@ import backends.resources;
 import backends.transfer;
 import client.proxy_step;
 import client.proxy_types;
+import configuration.custom_handler.runtime;
 import configuration.index.compile;
 import crash_report;
 import http3.resumption_runtime;
@@ -459,10 +460,9 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
         options.status_modules = plan.status_modules & silly::ROUTE_STATUS_MODULES_MASK;
         options.status_duration_stats = plan.status_duration_stats;
         apply_worker_access_log_options(options, access_log);
-        prepared.app.mime_maps = prepared.mime_maps[..];
-        prepared.app.mime_entries = prepared.mime_entries[..];
+        bind_site_app_maps(prepared);
         fn site_media(state: silly::StaticTransfer&) {
-            apply_site_media(prepared.extensions[..], prepared.mime_maps[..], prepared.mime_entries[..], state);
+            apply_site_extension_media(prepared.app, prepared.extensions[..], state);
         }
 
         fn site_file_step(state: silly::StaticTransfer&, event: silly::StreamEvent,
