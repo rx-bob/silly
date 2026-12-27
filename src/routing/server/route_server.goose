@@ -9,6 +9,8 @@ import src.routing.redirect.redirect_dispatch;
 import src.routing.redirect.redirect_resolve;
 import src.routing.redirect.redirect_substitute;
 import src.routing.redirect.redirect_types;
+import src.routing.reproxy.reproxy_headers;
+import src.routing.reproxy.reproxy_types;
 import src.routing.router.router;
 import src.routing.server.route_policy;
 import src.routing.server.route_state_server;
@@ -150,6 +152,14 @@ fn resolve_dispatched_match<R, A, S>(plan: RoutePlan<R>&, ctx: Context<A, S> & )
 }
 
 fn dispatch_route_once<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S> & ) {
+    if is_remote_reproxy_request(ctx.request) {
+        if plan_remote_reproxy_enabled(plan) {
+            endpoint(ctx, default<R>(), H);
+        } else {
+            route_empty_reply(ctx, 502);
+        }
+        return;
+    }
     let selected = resolve_dispatched_match(plan, ctx);
     let audit = ctx.audit;
     if audit {

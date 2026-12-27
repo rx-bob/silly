@@ -6,6 +6,7 @@ import src.http.response.response_identity;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy_headers;
 import src.routing.error_doc.error_doc_stream;
+import src.routing.reproxy.reproxy_stream;
 import src.streaming.core.stream_driver;
 
 fn retain_stream_head<S>(slot: StreamSlot<S>&, response: Response&,
@@ -56,6 +57,7 @@ fn finalize_stream_head<R, A, S>(driver: StreamDriver<R, A, S> & , slot: StreamS
         if ed_error != ResponseError.None {
             return ed_error;
         }
+        maybe_merge_reproxy_stream_head(driver, driver.current, -1, response);
         var options = ResponseWireOptions {
             http_minor: connection.http_minor,
             request_method: slot.request_method,

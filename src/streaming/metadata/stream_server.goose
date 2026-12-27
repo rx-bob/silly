@@ -5,6 +5,7 @@ import quill from "../../../vendors/quill";
 import std;
 
 import src.routing.error_doc.error_doc_types;
+import src.routing.reproxy.reproxy_types;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
 import src.streaming.core.stream_context;
@@ -130,15 +131,28 @@ fn error_doc_pool_cap<R>(plan: RoutePlan<R>) -> i64 {
     };
 }
 
+fn reproxy_pool_cap<R>(plan: RoutePlan<R>) -> i64 {
+    return if plan_reproxy_enabled(plan) {
+        REPROXY_POOL_MAX
+    } else {
+        0
+    };
+}
+
+fn resolve_stream_server_options<R>(options: ServerOptions, plan: RoutePlan<R>) -> ServerOptions {
+    var resolved = options;
+    resolved.status_modules = plan.status_modules & ROUTE_STATUS_MODULES_MASK;
+    resolved.status_duration_stats = plan.status_duration_stats;
+    resolved.server_timing_enabled = plan.server_timing_enabled;
+    return resolved;
+}
+
 fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, managed: bool,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
         var owned_listeners = listeners;
         var owned_wake = wake;
-        var resolved = options;
-        resolved.status_modules = plan.status_modules & ROUTE_STATUS_MODULES_MASK;
-        resolved.status_duration_stats = plan.status_duration_stats;
-        resolved.server_timing_enabled = plan.server_timing_enabled;
+        var resolved = resolve_stream_server_options(options, plan);
         let ready = validate_stream_entry_set(resolved, owned_listeners, owned_wake, plan.issue);
         if !ready.ok {
             return ready;
@@ -149,6 +163,9 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
         let ed_count = error_doc_pool_cap(plan);
         var error_docs: ErrorDocSlot[..] = [..ed_count];
         error_docs.resize(ed_count, default<ErrorDocSlot>());
+        let rp_count = reproxy_pool_cap(plan);
+        var reproxies: ReproxySlot[..] = [..rp_count];
+        reproxies.resize(rp_count, default<ReproxySlot>());
         var driver = StreamDriver<R, A, S> {
             lifecycle: LifecycleDriver<R,
             A> {
@@ -158,6 +175,7 @@ fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOp
             },
             slots: slots,
             error_docs: error_docs,
+            reproxies: reproxies,
             ..
         };
         fn dispatch(state: StreamDriver<R, A, S> & , ctx: BufferedContext&) {

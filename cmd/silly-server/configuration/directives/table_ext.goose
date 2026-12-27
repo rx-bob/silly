@@ -3,7 +3,7 @@ namespace standalone;
 import .table;
 import yaml.nodes;
 
-const DIRECTIVES_B: DirectiveEntry[43] = [
+const DIRECTIVES_B: DirectiveEntry[44] = [
     DirectiveEntry {
         name: "pid-file",
         scopes: [DirectiveScope.Global],
@@ -173,6 +173,11 @@ const DIRECTIVES_B: DirectiveEntry[43] = [
         name: "redirect",
         scopes: [DirectiveScope.Path],
         shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "reproxy",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "send-server-name",

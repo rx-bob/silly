@@ -178,6 +178,10 @@ struct HostConfig {
     env_count: i64 = 0,
     error_doc_start: i64 = 0,
     error_doc_count: i64 = 0,
+    reproxy_declared: bool = false,
+    reproxy_enabled: bool = false,
+    reproxy_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct PathConfig {
@@ -205,6 +209,10 @@ struct PathConfig {
     env_count: i64 = 0,
     error_doc_start: i64 = 0,
     error_doc_count: i64 = 0,
+    reproxy_declared: bool = false,
+    reproxy_enabled: bool = false,
+    reproxy_mark: ConfigMark = ConfigMark {
+    },
 }
 
 const CONFIG_ERROR_DOCS_MAX: i64 = 2048;

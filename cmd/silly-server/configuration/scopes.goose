@@ -22,6 +22,7 @@ import configuration.members;
 import configuration.mime.compile;
 import configuration.ocsp;
 import configuration.redirect.parse;
+import configuration.reproxy.parse;
 import configuration.request_env.parse;
 import configuration.scopes.policy;
 import configuration.status.compile;
@@ -163,8 +164,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             path.min_size_declared = true;
         }
         path.compression = settings.compression;
-        if !apply_path_expiry(doc, id, settings, path, result) {
-            return false;
+        if !apply_path_expiry(doc, id, settings, path, result)
+            || !read_path_reproxy(doc, id, path, result) {
+                return false;
         }
         if !read_header_rules(doc, id, config, result) {
             return false;
@@ -283,7 +285,7 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
             env_start: config.env_rules.len,
             error_doc_start: config.error_docs.len,
         };
-        if !read_host_rules(doc, id, config, result) {
+        if !read_host_rules(doc, id, config, result) || !read_host_reproxy(doc, id, host, result) {
             return false;
         }
         let listen = member(doc, id, "listen");
@@ -293,11 +295,10 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
         if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
             return compile_error(result, doc, key, "invalid host or host budget exceeded");
         }
-        if listen >= 0 {
-            if !merge_listener(doc, listen, config, host, result) {
-                return false;
-            }
-        } else {
+        if listen >= 0 && !merge_listener(doc, listen, config, host, result) {
+            return false;
+        }
+        if listen < 0 {
             host.ocsp = config.ocsp;
             host.tls_chain_path = config.tls_chain_path;
             host.tls_key_path = config.tls_key_path;
@@ -405,6 +406,7 @@ fn clear_config(config: Config&) {
     clear_expiry_config(config);
     clear_env_config(config);
     clear_error_doc_config(config);
+    clear_reproxy_config(config);
     clear_redirect_config(config);
     clear_response_identity_config(config);
 }
@@ -415,7 +417,8 @@ fn read_global_policy_rules(doc: YamlDocument&, global: Settings&, config: Confi
             || !read_header_rules(doc, doc.root, config, result)
             || !read_access_log_rules(doc, doc.root, config, result)
             || !read_env_rules(doc, doc.root, config, result)
-            || !read_error_doc_rules(doc, doc.root, config, result) {
+            || !read_error_doc_rules(doc, doc.root, config, result)
+            || !read_global_reproxy(doc, config, result) {
                 return false;
         }
         config.global_access_log_count = config.access_logs.len - config.global_access_log_start;

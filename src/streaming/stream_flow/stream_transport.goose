@@ -5,6 +5,9 @@ import std;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
 import src.routing.error_doc.error_doc_stream;
+import src.routing.reproxy.reproxy_buffered;
+import src.routing.reproxy.reproxy_stream;
+import src.routing.reproxy.reproxy_types;
 import src.server.core.server_access_log;
 import src.server.policy.server_request_errors;
 import src.streaming.core.continuation;
@@ -62,6 +65,7 @@ fn finish_stream_connection<R, A, S, F, O>(driver: StreamDriver<R, A, S> & ,
             connection.close_after_reply = true;
         }
         release_driver_error_doc(driver, driver.current, -1);
+        release_driver_reproxy(driver, driver.current, -1);
         cancel_stream_slot(driver.slots[driver.current], F);
         finish_transfer(connection, driver, hooks, outcome, O);
         if outcome != TransferOutcome.Delivered {
@@ -223,12 +227,16 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
         }
         let was_writable = stream_wants_write(slot, connection);
         if connection.tls_operation != 2 {
-            advance_stream_output(driver, connection, buffers, now, F);
+            advance_stream_output(driver, connection, buffers, options, now, F);
+            if !slot.active {
+                return;
+            }
         }
         if producer.render_error {
             report_request_failure(connection, error_destination(options), "producer_failure", true, 500,
                 RequestFailureCodes {
                 });
+            release_driver_reproxy(driver, driver.current, -1);
             cancel_stream_slot(slot, F);
             render_stream_failure(connection, buffers, options, producer.continuation.failure);
             connection.active_ms = now;
@@ -342,10 +350,6 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
                                 F, O);
                             return true;
                         }
-                        if connection.slot >= 0 && connection.slot < buffers.hooks.access_telemetry.len
-                            && (connection.access_selection.fields & ACCESS_CAP_PROXY_ANY) != 0 {
-                                buffers.hooks.access_telemetry[connection.slot].proxy = metadata.proxy_telemetry;
-                        }
                         if connection.timing_pending && connection.timing.len > 0 {
                             connection.timing_pending = false;
                             connection.timing[0].terminal_ms = timing_clock();
@@ -380,7 +384,7 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
     }
 
 fn advance_stream_output<R, A, S, F>(driver: StreamDriver<R, A, S> & , connection: Connection&,
-    buffers: ConnectionBuffers, now: i64) {
+    buffers: ConnectionBuffers, options: ServerOptions, now: i64) {
         let slot .= driver.slots[driver.current];
         var offer = InformationalOffer {
             state: connection.informational,
@@ -407,6 +411,10 @@ fn advance_stream_output<R, A, S, F>(driver: StreamDriver<R, A, S> & , connectio
             }
             if !producer.continuation.metadata.ready {
                 return;
+            }
+            if intercept_h1_stream_reproxy(driver, slot, connection, buffers, options, F)
+                != ReproxyStreamAction.PassThrough {
+                    return;
             }
             if finalize_stream_head(driver, slot, connection, buffers) != ResponseError.None {
                 stream_failure_policy(producer);

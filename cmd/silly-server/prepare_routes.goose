@@ -107,6 +107,61 @@ fn apply_request_env_rules(scope: silly::Router<Route>&, config: Config&, start:
         };
     }
 
+fn apply_reproxy_policy(
+    scope: silly::Router<Route>&,
+    mark: ConfigMark,
+    enabled: bool,
+    declared: bool,
+) -> ConfigMark {
+    if declared {
+        scope.reproxy(enabled);
+        if scope.issue.error != silly::RouteError.None {
+            return mark;
+        }
+    }
+    return ConfigMark {
+    };
+}
+
+fn path_has_scope_policies(path: PathConfig) -> bool {
+    return path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
+        || path.min_size_declared || path.expiry_declared || path.env_count > 0
+        || path.error_doc_count > 0 || path.reproxy_declared;
+}
+
+fn apply_path_scope_policies(
+    path_scope: silly::Router<Route>&,
+    config: Config&,
+    path: PathConfig,
+    failing: ConfigMark&,
+) {
+    failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
+    }
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_compression_policy(
+            path_scope,
+            path.mark,
+            path.compression,
+            path.compression_declared,
+            path.min_size_declared,
+        );
+    }
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
+    }
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_request_env_rules(path_scope, config, path.env_start, path.env_count);
+    }
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_error_doc_rules(path_scope, config, path.error_doc_start, path.error_doc_count);
+    }
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_reproxy_policy(path_scope, path.reproxy_mark, path.reproxy_enabled, path.reproxy_declared);
+    }
+}
+
 fn configure_status_route(
     scope: silly::Router<Route>&,
     config: Config&,
@@ -114,46 +169,21 @@ fn configure_status_route(
     act: ActionConfig,
     failing: ConfigMark&,
 ) -> bool {
-    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-        || path.min_size_declared || path.expiry_declared || path.env_count > 0 || path.error_doc_count > 0 {
-            scope.scope(path.prefix) {
-                path_scope => {
-                    failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_compression_policy(
-                            path_scope,
-                            path.mark,
-                            path.compression,
-                            path.compression_declared,
-                            path.min_size_declared,
-                        );
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_request_env_rules(path_scope, config, path.env_start, path.env_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_error_doc_rules(path_scope, config,
-                            path.error_doc_start, path.error_doc_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        path_scope.status("", path.action_start, silly::StatusOptions {
-                            modules: act.status_modules,
-                            duration_stats: act.status_duration_stats || config.duration_stats,
-                        });
-                    }
+    let opts = silly::StatusOptions {
+        modules: act.status_modules,
+        duration_stats: act.status_duration_stats || config.duration_stats,
+    };
+    if path_has_scope_policies(path) {
+        scope.scope(path.prefix) {
+            path_scope => {
+                apply_path_scope_policies(path_scope, config, path, failing);
+                if path_scope.issue.error == silly::RouteError.None {
+                    path_scope.status("", path.action_start, opts);
                 }
             }
+        }
     } else {
-        scope.status(path.prefix, path.action_start, silly::StatusOptions {
-            modules: act.status_modules,
-            duration_stats: act.status_duration_stats || config.duration_stats,
-        });
+        scope.status(path.prefix, path.action_start, opts);
     }
     if scope.issue.error != silly::RouteError.None {
         failing = path.mark;
@@ -169,50 +199,23 @@ fn configure_prometheus_route(
     act: ActionConfig,
     failing: ConfigMark&,
 ) -> bool {
-    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-        || path.min_size_declared || path.expiry_declared || path.env_count > 0 || path.error_doc_count > 0 {
-            scope.scope(path.prefix) {
-                path_scope => {
-                    failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_compression_policy(
-                            path_scope,
-                            path.mark,
-                            path.compression,
-                            path.compression_declared,
-                            path.min_size_declared,
-                        );
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_request_env_rules(path_scope, config, path.env_start, path.env_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_error_doc_rules(path_scope, config,
-                            path.error_doc_start, path.error_doc_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        path_scope.prometheus("", path.action_start, silly::PrometheusOptions {
-                            modules: act.status_modules,
-                            duration_stats: act.status_duration_stats || config.duration_stats,
-                            max_hosts: act.prom_max_hosts,
-                            max_routes: act.prom_max_routes,
-                        });
-                    }
+    let opts = silly::PrometheusOptions {
+        modules: act.status_modules,
+        duration_stats: act.status_duration_stats || config.duration_stats,
+        max_hosts: act.prom_max_hosts,
+        max_routes: act.prom_max_routes,
+    };
+    if path_has_scope_policies(path) {
+        scope.scope(path.prefix) {
+            path_scope => {
+                apply_path_scope_policies(path_scope, config, path, failing);
+                if path_scope.issue.error == silly::RouteError.None {
+                    path_scope.prometheus("", path.action_start, opts);
                 }
             }
+        }
     } else {
-        scope.prometheus(path.prefix, path.action_start, silly::PrometheusOptions {
-            modules: act.status_modules,
-            duration_stats: act.status_duration_stats || config.duration_stats,
-            max_hosts: act.prom_max_hosts,
-            max_routes: act.prom_max_routes,
-        });
+        scope.prometheus(path.prefix, path.action_start, opts);
     }
     if scope.issue.error != silly::RouteError.None {
         failing = path.mark;
@@ -233,38 +236,15 @@ fn configure_redirect_route(
         status: act.redirect_status,
         internal: act.redirect_internal,
     };
-    if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-        || path.min_size_declared || path.expiry_declared || path.env_count > 0 || path.error_doc_count > 0 {
-            scope.scope(path.prefix) {
-                path_scope => {
-                    failing = apply_header_rewrites(path_scope, config, path.header_start, path.header_count);
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_access_logs(path_scope, config, path.access_log_start, path.access_log_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_compression_policy(
-                            path_scope,
-                            path.mark,
-                            path.compression,
-                            path.compression_declared,
-                            path.min_size_declared,
-                        );
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_expiry_policy(path_scope, path.expiry_mark, path.expiry, path.expiry_declared);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_request_env_rules(path_scope, config, path.env_start, path.env_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        failing = apply_error_doc_rules(path_scope, config,
-                            path.error_doc_start, path.error_doc_count);
-                    }
-                    if path_scope.issue.error == silly::RouteError.None {
-                        path_scope.redirect("", url, opts);
-                    }
+    if path_has_scope_policies(path) {
+        scope.scope(path.prefix) {
+            path_scope => {
+                apply_path_scope_policies(path_scope, config, path, failing);
+                if path_scope.issue.error == silly::RouteError.None {
+                    path_scope.redirect("", url, opts);
                 }
             }
+        }
     } else {
         scope.redirect(path.prefix, url, opts);
     }
@@ -298,37 +278,15 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
             }
             actions.push(path.action_start + index);
         }
-        if path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
-            || path.min_size_declared || path.expiry_declared || path.env_count > 0 || path.error_doc_count > 0 {
-                scope.scope(path.prefix) {
-                    path_scope => {
-                        failing = apply_header_rewrites(path_scope, config,
-                            path.header_start, path.header_count);
-                        if path_scope.issue.error == silly::RouteError.None {
-                            failing = apply_access_logs(path_scope, config,
-                                path.access_log_start, path.access_log_count);
-                        }
-                        if path_scope.issue.error == silly::RouteError.None {
-                            failing = apply_compression_policy(path_scope, path.mark,
-                                path.compression, path.compression_declared, path.min_size_declared);
-                        }
-                        if path_scope.issue.error == silly::RouteError.None {
-                            failing = apply_expiry_policy(path_scope, path.expiry_mark,
-                                path.expiry, path.expiry_declared);
-                        }
-                        if path_scope.issue.error == silly::RouteError.None {
-                            failing = apply_request_env_rules(path_scope, config,
-                                path.env_start, path.env_count);
-                        }
-                        if path_scope.issue.error == silly::RouteError.None {
-                            failing = apply_error_doc_rules(path_scope, config,
-                                path.error_doc_start, path.error_doc_count);
-                        }
-                        if path_scope.issue.error == silly::RouteError.None {
-                            path_scope.prefix("", actions, options);
-                        }
+        if path_has_scope_policies(path) {
+            scope.scope(path.prefix) {
+                path_scope => {
+                    apply_path_scope_policies(path_scope, config, path, failing);
+                    if path_scope.issue.error == silly::RouteError.None {
+                        path_scope.prefix("", actions, options);
                     }
                 }
+            }
         } else {
             scope.prefix(path.prefix, actions, options);
         }
@@ -361,7 +319,11 @@ fn configure_global_policies(router: silly::Router<Route>&, config: Config&) -> 
     if router.issue.error != silly::RouteError.None {
         return failing;
     }
-    return apply_error_doc_rules(router, config, config.global_error_doc_start, config.global_error_doc_count);
+    failing = apply_error_doc_rules(router, config, config.global_error_doc_start, config.global_error_doc_count);
+    if router.issue.error != silly::RouteError.None {
+        return failing;
+    }
+    return apply_reproxy_policy(router, config.reproxy_mark, config.reproxy_enabled, config.reproxy_declared);
 }
 
 fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
@@ -370,6 +332,13 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
     router.max_reprocesses(config.max_reprocesses);
     if router.issue.error != silly::RouteError.None {
         return config.max_reprocesses_mark;
+    }
+    router.max_delegations(config.max_delegations);
+    if router.issue.error != silly::RouteError.None {
+        return config.max_delegations_mark;
+    }
+    if config.proxy_actions > 0 {
+        router.reproxy_remote_enabled(true);
     }
     for action in config.actions {
         if action.pool >= 0 && action.tunnel {
@@ -403,6 +372,9 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
             }
             if scope.issue.error == silly::RouteError.None {
                 failing = apply_error_doc_rules(scope, config, host.error_doc_start, host.error_doc_count);
+            }
+            if scope.issue.error == silly::RouteError.None {
+                failing = apply_reproxy_policy(scope, host.reproxy_mark, host.reproxy_enabled, host.reproxy_declared);
             }
             if scope.issue.error == silly::RouteError.None {
                 for path in config.paths[host.path_start..host.path_start + host.path_count] {
