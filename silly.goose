@@ -11,6 +11,8 @@ import src.files.core.file_types;
 import src.files.custom_handler.extension_lookup;
 import src.files.custom_handler.extension_map;
 import src.files.custom_handler.extension_types;
+import src.files.custom_handler.script_dispatch;
+import src.files.custom_handler.script_probe;
 import src.files.custom_handler.script_split;
 import src.files.files;
 import src.files.index.index_list;

@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.files.core.files;
+import src.files.custom_handler.script_probe;
 import src.files.index.index_probe;
 import src.files.index.index_types;
 import src.files.mime.mime_types;
@@ -178,24 +179,24 @@ fn init_prefix_index_probe(sink: StreamStart<StaticTransfer>&, mount: FileMount,
         }
     }
 
-fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
+fn try_static_mount_inner<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
     has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) {
         let sink = ctx.stream_start;
         if !sink || !clean_prefix_attempt(ctx) || !valid_file_mount(mount)
             || !static_prefix_buffered(ctx.request.body_state) {
                 fail_response(ctx.response, ResponseError.InvalidState);
-                return from silly::endpoint;
+                return;
         }
         if sink.prefix_index.resolved {
             finish_resolved_prefix_index(ctx, sink, mount);
-            return from silly::endpoint;
+            return;
         }
         let path = route_request_path(ctx.request.target);
         let offset = ctx.prefix_suffix_start;
         if !valid_mount_raw_path(path) || !mount_suffix_boundary(path, offset)
             || ctx.request.target.len > 8192 {
                 respond_empty(ctx, 400);
-                return from silly::endpoint;
+                return;
         }
         let suffix = path[offset..];
         var state = StaticTransfer {
@@ -222,7 +223,7 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
             });
         if !opened.ok {
             fail_response(ctx.response, ResponseError.Application);
-            return from silly::endpoint;
+            return;
         }
         let lookup = opened.file;
         var staged = StreamStart<StaticTransfer> {
@@ -230,7 +231,7 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
         let error = stage_static_file_stream(ctx, state, opened.file, staged);
         if error != ResponseError.None {
             fail_response(ctx.response, error);
-            return from silly::endpoint;
+            return;
         }
         init_prefix_index_probe(sink, mount, state, has_mime_map, mime_map);
         sink.prefix_file = lookup;
@@ -238,6 +239,11 @@ fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
         sink.pending_bytes_max = staged.pending_bytes_max;
         sink.prefix_pending = true;
         ctx.attempt_disposition = AttemptDisposition.Pending;
+    }
+
+fn try_static_mount<A>(ctx: Context<A, StaticTransfer> & , mount: FileMount,
+    has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) {
+        try_static_mount_inner(ctx, mount, has_mime_map, mime_map);
         return from silly::endpoint;
     }
 
@@ -331,6 +337,12 @@ fn complete_prefix_index_probe<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>
     if result.status == FileStatus.Open {
         let info = static_file_info(file);
         if info.ok && !info.directory {
+            if sink.prefix_index.script_has_dynamic {
+                var cand: u8[..4096] = [];
+                let name = sink.prefix_index.index_list.entries[sink.prefix_index.cursor].name;
+                index_build_candidate_path(cand, sink.prefix_index.dir_path, name);
+                return complete_script_index_hit(ctx, sink, file, cand);
+            }
             sink.prefix_file = file;
             sink.prefix_index.probing = false;
             sink.prefix_index.resolved = true;
@@ -371,6 +383,9 @@ fn complete_prefix_file<A, S>(ctx: Context<A, S> & ) -> AttemptDisposition {
     }
     if sink.prefix_index.probing {
         return complete_prefix_index_probe(ctx, sink);
+    }
+    if sink.prefix_index.script_mode != 0 {
+        return complete_script_prefix_file(ctx, sink);
     }
     var file = sink.prefix_file;
     sink.prefix_file = OwnedFile {
