@@ -9,6 +9,7 @@ import std;
 import acme.prepare;
 import backends.resources;
 import config;
+import configuration.custom_handler.compile;
 import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
@@ -113,6 +114,8 @@ root struct PreparedSite {
     app: SiteApp = SiteApp {
     },
     extensions: silly::StaticExtension[>..] = [],
+    ext: CompiledExtensionData = CompiledExtensionData {
+    },
     mime_maps: CompiledMimeSpan[>..] = [],
     mime_entries: silly::MimeEntry[>..] = [],
     index_lists: CompiledIndexSpan[>..] = [],
@@ -463,9 +466,7 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                     result = prepare_descriptor_budget(prepared, config, live, inherited);
                 }
                 if result.ok {
-                    prepared.extensions.append(config.extensions);
-                    prepared.mime_maps.append(config.mime_maps);
-                    prepared.mime_entries.append(config.mime_entries);
+                    copy_ext(config, prepared.ext, prepared.extensions, prepared.mime_maps, prepared.mime_entries);
                     prepared.index_lists.append(config.index_lists);
                     prepared.index_entries.append(config.index_entries);
                 }

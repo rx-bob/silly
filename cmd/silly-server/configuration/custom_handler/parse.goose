@@ -5,6 +5,7 @@ import silly from "../../../..";
 import std;
 
 import config;
+import configuration.custom_handler.compile;
 import configuration.extensions;
 import configuration.members;
 import configuration.types;
@@ -154,6 +155,10 @@ fn read_custom_handlers(doc: YamlDocument&, id: i64, settings: Settings&, result
             if !read_custom_handler_block(doc, entry, block_entries, result) {
                 return false;
             }
+            if !apply_custom_handler_rules(settings, block_entries)
+                || !apply_block_env(doc, entry, block_entries, settings) {
+                    return compile_error(result, doc, entry, "file.custom-handler rule or env budget exceeded");
+            }
             for rule in block_entries {
                 local.push(rule);
             }
@@ -164,5 +169,7 @@ fn read_custom_handlers(doc: YamlDocument&, id: i64, settings: Settings&, result
     if !read_custom_handler_block(doc, id, local, result) {
         return false;
     }
-    return merge_custom_handler_entries(doc, id, local, settings, result);
+    return merge_custom_handler_entries(doc, id, local, settings, result)
+        && apply_custom_handler_rules(settings, local)
+        && apply_block_env(doc, id, local, settings);
 }

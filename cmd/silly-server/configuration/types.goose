@@ -298,7 +298,26 @@ struct CompiledIndexSpan {
     entry_count: i64 = 0,
 }
 
+struct CompiledExtensionSpan {
+    entry_start: i64 = 0,
+    entry_count: i64 = 0,
+    env_rule_start: i64 = 0,
+    env_rule_count: i64 = 0,
+    env_byte_start: i64 = 0,
+    env_byte_count: i64 = 0,
+    has_dynamic: bool = false,
+    default_index: i64 = -1,
+}
+
+root struct CompiledExtensionData {
+    ext_maps: CompiledExtensionSpan[>..] = [],
+    ext_entries: silly::ExtensionHandlerEntry[>..] = [],
+    ext_env_rules: silly::ExtensionEnvRule[>..] = [],
+    ext_env_bytes: u8[>..] = [],
+}
+
 struct ActionConfig {
+    ext_map_id: i64 = -1,
     pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
     },
@@ -374,6 +393,8 @@ root struct Settings {
     index_list: silly::IndexList = silly::IndexList {
     },
     extensions: silly::StaticExtension[>..] = [],
+    ext_customized: bool = false,
+    ext_map: silly::ExtensionHandlerMap = silly::extension_handler_map_empty(),
     send_compressed: bool = true,
     compression: silly::CompressionOptions = silly::CompressionOptions {
     },
