@@ -19,6 +19,7 @@ fn extension_hex_nibble(byte: u8) -> i32 {
 fn extension_extract_suffix(path: const u8[:], out: u8[..256]&) -> bool {
     out.clear();
     var seen_dot = false;
+    var seen_non_dot = false;
     var overflow = false;
     var i: i64 = 0;
     while i < path.len {
@@ -37,18 +38,22 @@ fn extension_extract_suffix(path: const u8[:], out: u8[..256]&) -> bool {
         if ch == '/' {
             out.clear();
             seen_dot = false;
+            seen_non_dot = false;
             overflow = false;
             i += 1;
             continue;
         }
         if ch == '.' {
-            out.clear();
-            out.append(['.']);
-            seen_dot = true;
-            overflow = false;
+            if seen_non_dot {
+                out.clear();
+                out.append(['.']);
+                seen_dot = true;
+                overflow = false;
+            }
             i += 1;
             continue;
         }
+        seen_non_dot = true;
         if seen_dot {
             if out.len >= EXTENSION_SUFFIX_BYTES_MAX {
                 overflow = true;

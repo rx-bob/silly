@@ -1,36 +1,29 @@
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 
-fn assert_eq_bytes(actual: const u8[:], expected: const u8[:]) {
-    assert(actual.len == expected.len);
-    for i in 0..actual.len {
-        assert(actual[i] == expected[i]);
-    }
-}
-
 fn test_split_cases() {
     var rel: u8[..4096] = [];
     var has_dbl: bool = false;
     let st1 = silly::normalize_script_request_path("/app.php", "/", rel, has_dbl);
     assert(st1 == silly::ScriptPathStatus.Valid);
     assert(!has_dbl);
-    assert_eq_bytes(rel, "/app.php");
+    assert(rel == "/app.php");
 
     var res = silly::ScriptResolution {
     };
     assert(silly::split_script_path_info("/", rel, 8, "/app.php", res));
-    assert_eq_bytes(res.script_name, "/app.php");
-    assert_eq_bytes(res.local_path, "app.php");
-    assert_eq_bytes(res.path_info, "");
-    assert_eq_bytes(res.raw_target, "/app.php");
+    assert(res.script_name == "/app.php");
+    assert(res.local_path == "app.php");
+    assert(res.path_info == "");
+    assert(res.raw_target == "/app.php");
 
     let st2 = silly::normalize_script_request_path("/cgi/app.php/", "/cgi", rel, has_dbl);
     assert(st2 == silly::ScriptPathStatus.Valid);
-    assert_eq_bytes(rel, "/app.php/");
+    assert(rel == "/app.php/");
     assert(silly::split_script_path_info("/cgi", rel, 8, "/cgi/app.php/", res));
-    assert_eq_bytes(res.script_name, "/cgi/app.php");
-    assert_eq_bytes(res.local_path, "app.php");
-    assert_eq_bytes(res.path_info, "/");
+    assert(res.script_name == "/cgi/app.php");
+    assert(res.local_path == "app.php");
+    assert(res.path_info == "/");
 
     let st3 = silly::normalize_script_request_path(
         "/sub/../app.php/a/./b/../c?k=v",
@@ -39,15 +32,15 @@ fn test_split_cases() {
         has_dbl
     );
     assert(st3 == silly::ScriptPathStatus.Valid);
-    assert_eq_bytes(rel, "/app.php/a/c");
+    assert(rel == "/app.php/a/c");
     assert(silly::split_script_path_info("/", rel, 8, "/sub/../app.php/a/./b/../c?k=v", res));
-    assert_eq_bytes(res.script_name, "/app.php");
-    assert_eq_bytes(res.path_info, "/a/c");
-    assert_eq_bytes(res.raw_target, "/sub/../app.php/a/./b/../c?k=v");
+    assert(res.script_name == "/app.php");
+    assert(res.path_info == "/a/c");
+    assert(res.raw_target == "/sub/../app.php/a/./b/../c?k=v");
 
     let st4 = silly::normalize_script_request_path("/app.php/..", "/", rel, has_dbl);
     assert(st4 == silly::ScriptPathStatus.Valid);
-    assert_eq_bytes(rel, "/");
+    assert(rel == "/");
 }
 
 fn test_decode_and_slashes() {
@@ -60,11 +53,11 @@ fn test_decode_and_slashes() {
         has_dbl
     );
     assert(st == silly::ScriptPathStatus.Valid);
-    assert_eq_bytes(rel, "/my app.php/a+b/%20");
+    assert(rel == "/my app.php/a+b/%20");
 
     var probe: u8[..4096] = [];
     assert(silly::encode_probe_relative_path(rel, probe));
-    assert_eq_bytes(probe, "/my app.php/a+b/%2520");
+    assert(probe == "/my app.php/a+b/%2520");
 
     let st_pre = silly::normalize_script_request_path("//app.php", "/", rel, has_dbl);
     assert(st_pre == silly::ScriptPathStatus.Valid);
@@ -79,8 +72,8 @@ fn test_decode_and_slashes() {
     var res = silly::ScriptResolution {
     };
     assert(silly::split_script_path_info("/", rel, end1, "/app.php//a//b", res));
-    assert_eq_bytes(res.script_name, "/app.php");
-    assert_eq_bytes(res.path_info, "//a//b");
+    assert(res.script_name == "/app.php");
+    assert(res.path_info == "//a//b");
 }
 
 fn test_rejections_and_bounds() {
@@ -206,8 +199,8 @@ fn test_env_merge() {
         out_bytes
     );
     assert(!silly::request_env_get(merged, "DROP_ME").present);
-    assert_eq_bytes(silly::request_env_get(merged, "KEEP_ME").value, "2");
-    assert_eq_bytes(silly::request_env_get(merged, "APP_ENV").value, "prod");
+    assert(silly::request_env_get(merged, "KEEP_ME").value == "2");
+    assert(silly::request_env_get(merged, "APP_ENV").value == "prod");
 }
 
 fn main() {

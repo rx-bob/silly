@@ -4,8 +4,6 @@ import src.files.core.file_metadata;
 import src.files.core.file_native;
 import src.files.core.file_types;
 import src.files.core.files;
-import src.files.custom_handler.extension_lookup;
-import src.files.custom_handler.extension_types;
 import src.files.custom_handler.script_split;
 import src.files.mime.mime_types;
 import src.files.static.static_files;
@@ -13,7 +11,9 @@ import src.files.static.static_lookup;
 import src.files.static.static_prefix;
 import src.files.static.static_sidecars;
 import src.handlers.context;
+import src.handlers.endpoint;
 import src.http.response.http_writer;
+import src.routing.types.route_match;
 import src.streaming.core.stream_contract;
 
 const SCRIPT_MODE_NONE: u8 = 0;
@@ -23,12 +23,19 @@ const SCRIPT_MODE_INDEX: u8 = 3;
 
 fn script_init_probe<S>(
     sink: StreamStart<S>&,
-    mount: FileMount,
     state: StaticTransfer,
-    rel_path: const u8[:],
-    ext_map: CompiledExtensionMap,
+    has_dynamic: bool,
     mode: u8,
+    has_mime_map: bool = false,
+    mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP,
 ) {
+    let mount = state.mount;
+    var comp_mask: u64 = 0;
+    for i in mount.index_files.entries.len {
+        if sidecar_path_compressible(mount.index_files.entries[i].name, has_mime_map, mime_map) {
+            comp_mask |= (1 as u64) << (i as u64);
+        }
+    }
     sink.prefix_index.active = true;
     sink.prefix_index.probing = false;
     sink.prefix_index.retrying = false;
@@ -38,31 +45,24 @@ fn script_init_probe<S>(
     sink.prefix_index.resolved_index = -1;
     sink.prefix_index.executor = mount.executor;
     sink.prefix_index.root = mount.root;
-    sink.prefix_index.dir_list = false;
-    sink.prefix_index.gzip = mount.gzip;
+    sink.prefix_index.dir_list = mount.directory_policy == DirectoryPolicy.List;
+    sink.prefix_index.gzip = state.gzip_allowed;
     sink.prefix_index.gzip_freshness_ms = mount.gzip_freshness_ms;
-    sink.prefix_index.index_list = EMPTY_COMPILED_INDEX_LIST;
-    sink.prefix_index.sidecar_mask = SIDECAR_NONE;
-    sink.prefix_index.index_compressible_mask = 0;
-    script_copy_slice(sink.prefix_index.dir_path, rel_path);
+    sink.prefix_index.index_list = mount.index_files;
+    sink.prefix_index.sidecar_mask = state.sidecar_mask;
+    sink.prefix_index.index_compressible_mask = comp_mask;
+    script_copy_slice(sink.prefix_index.dir_path, state.path);
     sink.prefix_index.script_mode = mode;
     sink.prefix_index.script_resolved = false;
     sink.prefix_index.script_split_pos = if mode == SCRIPT_MODE_WALK {
         0
     } else {
-        rel_path.len
+        state.path.len
     };
     sink.prefix_index.script_walk_depth = 0;
     sink.prefix_index.script_entry_index = -1;
     sink.prefix_index.script_handler_id = -1;
-    sink.prefix_index.script_has_dynamic = ext_map.has_dynamic;
-    sink.prefix_index.script_ext_default_index = ext_map.default_index;
-    sink.prefix_index.script_ext_entries.clear();
-    for entry in ext_map.entries {
-        if sink.prefix_index.script_ext_entries.len < 128 {
-            sink.prefix_index.script_ext_entries.push(entry);
-        }
-    }
+    sink.prefix_index.script_has_dynamic = has_dynamic;
     sink.prefix_index.script_metadata = FileMetadata {
     };
 }
@@ -75,18 +75,16 @@ fn script_respond_405<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&, file: 
     return AttemptDisposition.Final;
 }
 
-fn script_mark_resolved<S>(
+fn script_mark_candidate<S>(
     sink: StreamStart<S>&,
     file: OwnedFile,
     split_pos: i64,
-    lookup: ExtensionLookupResult,
 ) -> AttemptDisposition {
     sink.prefix_index.script_metadata = file_metadata(file).metadata;
-    close_file(file);
+    sink.prefix_file = file;
+    sink.prefix_index.probing = false;
     sink.prefix_index.script_resolved = true;
     sink.prefix_index.script_split_pos = split_pos;
-    sink.prefix_index.script_entry_index = lookup.entry_index;
-    sink.prefix_index.script_handler_id = lookup.handler_id;
     return AttemptDisposition.Final;
 }
 
@@ -196,29 +194,7 @@ fn complete_script_direct<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&, fi
     if info.directory {
         return complete_script_direct_dir(ctx, sink, file);
     }
-    let ext_map = CompiledExtensionMap {
-        has_dynamic: sink.prefix_index.script_has_dynamic,
-        default_index: sink.prefix_index.script_ext_default_index,
-        entries: sink.prefix_index.script_ext_entries,
-    };
-    let lookup = extension_lookup_path(ext_map, sink.prefix_index.dir_path);
-    if lookup.found && lookup.kind == ExtensionHandlerKind.Dynamic {
-        return script_mark_resolved(sink, file, sink.prefix_index.dir_path.len, lookup);
-    }
-    if ctx.request.method != "GET" && ctx.request.method != "HEAD" {
-        return script_respond_405(ctx, sink, file);
-    }
-    sink.prefix_index = PrefixIndexProbe {
-    };
-    let selected = start_stream(ctx, 200, sink.state);
-    if selected != ResponseError.None {
-        close_file(file);
-        sink.state = default<S>();
-        fail_response(ctx.response, selected);
-    } else {
-        sink.defer_headers = true;
-    }
-    return AttemptDisposition.Final;
+    return script_mark_candidate(sink, file, sink.prefix_index.dir_path.len);
 }
 
 fn complete_script_walk<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&, file: OwnedFile) -> AttemptDisposition {
@@ -252,18 +228,7 @@ fn complete_script_walk<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&, file
         close_file(file);
         return script_advance_walk(ctx, sink);
     }
-    let split_pos = sink.prefix_index.script_split_pos;
-    let ext_map = CompiledExtensionMap {
-        has_dynamic: sink.prefix_index.script_has_dynamic,
-        default_index: sink.prefix_index.script_ext_default_index,
-        entries: sink.prefix_index.script_ext_entries,
-    };
-    let lookup = extension_lookup_path(ext_map, sink.prefix_index.dir_path[0..split_pos]);
-    if lookup.found && lookup.kind == ExtensionHandlerKind.Dynamic {
-        return script_mark_resolved(sink, file, split_pos, lookup);
-    }
-    reset_prefix_lookup(sink, file);
-    return AttemptDisposition.Declined;
+    return script_mark_candidate(sink, file, sink.prefix_index.script_split_pos);
 }
 
 fn complete_script_prefix_file<A, S>(ctx: Context<A, S> & , sink: StreamStart<S>&) -> AttemptDisposition {
@@ -282,21 +247,6 @@ fn complete_script_index_hit<A, S>(
     file: OwnedFile,
     cand_path: const u8[:],
 ) -> AttemptDisposition {
-    let ext_map = CompiledExtensionMap {
-        has_dynamic: sink.prefix_index.script_has_dynamic,
-        default_index: sink.prefix_index.script_ext_default_index,
-        entries: sink.prefix_index.script_ext_entries,
-    };
-    let lookup = extension_lookup_path(ext_map, cand_path);
-    if lookup.found && lookup.kind == ExtensionHandlerKind.Dynamic {
-        script_copy_slice(sink.prefix_index.dir_path, cand_path);
-        return script_mark_resolved(sink, file, cand_path.len, lookup);
-    }
-    if ctx.request.method != "GET" && ctx.request.method != "HEAD" {
-        return script_respond_405(ctx, sink, file);
-    }
-    sink.prefix_file = file;
-    sink.prefix_index.probing = false;
-    sink.prefix_index.resolved = true;
-    return AttemptDisposition.Final;
+    sink.prefix_index.resolved_index = sink.prefix_index.cursor;
+    return script_mark_candidate(sink, file, cand_path.len);
 }

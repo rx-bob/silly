@@ -166,25 +166,6 @@ fn extension_handler_add_dynamic(
     return ExtensionHandlerError.Ok;
 }
 
-fn extension_handler_set_env_span(
-    map: ExtensionHandlerMap&,
-    selector: const u8[:],
-    env_start: i64,
-    env_count: i64
-) -> ExtensionHandlerError {
-    var suffix: u8[..256] = [];
-    if !extension_normalize_selector(selector, suffix) {
-        return ExtensionHandlerError.InvalidSelector;
-    }
-    let idx = extension_find_entry(map, suffix);
-    if idx < 0 {
-        return ExtensionHandlerError.InvalidSelector;
-    }
-    map.entries[idx].env_start = env_start;
-    map.entries[idx].env_count = env_count;
-    return ExtensionHandlerError.Ok;
-}
-
 fn extension_handler_add_env(
     map: ExtensionHandlerMap&,
     selector: const u8[:],

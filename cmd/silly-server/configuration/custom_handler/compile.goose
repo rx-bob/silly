@@ -3,6 +3,7 @@ namespace standalone;
 import silly from "../../../..";
 
 import config;
+import configuration.members;
 import configuration.types;
 import yaml.reader;
 
@@ -35,12 +36,29 @@ fn sync_ext_map_on_mime_settypes(settings: Settings&) {
     }
 }
 
+fn remove_ext_scalar(raw: const u8[:], settings: Settings&) {
+    if raw.len == 0 {
+        return;
+    }
+    if raw[0] != '.' {
+        if raw.len >= 128 {
+            return;
+        }
+        var selector: u8[..128] = [];
+        selector.push('.');
+        selector.append(raw);
+        let _ = silly::extension_handler_remove(settings.ext_map, selector[..]);
+        return;
+    }
+    let _ = silly::extension_handler_remove(settings.ext_map, raw);
+}
+
 fn remove_ext_from_node(doc: YamlDocument&, node_id: i64, settings: Settings&) {
     if node_id < 0 {
         return;
     }
     if is_scalar(doc, node_id) {
-        let removed = silly::extension_handler_remove(settings.ext_map, yaml_text(doc, node_id));
+        remove_ext_scalar(yaml_text(doc, node_id), settings);
         return;
     }
     if is_sequence(doc, node_id) {
@@ -48,7 +66,7 @@ fn remove_ext_from_node(doc: YamlDocument&, node_id: i64, settings: Settings&) {
         while edge >= 0 {
             let item = doc.edges[edge].value;
             if is_scalar(doc, item) {
-                let removed = silly::extension_handler_remove(settings.ext_map, yaml_text(doc, item));
+                remove_ext_scalar(yaml_text(doc, item), settings);
             }
             edge = doc.edges[edge].next;
         }

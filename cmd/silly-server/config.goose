@@ -17,10 +17,6 @@ let HOST_BYTES_MAX = 255;
 let SERVER_NAME_BYTES_MAX = 255;
 
 root struct Config {
-    ext_maps: CompiledExtensionSpan[>..] = [],
-    ext_entries: silly::ExtensionHandlerEntry[>..] = [],
-    ext_env_rules: silly::ExtensionEnvRule[>..] = [],
-    ext_env_bytes: u8[>..] = [],
     backend_pools: BackendPoolConfig[>..] = [],
     backend_members: BackendMemberConfig[>..] = [],
     backend_bytes: u8[>..] = [],
@@ -157,6 +153,10 @@ root struct Config {
     reproxy_enabled: bool = false,
     reproxy_mark: ConfigMark = ConfigMark {
     },
+    ext_maps: CompiledExtensionSpan[>..] = [],
+    ext_entries: silly::ExtensionHandlerEntry[>..] = [],
+    ext_env_rules: silly::ExtensionEnvRule[>..] = [],
+    ext_env_bytes: u8[>..] = [],
 }
 
 struct ConfigResult {

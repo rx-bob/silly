@@ -3,8 +3,6 @@ import client from "../../../packages/client";
 import quill from "../../../vendors/quill";
 import silly from "../../..";
 
-import std;
-
 import cli.config;
 import cli.configuration.types;
 
@@ -149,7 +147,9 @@ fn check_inheritance_and_mime_composition() {
     let res = standalone::parse_config("test.yaml", yaml, cfg);
     assert(res.ok);
     assert(cfg.actions.len == 5);
-    assert(cfg.actions[0].ext_map_id == cfg.actions[4].ext_map_id || cfg.actions[0].ext_map_id >= 0);
+    assert(cfg.actions[0].ext_map_id >= 0);
+    assert(cfg.actions[4].ext_map_id >= 0);
+    assert(cfg.actions[0].ext_map_id != cfg.actions[4].ext_map_id);
 
     let m_p1 = compiled_ext_map(cfg, 0);
     let r_a = silly::extension_lookup_path(m_p1, "x.a");
@@ -160,7 +160,9 @@ fn check_inheritance_and_mime_composition() {
     assert(m_p1.entries[r_b.entry_index].media == "text/host");
 
     let m_p2 = compiled_ext_map(cfg, 1);
-    assert(!silly::extension_lookup_path(m_p2, "x.b").found || silly::extension_lookup_path(m_p2, "x.b").is_default);
+    let r_p2_b = silly::extension_lookup_path(m_p2, "x.b");
+    assert(r_p2_b.found);
+    assert(r_p2_b.is_default);
 
     let m_p3 = compiled_ext_map(cfg, 2);
     let r_p3_a = silly::extension_lookup_path(m_p3, "x.a");
@@ -236,6 +238,35 @@ fn check_mime_addtypes_clears_inherited_and_env_compile() {
     assert(cfg.ext_env_bytes.len > 0);
 }
 
+fn check_dotless_mime_clears_inherited_custom_handler() {
+    let yaml = str(
+        "listen: 8080\n",
+        "file.custom-handler:\n",
+        "  extension: [.txt, .log]\n",
+        "  silly.file: text/global\n",
+        "hosts:\n",
+        "  localhost:\n",
+        "    paths:\n",
+        "      /add:\n",
+        "        file.dir: p1\n",
+        "        file.mime.addtypes:\n",
+        "          text/static: txt\n",
+        "      /rem:\n",
+        "        file.dir: p2\n",
+        "        file.mime.removetypes: [txt]\n",
+    );
+    var cfg = standalone::Config {
+    };
+    let res = standalone::parse_config("test.yaml", yaml, cfg);
+    assert(res.ok);
+    let m_add = compiled_ext_map(cfg, 0);
+    assert(!silly::extension_lookup_path(m_add, "x.txt").found);
+    assert(silly::extension_lookup_path(m_add, "x.log").found);
+    let m_rem = compiled_ext_map(cfg, 1);
+    assert(!silly::extension_lookup_path(m_rem, "x.txt").found);
+    assert(silly::extension_lookup_path(m_rem, "x.log").found);
+}
+
 fn check_budget_exhaustion() {
     var yaml = str("listen: 8080\nhosts:\n  localhost:\n    paths:\n");
     for i in 130 {
@@ -254,12 +285,13 @@ fn check_budget_exhaustion() {
     assert(cfg.ext_entries.len == 0);
 }
 
-fn::main() {
+fn main() {
     check_valid_forms();
     check_rejected_directives();
     check_malformed_blocks();
     check_inheritance_and_mime_composition();
     check_dedup_and_failed_cleanup();
     check_mime_addtypes_clears_inherited_and_env_compile();
+    check_dotless_mime_clears_inherited_custom_handler();
     check_budget_exhaustion();
 }

@@ -17,46 +17,34 @@ implement ExtensionPrecedence
     if scope == 0
       if selector == 1
         self.with(g_php: kind)
+      elsif selector == 2
+        self.with(g_note: kind)
       else
-        if selector == 2
-          self.with(g_note: kind)
-        else
-          self.with(g_def: kind)
-        end
+        self.with(g_def: kind)
+      end
+    elsif scope == 1
+      if selector == 1
+        self.with(h_php: kind)
+      elsif selector == 2
+        self.with(h_note: kind)
+      else
+        self.with(h_def: kind)
+      end
+    elsif scope == 2
+      if selector == 1
+        self.with(p_php: kind, last_has_dynamic: (kind == 2 or (kind == 0 and (self.h_php == 2 or (self.h_php == 0 and self.g_php == 2)))) or (self.p_note == 2 or (self.p_note == 0 and (self.h_note == 2 or (self.h_note == 0 and self.g_note == 2)))) or (self.p_def == 2 or (self.p_def == 0 and (self.h_def == 2 or (self.h_def == 0 and self.g_def == 2)))))
+      elsif selector == 2
+        self.with(p_note: kind, last_has_dynamic: (self.p_php == 2 or (self.p_php == 0 and (self.h_php == 2 or (self.h_php == 0 and self.g_php == 2)))) or (kind == 2 or (kind == 0 and (self.h_note == 2 or (self.h_note == 0 and self.g_note == 2)))) or (self.p_def == 2 or (self.p_def == 0 and (self.h_def == 2 or (self.h_def == 0 and self.g_def == 2)))))
+      else
+        self.with(p_def: kind, last_has_dynamic: (self.p_php == 2 or (self.p_php == 0 and (self.h_php == 2 or (self.h_php == 0 and self.g_php == 2)))) or (self.p_note == 2 or (self.p_note == 0 and (self.h_note == 2 or (self.h_note == 0 and self.g_note == 2)))) or (kind == 2 or (kind == 0 and (self.h_def == 2 or (self.h_def == 0 and self.g_def == 2)))))
       end
     else
-      if scope == 1
-        if selector == 1
-          self.with(h_php: kind)
-        else
-          if selector == 2
-            self.with(h_note: kind)
-          else
-            self.with(h_def: kind)
-          end
-        end
+      if selector == 1
+        self.with(s_php: kind)
+      elsif selector == 2
+        self.with(s_note: kind)
       else
-        if scope == 2
-          if selector == 1
-            self.with(p_php: kind, last_has_dynamic: (kind == 2 or (kind == 0 and (self.h_php == 2 or (self.h_php == 0 and self.g_php == 2)))) or (self.p_note == 2 or (self.p_note == 0 and (self.h_note == 2 or (self.h_note == 0 and self.g_note == 2)))) or (self.p_def == 2 or (self.p_def == 0 and (self.h_def == 2 or (self.h_def == 0 and self.g_def == 2)))))
-          else
-            if selector == 2
-              self.with(p_note: kind)
-            else
-              self.with(p_def: kind)
-            end
-          end
-        else
-          if selector == 1
-            self.with(s_php: kind)
-          else
-            if selector == 2
-              self.with(s_note: kind)
-            else
-              self.with(s_def: kind)
-            end
-          end
-        end
+        self.with(s_def: kind)
       end
     end
   end
@@ -69,27 +57,23 @@ implement ExtensionPrecedence
       else
         self.with(g_note: 1)
       end
-    else
-      if scope == 1
-        if selector == 1
-          self.with(h_php: 1)
-        else
-          self.with(h_note: 1)
-        end
+    elsif scope == 1
+      if selector == 1
+        self.with(h_php: 1)
       else
-        if scope == 2
-          if selector == 1
-            self.with(p_php: 1)
-          else
-            self.with(p_note: 1)
-          end
-        else
-          if selector == 1
-            self.with(s_php: 1)
-          else
-            self.with(s_note: 1)
-          end
-        end
+        self.with(h_note: 1)
+      end
+    elsif scope == 2
+      if selector == 1
+        self.with(p_php: 1)
+      else
+        self.with(p_note: 1)
+      end
+    else
+      if selector == 1
+        self.with(s_php: 1)
+      else
+        self.with(s_note: 1)
       end
     end
   end
@@ -125,58 +109,38 @@ implement ExtensionPrecedence
     if selector == 1
       if self.p_php != 0
         self.with(last_kind: self.p_php)
+      elsif self.h_php != 0
+        self.with(last_kind: self.h_php)
+      elsif self.g_php != 0
+        self.with(last_kind: self.g_php)
+      elsif self.p_def != 0
+        self.with(last_kind: self.p_def)
+      elsif self.h_def != 0
+        self.with(last_kind: self.h_def)
       else
-        if self.h_php != 0
-          self.with(last_kind: self.h_php)
-        else
-          if self.g_php != 0
-            self.with(last_kind: self.g_php)
-          else
-            if self.p_def != 0
-              self.with(last_kind: self.p_def)
-            else
-              if self.h_def != 0
-                self.with(last_kind: self.h_def)
-              else
-                self.with(last_kind: self.g_def)
-              end
-            end
-          end
-        end
+        self.with(last_kind: self.g_def)
+      end
+    elsif selector == 2
+      if self.p_note != 0
+        self.with(last_kind: self.p_note)
+      elsif self.h_note != 0
+        self.with(last_kind: self.h_note)
+      elsif self.g_note != 0
+        self.with(last_kind: self.g_note)
+      elsif self.p_def != 0
+        self.with(last_kind: self.p_def)
+      elsif self.h_def != 0
+        self.with(last_kind: self.h_def)
+      else
+        self.with(last_kind: self.g_def)
       end
     else
-      if selector == 2
-        if self.p_note != 0
-          self.with(last_kind: self.p_note)
-        else
-          if self.h_note != 0
-            self.with(last_kind: self.h_note)
-          else
-            if self.g_note != 0
-              self.with(last_kind: self.g_note)
-            else
-              if self.p_def != 0
-                self.with(last_kind: self.p_def)
-              else
-                if self.h_def != 0
-                  self.with(last_kind: self.h_def)
-                else
-                  self.with(last_kind: self.g_def)
-                end
-              end
-            end
-          end
-        end
+      if self.p_def != 0
+        self.with(last_kind: self.p_def)
+      elsif self.h_def != 0
+        self.with(last_kind: self.h_def)
       else
-        if self.p_def != 0
-          self.with(last_kind: self.p_def)
-        else
-          if self.h_def != 0
-            self.with(last_kind: self.h_def)
-          else
-            self.with(last_kind: self.g_def)
-          end
-        end
+        self.with(last_kind: self.g_def)
       end
     end
   end
@@ -186,7 +150,42 @@ proof :bounded_fields do
   init do || qed end
   step do |s, act, ih|
     case act
-    when ExtensionPrecedenceAction.set_rule(scope, selector, kind) then qed
+    when ExtensionPrecedenceAction.set_rule(scope, selector, kind) then
+      lean do
+        dsimp only [ExtensionPrecedence.step, ExtensionPrecedence.set_rule]
+        by_cases hg : ((decide (scope ≤ 3) = true ∧ selector ≠ 0) ∧ decide (selector ≤ 3) = true) ∧ decide (kind ≤ 2) = true
+        · rw [if_pos hg]
+          by_cases h0 : scope = 0
+          · rw [if_pos h0]
+            by_cases s1 : selector = 1
+            · rw [if_pos s1]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+            · rw [if_neg s1]; by_cases s2 : selector = 2
+              · rw [if_pos s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+              · rw [if_neg s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+          · rw [if_neg h0]
+            by_cases h1 : scope = 1
+            · rw [if_pos h1]
+              by_cases s1 : selector = 1
+              · rw [if_pos s1]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+              · rw [if_neg s1]; by_cases s2 : selector = 2
+                · rw [if_pos s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+                · rw [if_neg s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+            · rw [if_neg h1]
+              by_cases h2 : scope = 2
+              · rw [if_pos h2]
+                by_cases s1 : selector = 1
+                · rw [if_pos s1]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+                · rw [if_neg s1]; by_cases s2 : selector = 2
+                  · rw [if_pos s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+                  · rw [if_neg s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+              · rw [if_neg h2]
+                by_cases s1 : selector = 1
+                · rw [if_pos s1]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+                · rw [if_neg s1]; by_cases s2 : selector = 2
+                  · rw [if_pos s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+                  · rw [if_neg s2]; simp only [stepResultSuccessor, ih, not_false_eq_true, ↓reduceIte]
+        · rw [if_neg hg]; rfl
+      end
     when ExtensionPrecedenceAction.mime_clear(scope, selector) then qed
     when ExtensionPrecedenceAction.set_path_env(val) then qed
     when ExtensionPrecedenceAction.set_ext_env(val) then qed

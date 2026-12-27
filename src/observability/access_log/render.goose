@@ -102,6 +102,10 @@ fn access_env_var_value(env: const AccessEnvVars&, name: const u8[:]) -> FieldVa
         let entry = env.entries[idx];
         let entry_name = env.storage[entry.name_start..entry.name_start + entry.name_bytes];
         if bytes_eq(entry_name, name) {
+            if entry.val_bytes < 0 {
+                return FieldValue {
+                };
+            }
             return access_present(env.storage[entry.val_start..entry.val_start + entry.val_bytes]);
         }
         idx -= 1;

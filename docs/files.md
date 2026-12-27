@@ -305,4 +305,4 @@ extension-level `setenv` / `unsetenv` rules.
   `.gz` sidecars for dynamic scripts.
 
 Future FastCGI transport and managed FastCGI process spawning will attach at the
-`SiteDynamicStub` / `try_static_mount_dispatch` seam.
+`standalone::SiteDynamicStub` / `try_static_mount_dispatch` seam.

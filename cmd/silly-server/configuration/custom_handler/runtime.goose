@@ -2,7 +2,10 @@ namespace standalone;
 
 import silly from "../../../..";
 
+import config;
 import configuration.types;
+import prepare;
+import site;
 
 fn bind_site_app_maps(prepared: PreparedSite&) {
     prepared.app.mime_maps = prepared.mime_maps[..];
@@ -59,6 +62,8 @@ fn apply_site_extension_media(
             state.transfer.mime_priority = attrs.priority;
             return;
         }
+        apply_site_mime_media(app.mime_maps, app.mime_entries, state);
+        return;
     }
     apply_site_media(extensions, app.mime_maps, app.mime_entries, state);
 }
@@ -79,7 +84,7 @@ fn apply_site_extension_log_env<A>(
         let rule = ext_map.env_rules[res.env_start + i];
         let name = ext_map.env_bytes[rule.name_off..rule.name_off + rule.name_len];
         if rule.unset {
-            silly::set_log_env(ctx, name, "");
+            silly::unset_log_env(ctx, name);
         } else {
             let val = ext_map.env_bytes[rule.val_off..rule.val_off + rule.val_len];
             silly::set_log_env(ctx, name, val);

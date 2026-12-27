@@ -4,6 +4,7 @@
 import os
 import re
 import subprocess
+import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.."))
 BASE_COMMIT = "090fb01e840bf493fbad073e5f77e65a72552852"
@@ -22,7 +23,26 @@ def check_no_native_changes():
         raise AssertionError(f"native C/.h/.build changes forbidden:\n{out}")
 
 
+def dump_c_struct_size(rel_path, struct_name):
+    res = subprocess.run(
+        ["clang", "-Xclang", "-fdump-record-layouts-complete", "-fsyntax-only", rel_path],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for section in res.stdout.split("*** Dumping AST Record Layout"):
+        if re.search(rf"^\s*0 \| struct {re.escape(struct_name)}\s*$", section, re.M):
+            m = re.search(r"\[sizeof=(\d+), align=\d+\]", section)
+            if m:
+                return int(m.group(1))
+    raise AssertionError(f"struct {struct_name} not found in {rel_path}")
+
+
 def check_c_sizeof():
+    client_size = dump_c_struct_size("packages/client/native/client.c", "client_slot")
+    if client_size != 140304:
+        raise AssertionError(f"client_slot sizeof mismatch: got {client_size}, expected 140304")
     code = """
 #include <stdio.h>
 #include "native/files.c"
@@ -33,13 +53,18 @@ int main(void) {
     return 0;
 }
 """
-    cc = subprocess.run(
-        ["cc", "-x", "c", "-", "-I", ROOT, "-Inative", "-Wno-unused-function", "-lz", "-o", "/tmp/custom_handler_sizeof_check"],
-        input=code, text=True, capture_output=True, cwd=ROOT,
-    )
-    if cc.returncode != 0:
-        raise AssertionError(f"C sizeof compile failed:\n{cc.stderr}")
-    out = subprocess.check_output(["/tmp/custom_handler_sizeof_check"], text=True).strip()
+    with tempfile.TemporaryDirectory() as td:
+        bin_path = os.path.join(td, "sizeof_check")
+        cc = subprocess.run(
+            ["cc", "-x", "c", "-", "-I", ROOT, "-Inative", "-Wno-unused-function", "-lz", "-o", bin_path],
+            input=code,
+            text=True,
+            capture_output=True,
+            cwd=ROOT,
+        )
+        if cc.returncode != 0:
+            raise AssertionError(f"C sizeof compile failed:\n{cc.stderr}")
+        out = subprocess.check_output([bin_path], text=True).strip()
     expected = "files_slot=41120 compress_slot=144"
     if out != expected:
         raise AssertionError(f"C sizeof mismatch: got {out}, expected {expected}")
@@ -122,12 +147,10 @@ def check_protected_structs():
 
 def check_caps_and_etiquette():
     changed = run(["git", "diff", "--name-only", BASE_COMMIT, "--", "*.goose"]).splitlines()
-    dirs = set()
     for rel in changed:
         full = os.path.join(ROOT, rel)
         if not os.path.exists(full):
             continue
-        dirs.add(os.path.dirname(full))
         with open(full) as f:
             lines = f.read().splitlines()
         if len(lines) > 500:

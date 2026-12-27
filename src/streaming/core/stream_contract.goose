@@ -2,7 +2,6 @@ namespace silly;
 
 import src.files.core.file_metadata;
 import src.files.core.file_types;
-import src.files.custom_handler.extension_types;
 import src.files.index.index_types;
 import src.streaming.metadata.stream_metadata_types;
 
@@ -94,8 +93,6 @@ struct PrefixIndexProbe {
     script_entry_index: i64 = -1,
     script_handler_id: i64 = -1,
     script_has_dynamic: bool = false,
-    script_ext_default_index: i64 = -1,
-    script_ext_entries: ExtensionHandlerEntry[..128] = [],
     script_metadata: FileMetadata = FileMetadata {
     },
 }

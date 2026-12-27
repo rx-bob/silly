@@ -384,7 +384,7 @@ fn complete_prefix_file<A, S>(ctx: Context<A, S> & ) -> AttemptDisposition {
     if sink.prefix_index.probing {
         return complete_prefix_index_probe(ctx, sink);
     }
-    if sink.prefix_index.script_mode != 0 {
+    if sink.prefix_index.script_mode != SCRIPT_MODE_NONE {
         return complete_script_prefix_file(ctx, sink);
     }
     var file = sink.prefix_file;

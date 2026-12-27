@@ -309,15 +309,7 @@ struct CompiledExtensionSpan {
     default_index: i64 = -1,
 }
 
-root struct CompiledExtensionData {
-    ext_maps: CompiledExtensionSpan[>..] = [],
-    ext_entries: silly::ExtensionHandlerEntry[>..] = [],
-    ext_env_rules: silly::ExtensionEnvRule[>..] = [],
-    ext_env_bytes: u8[>..] = [],
-}
-
 struct ActionConfig {
-    ext_map_id: i64 = -1,
     pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
     },
@@ -358,6 +350,7 @@ struct ActionConfig {
     redirect_url_bytes: i64 = 0,
     redirect_status: i32 = 302,
     redirect_internal: bool = false,
+    ext_map_id: i64 = -1,
 }
 
 root struct Settings {
@@ -393,12 +386,12 @@ root struct Settings {
     index_list: silly::IndexList = silly::IndexList {
     },
     extensions: silly::StaticExtension[>..] = [],
-    ext_customized: bool = false,
-    ext_map: silly::ExtensionHandlerMap = silly::extension_handler_map_empty(),
     send_compressed: bool = true,
     compression: silly::CompressionOptions = silly::CompressionOptions {
     },
     send_compressed_policy: silly::SidecarPolicy = silly::SidecarPolicy.On,
     expiry: silly::ExpiryPolicy = silly::ExpiryPolicy {
     },
+    ext_customized: bool = false,
+    ext_map: silly::ExtensionHandlerMap = silly::extension_handler_map_empty(),
 }

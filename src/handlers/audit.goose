@@ -100,3 +100,33 @@ fn set_log_env<A, S>(ctx: Context<A, S> & , name: u8[:], value: u8[:]) {
     env.count += 1;
     env.used_bytes = val_start + value.len;
 }
+
+fn unset_log_env<A, S>(ctx: Context<A, S> & , name: u8[:]) {
+    if (ctx.response.access_telemetry_mask & ACCESS_CAP_ENV_VARS) == 0 {
+        return;
+    }
+    let offer = ctx.informational_output;
+    guard offer else {
+        return;
+    }
+    let env = offer.access_env;
+    guard env else {
+        return;
+    }
+    if name.len == 0 || env.count >= ACCESS_ENV_CAP
+        || env.used_bytes + name.len > ACCESS_ENV_STORAGE_CAP {
+            return;
+    }
+    let name_start = env.used_bytes;
+    for i in name.len {
+        env.storage[name_start + i] = name[i];
+    }
+    env.entries[env.count] = AccessEnvEntry {
+        name_start: name_start,
+        name_bytes: name.len,
+        val_start: name_start + name.len,
+        val_bytes: -1,
+    };
+    env.count += 1;
+    env.used_bytes = name_start + name.len;
+}

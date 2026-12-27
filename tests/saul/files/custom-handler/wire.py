@@ -38,7 +38,7 @@ def wait_port(port: int, timeout: float = 5.0) -> None:
 def build_server(work: Path) -> Path:
     binary = work / "silly-server"
     env = os.environ.copy()
-    env.setdefault("GOOSE_HOME", "/tmp/silly-rank60-goose")
+    env.setdefault("GOOSE_HOME", str(work / "goose"))
     subprocess.run(
         ["goose", "build", "-O2", str(ROOT / "cmd/silly-server/main.goose"), "--offline", "-o", str(binary)],
         cwd=ROOT,
@@ -90,7 +90,10 @@ def req_h2(
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     lines = res.stdout.rsplit("\n", 1)
     status = int(lines[-1])
-    resp_body = lines[0] if len(lines) > 1 else ""
+    if len(lines) > 1:
+        resp_body = lines[0]
+    else:
+        resp_body = ""
     return status, resp_body
 
 
@@ -109,15 +112,25 @@ def check_list_directives(binary: Path) -> None:
 
 def check_invalid_configs(binary: Path, work: Path) -> None:
     base = "listen:\n  host: 127.0.0.1\n  port: 0\nhosts:\n  app.local:\n    paths:\n      /:\n"
+    ch = "        file.custom-handler:\n"
     invalid_cases = [
-        ("fastcgi-connect", base + "        file.custom-handler:\n          extension: .php\n          fastcgi.connect: 127.0.0.1:9000\n"),
-        ("fastcgi-spawn", base + "        file.custom-handler:\n          extension: .php\n          fastcgi.spawn: php-fpm\n"),
-        ("proxy-reverse-url", base + "        file.custom-handler:\n          extension: .php\n          proxy.reverse.url: http://127.0.0.1:9000\n"),
-        ("header-set", base + "        file.custom-handler:\n          extension: .php\n          header.set: 'X-Test: 1'\n"),
-        ("file-mime-addtypes", base + "        file.custom-handler:\n          extension: .php\n          file.mime.addtypes: {text/plain: txt}\n          silly.file: text/plain\n"),
-        ("bad-ext", base + "        file.custom-handler:\n          extension: no_dot\n          silly.file: text/plain\n"),
-        ("dup-ext", base + "        file.custom-handler:\n          extension: [.txt, .TXT]\n          silly.file: text/plain\n"),
-        ("missing-handler", base + "        file.custom-handler:\n          extension: .txt\n"),
+        ("fastcgi-connect", base + ch + "          extension: .php\n          fastcgi.connect: 127.0.0.1:9000\n"),
+        ("fastcgi-spawn", base + ch + "          extension: .php\n          fastcgi.spawn: php-fpm\n"),
+        (
+            "proxy-reverse-url",
+            base + ch + "          extension: .php\n          proxy.reverse.url: http://127.0.0.1:9000\n",
+        ),
+        ("header-set", base + ch + "          extension: .php\n          header.set: 'X-Test: 1'\n"),
+        (
+            "file-mime-addtypes",
+            base
+            + ch
+            + "          extension: .php\n"
+            + "          file.mime.addtypes: {text/plain: txt}\n          silly.file: text/plain\n",
+        ),
+        ("bad-ext", base + ch + "          extension: no_dot\n          silly.file: text/plain\n"),
+        ("dup-ext", base + ch + "          extension: [.txt, .TXT]\n          silly.file: text/plain\n"),
+        ("missing-handler", base + ch + "          extension: .txt\n"),
     ]
     for name, content in invalid_cases:
         cfg = work / f"invalid-{name}.yaml"
@@ -131,17 +144,7 @@ def check_invalid_configs(binary: Path, work: Path) -> None:
     print("--mode=test validation rejections PASSED")
 
 
-def check_silly_server_live(binary: Path, work: Path) -> None:
-    docroot = work / "www-server"
-    (docroot / "sub").mkdir(parents=True)
-    (docroot / "a.txt").write_text("alpha\n")
-    (docroot / "b.log").write_text("bravo\n")
-    (docroot / "c.unk").write_text("charlie\n")
-    (docroot / "sub" / "a.txt").write_text("sub-alpha\n")
-
-    log_file = work / "access.log"
-    port = free_port()
-    cfg = work / "live.yaml"
+def write_live_server_config(cfg: Path, port: int, docroot: Path, log_file: Path) -> None:
     cfg.write_text(
         f"""listen:
   host: 127.0.0.1
@@ -181,13 +184,29 @@ hosts:
 """
     )
 
+
+def check_silly_server_live(binary: Path, work: Path) -> None:
+    docroot = work / "www-server"
+    (docroot / "sub").mkdir(parents=True)
+    (docroot / "a.txt").write_text("alpha\n")
+    (docroot / "b.log").write_text("bravo\n")
+    (docroot / "c.unk").write_text("charlie\n")
+    (docroot / "sub" / "a.txt").write_text("sub-alpha\n")
+
+    log_file = work / "access.log"
+    port = free_port()
+    cfg = work / "live.yaml"
+    write_live_server_config(cfg, port, docroot, log_file)
+
     proc = subprocess.Popen([str(binary), "-c", str(cfg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         try:
             wait_port(port)
         except RuntimeError:
             out, err = proc.communicate(timeout=2)
-            raise RuntimeError(f"silly-server failed to start (rc={proc.returncode}):\nstdout={out.decode()}\nstderr={err.decode()}")
+            raise RuntimeError(
+                f"silly-server failed to start (rc={proc.returncode}):\nstdout={out.decode()}\nstderr={err.decode()}"
+            )
         st, hdrs, body = req_h1(port, "GET", "/a.txt")
         assert st == 200 and body == b"alpha\n"
         assert hdrs.get("content-type", "").startswith("text/global-txt"), hdrs
@@ -205,7 +224,10 @@ hosts:
         assert hdrs.get("content-type", "").startswith("text/path-fallback"), hdrs
 
         time.sleep(0.15)
-        log_text = log_file.read_text() if log_file.exists() else ""
+        if log_file.exists():
+            log_text = log_file.read_text()
+        else:
+            log_text = ""
         assert "200 /a.txt from_global" in log_text, f"expected '200 /a.txt from_global' in access log: {log_text}"
         assert "200 /b.log from_host_log" in log_text, f"expected '200 /b.log from_host_log' in access log: {log_text}"
     finally:
@@ -214,72 +236,156 @@ hosts:
     print("silly-server live multi-handler YAML PASSED")
 
 
+GOOSE_FIXTURE_HEADER = """import quill from "./vendors/quill";
+import silly from ".";
+
+enum RouteAct {
+    Mount,
+    NotFound,
+}
+
+struct FixtureApp {
+    executor: silly::FileExecutor = silly::FileExecutor {
+    },
+    root: silly::FileRoot = silly::FileRoot {
+    },
+    ext_map: silly::CompiledExtensionMap = silly::EMPTY_COMPILED_EXTENSION_MAP,
+    index_list: silly::CompiledIndexList = silly::EMPTY_COMPILED_INDEX_LIST,
+}
+
+struct DynamicHandler {
+}
+
+fn call(
+    h: DynamicHandler,
+    ctx: silly::Context<FixtureApp, silly::StaticTransfer> & ,
+    script: const silly::ScriptResolution&,
+) {
+    let gw = silly::env(ctx, "GATEWAY_ENV");
+    let shared = silly::env(ctx, "SHARED");
+    let req_only = silly::env(ctx, "REQ_ONLY");
+    var body: u8[>..] = [];
+    body.append("SCRIPT=");
+    body.append(script.script_name);
+    body.append(";PATH_INFO=");
+    body.append(script.path_info);
+    body.append(";METHOD=");
+    body.append(ctx.request.method);
+    body.append(";GATEWAY_ENV=");
+    body.append(gw.value);
+    body.append(";SHARED=");
+    body.append(shared.value);
+    body.append(";REQ_ONLY=");
+    body.append(req_only.value);
+    if ctx.request.method == "POST" {
+        body.append(";BODY=");
+        match ctx.request.body_state {
+            Buffered buf => {
+                body.append(buf.bytes);
+            },
+            _ => {
+            },
+        }
+    }
+    silly::respond_text(ctx, 200, body);
+}
+
+fn handle_action(ctx: silly::Context<FixtureApp, silly::StaticTransfer> & , action: RouteAct) {
+    match action {
+        Mount => {
+            let mount = silly::FileMount {
+                executor: ctx.app.executor,
+                root: ctx.app.root,
+                index_files: ctx.app.index_list,
+            };
+            silly::try_static_mount_with_handlers<FixtureApp, DynamicHandler>(ctx, mount, ctx.app.ext_map);
+        },
+        NotFound => {
+            silly::respond_text(ctx, 404, "not found");
+        },
+    }
+}
+
+fn lifecycle(app: FixtureApp&, event: silly::Lifecycle<RouteAct>) -> silly::HookResult {
+    return default<silly::HookResult>();
+}
+
+fn declare_routes(router: silly::Router<RouteAct>&, app: FixtureApp&) {
+    router.setenv("SHARED", "from_req");
+    router.setenv("REQ_ONLY", "yes");
+    router.host("app.local") {
+        h =>
+            h.alias("app.local");
+        h.prefix("/", [RouteAct.Mount, RouteAct.NotFound]);
+    };
+}
+"""
+
+GOOSE_FIXTURE_MAIN = """
+fn main() {{
+    let executor = silly::start_file_executor();
+    assert(executor.ok);
+    let root = silly::open_file_root("{docroot}");
+    assert(root.ok);
+    var emap = silly::extension_handler_map_empty();
+    assert(silly::extension_handler_add_dynamic(emap, ".php", 10) == silly::ExtensionHandlerError.Ok);
+    assert(silly::extension_handler_add_env(emap, ".php", false, "GATEWAY_ENV", "from_ext")
+        == silly::ExtensionHandlerError.Ok);
+    assert(silly::extension_handler_add_env(emap, ".php", false, "SHARED", "ext_wins")
+        == silly::ExtensionHandlerError.Ok);
+    assert(silly::extension_handler_add_static(emap, ".txt", "text/plain") == silly::ExtensionHandlerError.Ok);
+    let idx_entries: silly::IndexEntry[2] = [
+        silly::IndexEntry {{
+            name: "index.php",
+        }},
+        silly::IndexEntry {{
+            name: "index.html",
+        }},
+    ];
+    var app = FixtureApp {{
+        executor: executor.executor,
+        root: root.root,
+        ext_map: silly::extension_handler_map_compile(emap),
+        index_list: silly::CompiledIndexList {{
+            entries: idx_entries,
+        }},
+    }};
+    let opts = silly::ServerOptions {{
+        address: "127.0.0.1",
+        port: {port},
+        protocols: silly::ListenerProtocols.Http1AndHttp2 {{
+        }},
+        connections_max: 16,
+        accepts_per_turn: 8,
+        poll_timeout_ms: 10,
+        ..
+    }};
+    let _ = silly::serve<RouteAct, FixtureApp, silly::StaticTransfer>(
+        opts,
+        app,
+        declare_routes,
+        handle_action,
+        silly::static_file_step,
+        lifecycle,
+    );
+}}
+"""
+
+
+def goose_fixture_source(port: int, docroot: Path) -> str:
+    return GOOSE_FIXTURE_HEADER + GOOSE_FIXTURE_MAIN.format(port=port, docroot=docroot)
+
+
 def build_goose_h1_h2_fixture(work: Path, port: int, docroot: Path) -> Path:
     fixture_src = work / "h1_h2_fixture.goose"
     fixture_bin = work / "h1_h2_fixture"
-    fixture_src.write_text(
-        f"""import quill from "./vendors/quill";
-import silly from ".";
-
-fn handle<A, S>(ctx: silly::Context<A, S>&) {{
-    let entries: const silly::ExtensionHandlerEntry[1] = [
-        silly::ExtensionHandlerEntry {{
-            suffix: ".php",
-            kind: silly::ExtensionHandlerKind.Dynamic,
-            media: "",
-            handler_id: 1,
-            env_start: 0,
-            env_count: 0,
-        }},
-    ];
-    let compiled = silly::CompiledExtensionMap {{
-        entries: entries,
-        has_dynamic: true,
-        default_index: -1,
-    }};
-    let root_res = silly::open_file_root("{docroot}");
-    let mount = silly::FileMount {{
-        root: root_res.root,
-    }};
-    let res = silly::try_static_mount_dispatch<A, S, silly::NoState, silly::ScriptIdentityWrap>(
-        ctx,
-        mount,
-        compiled,
-    );
-    if res.handled {{
-        return;
-    }}
-    if res.is_dynamic {{
-        var body: u8[>..] = "SCRIPT=";
-        body = str(body, res.script_name, ";PATH_INFO=", res.path_info, ";METHOD=", ctx.method());
-        body = str(body, ";GATEWAY_ENV=from_ext;SHARED=ext_wins;REQ_ONLY=yes");
-        if ctx.method() == "POST" {{
-            body = str(body, ";BODY=", ctx.body());
-        }}
-        ctx.status(200).text(body);
-        return;
-    }}
-    ctx.status(404).text("not found");
-}}
-
-fn main() {{
-    var opts = silly::ServerOptions {{
-        port: {port},
-    }};
-    let _ = silly::serve_buffered_with_errors(opts, handle, silly::default_response_error);
-}}
-"""
-    )
-    # Build inside a copy or with relative imports? Better: place fixture in tests/saul/files/custom-handler?
-    # No, let's place it in work/ and use absolute or symlinked src!
-    # Actually, symlink src, packages, native, vendors, silly.goose, silly.build into work/
+    fixture_src.write_text(goose_fixture_source(port, docroot))
     for name in ["src", "packages", "native", "vendors", "silly.goose", "silly.build"]:
         link = work / name
         if not link.exists():
             os.symlink(ROOT / name, link)
-    fixture_src.write_text(fixture_src.read_text().replace('"../../src/', '"src/'))
     env = os.environ.copy()
-    env.setdefault("GOOSE_HOME", "/tmp/silly-rank60-goose")
+    env.setdefault("GOOSE_HOME", str(work / "goose"))
     subprocess.run(
         ["goose", "build", "-O2", str(fixture_src), "--offline", "-o", str(fixture_bin)],
         cwd=work,
@@ -287,6 +393,66 @@ fn main() {{
         check=True,
     )
     return fixture_bin
+
+
+def run_goose_fixture_h1_checks(port: int) -> None:
+    st, _, b = req_h1(port, "GET", "/app.php")
+    assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=;" in b, (st, b)
+    assert b"GATEWAY_ENV=from_ext" in b and b"SHARED=ext_wins" in b and b"REQ_ONLY=yes" in b, b
+
+    st, _, b = req_h1(port, "GET", "/app.php/")
+    assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/;" in b, (st, b)
+
+    st, _, b = req_h1(port, "GET", "/app.php/users/42")
+    assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/users/42;" in b, (st, b)
+
+    st, _, b = req_h1(port, "GET", "/app.php//a//b")
+    assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=//a//b;" in b, (st, b)
+
+    st, _, b = req_h1(port, "GET", "/app.php/hello%20world")
+    assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/hello world;" in b, (st, b)
+
+    st, _, b = req_h1(port, "GET", "/sub/../app.php/x")
+    assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/x;" in b, (st, b)
+
+    st, _, _ = req_h1(port, "GET", "/dir.php/")
+    assert st == 404, st
+
+    st, _, b = req_h1(port, "GET", "/")
+    assert st == 200 and b"SCRIPT=/index.php;PATH_INFO=;" in b, (st, b)
+
+    st, hdrs, _ = req_h1(port, "GET", "/sub")
+    assert st == 301 and hdrs.get("location", "").endswith("/sub/"), (st, hdrs)
+
+    st, _, _ = req_h1(port, "GET", "/link.php")
+    assert st == 403, st
+
+    for bad in ["/app.php%2Ffoo", "/app.php%00bar", "//app.php"]:
+        st, _, _ = req_h1(port, "GET", bad)
+        assert st == 400, (bad, st)
+
+    st, _, b = req_h1(port, "GET", "/app.php.gz")
+    assert st == 200 and b == b"gz-sidecar", (st, b)
+
+    st, _, _ = req_h1(port, "HEAD", "/app.php")
+    assert st == 200, st
+
+    st, _, b = req_h1(port, "POST", "/app.php/submit", body=b"payload=1")
+    assert st == 200 and b"METHOD=POST" in b and b"BODY=payload=1" in b, (st, b)
+
+    st, _, _ = req_h1(port, "POST", "/static.txt", body=b"x")
+    assert st == 405, st
+
+
+def run_goose_fixture_h2_checks(port: int) -> None:
+    st2, b2 = req_h2(port, "GET", "/app.php/h2/path")
+    assert st2 == 200 and "SCRIPT=/app.php;PATH_INFO=/h2/path;" in b2, (st2, b2)
+
+    st2, b2 = req_h2(port, "POST", "/app.php/h2post", body="h2body=ok")
+    assert st2 == 200 and "METHOD=POST" in b2 and "BODY=h2body=ok" in b2, (st2, b2)
+
+    st2, _ = req_h2(port, "POST", "/static.txt", body="x")
+    assert st2 == 405, st2
 
 
 def check_goose_h1_h2_fixture(work: Path) -> None:
@@ -309,64 +475,8 @@ def check_goose_h1_h2_fixture(work: Path) -> None:
     )
     try:
         wait_port(port)
-
-        # H1 checks
-        st, _, b = req_h1(port, "GET", "/app.php")
-        assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=;" in b, (st, b)
-        assert b"GATEWAY_ENV=from_ext" in b and b"SHARED=ext_wins" in b and b"REQ_ONLY=yes" in b, b
-
-        st, _, b = req_h1(port, "GET", "/app.php/")
-        assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/;" in b, (st, b)
-
-        st, _, b = req_h1(port, "GET", "/app.php/users/42")
-        assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/users/42;" in b, (st, b)
-
-        st, _, b = req_h1(port, "GET", "/app.php//a//b")
-        assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=//a//b;" in b, (st, b)
-
-        st, _, b = req_h1(port, "GET", "/app.php/hello%20world")
-        assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/hello world;" in b, (st, b)
-
-        st, _, b = req_h1(port, "GET", "/sub/../app.php/x")
-        assert st == 200 and b"SCRIPT=/app.php;PATH_INFO=/x;" in b, (st, b)
-
-        st, _, _ = req_h1(port, "GET", "/dir.php/")
-        assert st == 404, st
-
-        st, _, b = req_h1(port, "GET", "/")
-        assert st == 200 and b"SCRIPT=/index.php;PATH_INFO=;" in b, (st, b)
-
-        st, hdrs, _ = req_h1(port, "GET", "/sub")
-        assert st == 301 and hdrs.get("location", "").endswith("/sub/"), (st, hdrs)
-
-        st, _, _ = req_h1(port, "GET", "/link.php")
-        assert st == 403, st
-
-        for bad in ["/app.php%2Ffoo", "/app.php%00bar", "//app.php"]:
-            st, _, _ = req_h1(port, "GET", bad)
-            assert st == 400, (bad, st)
-
-        st, _, b = req_h1(port, "GET", "/app.php.gz")
-        assert st == 200 and b == b"gz-sidecar", (st, b)
-
-        st, _, _ = req_h1(port, "HEAD", "/app.php")
-        assert st == 200, st
-
-        st, _, b = req_h1(port, "POST", "/app.php/submit", body=b"payload=1")
-        assert st == 200 and b"METHOD=POST" in b and b"BODY=payload=1" in b, (st, b)
-
-        st, _, _ = req_h1(port, "POST", "/static.txt", body=b"x")
-        assert st == 405, st
-
-        # H2 checks
-        st2, b2 = req_h2(port, "GET", "/app.php/h2/path")
-        assert st2 == 200 and "SCRIPT=/app.php;PATH_INFO=/h2/path;" in b2, (st2, b2)
-
-        st2, b2 = req_h2(port, "POST", "/app.php/h2post", body="h2body=ok")
-        assert st2 == 200 and "METHOD=POST" in b2 and "BODY=h2body=ok" in b2, (st2, b2)
-
-        st2, _ = req_h2(port, "POST", "/static.txt", body="x")
-        assert st2 == 405, st2
+        run_goose_fixture_h1_checks(port)
+        run_goose_fixture_h2_checks(port)
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=5)
@@ -401,8 +511,6 @@ hosts:
     proc = subprocess.Popen([str(binary), "-c", str(cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         wait_port(port)
-
-        # H1 checks
         st, hdrs, b = req_h1(port, "GET", "/app.txt")
         assert st == 200 and b == b"app-ok\n", (st, b)
         assert hdrs.get("content-type", "").startswith("text/custom-txt"), hdrs
@@ -414,7 +522,7 @@ hosts:
         assert st == 301 and hdrs.get("location", "").endswith("/sub/"), (st, hdrs)
 
         st, _, _ = req_h1(port, "GET", "/link.txt")
-        assert st in (403, 500), st
+        assert st == 500, st
 
         for bad in ["/app.txt%2Ffoo", "/app.txt%00bar", "//app.txt"]:
             st, _, _ = req_h1(port, "GET", bad)
@@ -426,7 +534,6 @@ hosts:
         st, _, _ = req_h1(port, "POST", "/app.txt", body=b"x")
         assert st == 405, st
 
-        # H2 checks
         st2, b2 = req_h2(port, "GET", "/app.txt")
         assert st2 == 200 and b2.strip() == "app-ok", (st2, b2)
 
@@ -445,6 +552,7 @@ def main() -> None:
         check_list_directives(binary)
         check_invalid_configs(binary, work)
         check_silly_server_live(binary, work)
+        check_goose_h1_h2_fixture(work)
         check_h1_h2_wire_matrix(binary, work)
     print("custom-handler wire check passed")
 

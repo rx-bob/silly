@@ -309,8 +309,12 @@ fn set_dynamic(s: SplitSubject&, enabled: bool) -> bool {
     return true;
 }
 
-fn ensure_tree() -> const u8[:] {
-    let dir = "/tmp/silly_saul_custom_handler_tree";
+fn ensure_tree(dir: u8[>..]&) -> bool {
+    dir.clear();
+    env("SAUL_CUSTOM_HANDLER_TREE", dir);
+    if dir.len == 0 {
+        return false;
+    }
     let _ = make_dir(dir);
     let _ = make_dir(str(dir, "/dir.php"));
     let _ = make_dir(str(dir, "/sub"));
@@ -319,7 +323,7 @@ fn ensure_tree() -> const u8[:] {
     let _ = write_file(str(dir, "/dir.php/inside.txt"), "hi");
     let _ = write_file(str(dir, "/sub/index.php"), "<?php");
     let _ = write_file(str(dir, "/app.php.gz"), "gz");
-    return dir;
+    return true;
 }
 
 fn split_form_path_info(form: i64, fault: i64) -> i64 {
@@ -365,16 +369,13 @@ fn disabled_probe(s: SplitSubject&) -> i64 {
     return 0;
 }
 
-const PROBE_TARGETS = ["missing.php", "app.php", "static.css", "missing.php", "dir.php", "sub/index.php", "link.php"];
-
-fn probe_tree_file(entry: i64) -> bool {
-    let target = PROBE_TARGETS[entry];
-    let root_res = silly::open_file_root(ensure_tree());
-    if !root_res.ok {
-        return false;
-    }
+fn probe_symlink_file() -> bool {
+    var dir: u8[>..] = [];
+    assert(ensure_tree(dir));
+    let root_res = silly::open_file_root(dir);
+    assert(root_res.ok);
     let opened = silly::open_file(silly::FileExecutor {
-    }, root_res.root, target);
+    }, root_res.root, "link.php");
     if opened.ok {
         let _ = silly::close_file(opened.file);
     }
@@ -395,13 +396,13 @@ fn dispatch_bad_form(s: SplitSubject&, form: i64) -> bool {
 
 fn dispatch_special(s: SplitSubject&, entry: i64, form: i64, method: i64) -> bool {
     if entry == 6 {
-        let ok = probe_tree_file(entry);
+        let ok = probe_symlink_file();
         s.last_outcome = if s.fault == FAULT_FOLLOW_SYMLINK {
             1
         } else if !ok {
             5
         } else {
-            5
+            1
         };
         s.last_probes = disabled_probe(s);
         return true;

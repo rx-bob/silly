@@ -55,7 +55,7 @@ fn start_prec(bundle: i64, s: custom_handler_subject::PrecedenceSubject&) -> i64
     let snap = custom_handler_subject::snapshot_precedence(s, true);
     assert(saul::replay_finish_init(replay, snap, reply));
     if saul::reply_status(reply, true) != 0 {
-        print("init split mismatch: ", reply, " snap=", snap, "\n");
+        print("init precedence mismatch: ", reply, " snap=", snap, "\n");
         assert(false);
     }
     return replay;

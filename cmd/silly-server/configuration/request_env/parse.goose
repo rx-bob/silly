@@ -71,10 +71,12 @@ fn report_env_rule_error(doc: YamlDocument&, node: i64, code: i32, result: Confi
     return compile_error(result, doc, node, "request environment rule budget exceeded");
 }
 
-fn read_unsetenv_rule(doc: YamlDocument&, node: i64, config: Config&, result: ConfigResult&) -> bool {
+fn validate_unsetenv_node(doc: YamlDocument&, node: i64, result: ConfigResult&) -> bool {
     if is_string(doc, node) {
-        let code = append_env_rule(doc, node, true, yaml_text(doc, node), "", config);
-        return report_env_rule_error(doc, node, code, result);
+        if !silly::valid_request_env_name(yaml_text(doc, node)) {
+            return compile_error(result, doc, node, "invalid request environment variable name");
+        }
+        return true;
     }
     if is_sequence(doc, node) {
         var edge = doc.nodes[node].first;
@@ -83,9 +85,8 @@ fn read_unsetenv_rule(doc: YamlDocument&, node: i64, config: Config&, result: Co
             if !is_string(doc, item) {
                 return compile_error(result, doc, item, "unsetenv sequence entries must be strings");
             }
-            let code = append_env_rule(doc, item, true, yaml_text(doc, item), "", config);
-            if !report_env_rule_error(doc, item, code, result) {
-                return false;
+            if !silly::valid_request_env_name(yaml_text(doc, item)) {
+                return compile_error(result, doc, item, "invalid request environment variable name");
             }
             edge = doc.edges[edge].next;
         }
@@ -94,7 +95,7 @@ fn read_unsetenv_rule(doc: YamlDocument&, node: i64, config: Config&, result: Co
     return compile_error(result, doc, node, "unsetenv requires a string or sequence of strings");
 }
 
-fn read_setenv_rule(doc: YamlDocument&, node: i64, config: Config&, result: ConfigResult&) -> bool {
+fn validate_setenv_node(doc: YamlDocument&, node: i64, result: ConfigResult&) -> bool {
     if !is_mapping(doc, node) {
         return compile_error(result, doc, node, "setenv requires a mapping of name to string value");
     }
@@ -108,6 +109,45 @@ fn read_setenv_rule(doc: YamlDocument&, node: i64, config: Config&, result: Conf
         if !is_string(doc, val) {
             return compile_error(result, doc, val, "setenv values must be strings");
         }
+        if !silly::valid_request_env_name(yaml_text(doc, key)) {
+            return compile_error(result, doc, key, "invalid request environment variable name");
+        }
+        if !silly::valid_request_env_value(yaml_text(doc, val)) {
+            return compile_error(result, doc, val, "invalid request environment variable value");
+        }
+        edge = doc.edges[edge].next;
+    }
+    return true;
+}
+
+fn read_unsetenv_rule(doc: YamlDocument&, node: i64, config: Config&, result: ConfigResult&) -> bool {
+    if !validate_unsetenv_node(doc, node, result) {
+        return false;
+    }
+    if is_string(doc, node) {
+        let code = append_env_rule(doc, node, true, yaml_text(doc, node), "", config);
+        return report_env_rule_error(doc, node, code, result);
+    }
+    var edge = doc.nodes[node].first;
+    while edge >= 0 {
+        let item = doc.edges[edge].value;
+        let code = append_env_rule(doc, item, true, yaml_text(doc, item), "", config);
+        if !report_env_rule_error(doc, item, code, result) {
+            return false;
+        }
+        edge = doc.edges[edge].next;
+    }
+    return true;
+}
+
+fn read_setenv_rule(doc: YamlDocument&, node: i64, config: Config&, result: ConfigResult&) -> bool {
+    if !validate_setenv_node(doc, node, result) {
+        return false;
+    }
+    var edge = doc.nodes[node].first;
+    while edge >= 0 {
+        let key = doc.edges[edge].key;
+        let val = doc.edges[edge].value;
         let code = append_env_rule(doc, key, false, yaml_text(doc, key), yaml_text(doc, val), config);
         if !report_env_rule_error(doc, val, code, result) {
             return false;

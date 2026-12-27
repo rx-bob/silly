@@ -111,7 +111,12 @@ fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route
             silly::try_static_mount_with_handlers<A, SiteDynamicStub>(ctx, mount, ext_map);
         }
         if ctx.attempt_disposition != silly::AttemptDisposition.Declined {
-            apply_site_extension_log_env(ctx, ext_map, ctx.request.target);
+            let sink = ctx.stream_start;
+            if sink && sink.state.path.len > 0 {
+                apply_site_extension_log_env(ctx, ext_map, sink.state.path[..]);
+            } else {
+                apply_site_extension_log_env(ctx, ext_map, ctx.request.target);
+            }
         }
     } else if has_mime {
         let span = ctx.app.mime_maps[mount.mime_map_id];
@@ -130,21 +135,8 @@ fn site_lifecycle(app: SiteApp&, event: silly::Lifecycle<Route>) -> silly::HookR
     return silly::HookResult.Ok;
 }
 
-fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: const CompiledMimeSpan[:],
+fn apply_site_mime_media(mime_maps: const CompiledMimeSpan[:],
     mime_entries: const silly::MimeEntry[:], state: silly::StaticTransfer&) {
-        if state.mount.extension_count > 0 {
-            let start = state.mount.extension_start;
-            let exts = extensions[start..start + state.mount.extension_count];
-            let matched = silly::lookup_static_extension(exts, state.path);
-            if matched >= 0 {
-                let media = exts[matched].media;
-                let attrs = silly::default_mime_attributes(media);
-                state.transfer.content_type.append(media);
-                state.transfer.mime_compressible = attrs.is_compressible;
-                state.transfer.mime_priority = attrs.priority;
-                return;
-            }
-        }
         if state.mount.mime_map_id >= 0 {
             let span = mime_maps[state.mount.mime_map_id];
             let compiled = silly::CompiledMimeMap {
@@ -162,6 +154,24 @@ fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: cons
             state.transfer.mime_compressible = resolved.attributes.is_compressible;
             state.transfer.mime_priority = resolved.attributes.priority;
         }
+    }
+
+fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: const CompiledMimeSpan[:],
+    mime_entries: const silly::MimeEntry[:], state: silly::StaticTransfer&) {
+        if state.mount.extension_count > 0 {
+            let start = state.mount.extension_start;
+            let exts = extensions[start..start + state.mount.extension_count];
+            let matched = silly::lookup_static_extension(exts, state.path);
+            if matched >= 0 {
+                let media = exts[matched].media;
+                let attrs = silly::default_mime_attributes(media);
+                state.transfer.content_type.append(media);
+                state.transfer.mime_compressible = attrs.is_compressible;
+                state.transfer.mime_priority = attrs.priority;
+                return;
+            }
+        }
+        apply_site_mime_media(mime_maps, mime_entries, state);
     }
 
 fn apply_proxy_mime_metadata(

@@ -588,15 +588,19 @@ or a sequence of extension blocks, each with an `extension` selector (`.ext`,
 `[".ext1", ...]`, or `default`) and `silly.file: <media-type>`. It overrides the
 content type of an already selected ordinary regular file. Suffixes are ASCII
 case-insensitive; exact suffix beats `default`. Nearest scope wins each suffix
-independently, while `file.mime.removetypes` and `file.mime.settypes` clear
-inherited `file.custom-handler` rules for the affected suffixes. Extension blocks
-may also declare `setenv` / `unsetenv` overlays, which are emitted to `access-log`
-`%{VAR}e` when the extension matches. Text media types retain the UTF-8 charset
-policy. The lookup uses the logical decoded filename's final suffix, excluding
-query and compression sidecar. No configured handler means ordinary static MIME
-selection. A configured unsupported gateway handler (including `fastcgi.connect`
-and `fastcgi.spawn`) is rejected fail-closed at config load; FastCGI transport
-and managed FastCGI process spawning are deferred to future work.
+independently, while `file.mime.addtypes` and `file.mime.removetypes` clear
+inherited `file.custom-handler` rules for the affected suffixes and
+`file.mime.settypes` clears all non-default inherited `file.custom-handler`
+rules. Extension blocks may also declare `setenv` / `unsetenv` overlays, which
+are emitted to `access-log` `%{VAR}e` when the extension matches. Text media
+types retain the UTF-8 charset policy. The lookup uses the logical decoded
+filename's final suffix, excluding query and compression sidecar. No configured
+handler means ordinary static MIME selection. A configured unsupported gateway
+handler (including `fastcgi.connect` and `fastcgi.spawn`) is rejected
+fail-closed at config load; FastCGI transport and managed FastCGI process
+spawning are deferred to future work. Managed FastCGI/CGI request-env
+propagation, extension-level filters/loggers, and HTTP/3 docroot integration
+remain deferred.
 
 ## Layered example
 
