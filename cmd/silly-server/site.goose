@@ -110,11 +110,8 @@ fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route
         } else {
             silly::try_static_mount_with_handlers<A, SiteDynamicStub>(ctx, mount, ext_map);
         }
-        let sink = ctx.stream_start;
-        if sink {
-            if sink.selected {
-                apply_site_extension_log_env(ctx, ext_map, sink.state.path);
-            }
+        if ctx.attempt_disposition != silly::AttemptDisposition.Declined {
+            apply_site_extension_log_env(ctx, ext_map, ctx.request.target);
         }
     } else if has_mime {
         let span = ctx.app.mime_maps[mount.mime_map_id];
