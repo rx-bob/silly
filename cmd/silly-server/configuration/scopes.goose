@@ -12,6 +12,7 @@ import client.request;
 import config;
 import configuration.acme;
 import configuration.compression.parse;
+import configuration.custom_handler.parse;
 import configuration.error_doc.parse;
 import configuration.expiry.parse;
 import configuration.extensions;
@@ -105,8 +106,8 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
             return false;
         }
         let handler = member(doc, id, "file.custom-handler");
-        if !read_extensions(doc, handler, settings) {
-            return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
+        if !read_custom_handlers(doc, handler, settings, result) {
+            return false;
         }
         if !read_mime_directives(doc, id, settings, result)
             || !read_index_directive(doc, id, settings, result)
