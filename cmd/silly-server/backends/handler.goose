@@ -51,26 +51,20 @@ fn handle_mixed_site(ctx: silly::Context<SiteApp, SiteTransfer> & , route: Route
     if ctx.status_view == silly::StatusView.Prometheus {
         publish_site_upstream_stats(ctx.app);
         let _ = silly::serve_prometheus(ctx);
-        return;
-    }
-    if ctx.status_view != silly::StatusView.None {
+    } else if ctx.status_view != silly::StatusView.None {
         let _ = silly::serve_status(ctx);
-        return;
-    }
-    if silly::is_remote_reproxy_request(ctx.request) {
+    } else if silly::is_remote_reproxy_request(ctx.request) {
         start_site_remote_reproxy(ctx);
-        return;
+    } else {
+        let action = ctx.app.actions[route];
+        if action.pool >= 0 {
+            start_site_proxy(ctx, action);
+        } else if action.proxy_fallback && !file_request(ctx.request) {
+            silly::decline(ctx);
+        } else {
+            start_site_file(ctx, action);
+        }
     }
-    let action = ctx.app.actions[route];
-    if action.pool >= 0 {
-        start_site_proxy(ctx, action);
-        return;
-    }
-    if action.proxy_fallback && !file_request(ctx.request) {
-        silly::decline(ctx);
-        return;
-    }
-    start_site_file(ctx, action);
 }
 
 fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAction) {

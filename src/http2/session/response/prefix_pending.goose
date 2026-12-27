@@ -121,6 +121,7 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
             queued_outcome: ExecutionOutcome.None,
             endpoint_cache: session.endpoint_cache,
         }, H, default_response_error, O) {
+            release_driver_reproxy(driver, options.connections_max + index, key.stream_id);
             cancel_stream_slot(slot, F);
             h2_reset_request(storage.http2, session, key.stream_id, 2, driver, storage.hooks, O);
         } else {
@@ -157,12 +158,12 @@ fn cancel_h2_prefix_reply<R, A, O>(owner: H2OwnerStorage&, key: H2StreamKey,
 fn cancel_h2_prefix_reply<R, A, S, O>(owner: H2OwnerStorage&, key: H2StreamKey,
     driver: StreamDriver<R, A, S> & , hooks: HookState&) {
         let slot_index = driver.slots.len - owner.requests.len + key.slot;
+        release_driver_reproxy(driver, slot_index, key.stream_id);
         let slot .= driver.slots[slot_index];
         if !prefix_lookup_current(slot, key.connection_generation, key.slot_generation) {
             return;
         }
         cancel_prefix_lookup(slot);
-        release_driver_reproxy(driver, slot_index, key.stream_id);
         let completion .= owner.requests[key.slot].completion;
         completion.handler_outcome = HandlerOutcome.Failed {
             error: ResponseError.Transport

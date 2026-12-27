@@ -236,6 +236,7 @@ fn service_stream<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connection: C
             report_request_failure(connection, error_destination(options), "producer_failure", true, 500,
                 RequestFailureCodes {
                 });
+            release_driver_reproxy(driver, driver.current, -1);
             cancel_stream_slot(slot, F);
             render_stream_failure(connection, buffers, options, producer.continuation.failure);
             connection.active_ms = now;
@@ -348,10 +349,6 @@ fn service_stream_commit<R, A, S, F, O>(driver: StreamDriver<R, A, S> & , connec
                             finish_stream_connection(driver, connection, buffers.hooks, TransferOutcome.Cancelled,
                                 F, O);
                             return true;
-                        }
-                        if connection.slot >= 0 && connection.slot < buffers.hooks.access_telemetry.len
-                            && (connection.access_selection.fields & ACCESS_CAP_PROXY_ANY) != 0 {
-                                buffers.hooks.access_telemetry[connection.slot].proxy = metadata.proxy_telemetry;
                         }
                         if connection.timing_pending && connection.timing.len > 0 {
                             connection.timing_pending = false;

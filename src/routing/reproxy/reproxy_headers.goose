@@ -215,6 +215,28 @@ fn merge_reproxy_set_cookies(slot: ReproxySlot&, response: Response&) {
     }
 }
 
+fn merge_reproxy_set_cookies(slot: ReproxySlot&, metadata: StreamMetadata&) {
+    for index in slot.cookie_count {
+        let field = slot.cookie_fields[index];
+        let name = slot.cookie_bytes[field.name_start..field.name_start + field.name_bytes];
+        let value = slot.cookie_bytes[field.value_start..field.value_start + field.value_bytes];
+        if metadata.header_fields.len >= 128
+            || name.len + value.len > 16384 - metadata.header_bytes.len {
+                break;
+        }
+        let name_start = metadata.header_bytes.len;
+        metadata.header_bytes.append(name);
+        let value_start = metadata.header_bytes.len;
+        metadata.header_bytes.append(value);
+        metadata.header_fields.push(HeaderField {
+            name_start: name_start,
+            name_bytes: name.len,
+            value_start: value_start,
+            value_bytes: value.len,
+        });
+    }
+}
+
 fn reproxy_reset_response(response: Response&) {
     response.header_fields.clear();
     response.header_bytes.clear();

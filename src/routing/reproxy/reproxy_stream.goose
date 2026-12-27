@@ -77,6 +77,70 @@ fn render_h1_reproxy_502(connection: Connection&, buffers: ConnectionBuffers,
         }
     }
 
+fn reproxy_copy_orig_method(rp: const ReproxySlot&, req_method: const u8[:],
+    out_buf: u8[:]) -> i64 {
+        if rp.orig_client_method_len > 0 {
+            let n = min(rp.orig_client_method_len, out_buf.len);
+            for i in n {
+                out_buf[i] = rp.orig_client_method_buf[i];
+            }
+            return n;
+        }
+        let n = min(req_method.len, out_buf.len);
+        for i in n {
+            out_buf[i] = req_method[i];
+        }
+        return n;
+    }
+
+fn reproxy_resolve_stream_target<R>(plan: RoutePlan<R>, input: ReproxyStreamTargetInput,
+    target: ReproxyTarget&) -> bool {
+        if input.url.len == 0 {
+            return false;
+        }
+        return resolve_reproxy_target(plan, ReproxyTargetInput {
+            url: input.url,
+            orig_scope: input.cur_scope,
+            orig_status: input.orig_status,
+            orig_method: input.orig_method,
+            orig_host: HostContext {
+                listener_id: input.listener_id,
+                authority: host_scope_name(plan, input.cur_scope),
+                port: if input.is_tls {
+                    443
+                } else {
+                    80
+                },
+            },
+            is_tls: input.is_tls,
+        }, target);
+    }
+
+fn reproxy_stream_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions,
+    rp: ReproxySlot&, input: ReproxyStreamTargetInput) -> bool {
+        rp.delegations += 1;
+        if rp.delegations > plan_max_delegations(plan) {
+            emit_reproxy_diagnostic(error_destination(options),
+                "delegation_limit_exceeded", rp.delegations);
+            return false;
+        }
+        if (input.orig_status == 307 || input.orig_status == 308) && rp.replay_body_overflow {
+            emit_reproxy_diagnostic(error_destination(options),
+                "reproxy_body_unavailable", rp.delegations);
+            return false;
+        }
+        var target = ReproxyTarget {
+        };
+        if !reproxy_resolve_stream_target(plan, input, target) {
+            emit_reproxy_diagnostic(error_destination(options),
+                "invalid_reproxy_url", rp.delegations);
+            return false;
+        }
+        reproxy_store_target_in_slot(rp, target, input.orig_method);
+        rp.pending_dispatch = true;
+        return true;
+    }
+
 fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slot: StreamSlot<S>&,
     connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) -> ReproxyStreamAction {
         if !plan_reproxy_enabled(driver.lifecycle.plan) {
@@ -96,13 +160,11 @@ fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
         }
         var url_buf: u8[REPROXY_URL_BYTES_MAX] = [0; REPROXY_URL_BYTES_MAX];
         var url_len: i64 = 0;
-        if !find_and_strip_reproxy_url(slot.producer.continuation.metadata, url_buf, url_len) {
+        if !find_and_strip_reproxy_url(slot.producer.continuation.metadata, url_buf, url_len) || cur_remote {
             return ReproxyStreamAction.PassThrough;
         }
-        if cur_remote {
-            return ReproxyStreamAction.PassThrough;
-        }
-        if connection.streamed_input && connection.reader.status != BodyStatus.Complete {
+        let incomplete_input = connection.streamed_input && connection.reader.status != BodyStatus.Complete;
+        if incomplete_input {
             connection.close_after_reply = true;
         }
         if pool_idx < 0 {
@@ -117,72 +179,35 @@ fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
             return ReproxyStreamAction.Handled;
         }
         let rp .= driver.reproxies[pool_idx];
+        rp.replay_body_overflow = rp.replay_body_overflow || incomplete_input;
         snapshot_reproxy_set_cookies(rp, slot.producer.continuation.metadata);
         let orig_status = slot.producer.continuation.metadata.status;
         var orig_method_buf: u8[32] = [0; 32];
-        var orig_method_len: i64 = 0;
-        if rp.orig_client_method_len > 0 {
-            orig_method_len = rp.orig_client_method_len;
-            for i in orig_method_len {
-                orig_method_buf[i] = rp.orig_client_method_buf[i];
-            }
-        } else {
-            orig_method_len = min(slot.request_method.len, 32);
-            for i in orig_method_len {
-                orig_method_buf[i] = slot.request_method[i];
-            }
-        }
+        let orig_method_len = reproxy_copy_orig_method(rp, slot.request_method, orig_method_buf);
         cancel_stream_slot(slot, F);
-        rp.delegations += 1;
-        if rp.delegations > plan_max_delegations(plan) {
-            emit_reproxy_diagnostic(error_destination(options),
-                "delegation_limit_exceeded", rp.delegations);
-            render_h1_reproxy_502(connection, buffers, options, rp);
-            reproxy_pool_release(driver.reproxies, driver.reproxy_active_count, owner_slot, -1);
-            return ReproxyStreamAction.Handled;
-        }
-        if (orig_status == 307 || orig_status == 308) && rp.replay_body_overflow {
-            emit_reproxy_diagnostic(error_destination(options),
-                "reproxy_body_unavailable", rp.delegations);
-            render_h1_reproxy_502(connection, buffers, options, rp);
-            reproxy_pool_release(driver.reproxies, driver.reproxy_active_count, owner_slot, -1);
-            return ReproxyStreamAction.Handled;
-        }
         let cur_scope = if rp.target_host_selection.scope >= 0 {
             rp.target_host_selection.scope
-        } else if connection.rewrite_leaf >= 0
-            && connection.rewrite_leaf < plan.rewrite_path_scopes.len {
-                plan.rewrite_path_scopes[connection.rewrite_leaf].host_scope
+        } else if connection.rewrite_leaf >= 0 && connection.rewrite_leaf < plan.rewrite_path_scopes.len {
+            plan.rewrite_path_scopes[connection.rewrite_leaf].host_scope
         } else {
             0
         };
-        var target = ReproxyTarget {
-        };
-        let ok = url_len > 0 && resolve_reproxy_target(plan, ReproxyTargetInput {
-            url: url_buf[..url_len],
-            orig_scope: cur_scope,
+        if !reproxy_stream_prepare_hop(plan, options, rp, ReproxyStreamTargetInput {
+            url: if url_len > 0 {
+                url_buf[..url_len]
+            } else {
+                ""
+            },
+            cur_scope: cur_scope,
             orig_status: orig_status,
             orig_method: orig_method_buf[..orig_method_len],
-            orig_host: HostContext {
-                listener_id: connection.listener_id,
-                authority: host_scope_name(plan, cur_scope),
-                port: if connection.tls_session != 0 {
-                    443
-                } else {
-                    80
-                },
-            },
+            listener_id: connection.listener_id,
             is_tls: connection.tls_session != 0,
-        }, target);
-        if !ok {
-            emit_reproxy_diagnostic(error_destination(options),
-                "invalid_reproxy_url", rp.delegations);
+        }) {
             render_h1_reproxy_502(connection, buffers, options, rp);
             reproxy_pool_release(driver.reproxies, driver.reproxy_active_count, owner_slot, -1);
             return ReproxyStreamAction.Handled;
         }
-        reproxy_store_target_in_slot(rp, target, orig_method_buf[..orig_method_len]);
-        rp.pending_dispatch = true;
         return ReproxyStreamAction.Redispatch;
     }
 
@@ -223,31 +248,13 @@ fn reproxy_input_capture<R, A, S>(driver: StreamDriver<R, A, S> & ,
         return driver.reproxies[idx];
     }
 
-fn reproxy_capture_stream_input<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64,
-    chunk: const u8[:]) {
-        if !plan_reproxy_enabled(driver.lifecycle.plan) || chunk.len == 0 {
-            return;
+fn finalize_h2_reproxy_passthrough<R, A, S>(driver: StreamDriver<R, A, S> & ,
+    slot: StreamSlot<S>&, owner_slot: i64, stream_id: i64, pool_idx: i64) -> ReproxyStreamAction {
+        if pool_idx >= 0 {
+            merge_reproxy_set_cookies(driver.reproxies[pool_idx], slot.producer.continuation.metadata);
+            reproxy_pool_release(driver.reproxies, driver.reproxy_active_count, owner_slot, stream_id);
         }
-        var idx = reproxy_pool_find(driver.reproxies, owner_slot, -1);
-        if idx < 0 {
-            idx = reproxy_pool_acquire(
-                driver.reproxies, driver.reproxy_active_count, owner_slot, -1);
-            if idx < 0 {
-                return;
-            }
-        }
-        let rp .= driver.reproxies[idx];
-        if rp.replay_body_overflow {
-            return;
-        }
-        if chunk.len > REPROXY_REPLAY_BODY_MAX - rp.replay_body_len {
-            rp.replay_body_overflow = true;
-            return;
-        }
-        for i in chunk.len {
-            rp.replay_body[rp.replay_body_len + i] = chunk[i];
-        }
-        rp.replay_body_len += chunk.len;
+        return ReproxyStreamAction.PassThrough;
     }
 
 fn intercept_h2_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slot: StreamSlot<S>&,
@@ -267,15 +274,12 @@ fn intercept_h2_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
             request.rewrite_leaf
         };
         if !cur_remote && !reproxy_enabled_for_leaf(plan, cur_leaf) {
-            return ReproxyStreamAction.PassThrough;
+            return finalize_h2_reproxy_passthrough(driver, slot, owner_slot, key.stream_id, pool_idx);
         }
         var url_buf: u8[REPROXY_URL_BYTES_MAX] = [0; REPROXY_URL_BYTES_MAX];
         var url_len: i64 = 0;
-        if !find_and_strip_reproxy_url(slot.producer.continuation.metadata, url_buf, url_len) {
-            return ReproxyStreamAction.PassThrough;
-        }
-        if cur_remote {
-            return ReproxyStreamAction.PassThrough;
+        if !find_and_strip_reproxy_url(slot.producer.continuation.metadata, url_buf, url_len) || cur_remote {
+            return finalize_h2_reproxy_passthrough(driver, slot, owner_slot, key.stream_id, pool_idx);
         }
         if pool_idx < 0 {
             pool_idx = reproxy_pool_acquire(
@@ -290,20 +294,8 @@ fn intercept_h2_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
         snapshot_reproxy_set_cookies(rp, slot.producer.continuation.metadata);
         let orig_status = slot.producer.continuation.metadata.status;
         var orig_method_buf: u8[32] = [0; 32];
-        let orig_method_len = min(slot.request_method.len, 32);
-        for i in orig_method_len {
-            orig_method_buf[i] = slot.request_method[i];
-        }
+        let orig_method_len = reproxy_copy_orig_method(rp, slot.request_method, orig_method_buf);
         cancel_stream_slot(slot, F);
-        rp.delegations += 1;
-        if rp.delegations > plan_max_delegations(plan) {
-            emit_reproxy_diagnostic(error_destination(options),
-                "delegation_limit_exceeded", rp.delegations);
-            reproxy_pool_release(
-                driver.reproxies, driver.reproxy_active_count, owner_slot, key.stream_id);
-            let _ = h2_minimal_error(owner, session, key, options, 502);
-            return ReproxyStreamAction.Handled;
-        }
         let cur_scope = if rp.target_host_selection.scope >= 0 {
             rp.target_host_selection.scope
         } else if request.admission.host.scope >= 0 {
@@ -311,34 +303,24 @@ fn intercept_h2_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
         } else {
             0
         };
-        var target = ReproxyTarget {
+        let url_slice = if url_len > 0 {
+            url_buf[..url_len]
+        } else {
+            ""
         };
-        let ok = url_len > 0 && resolve_reproxy_target(plan, ReproxyTargetInput {
-            url: url_buf[..url_len],
-            orig_scope: cur_scope,
+        if !reproxy_stream_prepare_hop(plan, options, rp, ReproxyStreamTargetInput {
+            url: url_slice,
+            cur_scope: cur_scope,
             orig_status: orig_status,
             orig_method: orig_method_buf[..orig_method_len],
-            orig_host: HostContext {
-                listener_id: request.completion.listener_id,
-                authority: host_scope_name(plan, cur_scope),
-                port: if request.tls {
-                    443
-                } else {
-                    80
-                },
-            },
+            listener_id: request.completion.listener_id,
             is_tls: request.tls,
-        }, target);
-        if !ok {
-            emit_reproxy_diagnostic(error_destination(options),
-                "invalid_reproxy_url", rp.delegations);
+        }) {
             reproxy_pool_release(
                 driver.reproxies, driver.reproxy_active_count, owner_slot, key.stream_id);
             let _ = h2_minimal_error(owner, session, key, options, 502);
             return ReproxyStreamAction.Handled;
         }
-        reproxy_store_target_in_slot(rp, target, orig_method_buf[..orig_method_len]);
-        rp.pending_dispatch = true;
         return ReproxyStreamAction.Redispatch;
     }
 

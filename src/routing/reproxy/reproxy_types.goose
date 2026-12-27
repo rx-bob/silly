@@ -68,6 +68,15 @@ struct ReproxyTargetInput {
     is_tls: bool = false,
 }
 
+struct ReproxyStreamTargetInput {
+    url: const u8[:] = "",
+    cur_scope: i64 = 0,
+    orig_status: i32 = 200,
+    orig_method: const u8[:] = "",
+    listener_id: i64 = 0,
+    is_tls: bool = false,
+}
+
 struct ReproxyTarget {
     kind: ReproxyTargetKind = ReproxyTargetKind.None,
     route_id: i64 = -1,

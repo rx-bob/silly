@@ -60,6 +60,7 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     var index: HeaderIndexEntry[>..] = [];
     let parsed = parse_head(input, fields, index, options.limits);
     if parsed.result != HeadResult.Complete {
+        release_driver_reproxy(driver, connection.slot, -1);
         request_head_error(connection, buffers, options, parsed.result, E);
         return;
     }
@@ -76,6 +77,7 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     };
     let failure = application_reply(connection, buffers, options, request, wire_options, driver, H, O);
     if failure.error != ResponseError.None {
+        release_driver_reproxy(driver, connection.slot, -1);
         render_reply(connection, buffers, options, wire_options, failure, E);
     }
 }
@@ -132,13 +134,6 @@ fn application_reply_response(
     };
 }
 
-fn application_reply_record_generated_status(connection: Connection&, buffers: ConnectionBuffers,
-    response: Response&) {
-        if connection.completion.selection == CompletionSelection.Generated {
-            status_generated(buffers.hooks.status_source, response.status);
-        }
-    }
-
 fn finish_application_tunnel(connection: Connection&, buffers: ConnectionBuffers,
     tunnel_accept: TunnelAccept&) -> ResponseFailure {
         let tunnels = buffers.tunnels;
@@ -155,6 +150,17 @@ fn finish_application_tunnel(connection: Connection&, buffers: ConnectionBuffers
         return ResponseFailure {
             ..
         };
+    }
+
+fn observe_and_check_application_reply<D, O>(connection: Connection&, buffers: ConnectionBuffers,
+    response: Response&, tunnel_accept: TunnelAccept&, driver: D&) -> ResponseFailure {
+        observe_application_reply(connection, buffers.hooks, response, driver, O);
+        let failure = check_application_reply_failure(
+            connection, buffers, response, tunnel_accept, driver_streaming(driver));
+        if failure.error != ResponseError.None || buffers.hooks.failure != HookResult.Ok {
+            release_driver_reproxy(driver, connection.slot, -1);
+        }
+        return failure;
     }
 
 fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: ConnectionBuffers,
@@ -182,9 +188,8 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         if !invoke_application_handler(driver, connection, options, ctx, tunnel_accept, H) {
             return default<ResponseFailure>();
         }
-        observe_application_reply(connection, buffers.hooks, response, driver, O);
-        let failure = check_application_reply_failure(
-            connection, buffers, response, tunnel_accept, driver_streaming(driver));
+        let failure = observe_and_check_application_reply(
+            connection, buffers, response, tunnel_accept, driver, O);
         if failure.error != ResponseError.None || buffers.hooks.failure != HookResult.Ok {
             return failure;
         }
@@ -195,12 +200,11 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
                 var rp_h: u8[>..] = [];
                 var rp_o: u8[>..] = [];
                 var rp_resp = application_reply_response(options.limits, rp_f, rp_h, rp_o);
-                let rp_rc = apply_buffered_reproxy_and_error_doc(
-                    driver, connection, options, request, response, rp_resp, H);
+                let rp_rc = apply_buffered_reproxy_and_error_doc(driver, connection, options,
+                    request, response, rp_resp, H);
                 if rp_rc == 2 {
                     return default<ResponseFailure>();
-                }
-                if rp_rc == 1 {
+                } else if rp_rc == 1 {
                     copy_reproxy_response(response, rp_resp);
                 }
             }
@@ -208,8 +212,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
                 capture_http1_orig_response(buffers.hooks, connection, response);
                 policy_error = apply_response_policy(response, connection.response_policy);
                 if policy_error == ResponseError.None {
-                    policy_error = apply_application_header_rewrite(
-                        connection, buffers.rewrite_plan, response);
+                    policy_error = apply_application_header_rewrite(connection, buffers.rewrite_plan, response);
                 }
                 if policy_error == ResponseError.None {
                     policy_error = Select(driver, response, buffers);
@@ -251,6 +254,7 @@ fn maybe_arm_deferred_stream_compressor<D>(driver: D&, request: const Request&, 
 fn invoke_application_handler<D, H>(driver: D&, connection: Connection&, options: ServerOptions,
     ctx: BufferedContext&, tunnel_accept: TunnelAccept&) -> bool {
         if !permit_inline(driver) {
+            release_driver_reproxy(driver, connection.slot, -1);
             release_connection(connection);
             return false;
         }
@@ -319,7 +323,9 @@ fn finish_staged_application_reply(connection: Connection&, buffers: ConnectionB
             release_tunnel_accept(tunnel_accept);
             return serialization_failure(error);
         }
-        application_reply_record_generated_status(connection, buffers, response);
+        if connection.completion.selection == CompletionSelection.Generated {
+            status_generated(buffers.hooks.status_source, response.status);
+        }
         if tunnel_accept.selected {
             return finish_application_tunnel(connection, buffers, tunnel_accept);
         }
@@ -356,13 +362,7 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         var fields: HeaderField[>..] = [];
         var headers: u8[>..] = [];
         var output: u8[>..] = [];
-        var response = Response {
-            limits: options.limits,
-            header_fields: fields,
-            header_bytes: headers,
-            output: output,
-            ..
-        };
+        var response = application_reply_response(options.limits, fields, headers, output);
         E(response, scoped_response_failure(connection, buffers.input, failure));
         if response_failure(response).error != ResponseError.None {
             build_failure(connection, buffers, options, wire_options.http_minor);
@@ -370,19 +370,13 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         }
         let minor = wire_options.http_minor;
         capture_http1_orig_response(buffers.hooks, connection, response);
-        if apply_response_policy(response, connection.response_policy) != ResponseError.None {
-            build_failure(connection, buffers, options, minor);
-            return;
-        }
-        if !failure.rewrite_failed && !connection.rewrite_failed
+        if apply_response_policy(response, connection.response_policy) != ResponseError.None
+            || (!failure.rewrite_failed && !connection.rewrite_failed
             && apply_header_rewrite(response, header_rewrite_program(buffers.rewrite_plan,
-            connection.rewrite_leaf, HeaderRewritePhase.Final)) != ResponseError.None {
+            connection.rewrite_leaf, HeaderRewritePhase.Final)) != ResponseError.None)
+            || select_response_identity(response, buffers.identity, buffers.date_cache) != ResponseError.None {
                 build_failure(connection, buffers, options, minor);
                 return;
-            }
-        if select_response_identity(response, buffers.identity, buffers.date_cache) != ResponseError.None {
-            build_failure(connection, buffers, options, minor);
-            return;
         }
         var staged_wire = wire_options;
         staged_wire.http3_config = options.http3_config;
@@ -406,15 +400,9 @@ fn build_failure(connection: Connection&, buffers: ConnectionBuffers, options: S
         var fields: HeaderField[>..] = [];
         var headers: u8[>..] = [];
         var output: u8[>..] = [];
-        var response = Response {
-            limits: options.limits,
-            header_fields: fields,
-            header_bytes: headers,
-            output: output,
-            phase: ResponsePhase.Prepared,
-            status: 500,
-            ..
-        };
+        var response = application_reply_response(options.limits, fields, headers, output);
+        response.phase = ResponsePhase.Prepared;
+        response.status = 500;
         var wire: u8[>..] = [];
         let cap = min(options.response_head_bytes_max, buffers.head.len);
         let wire_options = ResponseWireOptions {

@@ -186,25 +186,67 @@ fn h2_bind_response_telemetry(request: H2RequestSlot&, turn: H2Turn&, slot: i64,
         }
     }
 
+fn h2_fetch_buffered_reproxy<D, H>(owner: H2OwnerStorage&, turn: H2Turn&, driver: D&,
+    app: H2ApplicationRequest, response: const Response&, rp_resp: Response&) -> i64 {
+        let h2_owner_slot = turn.options.connections_max + app.key.slot;
+        let rp_rc = apply_buffered_reproxy_h2(driver, ReproxyH2Context {
+            owner_slot: h2_owner_slot,
+            stream_id: app.key.stream_id,
+            options: turn.options,
+        }, app.request, response, rp_resp, H);
+        if rp_rc == 2 {
+            if park_h2_prefix_reply(driver, owner, app.key, turn) {
+                return 2;
+            }
+            release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
+            return 0;
+        }
+        return rp_rc;
+    }
+
+fn h2_fetch_buffered_error_doc<D, H>(driver: D&, app: H2ApplicationRequest,
+    response: const Response&, ed_resp: Response&) -> bool {
+        if !driver_error_docs_enabled(driver) || !is_buffered_error_doc_candidate(response) {
+            return false;
+        }
+        var ed_target = default<ErrorDocTarget>();
+        return fetch_buffered_error_doc(driver, app.request, response.status, 0, ed_resp, ed_target, H);
+    }
+
+fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionState&,
+    turn: H2Turn&, slot: i64, response_policy: ResponsePolicy, driver: D&) -> InformationalOffer {
+        let request .= owner.requests[slot];
+        h2_application_init_informational(request, session, turn);
+        return InformationalOffer {
+            state: request.informational,
+            bytes: h2_informational_payload(owner, slot),
+            rewrite_early: response_policy.rewrite_early,
+            request_env: request_env_view(driver, request.rewrite_leaf),
+        };
+    }
+
+fn h2_fail_policy_500<D>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,
+    driver: D&, key: H2StreamKey, tunnel_accept: TunnelAccept&) -> bool {
+        release_driver_reproxy(driver, turn.options.connections_max + key.slot, key.stream_id);
+        release_tunnel_accept(tunnel_accept);
+        return h2_minimal_error(owner, session, key, turn.options, 500);
+    }
+
 fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,
     driver: D&, app: H2ApplicationRequest) -> bool {
         let request .= owner.requests[app.key.slot];
+        let h2_owner_slot = turn.options.connections_max + app.key.slot;
         var fields: HeaderField[>..] = [];
         var headers: u8[>..] = [];
         var output: u8[>..] = [];
         var response = application_reply_response(turn.options.limits, fields, headers, output);
-        h2_application_init_informational(request, session, turn);
         let response_policy = full_response_policy(request.policy, driver, request.rewrite_leaf);
-        var interim = InformationalOffer {
-            state: request.informational,
-            bytes: h2_informational_payload(owner, app.key.slot),
-            rewrite_early: response_policy.rewrite_early,
-            request_env: request_env_view(driver, request.rewrite_leaf),
-        };
+        var interim = h2_init_informational_offer(owner, session, turn, app.key.slot, response_policy, driver);
         var tunnel_accept = default<TunnelAccept>();
         h2_bind_response_telemetry(request, turn, app.key.slot, response, tunnel_accept, interim);
         let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);
         if !allowed {
+            release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
             release_tunnel_accept(tunnel_accept);
             return false;
         }
@@ -212,63 +254,50 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
             release_tunnel_accept(tunnel_accept);
             return true;
         }
-        var failure = result;
-        if failure.kind != ResponseFailureKind.None {
+        if result.kind != ResponseFailureKind.None {
             release_tunnel_accept(tunnel_accept);
-            E(response, h2_application_reply_prepare_recovery(response, request, turn, failure));
+            E(response, h2_application_reply_prepare_recovery(response, request, turn, result));
         }
-        var deferred_identity = identity_deferred(driver, response);
-        if !deferred_identity && driver_reproxy_enabled(driver) {
-            let h2_owner_slot = turn.options.connections_max + app.key.slot;
+        if !identity_deferred(driver, response) && driver_reproxy_enabled(driver) {
             var rp_f: HeaderField[>..] = [];
             var rp_h: u8[>..] = [];
             var rp_o: u8[>..] = [];
             var rp_resp = application_reply_response(turn.options.limits, rp_f, rp_h, rp_o);
-            let rp_rc = apply_buffered_reproxy_h2(driver, ReproxyH2Context {
-                owner_slot: h2_owner_slot,
-                stream_id: app.key.stream_id,
-                options: turn.options,
-            }, app.request, response, rp_resp, H);
+            let rp_rc = h2_fetch_buffered_reproxy(owner, turn, driver, app, response, rp_resp, H);
             if rp_rc == 2 {
-                if park_h2_prefix_reply(driver, owner, app.key, turn) {
-                    release_tunnel_accept(tunnel_accept);
-                    return true;
-                }
-                release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
+                release_tunnel_accept(tunnel_accept);
+                return true;
             } else if rp_rc == 1 {
                 copy_reproxy_response(response, rp_resp);
             }
-            deferred_identity = identity_deferred(driver, response);
         }
-        if !deferred_identity && driver_error_docs_enabled(driver) && is_buffered_error_doc_candidate(response) {
-            var ed_fields: HeaderField[>..] = [];
-            var ed_bytes: u8[>..] = [];
-            var ed_output: u8[>..] = [];
-            var ed_resp = application_reply_response(turn.options.limits, ed_fields, ed_bytes, ed_output);
-            var ed_target = default<ErrorDocTarget>();
-            if fetch_buffered_error_doc(driver, app.request, response.status, 0, ed_resp, ed_target, H) {
+        let deferred_identity = identity_deferred(driver, response);
+        if !deferred_identity && driver_error_docs_enabled(driver) {
+            var ed_f: HeaderField[>..] = [];
+            var ed_h: u8[>..] = [];
+            var ed_o: u8[>..] = [];
+            var ed_resp = application_reply_response(turn.options.limits, ed_f, ed_h, ed_o);
+            if h2_fetch_buffered_error_doc(driver, app, response, ed_resp, H) {
                 let _ = merge_error_doc_buffered(response, ed_resp);
             }
         }
         let policy_ok = response_failure(response, driver_streaming(driver)).error == ResponseError.None
-            && (deferred_identity
-            || (apply_response_policy(response, response_policy) == ResponseError.None
+            && (deferred_identity || (apply_response_policy(response, response_policy) == ResponseError.None
             && apply_header_rewrite(response, response_policy.rewrite_final) == ResponseError.None
             && select_response_identity(response, owner.identity, owner.date_cache) == ResponseError.None
             && maybe_compress_buffered_response(driver, app.request, response) == ResponseError.None));
         if !policy_ok {
-            release_tunnel_accept(tunnel_accept);
-            return h2_minimal_error(owner, session, app.key, turn.options, 500);
+            return h2_fail_policy_500(owner, session, turn, driver, app.key, tunnel_accept);
         }
         if tunnel_accept.selected && response.status < 300 && app.request.method == "CONNECT" {
+            release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
             return h2_application_tunnel_reply(owner, session, app, response, tunnel_accept, turn);
         }
-
         release_tunnel_accept(tunnel_accept);
         if response.mode == ResponseBodyMode.Stream && driver_compression_enabled(driver) {
-            let stream_slot = turn.options.connections_max + app.key.slot;
-            h2_arm_stream_compressor(driver, stream_slot, app.request);
-            if !h2_activate_non_deferred_compressor(driver, stream_slot, response, app.request.method == "HEAD") {
+            h2_arm_stream_compressor(driver, h2_owner_slot, app.request);
+            if !h2_activate_non_deferred_compressor(driver, h2_owner_slot, response, app.request.method == "HEAD") {
+                release_driver_reproxy(driver, h2_owner_slot, app.key.stream_id);
                 return h2_minimal_error(owner, session, app.key, turn.options, 500);
             }
         }
@@ -295,6 +324,7 @@ fn h2_application_stage_reply<D>(owner: H2OwnerStorage&, session: H2ConnectionSt
         if staged {
             return true;
         }
+        release_driver_reproxy(driver, turn.options.connections_max + app.key.slot, app.key.stream_id);
         return h2_minimal_error(owner, session, app.key, turn.options, 500);
     }
 

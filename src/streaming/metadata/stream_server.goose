@@ -139,15 +139,20 @@ fn reproxy_pool_cap<R>(plan: RoutePlan<R>) -> i64 {
     };
 }
 
+fn resolve_stream_server_options<R>(options: ServerOptions, plan: RoutePlan<R>) -> ServerOptions {
+    var resolved = options;
+    resolved.status_modules = plan.status_modules & ROUTE_STATUS_MODULES_MASK;
+    resolved.status_duration_stats = plan.status_duration_stats;
+    resolved.server_timing_enabled = plan.server_timing_enabled;
+    return resolved;
+}
+
 fn run_controlled_resolved_stream_server_set<R, A, S, H, F, L>(options: ServerOptions,
     listeners: silly_transport::Descriptor[:], wake: silly_transport::Descriptor, managed: bool,
     plan: RoutePlan<R>, app: A&) -> ServerResult {
         var owned_listeners = listeners;
         var owned_wake = wake;
-        var resolved = options;
-        resolved.status_modules = plan.status_modules & ROUTE_STATUS_MODULES_MASK;
-        resolved.status_duration_stats = plan.status_duration_stats;
-        resolved.server_timing_enabled = plan.server_timing_enabled;
+        var resolved = resolve_stream_server_options(options, plan);
         let ready = validate_stream_entry_set(resolved, owned_listeners, owned_wake, plan.issue);
         if !ready.ok {
             return ready;

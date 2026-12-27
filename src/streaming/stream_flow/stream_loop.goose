@@ -288,6 +288,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
             let connection .= storage.connections[index];
             h2_reap_stale(storage.http2, connection, index, driver, storage.hooks, O);
             if connection.phase == ConnectionPhase.Free {
+                release_driver_reproxy(driver, index, -1);
                 cancel_stream_slot(driver.slots[index], F);
                 continue;
             }
@@ -401,35 +402,6 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
         service_stream(driver, connection, buffers, options, now, serviced_events, F, O);
     }
 
-fn stream_accept_ready(storage: ServerStorage&, options: ServerOptions,
-    listener: silly_transport::Descriptor, now: i64) -> ServerResult {
-        if (storage.events[0] & (silly_transport::ERROR | silly_transport::CLOSED)) != 0 {
-            return ServerResult {
-                ok: false,
-                error: ServerError.Listen,
-                message: "listener failed",
-                ..
-            };
-        }
-        if (storage.events[0] & silly_transport::READ) != 0 {
-            let accepted = accept_connections(storage.connections, listener, options, now, storage.hooks.status_source);
-            if accepted.status != silly_transport::IoStatus.Ready
-                && accepted.status != silly_transport::IoStatus.WouldBlock
-                && accepted.status != silly_transport::IoStatus.Interrupted {
-                    return ServerResult {
-                        ok: false,
-                        error: ServerError.Accept,
-                        message: "accept failed",
-                        ..
-                    };
-            }
-        }
-        return ServerResult {
-            ok: true,
-            ..
-        };
-    }
-
 fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) {
         let index = driver.current;
@@ -437,6 +409,7 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
         let slot .= driver.slots[index];
         let buffers = connection_buffers(storage, options, index, header_rewrite_view(driver));
         if !prefix_lookup_current(slot, connection.generation, connection.request_generation) {
+            release_driver_reproxy(driver, index, -1);
             cancel_stream_slot(slot, F);
             return;
         }
@@ -444,6 +417,7 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
             error_destination(options));
         if connection.phase == ConnectionPhase.Free {
             finish_pending_prefix_handler(connection, driver, storage.hooks, O);
+            release_driver_reproxy(driver, index, -1);
             cancel_stream_slot(slot, F);
             connection.completion.execution = ExecutionOutcome.None;
             finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
@@ -492,6 +466,7 @@ fn cancel_h1_streams_for_drain<R, A, S, F, O>(storage: ServerStorage&, driver: S
                 finish_pending_prefix_handler(connection, driver, storage.hooks, O);
                 connection.phase = ConnectionPhase.Writing;
             }
+            release_driver_reproxy(driver, index, -1);
             cancel_stream_slot(slot, F);
         }
     }

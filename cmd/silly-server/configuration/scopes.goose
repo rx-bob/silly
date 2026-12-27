@@ -164,8 +164,9 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             path.min_size_declared = true;
         }
         path.compression = settings.compression;
-        if !apply_path_expiry(doc, id, settings, path, result) {
-            return false;
+        if !apply_path_expiry(doc, id, settings, path, result)
+            || !read_path_reproxy(doc, id, path, result) {
+                return false;
         }
         if !read_header_rules(doc, id, config, result) {
             return false;
@@ -237,9 +238,6 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
         end_path_access_log_scope(path, config);
         end_path_env_scope(path, config);
         end_path_error_doc_scope(path, config);
-        if !read_path_reproxy(doc, id, path, result) {
-            return false;
-        }
         if path.action_count == 0 {
             return compile_error(result, doc, id, "path requires at least one action");
         }
@@ -297,11 +295,10 @@ fn compile_host(doc: YamlDocument&, key: i64, id: i64, global: Settings&,
         if !copy_bounded(host.name, yaml_text(doc, key), HOST_BYTES_MAX) || config.hosts.len >= 8 {
             return compile_error(result, doc, key, "invalid host or host budget exceeded");
         }
-        if listen >= 0 {
-            if !merge_listener(doc, listen, config, host, result) {
-                return false;
-            }
-        } else {
+        if listen >= 0 && !merge_listener(doc, listen, config, host, result) {
+            return false;
+        }
+        if listen < 0 {
             host.ocsp = config.ocsp;
             host.tls_chain_path = config.tls_chain_path;
             host.tls_key_path = config.tls_key_path;

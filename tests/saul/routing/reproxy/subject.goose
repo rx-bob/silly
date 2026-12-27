@@ -41,20 +41,17 @@ fn sub_delegations(s: silly::Router<i64>&) {
     s.max_delegations(3);
 }
 
-fn run_config(s: ConfigState&, case_id: i64) -> bool {
-    if case_id < 0 || case_id > 7 {
-        return false;
-    }
+fn run_config_defaults_and_scope(s: ConfigState&, case_id: i64) -> bool {
+    var e: silly::RouteEntry<i64>[>..] = [];
+    var seg: silly::RouteSegment[>..] = [];
+    var b: u8[>..] = [];
+    var r = silly::Router<i64> {
+        entries: e,
+        segments: seg,
+        bytes: b,
+        ..
+    };
     if case_id == 0 {
-        var e: silly::RouteEntry<i64>[>..] = [];
-        var seg: silly::RouteSegment[>..] = [];
-        var b: u8[>..] = [];
-        var r = silly::Router<i64> {
-            entries: e,
-            segments: seg,
-            bytes: b,
-            ..
-        };
         r.get("/a", 1);
         let plan = silly::prepare(r);
         let ok = !silly::plan_reproxy_enabled(plan) && silly::plan_max_delegations(plan) == 5;
@@ -65,48 +62,40 @@ fn run_config(s: ConfigState&, case_id: i64) -> bool {
         };
         return true;
     }
-    if case_id == 1 {
-        var e: silly::RouteEntry<i64>[>..] = [];
-        var seg: silly::RouteSegment[>..] = [];
-        var b: u8[>..] = [];
-        var r = silly::Router<i64> {
-            entries: e,
-            segments: seg,
-            bytes: b,
-            ..
-        };
-        r.reproxy(true);
-        r.get("/root", 1);
-        silly::host(r, "h1.example", host_off);
-        let plan = silly::prepare(r);
-        let leaf_on = silly::header_rewrite_leaf(plan, 1, 2, "/on/leaf");
-        let leaf_off = silly::header_rewrite_leaf(plan, 1, 1, "/off");
-        var child_wins = silly::reproxy_enabled_for_leaf(plan, leaf_on)
-            && !silly::reproxy_enabled_for_leaf(plan, leaf_off);
-        if ACTIVE_FAULT == 2 {
-            child_wins = false;
-        }
-        s = ConfigState {
-            valid: child_wins,
-            result_code: if child_wins {
-                1
-            } else {
-                0
-            },
-            error_code: 0,
-        };
-        return true;
+    r.reproxy(true);
+    r.get("/root", 1);
+    silly::host(r, "h1.example", host_off);
+    let plan = silly::prepare(r);
+    let leaf_on = silly::header_rewrite_leaf(plan, 1, 2, "/on/leaf");
+    let leaf_off = silly::header_rewrite_leaf(plan, 1, 1, "/off");
+    var child_wins = silly::reproxy_enabled_for_leaf(plan, leaf_on)
+        && !silly::reproxy_enabled_for_leaf(plan, leaf_off);
+    if ACTIVE_FAULT == 2 {
+        child_wins = false;
     }
+    s = ConfigState {
+        valid: child_wins,
+        result_code: if child_wins {
+            1
+        } else {
+            0
+        },
+        error_code: 0,
+    };
+    return true;
+}
+
+fn run_config_delegation_limits(s: ConfigState&, case_id: i64) -> bool {
+    var e: silly::RouteEntry<i64>[>..] = [];
+    var seg: silly::RouteSegment[>..] = [];
+    var b: u8[>..] = [];
+    var r = silly::Router<i64> {
+        entries: e,
+        segments: seg,
+        bytes: b,
+        ..
+    };
     if case_id == 2 {
-        var e: silly::RouteEntry<i64>[>..] = [];
-        var seg: silly::RouteSegment[>..] = [];
-        var b: u8[>..] = [];
-        var r = silly::Router<i64> {
-            entries: e,
-            segments: seg,
-            bytes: b,
-            ..
-        };
         r.max_delegations(65);
         var rejected = r.issue.error == silly::RouteError.InvalidPolicy;
         if ACTIVE_FAULT == 1 {
@@ -123,29 +112,21 @@ fn run_config(s: ConfigState&, case_id: i64) -> bool {
         };
         return true;
     }
-    if case_id == 3 {
-        var e: silly::RouteEntry<i64>[>..] = [];
-        var seg: silly::RouteSegment[>..] = [];
-        var b: u8[>..] = [];
-        var r = silly::Router<i64> {
-            entries: e,
-            segments: seg,
-            bytes: b,
-            ..
-        };
-        silly::scope(r, "/sub", sub_delegations);
-        let rejected = r.issue.error == silly::RouteError.InvalidPolicy;
-        s = ConfigState {
-            valid: !rejected,
-            result_code: 0,
-            error_code: if rejected {
-                2
-            } else {
-                0
-            },
-        };
-        return true;
-    }
+    silly::scope(r, "/sub", sub_delegations);
+    let rejected = r.issue.error == silly::RouteError.InvalidPolicy;
+    s = ConfigState {
+        valid: !rejected,
+        result_code: 0,
+        error_code: if rejected {
+            2
+        } else {
+            0
+        },
+    };
+    return true;
+}
+
+fn run_config_url_validation(s: ConfigState&, case_id: i64) -> bool {
     if case_id == 4 {
         let rejected = !silly::valid_reproxy_url("/bad\r\nX: 1") && !silly::valid_reproxy_url("/bad#f");
         s = ConfigState {
@@ -159,23 +140,24 @@ fn run_config(s: ConfigState&, case_id: i64) -> bool {
         };
         return true;
     }
-    if case_id == 5 {
-        var rejected = !silly::valid_reproxy_url("file:///etc/passwd")
-            && !silly::valid_reproxy_url("http://*.example.com/x");
-        if ACTIVE_FAULT == 3 {
-            rejected = false;
-        }
-        s = ConfigState {
-            valid: !rejected,
-            result_code: 0,
-            error_code: if rejected {
-                4
-            } else {
-                0
-            },
-        };
-        return true;
+    var rejected = !silly::valid_reproxy_url("file:///etc/passwd")
+        && !silly::valid_reproxy_url("http://*.example.com/x");
+    if ACTIVE_FAULT == 3 {
+        rejected = false;
     }
+    s = ConfigState {
+        valid: !rejected,
+        result_code: 0,
+        error_code: if rejected {
+            4
+        } else {
+            0
+        },
+    };
+    return true;
+}
+
+fn run_config_target_kind(s: ConfigState&, case_id: i64) -> bool {
     var e: silly::RouteEntry<i64>[>..] = [];
     var seg: silly::RouteSegment[>..] = [];
     var b: u8[>..] = [];
@@ -220,6 +202,22 @@ fn run_config(s: ConfigState&, case_id: i64) -> bool {
     return true;
 }
 
+fn run_config(s: ConfigState&, case_id: i64) -> bool {
+    if case_id < 0 || case_id > 7 {
+        return false;
+    }
+    if case_id <= 1 {
+        return run_config_defaults_and_scope(s, case_id);
+    }
+    if case_id <= 3 {
+        return run_config_delegation_limits(s, case_id);
+    }
+    if case_id <= 5 {
+        return run_config_url_validation(s, case_id);
+    }
+    return run_config_target_kind(s, case_id);
+}
+
 fn method_to_code(m: const u8[:]) -> i64 {
     if m == "GET" {
         return 1;
@@ -236,10 +234,56 @@ fn method_to_code(m: const u8[:]) -> i64 {
     return 1;
 }
 
-fn run_headers(s: HeaderState&, case_id: i64) -> bool {
-    if case_id < 0 || case_id > 5 {
-        return false;
+fn run_header_cookies(s: HeaderState&) -> bool {
+    var f1: silly::HeaderField[>..] = [];
+    var hb1: u8[>..] = [];
+    var o1: u8[>..] = [];
+    var r1 = silly::Response {
+        limits: silly::Limits {
+        },
+        phase: silly::ResponsePhase.Prepared,
+        header_fields: f1,
+        header_bytes: hb1,
+        output: o1,
+        ..
+    };
+    silly::add_header(r1, "X-Reproxy-URL", "/dest");
+    silly::add_header(r1, "Set-Cookie", "a=1");
+    var slot = silly::ReproxySlot {
+    };
+    if ACTIVE_FAULT != 7 {
+        silly::snapshot_reproxy_set_cookies(slot, r1);
     }
+    var ubuf: u8[silly::REPROXY_URL_BYTES_MAX] = [0; silly::REPROXY_URL_BYTES_MAX];
+    var ulen: i64 = 0;
+    var stripped = silly::find_and_strip_reproxy_url(r1, ubuf, ulen);
+    if ACTIVE_FAULT == 6 {
+        stripped = false;
+    }
+    var f2: silly::HeaderField[>..] = [];
+    var hb2: u8[>..] = [];
+    var o2: u8[>..] = [];
+    var r2 = silly::Response {
+        limits: silly::Limits {
+        },
+        phase: silly::ResponsePhase.Prepared,
+        header_fields: f2,
+        header_bytes: hb2,
+        output: o2,
+        ..
+    };
+    silly::add_header(r2, "Set-Cookie", "b=2");
+    silly::merge_reproxy_set_cookies(slot, r2);
+    s = HeaderState {
+        method_code: 1,
+        body_preserved: false,
+        reproxy_stripped: stripped,
+        cookie_count: r2.header_fields.len,
+    };
+    return true;
+}
+
+fn run_header_method(s: HeaderState&, case_id: i64) -> bool {
     var e: silly::RouteEntry<i64>[>..] = [];
     var seg: silly::RouteSegment[>..] = [];
     var b: u8[>..] = [];
@@ -255,56 +299,6 @@ fn run_headers(s: HeaderState&, case_id: i64) -> bool {
     r.put("/dest", 3);
     r.head("/dest", 4);
     let plan = silly::prepare(r);
-
-    if case_id == 5 {
-        var f1: silly::HeaderField[>..] = [];
-        var hb1: u8[>..] = [];
-        var o1: u8[>..] = [];
-        var r1 = silly::Response {
-            limits: silly::Limits {
-            },
-            phase: silly::ResponsePhase.Prepared,
-            header_fields: f1,
-            header_bytes: hb1,
-            output: o1,
-            ..
-        };
-        silly::add_header(r1, "X-Reproxy-URL", "/dest");
-        silly::add_header(r1, "Set-Cookie", "a=1");
-        var slot = silly::ReproxySlot {
-        };
-        if ACTIVE_FAULT != 7 {
-            silly::snapshot_reproxy_set_cookies(slot, r1);
-        }
-        var ubuf: u8[silly::REPROXY_URL_BYTES_MAX] = [0; silly::REPROXY_URL_BYTES_MAX];
-        var ulen: i64 = 0;
-        var stripped = silly::find_and_strip_reproxy_url(r1, ubuf, ulen);
-        if ACTIVE_FAULT == 6 {
-            stripped = false;
-        }
-        var f2: silly::HeaderField[>..] = [];
-        var hb2: u8[>..] = [];
-        var o2: u8[>..] = [];
-        var r2 = silly::Response {
-            limits: silly::Limits {
-            },
-            phase: silly::ResponsePhase.Prepared,
-            header_fields: f2,
-            header_bytes: hb2,
-            output: o2,
-            ..
-        };
-        silly::add_header(r2, "Set-Cookie", "b=2");
-        silly::merge_reproxy_set_cookies(slot, r2);
-        s = HeaderState {
-            method_code: 1,
-            body_preserved: false,
-            reproxy_stripped: stripped,
-            cookie_count: r2.header_fields.len,
-        };
-        return true;
-    }
-
     let orig_status: i32 = if case_id == 0 {
         200
     } else if case_id == 1 {
@@ -352,6 +346,16 @@ fn run_headers(s: HeaderState&, case_id: i64) -> bool {
         cookie_count: 0,
     };
     return true;
+}
+
+fn run_headers(s: HeaderState&, case_id: i64) -> bool {
+    if case_id < 0 || case_id > 5 {
+        return false;
+    }
+    if case_id == 5 {
+        return run_header_cookies(s);
+    }
+    return run_header_method(s, case_id);
 }
 
 fn run_delegation(s: DelegationState&, case_id: i64) -> bool {

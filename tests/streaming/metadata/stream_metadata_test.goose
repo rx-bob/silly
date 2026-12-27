@@ -50,6 +50,7 @@ fn advance(slot: silly::StreamSlot<State>&) {
     };
     var slots: silly::StreamSlot<State>[1] = [slot];
     var error_docs: silly::ErrorDocSlot[0] = [];
+    var reproxies: silly::ReproxySlot[0] = [];
     var driver = silly::StreamDriver<i64, silly::NoState, State> {
         lifecycle: silly::LifecycleDriver<i64, silly::NoState> {
             plan: plan,
@@ -58,6 +59,7 @@ fn advance(slot: silly::StreamSlot<State>&) {
         slots: slots,
         current: 0,
         error_docs: error_docs,
+        reproxies: reproxies,
     };
     silly::advance_stream_output(driver, connection, silly::ConnectionBuffers {
         input: empty,
@@ -66,6 +68,7 @@ fn advance(slot: silly::StreamSlot<State>&) {
         request: empty,
         staging: empty,
         hooks: hooks,
+    }, silly::ServerOptions {
     }, 0, step);
     slot = slots[0];
 }
