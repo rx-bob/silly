@@ -191,7 +191,7 @@ const DIRECTIVES_B: DirectiveEntry[44] = [
     },
     DirectiveEntry {
         name: "setenv",
-        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
         shapes: [YamlKind.Mapping]
     },
     DirectiveEntry {
@@ -216,7 +216,7 @@ const DIRECTIVES_B: DirectiveEntry[44] = [
     },
     DirectiveEntry {
         name: "unsetenv",
-        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
         shapes: [YamlKind.Scalar, YamlKind.Sequence]
     },
     DirectiveEntry {

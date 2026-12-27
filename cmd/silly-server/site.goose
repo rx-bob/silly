@@ -8,6 +8,7 @@ import client.backend_pool;
 import client.http2_policy;
 import client.request;
 import client.types;
+import configuration.custom_handler.runtime;
 import configuration.types;
 import silly.src.files.static.static_extensions;
 
@@ -45,6 +46,8 @@ struct SiteAction {
 
 const EMPTY_SITE_ACTIONS: SiteAction[0] = [];
 const EMPTY_MIME_SPANS: CompiledMimeSpan[0] = [];
+const EMPTY_EXT_SPANS: CompiledExtensionSpan[0] = [];
+const EMPTY_MOUNT_EXT_MAP_IDS: i64[0] = [];
 
 struct SiteApp {
     client: silly_client::Client = silly_client::Client {
@@ -57,6 +60,11 @@ struct SiteApp {
     upstream_tls_ca_bytes: u8[..65536] = [],
     mime_maps: const CompiledMimeSpan[:] = EMPTY_MIME_SPANS,
     mime_entries: const silly::MimeEntry[:] = silly::EMPTY_MIME_ENTRIES,
+    ext_maps: const CompiledExtensionSpan[:] = EMPTY_EXT_SPANS,
+    ext_entries: const silly::ExtensionHandlerEntry[:] = silly::EMPTY_EXTENSION_HANDLER_ENTRIES,
+    ext_env_rules: const silly::ExtensionEnvRule[:] = silly::EMPTY_EXTENSION_ENV_RULES,
+    ext_env_bytes: const u8[:] = silly::EMPTY_EXTENSION_ENV_BYTES,
+    mount_ext_map_ids: const i64[:] = EMPTY_MOUNT_EXT_MAP_IDS,
     mounts: silly::FileMount[>..] = [],
 }
 
@@ -82,14 +90,42 @@ fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route
         return;
     }
     let mount = ctx.app.mounts[route];
-    if mount.mime_map_id >= 0 && mount.mime_map_id < ctx.app.mime_maps.len {
+    let ext_map_id = if route >= 0 && route < ctx.app.mount_ext_map_ids.len {
+        ctx.app.mount_ext_map_ids[route]
+    } else {
+        -1
+    };
+    let has_mime = mount.mime_map_id >= 0 && mount.mime_map_id < ctx.app.mime_maps.len;
+    if ext_map_id >= 0 && ext_map_id < ctx.app.ext_maps.len {
+        let ext_map = site_compiled_extension_map(ctx.app, ext_map_id);
+        if has_mime {
+            let span = ctx.app.mime_maps[mount.mime_map_id];
+            let compiled_mime = silly::CompiledMimeMap {
+                entries: ctx.app.mime_entries[span.entry_start..span.entry_start + span.entry_count],
+                default_type: span.default_type[..],
+                default_attributes: span.default_attributes,
+            };
+            silly::try_static_mount_with_handlers<A, SiteDynamicStub>(
+                ctx, mount, ext_map, true, compiled_mime);
+        } else {
+            silly::try_static_mount_with_handlers<A, SiteDynamicStub>(ctx, mount, ext_map);
+        }
+        if ctx.attempt_disposition != silly::AttemptDisposition.Declined {
+            let sink = ctx.stream_start;
+            if sink && sink.state.path.len > 0 {
+                apply_site_extension_log_env(ctx, ext_map, sink.state.path[..]);
+            } else {
+                apply_site_extension_log_env(ctx, ext_map, ctx.request.target);
+            }
+        }
+    } else if has_mime {
         let span = ctx.app.mime_maps[mount.mime_map_id];
-        let compiled = silly::CompiledMimeMap {
+        let compiled_mime = silly::CompiledMimeMap {
             entries: ctx.app.mime_entries[span.entry_start..span.entry_start + span.entry_count],
             default_type: span.default_type[..],
             default_attributes: span.default_attributes,
         };
-        silly::try_static_mount(ctx, mount, true, compiled);
+        silly::try_static_mount(ctx, mount, true, compiled_mime);
     } else {
         silly::try_static_mount(ctx, mount);
     }
@@ -99,21 +135,8 @@ fn site_lifecycle(app: SiteApp&, event: silly::Lifecycle<Route>) -> silly::HookR
     return silly::HookResult.Ok;
 }
 
-fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: const CompiledMimeSpan[:],
+fn apply_site_mime_media(mime_maps: const CompiledMimeSpan[:],
     mime_entries: const silly::MimeEntry[:], state: silly::StaticTransfer&) {
-        if state.mount.extension_count > 0 {
-            let start = state.mount.extension_start;
-            let exts = extensions[start..start + state.mount.extension_count];
-            let matched = silly::lookup_static_extension(exts, state.path);
-            if matched >= 0 {
-                let media = exts[matched].media;
-                let attrs = silly::default_mime_attributes(media);
-                state.transfer.content_type.append(media);
-                state.transfer.mime_compressible = attrs.is_compressible;
-                state.transfer.mime_priority = attrs.priority;
-                return;
-            }
-        }
         if state.mount.mime_map_id >= 0 {
             let span = mime_maps[state.mount.mime_map_id];
             let compiled = silly::CompiledMimeMap {
@@ -131,6 +154,24 @@ fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: cons
             state.transfer.mime_compressible = resolved.attributes.is_compressible;
             state.transfer.mime_priority = resolved.attributes.priority;
         }
+    }
+
+fn apply_site_media(extensions: const silly::StaticExtension[:], mime_maps: const CompiledMimeSpan[:],
+    mime_entries: const silly::MimeEntry[:], state: silly::StaticTransfer&) {
+        if state.mount.extension_count > 0 {
+            let start = state.mount.extension_start;
+            let exts = extensions[start..start + state.mount.extension_count];
+            let matched = silly::lookup_static_extension(exts, state.path);
+            if matched >= 0 {
+                let media = exts[matched].media;
+                let attrs = silly::default_mime_attributes(media);
+                state.transfer.content_type.append(media);
+                state.transfer.mime_compressible = attrs.is_compressible;
+                state.transfer.mime_priority = attrs.priority;
+                return;
+            }
+        }
+        apply_site_mime_media(mime_maps, mime_entries, state);
     }
 
 fn apply_proxy_mime_metadata(

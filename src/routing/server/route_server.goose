@@ -444,13 +444,18 @@ fn dispatch_prefix_actions<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S
                 pending.prefix_action = first;
                 return;
             }
-            if pending.prefix_index.resolved {
+            if pending.prefix_index.resolved || pending.prefix_index.script_resolved {
                 ctx.attempt_disposition = AttemptDisposition.Final;
                 endpoint(ctx, plan.prefix_actions[first], H);
-                C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
-                return;
-            }
-            if disposition != AttemptDisposition.Declined {
+                if ctx.attempt_disposition == AttemptDisposition.Pending && pending {
+                    pending.prefix_action = first;
+                    return;
+                }
+                if ctx.attempt_disposition != AttemptDisposition.Declined {
+                    C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
+                    return;
+                }
+            } else if disposition != AttemptDisposition.Declined {
                 C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
                 return;
             }

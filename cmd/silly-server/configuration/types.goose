@@ -298,6 +298,17 @@ struct CompiledIndexSpan {
     entry_count: i64 = 0,
 }
 
+struct CompiledExtensionSpan {
+    entry_start: i64 = 0,
+    entry_count: i64 = 0,
+    env_rule_start: i64 = 0,
+    env_rule_count: i64 = 0,
+    env_byte_start: i64 = 0,
+    env_byte_count: i64 = 0,
+    has_dynamic: bool = false,
+    default_index: i64 = -1,
+}
+
 struct ActionConfig {
     pool: i64 = -1,
     mark: ConfigMark = ConfigMark {
@@ -339,6 +350,7 @@ struct ActionConfig {
     redirect_url_bytes: i64 = 0,
     redirect_status: i32 = 302,
     redirect_internal: bool = false,
+    ext_map_id: i64 = -1,
 }
 
 root struct Settings {
@@ -380,4 +392,6 @@ root struct Settings {
     send_compressed_policy: silly::SidecarPolicy = silly::SidecarPolicy.On,
     expiry: silly::ExpiryPolicy = silly::ExpiryPolicy {
     },
+    ext_customized: bool = false,
+    ext_map: silly::ExtensionHandlerMap = silly::extension_handler_map_empty(),
 }

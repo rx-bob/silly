@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.files.core.file_metadata;
 import src.files.core.file_types;
 import src.files.index.index_types;
 import src.streaming.metadata.stream_metadata_types;
@@ -85,6 +86,15 @@ struct PrefixIndexProbe {
     index_list: CompiledIndexList = EMPTY_COMPILED_INDEX_LIST,
     sidecar_mask: u8 = 0,
     index_compressible_mask: u64 = 0,
+    script_mode: u8 = 0,
+    script_resolved: bool = false,
+    script_split_pos: i64 = -1,
+    script_walk_depth: i64 = 0,
+    script_entry_index: i64 = -1,
+    script_handler_id: i64 = -1,
+    script_has_dynamic: bool = false,
+    script_metadata: FileMetadata = FileMetadata {
+    },
 }
 
 struct StreamStart<S> {

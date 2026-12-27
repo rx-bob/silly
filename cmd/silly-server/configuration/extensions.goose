@@ -2,12 +2,8 @@ namespace standalone;
 
 import silly from "../../..";
 
-import std;
-
 import config;
-import configuration.members;
 import configuration.types;
-import directives;
 import silly.src.files.static.static_extensions;
 import yaml.reader;
 
@@ -54,71 +50,6 @@ fn add_extension(doc: YamlDocument&, id: i64, media: const u8[:], entries: silly
     return true;
 }
 
-fn read_extension(doc: YamlDocument&, id: i64, entries: silly::StaticExtension[>..]&) -> bool {
-    if !is_mapping(doc, id) {
-        return false;
-    }
-    var edge = doc.nodes[id].first;
-    while edge >= 0 {
-        let item = doc.edges[edge];
-        if !directive_allowed(yaml_text(doc, item.key), DirectiveScope.Extension, doc.nodes[item.value].kind) {
-            return false;
-        }
-        edge = item.next;
-    }
-    let selector = member(doc, id, "extension");
-    let handler = member(doc, id, "silly.file");
-    if selector < 0 || !is_scalar(doc, handler) {
-        return false;
-    }
-    let media = yaml_text(doc, handler);
-    if media.len > 480 || !silly::valid_body_type(media) {
-        return false;
-    }
-    if doc.nodes[selector].kind == YamlKind.Sequence {
-        var edge = doc.nodes[selector].first;
-        if edge < 0 {
-            return false;
-        }
-        while edge >= 0 {
-            if !add_extension(doc, doc.edges[edge].value, media, entries) {
-                return false;
-            }
-            edge = doc.edges[edge].next;
-        }
-        return true;
-    }
-    return add_extension(doc, selector, media, entries);
-}
-
-fn read_extensions(doc: YamlDocument&, id: i64, settings: Settings&) -> bool {
-    if id < 0 {
-        return true;
-    }
-    var local: silly::StaticExtension[>..] = [];
-    if !read_extension(doc, id, local) {
-        return false;
-    }
-    for rule in local {
-        var found = false;
-        for i in settings.extensions.len {
-            if settings.extensions[i].suffix == rule.suffix {
-                settings.extensions[i] = rule;
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            if settings.extensions.len >= CONFIG_EXTENSION_SCOPE_MAX {
-                return false;
-            }
-            settings.extensions.push(rule);
-        }
-    }
-    sort_extensions(settings.extensions);
-    return true;
-}
-
 fn inherit_settings(parent: Settings&, out: Settings&) {
     out.has_listener = parent.has_listener;
     out.listing = parent.listing;
@@ -144,6 +75,10 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
     out.http3_max_concurrent_streams = parent.http3_max_concurrent_streams;
     out.extensions.clear();
     out.extensions.append(parent.extensions);
+    out.ext_customized = parent.ext_customized;
+    if parent.ext_customized {
+        out.ext_map = silly::extension_handler_map_clone(parent.ext_map);
+    }
     out.mime_customized = parent.mime_customized;
     if parent.mime_customized {
         out.mime_map = silly::mime_map_clone(parent.mime_map);

@@ -3,6 +3,7 @@ namespace standalone;
 import silly from "../../../..";
 
 import config;
+import configuration.custom_handler.compile;
 import configuration.mime.parse;
 import configuration.types;
 import yaml.reader;
@@ -30,16 +31,19 @@ fn read_mime_directives(doc: YamlDocument&, id: i64, settings: Settings&, result
             if !parse_mime_types_mapping(doc, item.value, settings.mime_map, result) {
                 return false;
             }
+            sync_ext_map_on_mime_settypes(settings);
         } else if k == "file.mime.addtypes" {
             ensure_mime_map(settings, false);
             if !parse_mime_types_mapping(doc, item.value, settings.mime_map, result) {
                 return false;
             }
+            sync_ext_map_on_mime_keys(doc, item.value, settings, true);
         } else if k == "file.mime.removetypes" {
             ensure_mime_map(settings, false);
             if !parse_mime_removetypes(doc, item.value, settings.mime_map, result) {
                 return false;
             }
+            sync_ext_map_on_mime_keys(doc, item.value, settings, false);
         } else if k == "file.mime.setdefaulttype" {
             ensure_mime_map(settings, false);
             if !parse_mime_setdefaulttype(doc, item.value, settings.mime_map, result) {

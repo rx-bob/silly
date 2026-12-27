@@ -9,6 +9,8 @@ import std;
 import acme.prepare;
 import backends.resources;
 import config;
+import configuration.custom_handler.compile;
+import configuration.custom_handler.runtime;
 import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
@@ -113,6 +115,11 @@ root struct PreparedSite {
     app: SiteApp = SiteApp {
     },
     extensions: silly::StaticExtension[>..] = [],
+    ext_maps: CompiledExtensionSpan[>..] = [],
+    ext_entries: silly::ExtensionHandlerEntry[>..] = [],
+    ext_env_rules: silly::ExtensionEnvRule[>..] = [],
+    ext_env_bytes: u8[>..] = [],
+    mount_ext_map_ids: i64[>..] = [],
     mime_maps: CompiledMimeSpan[>..] = [],
     mime_entries: silly::MimeEntry[>..] = [],
     index_lists: CompiledIndexSpan[>..] = [],
@@ -133,28 +140,6 @@ struct PrepareResult {
     column: i64 = 0,
     parent_source: u8[..4096] = [],
     parent_line: i64 = 0,
-}
-
-fn prepare_failure(message: const u8[:], system_error: i32 = 0, offset: i64 = -1) -> PrepareResult {
-    return PrepareResult {
-        error: message,
-        system_error: system_error,
-        offset: offset,
-        ..
-    };
-}
-
-fn prepare_failure_at(config: Config&, mark: ConfigMark, message: const u8[:], system_error: i32 = 0) -> PrepareResult {
-    var failure = prepare_failure(message, system_error, mark.offset);
-    if mark.source >= 0 {
-        let source = config.sources[mark.source];
-        failure.source = source.path;
-        failure.line = mark.line;
-        failure.column = mark.column;
-        failure.parent_source = source.parent_path;
-        failure.parent_line = source.parent_line;
-    }
-    return failure;
 }
 
 fn site_options(prepared: PreparedSite&, quic_port: i64 = 0) -> silly::ServerOptions {
@@ -260,6 +245,7 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
                 if config.proxy_actions == 0 {
                     prepared.app.mounts.push(silly::FileMount {
                     });
+                    prepared.mount_ext_map_ids.push(-1);
                 }
                 continue;
         }
@@ -278,6 +264,7 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
             sidecar_policy: action.send_compressed_policy,
         };
         prepared.app.mounts.push(mount);
+        prepared.mount_ext_map_ids.push(action.ext_map_id);
         h3_capture_docroot(prepared.docroot_path, action.root_path);
         prepared.owns_roots = true;
         if !silly::valid_file_mount(mount) {
@@ -463,9 +450,9 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                     result = prepare_descriptor_budget(prepared, config, live, inherited);
                 }
                 if result.ok {
-                    prepared.extensions.append(config.extensions);
-                    prepared.mime_maps.append(config.mime_maps);
-                    prepared.mime_entries.append(config.mime_entries);
+                    copy_ext(config, prepared.extensions, prepared.mime_maps, prepared.mime_entries);
+                    copy_ext_maps(config, prepared.ext_maps, prepared.ext_entries, prepared.ext_env_rules,
+                        prepared.ext_env_bytes);
                     prepared.index_lists.append(config.index_lists);
                     prepared.index_entries.append(config.index_entries);
                 }

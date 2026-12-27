@@ -79,7 +79,7 @@ const DIRECTIVES_A: DirectiveEntry[58] = [
     DirectiveEntry {
         name: "file.custom-handler",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
-        shapes: [YamlKind.Mapping]
+        shapes: [YamlKind.Mapping, YamlKind.Sequence]
     },
     DirectiveEntry {
         name: "file.dir",

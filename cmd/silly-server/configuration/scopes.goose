@@ -12,6 +12,8 @@ import client.request;
 import config;
 import configuration.acme;
 import configuration.compression.parse;
+import configuration.custom_handler.compile;
+import configuration.custom_handler.parse;
 import configuration.error_doc.parse;
 import configuration.expiry.parse;
 import configuration.extensions;
@@ -104,11 +106,8 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
         if !read_upstream_tls_policy(doc, id, scope, settings, config, result) {
             return false;
         }
-        let handler = member(doc, id, "file.custom-handler");
-        if !read_extensions(doc, handler, settings) {
-            return compile_error(result, doc, handler, "invalid file.custom-handler declaration");
-        }
         if !read_mime_directives(doc, id, settings, result)
+            || !read_custom_handlers(doc, member(doc, id, "file.custom-handler"), settings, result)
             || !read_index_directive(doc, id, settings, result)
             || !read_send_compressed_directives(doc, id, settings, result) {
                 return false;
@@ -136,7 +135,8 @@ fn compile_file_action(doc: YamlDocument&, id: i64, settings: Settings&,
         if config.actions.len >= CONFIG_ACTIONS_MAX || !retain_extensions(config, action, settings) {
             return compile_error(result, doc, id, "compiled action or extension budget exceeded");
         }
-        if !retain_mime_map(config, action, settings, doc, id, result)
+        if !retain_compiled_extensions(config, action, settings, doc, id, result)
+            || !retain_mime_map(config, action, settings, doc, id, result)
             || !retain_index_list(config, action, settings, doc, id, result) {
                 return false;
         }
@@ -353,6 +353,10 @@ fn clear_config_process(config: Config&) {
 }
 
 fn clear_config(config: Config&) {
+    config.ext_maps.clear();
+    config.ext_entries.clear();
+    config.ext_env_rules.clear();
+    config.ext_env_bytes.clear();
     config.acme = AcmeConfig {
     };
     config.listen_kind = ListenKind.Tcp;

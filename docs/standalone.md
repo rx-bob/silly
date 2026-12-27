@@ -583,17 +583,24 @@ the same path; it cannot fall back to a shorter prefix. An existing
 directory remains terminal. Directory-listing inheritance is independent
 of the written order of a parent setting. The default is OFF.
 
-The H2O-style `file.custom-handler` container accepts an extension selector
-and exactly one supported handler, Silly's own `silly.file: <media-type>`.
-It overrides the content type of an already selected ordinary regular file.
-Suffixes are ASCII case-insensitive; exact suffix beats `default`.
-Nearest scope wins each suffix independently. Other suffixes inherit.
-Text media types retain the UTF-8 charset policy. The lookup uses the logical
-decoded filename's final suffix, excluding query and compression sidecar.
-No configured handler means ordinary static MIME selection. A configured
-unsupported gateway handler is rejected, not treated as a static fallback.
-Full MIME database and index-search work remain ranks 49 and 50; script
-dispatch, PATH_INFO and FastCGI belong to ranks 60–62.
+The H2O-style `file.custom-handler` container accepts either a single extension block
+or a sequence of extension blocks, each with an `extension` selector (`.ext`,
+`[".ext1", ...]`, or `default`) and `silly.file: <media-type>`. It overrides the
+content type of an already selected ordinary regular file. Suffixes are ASCII
+case-insensitive; exact suffix beats `default`. Nearest scope wins each suffix
+independently, while `file.mime.addtypes` and `file.mime.removetypes` clear
+inherited `file.custom-handler` rules for the affected suffixes and
+`file.mime.settypes` clears all non-default inherited `file.custom-handler`
+rules. Extension blocks may also declare `setenv` / `unsetenv` overlays, which
+are emitted to `access-log` `%{VAR}e` when the extension matches. Text media
+types retain the UTF-8 charset policy. The lookup uses the logical decoded
+filename's final suffix, excluding query and compression sidecar. No configured
+handler means ordinary static MIME selection. A configured unsupported gateway
+handler (including `fastcgi.connect` and `fastcgi.spawn`) is rejected
+fail-closed at config load; FastCGI transport and managed FastCGI process
+spawning are deferred to future work. Managed FastCGI/CGI request-env
+propagation, extension-level filters/loggers, and HTTP/3 docroot integration
+remain deferred.
 
 ## Layered example
 

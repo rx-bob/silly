@@ -283,3 +283,26 @@ Directory requests without a trailing `/` redirect before probing any index cand
 Regular file requests incur zero extra probes. Symlinks and subdirectories matching a
 candidate name are skipped; the first regular file wins and inherits MIME, ETag, Range,
 HEAD, and gzip sidecar metadata.
+
+## Extension-specific handlers and `PATH_INFO`
+
+`ExtensionHandlerMap` and `CompiledExtensionMap` map ASCII case-insensitive extension
+suffixes (e.g. `.php`, `.note`) and an optional `default` fallback to either a static
+media type (`ExtensionHandlerKind.StaticMedia`) or a dynamic handler
+(`ExtensionHandlerKind.Dynamic`, with an associated `handler_id`), along with
+extension-level `setenv` / `unsetenv` rules.
+
+`try_static_mount_with_handlers` preserves the zero-overhead static fast path when
+`CompiledExtensionMap.has_dynamic` is false. When dynamic handlers are present,
+`try_static_mount_dispatch` walks the rooted directory tree component-by-component:
+- Rejects invalid percent-encoding (`%2F`, `%00`, malformed escapes) or pre-script empty
+  segments (`//`) with `400`.
+- Rejects symlinks in any prefix component or target script with `403`.
+- Redirects directories without a trailing slash before index or dynamic resolution, and
+  resolves index dynamic scripts (e.g. `index.php`) with empty `PATH_INFO`.
+- Stops at the first regular dynamic script, splitting the remainder into `ScriptResolution`
+  (`script_name` + leading-slash `path_info`, or `/` for a trailing slash), and excludes
+  `.gz` sidecars for dynamic scripts.
+
+Future FastCGI transport and managed FastCGI process spawning will attach at the
+`standalone::SiteDynamicStub` / `try_static_mount_dispatch` seam.

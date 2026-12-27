@@ -153,6 +153,10 @@ root struct Config {
     reproxy_enabled: bool = false,
     reproxy_mark: ConfigMark = ConfigMark {
     },
+    ext_maps: CompiledExtensionSpan[>..] = [],
+    ext_entries: silly::ExtensionHandlerEntry[>..] = [],
+    ext_env_rules: silly::ExtensionEnvRule[>..] = [],
+    ext_env_bytes: u8[>..] = [],
 }
 
 struct ConfigResult {
