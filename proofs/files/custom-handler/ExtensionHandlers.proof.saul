@@ -1,0 +1,288 @@
+require "LAWS"
+
+implement ExtensionPrecedence
+  def init() : StepResult(ExtensionPrecedence)
+    StepResult.accepted(ExtensionPrecedence.new(
+      g_php: 0, g_note: 0, g_def: 0,
+      h_php: 0, h_note: 0, h_def: 0,
+      p_php: 0, p_note: 0, p_def: 0,
+      p_env: 0, p_ext_env: 0,
+      s_php: 0, s_note: 0, s_def: 0,
+      last_kind: 0, last_has_dynamic: false, last_env: 0
+    ))
+  end
+
+  on set_rule(scope: Nat, selector: Nat, kind: Nat) do
+    guard scope <= 3 and selector != 0 and selector <= 3 and kind <= 2, :invalid_input
+    if scope == 0
+      if selector == 1
+        self.with(g_php: kind)
+      else
+        if selector == 2
+          self.with(g_note: kind)
+        else
+          self.with(g_def: kind)
+        end
+      end
+    else
+      if scope == 1
+        if selector == 1
+          self.with(h_php: kind)
+        else
+          if selector == 2
+            self.with(h_note: kind)
+          else
+            self.with(h_def: kind)
+          end
+        end
+      else
+        if scope == 2
+          if selector == 1
+            self.with(p_php: kind, last_has_dynamic: (kind == 2 or (kind == 0 and (self.h_php == 2 or (self.h_php == 0 and self.g_php == 2)))) or (self.p_note == 2 or (self.p_note == 0 and (self.h_note == 2 or (self.h_note == 0 and self.g_note == 2)))) or (self.p_def == 2 or (self.p_def == 0 and (self.h_def == 2 or (self.h_def == 0 and self.g_def == 2)))))
+          else
+            if selector == 2
+              self.with(p_note: kind)
+            else
+              self.with(p_def: kind)
+            end
+          end
+        else
+          if selector == 1
+            self.with(s_php: kind)
+          else
+            if selector == 2
+              self.with(s_note: kind)
+            else
+              self.with(s_def: kind)
+            end
+          end
+        end
+      end
+    end
+  end
+
+  on mime_clear(scope: Nat, selector: Nat) do
+    guard scope <= 3 and selector >= 1 and selector <= 2, :invalid_input
+    if scope == 0
+      if selector == 1
+        self.with(g_php: 1)
+      else
+        self.with(g_note: 1)
+      end
+    else
+      if scope == 1
+        if selector == 1
+          self.with(h_php: 1)
+        else
+          self.with(h_note: 1)
+        end
+      else
+        if scope == 2
+          if selector == 1
+            self.with(p_php: 1)
+          else
+            self.with(p_note: 1)
+          end
+        else
+          if selector == 1
+            self.with(s_php: 1)
+          else
+            self.with(s_note: 1)
+          end
+        end
+      end
+    end
+  end
+
+  on set_path_env(val: Nat) do
+    guard val <= 1, :invalid_env
+    if self.p_ext_env == 2
+      self.with(p_env: val, last_env: 0)
+    else
+      if self.p_ext_env == 1
+        self.with(p_env: val, last_env: 2)
+      else
+        self.with(p_env: val, last_env: val)
+      end
+    end
+  end
+
+  on set_ext_env(val: Nat) do
+    guard val <= 2, :invalid_env
+    if val == 2
+      self.with(p_ext_env: val, last_env: 0)
+    else
+      if val == 1
+        self.with(p_ext_env: val, last_env: 2)
+      else
+        self.with(p_ext_env: val, last_env: self.p_env)
+      end
+    end
+  end
+
+  on resolve_path(selector: Nat) do
+    guard selector >= 1 and selector <= 3, :invalid_selector
+    if selector == 1
+      if self.p_php != 0
+        self.with(last_kind: self.p_php)
+      else
+        if self.h_php != 0
+          self.with(last_kind: self.h_php)
+        else
+          if self.g_php != 0
+            self.with(last_kind: self.g_php)
+          else
+            if self.p_def != 0
+              self.with(last_kind: self.p_def)
+            else
+              if self.h_def != 0
+                self.with(last_kind: self.h_def)
+              else
+                self.with(last_kind: self.g_def)
+              end
+            end
+          end
+        end
+      end
+    else
+      if selector == 2
+        if self.p_note != 0
+          self.with(last_kind: self.p_note)
+        else
+          if self.h_note != 0
+            self.with(last_kind: self.h_note)
+          else
+            if self.g_note != 0
+              self.with(last_kind: self.g_note)
+            else
+              if self.p_def != 0
+                self.with(last_kind: self.p_def)
+              else
+                if self.h_def != 0
+                  self.with(last_kind: self.h_def)
+                else
+                  self.with(last_kind: self.g_def)
+                end
+              end
+            end
+          end
+        end
+      else
+        if self.p_def != 0
+          self.with(last_kind: self.p_def)
+        else
+          if self.h_def != 0
+            self.with(last_kind: self.h_def)
+          else
+            self.with(last_kind: self.g_def)
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :bounded_fields do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ExtensionPrecedenceAction.set_rule(scope, selector, kind) then qed
+    when ExtensionPrecedenceAction.mime_clear(scope, selector) then qed
+    when ExtensionPrecedenceAction.set_path_env(val) then qed
+    when ExtensionPrecedenceAction.set_ext_env(val) then qed
+    when ExtensionPrecedenceAction.resolve_path(selector) then qed
+    end
+  end
+end
+
+proof :exact_suffix_beats_default do |s| qed end
+proof :nearest_scope_wins_independently do |s, kind| qed end
+proof :sibling_scope_isolated do |s, selector, kind| qed end
+proof :static_override_clears_dynamic_and_has_dynamic do |s| qed end
+proof :mime_remove_and_settypes_clear_inherited_custom_handler do |s, selector| qed end
+proof :extension_env_overlays_path_env do |s, val| qed end
+proof :invalid_selector_or_unsupported_handler_rejected do |s, scope, selector, kind| qed end
+
+implement ScriptPathSplit
+  def init() : StepResult(ScriptPathSplit)
+    StepResult.accepted(ScriptPathSplit.new(
+      has_dynamic: true,
+      last_outcome: 0,
+      last_path_info: 0,
+      last_probes: 0,
+      last_sidecars_allowed: false
+    ))
+  end
+
+  on set_dynamic(enabled: Bool) do
+    self.with(has_dynamic: enabled)
+  end
+
+  on dispatch(entry: Nat, form: Nat, method: Nat) do
+    guard entry <= 7 and form <= 7 and method <= 2, :invalid_input
+    if form == 3 or form == 5
+      self.with(last_outcome: 6, last_path_info: 0, last_probes: 0, last_sidecars_allowed: false)
+    else
+      if entry == 6
+        self.with(last_outcome: 5, last_path_info: 0, last_probes: 0, last_sidecars_allowed: false)
+      else
+        if entry == 3 and form == 6
+          self.with(last_outcome: 3, last_path_info: 0, last_probes: 0, last_sidecars_allowed: false)
+        else
+          if entry == 2 and form == 0 and method == 2
+            self.with(last_outcome: 7, last_path_info: 0, last_probes: 0, last_sidecars_allowed: false)
+          else
+            if entry == 2 and form == 2
+              self.with(last_outcome: 4, last_path_info: 0, last_probes: 0, last_sidecars_allowed: false)
+            else
+              if not self.has_dynamic
+                if entry == 2 and form == 0
+                  self.with(last_outcome: 2, last_path_info: 0, last_probes: 0, last_sidecars_allowed: true)
+                else
+                  self.with(last_outcome: 4, last_path_info: 0, last_probes: 0, last_sidecars_allowed: false)
+                end
+              else
+                if entry == 1 or entry == 5
+                  if form == 1
+                    self.with(last_outcome: 1, last_path_info: 1, last_probes: 1, last_sidecars_allowed: false)
+                  else
+                    if form == 2 or form == 4
+                      self.with(last_outcome: 1, last_path_info: 2, last_probes: 1, last_sidecars_allowed: false)
+                    else
+                      self.with(last_outcome: 1, last_path_info: 0, last_probes: 1, last_sidecars_allowed: false)
+                    end
+                  end
+                else
+                  self.with(last_outcome: 4, last_path_info: 0, last_probes: 1, last_sidecars_allowed: false)
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :bounded_outputs do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ScriptPathSplitAction.set_dynamic(enabled) then qed
+    when ScriptPathSplitAction.dispatch(entry, form, method) then qed
+    end
+  end
+end
+
+proof :no_dynamic_handlers_zero_extra_probes do |s, entry, form, method| qed end
+proof :exact_dynamic_script_has_empty_path_info do |s, method| qed end
+proof :script_prefix_splits_leading_slash_path_info do |s, method| qed end
+proof :trailing_slash_after_script_yields_root_path_info do |s, method| qed end
+proof :static_prefix_stops_and_declines do |s, method| qed end
+proof :directory_with_script_extension_continues_walk do |s, method| qed end
+proof :symlink_in_prefix_or_script_fails_closed_403 do |s, form, method| qed end
+proof :invalid_path_encoding_or_pre_script_empty_segment_fails_400 do |s, entry, method| qed end
+proof :dir_without_slash_redirects_before_index_and_dynamic do |s, method| qed end
+proof :index_dynamic_script_resolves_with_empty_path_info do |s, method| qed end
+proof :dynamic_handler_allows_post_static_returns_405 do |s| qed end
+proof :dynamic_script_excludes_sidecars do |s, method| qed end

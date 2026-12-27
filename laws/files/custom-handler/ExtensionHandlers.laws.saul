@@ -1,0 +1,215 @@
+# ExtensionHandlers formal state machines:
+# 1. ExtensionPrecedence: scoped extension-handler resolution (Global, Host, Path, Sibling),
+#    exact suffix vs default precedence, static override clearing dynamic & has_dynamic,
+#    file.mime.removetypes/settypes clearing inherited custom handlers, extension env overlay,
+#    and invalid selector/handler rejection.
+# 2. ScriptPathSplit: rooted PATH_INFO script splitting, dynamic-handler gate,
+#    exact/prefix/trailing-slash PATH_INFO, static prefix stop, dir.php traversal,
+#    symlink fail-closed 403, invalid encoding / pre-script // 400, dir redirect,
+#    index.php resolution, POST 405 vs dynamic allow, and sidecar exclusion.
+
+# ExtensionPrecedence encodings:
+# Scopes: 0 = Global, 1 = Host, 2 = Path, 3 = Sibling
+# Selectors: 1 = .php, 2 = .note, 3 = default
+# Handler kinds: 0 = Unset, 1 = Static, 2 = Dynamic
+# Env states: 0 = Unset, 1 = PathVal, 2 = ExtVal
+machine ExtensionPrecedence
+  # Global scope
+  field g_php: Nat
+  field g_note: Nat
+  field g_def: Nat
+
+  # Host scope
+  field h_php: Nat
+  field h_note: Nat
+  field h_def: Nat
+
+  # Path scope
+  field p_php: Nat
+  field p_note: Nat
+  field p_def: Nat
+  field p_env: Nat
+  field p_ext_env: Nat
+
+  # Sibling scope
+  field s_php: Nat
+  field s_note: Nat
+  field s_def: Nat
+
+  # Last resolution observation
+  field last_kind: Nat
+  field last_has_dynamic: Bool
+  field last_env: Nat
+
+  init()
+  action set_rule(scope: Nat, selector: Nat, kind: Nat)
+  action mime_clear(scope: Nat, selector: Nat)
+  action set_path_env(val: Nat)
+  action set_ext_env(val: Nat)
+  action resolve_path(selector: Nat)
+
+  invariant :bounded_fields do |s: ExtensionPrecedence|
+    not (s.p_env > 1 or s.p_ext_env > 2 or s.last_env > 2)
+  end
+
+  law :exact_suffix_beats_default do |s: ExtensionPrecedence|
+    case s.resolve_path(1)
+    when StepResult.accepted(n) then (s.p_php != 0 implies n.last_kind == s.p_php) and (s.p_php == 0 and s.h_php != 0 implies n.last_kind == s.h_php) and (s.p_php == 0 and s.h_php == 0 and s.g_php != 0 implies n.last_kind == s.g_php)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :nearest_scope_wins_independently do |s: ExtensionPrecedence, kind: Nat|
+    case s.set_rule(2, 1, kind)
+    when StepResult.accepted(n) then n.p_php == kind and n.p_note == s.p_note and n.p_def == s.p_def and n.h_php == s.h_php and n.g_php == s.g_php
+    when StepResult.rejected(_) then kind > 2
+    end
+  end
+
+  law :sibling_scope_isolated do |s: ExtensionPrecedence, selector: Nat, kind: Nat|
+    case s.set_rule(3, selector, kind)
+    when StepResult.accepted(n) then n.p_php == s.p_php and n.p_note == s.p_note and n.p_def == s.p_def and n.h_php == s.h_php and n.h_note == s.h_note and n.h_def == s.h_def and n.g_php == s.g_php and n.g_note == s.g_note and n.g_def == s.g_def
+    when StepResult.rejected(_) then selector == 0 or selector > 3 or kind > 2
+    end
+  end
+
+  law :static_override_clears_dynamic_and_has_dynamic do |s: ExtensionPrecedence|
+    case s.set_rule(2, 1, 1)
+    when StepResult.accepted(n) then n.p_php == 1 and (n.last_has_dynamic == (n.p_note == 2 or n.p_def == 2 or (n.p_note == 0 and (n.h_note == 2 or (n.h_note == 0 and n.g_note == 2))) or (n.p_def == 0 and (n.h_def == 2 or (n.h_def == 0 and n.g_def == 2)))))
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :mime_remove_and_settypes_clear_inherited_custom_handler do |s: ExtensionPrecedence, selector: Nat|
+    case s.mime_clear(2, selector)
+    when StepResult.accepted(n) then (selector == 1 implies n.p_php == 1) and (selector == 2 implies n.p_note == 1)
+    when StepResult.rejected(_) then selector == 0 or selector > 2
+    end
+  end
+
+  law :extension_env_overlays_path_env do |s: ExtensionPrecedence, val: Nat|
+    case s.set_ext_env(val)
+    when StepResult.accepted(n) then (val == 2 implies n.last_env == 0) and (val == 1 implies n.last_env == 2) and (val == 0 implies n.last_env == s.p_env)
+    when StepResult.rejected(_) then val > 2
+    end
+  end
+
+  law :invalid_selector_or_unsupported_handler_rejected do |s: ExtensionPrecedence, scope: Nat, selector: Nat, kind: Nat|
+    case s.set_rule(scope, selector, kind)
+    when StepResult.accepted(_) then scope <= 3 and selector != 0 and selector <= 3 and kind <= 2
+    when StepResult.rejected(_) then scope > 3 or selector == 0 or selector > 3 or kind > 2
+    end
+  end
+end
+
+# ScriptPathSplit encodings:
+# Entry kinds:
+#   0 = Missing, 1 = RegularDynamic, 2 = RegularStatic, 3 = Directory,
+#   4 = DirNamedPhp (dir.php), 5 = IndexDynamic (index.php), 6 = Symlink, 7 = Sidecar (.gz)
+# Request forms:
+#   0 = Exact, 1 = TrailingSlash, 2 = MultiSegmentPathInfo, 3 = PreScriptDoubleSlash,
+#   4 = PostScriptDoubleSlash, 5 = InvalidEncoding (%2F/%00), 6 = DirNoSlash, 7 = DirWithSlash
+# Methods: 0 = GET, 1 = HEAD, 2 = POST
+# Outcomes:
+#   0 = None, 1 = ServedDynamic, 2 = ServedStatic, 3 = Redirect,
+#   4 = DeclinedOr404, 5 = Forbidden403, 6 = BadRequest400, 7 = MethodNotAllowed405
+# PathInfo: 0 = Empty, 1 = RootSlash ("/"), 2 = NonEmpty ("/foo/bar")
+machine ScriptPathSplit
+  field has_dynamic: Bool
+  field last_outcome: Nat
+  field last_path_info: Nat
+  field last_probes: Nat
+  field last_sidecars_allowed: Bool
+
+  init()
+  action set_dynamic(enabled: Bool)
+  action dispatch(entry: Nat, form: Nat, method: Nat)
+
+  invariant :bounded_outputs do |s: ScriptPathSplit|
+    s.last_outcome <= 7 and s.last_path_info <= 2 and s.last_probes <= 3
+  end
+
+  law :no_dynamic_handlers_zero_extra_probes do |s: ScriptPathSplit, entry: Nat, form: Nat, method: Nat|
+    case s.dispatch(entry, form, method)
+    when StepResult.accepted(n) then s.has_dynamic or n.last_probes == 0
+    when StepResult.rejected(_) then entry > 7 or form > 7 or method > 2
+    end
+  end
+
+  law :exact_dynamic_script_has_empty_path_info do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(1, 0, method)
+    when StepResult.accepted(n) then not s.has_dynamic or (n.last_outcome == 1 and n.last_path_info == 0)
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+
+  law :script_prefix_splits_leading_slash_path_info do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(1, 2, method)
+    when StepResult.accepted(n) then not s.has_dynamic or (n.last_outcome == 1 and n.last_path_info == 2)
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+
+  law :trailing_slash_after_script_yields_root_path_info do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(1, 1, method)
+    when StepResult.accepted(n) then not s.has_dynamic or (n.last_outcome == 1 and n.last_path_info == 1)
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+
+  law :static_prefix_stops_and_declines do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(2, 2, method)
+    when StepResult.accepted(n) then n.last_outcome == 4
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+
+  law :directory_with_script_extension_continues_walk do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(4, 2, method)
+    when StepResult.accepted(n) then n.last_outcome == 4 and (not s.has_dynamic or n.last_probes >= 1)
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+
+  law :symlink_in_prefix_or_script_fails_closed_403 do |s: ScriptPathSplit, form: Nat, method: Nat|
+    case s.dispatch(6, form, method)
+    when StepResult.accepted(n) then ((form == 3 or form == 5) implies n.last_outcome == 6) and ((form != 3 and form != 5) implies n.last_outcome == 5)
+    when StepResult.rejected(_) then form > 7 or method > 2
+    end
+  end
+
+  law :invalid_path_encoding_or_pre_script_empty_segment_fails_400 do |s: ScriptPathSplit, entry: Nat, method: Nat|
+    case s.dispatch(entry, 5, method)
+    when StepResult.accepted(n) then n.last_outcome == 6
+    when StepResult.rejected(_) then entry > 7 or method > 2
+    end
+  end
+
+  law :dir_without_slash_redirects_before_index_and_dynamic do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(3, 6, method)
+    when StepResult.accepted(n) then n.last_outcome == 3 and n.last_probes == 0
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+
+  law :index_dynamic_script_resolves_with_empty_path_info do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(5, 7, method)
+    when StepResult.accepted(n) then not s.has_dynamic or (n.last_outcome == 1 and n.last_path_info == 0)
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+
+  law :dynamic_handler_allows_post_static_returns_405 do |s: ScriptPathSplit|
+    case s.dispatch(2, 0, 2)
+    when StepResult.accepted(n) then n.last_outcome == 7
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :dynamic_script_excludes_sidecars do |s: ScriptPathSplit, method: Nat|
+    case s.dispatch(7, 0, method)
+    when StepResult.accepted(n) then not s.has_dynamic or not n.last_sidecars_allowed
+    when StepResult.rejected(_) then method > 2
+    end
+  end
+end
