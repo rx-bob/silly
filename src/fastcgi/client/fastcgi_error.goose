@@ -54,9 +54,18 @@ fn fastcgi_publish_error(
     metadata.close = !input_ended;
     metadata.representation_length = body.len;
     metadata.ready = true;
-    let _ = out.append(body);
-    state.phase = FastCgiPhase.Done;
-    return StreamStep.Done;
+    state.published = true;
+    state.head_done = true;
+    state.end_request_seen = true;
+    state.failed = true;
+    state.rx_body.clear();
+    state.rx_body_off = 0;
+    if !state.is_head {
+        state.rx_body.append(body);
+    }
+    return StreamStep.Wait {
+        wake: Wake.Ready,
+    };
 }
 
 fn fastcgi_log_stderr_chunk(

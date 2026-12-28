@@ -35,5 +35,6 @@ fn compile_fastcgi_action(doc: YamlDocument&, id: i64, fcgi_node: i64, settings:
             kind: ActionKind.FastCgi,
             fastcgi_endpoint: endpoint_id,
         });
+        config.proxy_actions += 1;
         return true;
     }

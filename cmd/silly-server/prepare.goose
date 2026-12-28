@@ -242,8 +242,9 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
 fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResult {
     for action in config.actions {
         if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus
-            || action.kind == ActionKind.Redirect {
-                if config.proxy_actions == 0 {
+            || action.kind == ActionKind.Redirect
+            || action.kind == ActionKind.FastCgi {
+                if config.proxy_actions == 0 || action.kind == ActionKind.FastCgi {
                     prepared.app.mounts.push(silly::FileMount {
                     });
                     prepared.mount_ext_map_ids.push(-1);

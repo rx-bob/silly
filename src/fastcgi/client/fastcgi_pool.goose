@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.fastcgi.client.fastcgi_types;
+import src.fastcgi.wire.fastcgi_wire_types;
 import src.transport.transport;
 
 fn fcgi_close_fd(pool: FastCgiPool&, fd: i32) {
@@ -117,4 +118,29 @@ fn fastcgi_pool_close_all(pool: FastCgiPool&) {
         fcgi_close_fd(pool, pool.slots[i].fd);
     }
     pool.slots.clear();
+}
+
+fn fcgi_close_state_fd(state: FastCgiTransfer&, pool: FastCgiPool&) {
+    if state.fd >= 0 {
+        fcgi_close_fd(pool, state.fd);
+        state.fd = -1;
+    }
+}
+
+fn fcgi_release_or_close(state: FastCgiTransfer&, pool: FastCgiPool&, now: i64) {
+    let can_pool = state.keep_conn_requested
+        && state.keepalive_timeout_ms > 0
+        && state.end_request_seen
+        && state.stdin_eof_sent
+        && state.tx_off >= state.tx_buf.len
+        && state.protocol_status == FCGI_REQUEST_COMPLETE
+        && !state.early_stopped
+        && !state.cl_mismatch
+        && !state.failed;
+    if can_pool {
+        fastcgi_pool_release(pool, state.endpoint_id, state.fd, now, state.keepalive_timeout_ms);
+        state.fd = -1;
+    } else {
+        fcgi_close_state_fd(state, pool);
+    }
 }

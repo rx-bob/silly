@@ -225,6 +225,7 @@ fn prepare_fastcgi_endpoints(prepared: PreparedSite&, config: Config&) -> Prepar
             endpoint_id: ep_idx as i32,
             io_timeout_ms: ep.io_timeout_ms,
             keepalive_timeout_ms: ep.keepalive_timeout_ms,
+            ..
         });
     }
     return PrepareResult {
@@ -270,7 +271,7 @@ fn serve_site_mixed(
         out: silly::ChunkWriter&,
     ) -> silly::StreamStep {
         if state.kind == SiteTransferKind.FastCgi {
-            let step = silly::fastcgi_step(state.fastcgi, event, out);
+            let step = silly::fastcgi_step(state.fastcgi, event, out, prepared.app.fastcgi_pool);
             apply_site_fastcgi_mime_metadata(prepared.app, state.mime_map_id, out);
             return step;
         }

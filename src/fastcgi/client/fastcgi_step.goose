@@ -12,13 +12,6 @@ import src.fastcgi.wire.fastcgi_wire_types;
 import src.response.response;
 import src.transport.transport;
 
-fn fcgi_close_state_fd(state: FastCgiTransfer&, pool: FastCgiPool&) {
-    if state.fd >= 0 {
-        fcgi_close_fd(pool, state.fd);
-        state.fd = -1;
-    }
-}
-
 fn fcgi_publish_head(state: FastCgiTransfer&, out: ChunkWriter&) -> bool {
     let metadata = out.metadata;
     guard metadata else {
@@ -64,15 +57,31 @@ fn fcgi_publish_head(state: FastCgiTransfer&, out: ChunkWriter&) -> bool {
     return true;
 }
 
-fn fcgi_drain_rx_body(state: FastCgiTransfer&, out: ChunkWriter&) {
+fn fcgi_drain_rx_body(state: FastCgiTransfer&, out: ChunkWriter&) -> i64 {
     if state.is_head || state.rx_body_off >= state.rx_body.len {
-        return;
+        return 0;
+    }
+    let space = out.bytes.len - out.used;
+    if space <= 0 {
+        return 0;
     }
     let avail = state.rx_body[state.rx_body_off..];
-    let _ = out.append(avail);
-    state.body_bytes_sent += avail.len;
-    state.rx_body.clear();
-    state.rx_body_off = 0;
+    let take = if avail.len > space {
+        space
+    } else {
+        avail.len
+    };
+    if take <= 0 {
+        return 0;
+    }
+    let _ = out.append(avail[0..take]);
+    state.body_bytes_sent += take;
+    state.rx_body_off += take;
+    if state.rx_body_off >= state.rx_body.len {
+        state.rx_body.clear();
+        state.rx_body_off = 0;
+    }
+    return take;
 }
 
 fn fcgi_process_decoder_outputs(state: FastCgiTransfer&, out: ChunkWriter&) -> bool {
@@ -107,7 +116,7 @@ fn fcgi_process_decoder_outputs(state: FastCgiTransfer&, out: ChunkWriter&) -> b
 }
 
 fn fcgi_pump_tx(state: FastCgiTransfer&, now: i64, pool: FastCgiPool&) -> FcgiError {
-    if state.tx_off >= state.tx_buf.len {
+    if state.fd < 0 || state.tx_off >= state.tx_buf.len {
         return FcgiError.None;
     }
     let desc = silly_transport::Descriptor {
@@ -140,7 +149,7 @@ fn fcgi_pump_tx(state: FastCgiTransfer&, now: i64, pool: FastCgiPool&) -> FcgiEr
 }
 
 fn fcgi_pump_rx(state: FastCgiTransfer&, out: ChunkWriter&, now: i64) -> FcgiError {
-    if state.fd < 0 || state.end_request_seen {
+    if state.fd < 0 || state.end_request_seen || state.rx_body_off < state.rx_body.len {
         return FcgiError.None;
     }
     let desc = silly_transport::Descriptor {
@@ -227,21 +236,7 @@ fn fcgi_handle_end_request(
         );
     }
     fastcgi_flush_stderr(state.logger, state.stderr_buf);
-    let can_pool = state.keep_conn_requested
-        && state.keepalive_timeout_ms > 0
-        && state.end_request_seen
-        && state.stdin_eof_sent
-        && state.tx_off >= state.tx_buf.len
-        && state.protocol_status == FCGI_REQUEST_COMPLETE
-        && !state.early_stopped
-        && !state.cl_mismatch
-        && !state.failed;
-    if can_pool {
-        fastcgi_pool_release(pool, state.endpoint_id, state.fd, now, state.keepalive_timeout_ms);
-        state.fd = -1;
-    } else {
-        fcgi_close_state_fd(state, pool);
-    }
+    fcgi_release_or_close(state, pool, now);
     state.phase = FastCgiPhase.Done;
     return StreamStep.Done;
 }
@@ -253,6 +248,33 @@ fn fcgi_advance_connecting(
 ) -> i32 {
     if state.phase != FastCgiPhase.Connecting {
         return 0;
+    }
+    var fds: i32[1] = [state.fd];
+    var interests: i32[1] = [silly_transport::WRITE];
+    var events: i32[1] = [0];
+    let pr = silly_transport::poll(fds, interests, events, 0);
+    if pr.status == silly_transport::IoStatus.WouldBlock || pr.status == silly_transport::IoStatus.Interrupted {
+        if (now - state.last_activity_ms) >= state.io_timeout_ms {
+            fcgi_close_state_fd(state, pool);
+            return -1;
+        }
+        return 1;
+    }
+    if pr.status != silly_transport::IoStatus.Ready {
+        fcgi_close_state_fd(state, pool);
+        return -2;
+    }
+    let ev = events[0];
+    if (ev & silly_transport::ERROR) != 0 {
+        fcgi_close_state_fd(state, pool);
+        return -2;
+    }
+    if (ev & (silly_transport::WRITE | silly_transport::CLOSED)) == 0 {
+        if (now - state.last_activity_ms) >= state.io_timeout_ms {
+            fcgi_close_state_fd(state, pool);
+            return -1;
+        }
+        return 1;
     }
     let desc = silly_transport::Descriptor {
         fd: state.fd
@@ -298,9 +320,14 @@ fn fcgi_handle_event(
 ) -> i32 {
     match event {
         Cancelled => {
-            fcgi_close_state_fd(state, pool);
+            if state.end_request_seen && !state.failed
+                && (state.is_head || state.rx_body_off >= state.rx_body.len) {
+                    fcgi_release_or_close(state, pool, silly_transport::monotonic_ms().count);
+            } else {
+                fcgi_close_state_fd(state, pool);
+                state.failed = true;
+            }
             fastcgi_flush_stderr(state.logger, state.stderr_buf);
-            state.failed = true;
             state.phase = FastCgiPhase.Done;
             return -1;
         },
@@ -338,6 +365,64 @@ fn fcgi_handle_event(
     return 0;
 }
 
+fn fcgi_apply_early_stop(state: FastCgiTransfer&, out: ChunkWriter&) {
+    if state.end_request_seen && !state.stdin_eof_sent {
+        state.stop_input = true;
+        state.early_stopped = true;
+        state.can_reuse = false;
+        state.tx_buf.clear();
+        state.tx_off = 0;
+        let metadata = out.metadata;
+        if metadata {
+            metadata.close = true;
+        }
+    }
+}
+
+fn fcgi_step_after_connect(
+    state: FastCgiTransfer&,
+    out: ChunkWriter&,
+    pool: FastCgiPool&,
+    now: i64,
+) -> StreamStep {
+    let drained = fcgi_drain_rx_body(state, out);
+    if drained > 0 {
+        return StreamStep.Chunk {
+            flush: state.rx_body_off >= state.rx_body.len,
+            next: fcgi_next_wake(state),
+        };
+    }
+
+    if state.end_request_seen {
+        if out.bytes.len == 0 {
+            return StreamStep.Wait {
+                wake: Wake.After {
+                    delay_ms: state.poll_interval_ms,
+                },
+            };
+        }
+        return fcgi_handle_end_request(state, out, pool, now);
+    }
+
+    if fcgi_waiting_on_backend(state) && (now - state.last_activity_ms) >= state.io_timeout_ms {
+        fcgi_close_state_fd(state, pool);
+        fastcgi_flush_stderr(state.logger, state.stderr_buf);
+        state.failed = true;
+        return fastcgi_publish_error(state, out, FcgiError.Timeout, state.published, state.input_ended);
+    }
+
+    if out.bytes.len == 0 && state.rx_body_off < state.rx_body.len {
+        return StreamStep.Wait {
+            wake: Wake.After {
+                delay_ms: state.poll_interval_ms,
+            },
+        };
+    }
+    return StreamStep.Wait {
+        wake: fcgi_next_wake(state),
+    };
+}
+
 fn fastcgi_step(
     state: FastCgiTransfer&,
     event: StreamEvent,
@@ -365,42 +450,24 @@ fn fastcgi_step(
         return fastcgi_publish_error(state, out, FcgiError.ConnectFailed, state.published, state.input_ended);
     }
 
-    let io_err = fcgi_pump_io(state, out, pool, now);
-    if io_err != FcgiError.None {
-        fcgi_close_state_fd(state, pool);
-        fastcgi_flush_stderr(state.logger, state.stderr_buf);
-        state.failed = true;
-        return fastcgi_publish_error(state, out, io_err, state.published, state.input_ended);
-    }
-
-    if state.end_request_seen && !state.stdin_eof_sent {
-        state.stop_input = true;
-        state.early_stopped = true;
-        state.can_reuse = false;
-        state.tx_buf.clear();
-        state.tx_off = 0;
-        let metadata = out.metadata;
-        if metadata {
-            metadata.close = true;
+    let was_published = state.published;
+    if !state.failed && state.phase != FastCgiPhase.ErrorReply {
+        let io_err = fcgi_pump_io(state, out, pool, now);
+        if io_err != FcgiError.None {
+            fcgi_close_state_fd(state, pool);
+            fastcgi_flush_stderr(state.logger, state.stderr_buf);
+            state.failed = true;
+            return fastcgi_publish_error(state, out, io_err, state.published, state.input_ended);
         }
     }
 
-    fcgi_drain_rx_body(state, out);
-
-    if state.end_request_seen {
-        return fcgi_handle_end_request(state, out, pool, now);
+    fcgi_apply_early_stop(state, out);
+    if !was_published && state.published {
+        return StreamStep.Wait {
+            wake: Wake.Ready,
+        };
     }
-
-    if fcgi_waiting_on_backend(state) && (now - state.last_activity_ms) >= state.io_timeout_ms {
-        fcgi_close_state_fd(state, pool);
-        fastcgi_flush_stderr(state.logger, state.stderr_buf);
-        state.failed = true;
-        return fastcgi_publish_error(state, out, FcgiError.Timeout, state.published, state.input_ended);
-    }
-
-    return StreamStep.Wait {
-        wake: fcgi_next_wake(state),
-    };
+    return fcgi_step_after_connect(state, out, pool, now);
 }
 
 fn fastcgi_step(
