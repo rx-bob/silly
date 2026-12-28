@@ -2,6 +2,7 @@ namespace standalone;
 
 import silly from "../../../..";
 
+import backends.handler;
 import backends.transfer;
 import config;
 import configuration.custom_handler.runtime;
