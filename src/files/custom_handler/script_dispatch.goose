@@ -322,7 +322,10 @@ fn try_static_mount_dispatch<A, S, D, W>(
 ) {
     let sink = ctx.stream_start;
     let body_ok = if ext_map.has_dynamic {
-        ctx.request.body_state != RequestBody.Failed
+        match ctx.request.body_state {
+            Failed => false,
+            default => true,
+        }
     } else {
         static_prefix_buffered(ctx.request.body_state)
     };

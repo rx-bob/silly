@@ -273,8 +273,10 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
         var options = silly::RouteOptions {
         };
         for index in path.action_count {
-            if config.actions[path.action_start + index].pool >= 0 {
-                options.body = silly::BodyMode.Streamed;
+            let act = config.actions[path.action_start + index];
+            if act.pool >= 0 || act.kind == ActionKind.FastCgi
+                || (act.ext_map_id >= 0 && config.ext_maps[act.ext_map_id].has_dynamic) {
+                    options.body = silly::BodyMode.Streamed;
             }
             actions.push(path.action_start + index);
         }

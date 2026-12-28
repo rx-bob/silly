@@ -30,6 +30,23 @@ fn apply_custom_handler_rules(settings: Settings&, rules: const silly::StaticExt
     return true;
 }
 
+fn apply_custom_handler_dynamic_rules(settings: Settings&, rules: const silly::StaticExtension[:],
+    handler_id: i64) -> bool {
+        ensure_ext_map(settings);
+        for rule in rules {
+            let selector = if rule.suffix.len == 0 {
+                "default"
+            } else {
+                rule.suffix[..]
+            };
+            let err = silly::extension_handler_add_dynamic(settings.ext_map, selector, handler_id);
+            if err != silly::ExtensionHandlerError.Ok {
+                return false;
+            }
+        }
+        return true;
+    }
+
 fn sync_ext_map_on_mime_settypes(settings: Settings&) {
     if settings.ext_customized {
         silly::extension_handler_clear_non_default(settings.ext_map);

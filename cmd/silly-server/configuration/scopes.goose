@@ -17,6 +17,8 @@ import configuration.custom_handler.parse;
 import configuration.error_doc.parse;
 import configuration.expiry.parse;
 import configuration.extensions;
+import configuration.fastcgi.compile;
+import configuration.fastcgi.parse;
 import configuration.header_rewrites;
 import configuration.index.compile;
 import configuration.listen;
@@ -107,12 +109,12 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
             return false;
         }
         if !read_mime_directives(doc, id, settings, result)
-            || !read_custom_handlers(doc, member(doc, id, "file.custom-handler"), settings, result)
+            || !read_custom_handlers(doc, member(doc, id, "file.custom-handler"), settings, config, result)
             || !read_index_directive(doc, id, settings, result)
             || !read_send_compressed_directives(doc, id, settings, result) {
                 return false;
         }
-        return true;
+        return read_fastcgi_timeouts(doc, id, settings, result);
     }
 
 fn compile_file_action(doc: YamlDocument&, id: i64, settings: Settings&,
@@ -168,14 +170,14 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             || !read_path_reproxy(doc, id, path, result) {
                 return false;
         }
-        if !read_header_rules(doc, id, config, result) {
-            return false;
+        if !read_header_rules(doc, id, config, result)
+            || !read_env_rules(doc, id, config, result)
+            || !read_error_doc_rules(doc, id, config, result) {
+                return false;
         }
-        if !read_env_rules(doc, id, config, result) {
-            return false;
-        }
-        if !read_error_doc_rules(doc, id, config, result) {
-            return false;
+        let fcgi_node = member(doc, id, "fastcgi.connect");
+        if fcgi_node >= 0 {
+            return compile_fastcgi_action(doc, id, fcgi_node, settings, config, result);
         }
         let redirect_node = member(doc, id, "redirect");
         if redirect_node >= 0 {

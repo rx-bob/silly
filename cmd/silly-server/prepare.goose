@@ -202,6 +202,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
         let proc_count = process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
             + backend_descriptor_count(config)
+            + fastcgi_descriptor_count(config.fastcgi_endpoints.len)
             + (if site_opts.tunnel.enabled {
                 site_opts.tunnel.max_tunnels
             } else {
@@ -211,7 +212,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
             listeners, unix, prepared.executor_options, proc_count);
         if config.quic_enabled && budget.valid {
             budget = descriptor_budget(roots, site_opts.connections_max, listeners, unix,
-                prepared.executor_options, proc_count, 1 + 2 * config.http3.num_quic_threads);
+                prepared.executor_options, proc_count + 1 + 2 * config.http3.num_quic_threads);
         }
         if inherited > 0 {
             budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
@@ -445,6 +446,17 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                 }
                 if result.ok {
                     result = prepare_resources(prepared, config, inherited);
+                }
+                if result.ok && config.fastcgi_endpoints.len > 0 {
+                    for ep in config.fastcgi_endpoints {
+                        if ep.kind == FastCgiConnectKind.Tcp {
+                            let plan = silly_transport::resolve_endpoints(ep.host, ep.port, true);
+                            if plan.endpoints.len <= 0 {
+                                result = prepare_failure("failed to resolve fastcgi.connect host");
+                                break;
+                            }
+                        }
+                    }
                 }
                 if result.ok && prepared.ocsp_count > 0 {
                     result = prepare_descriptor_budget(prepared, config, live, inherited);

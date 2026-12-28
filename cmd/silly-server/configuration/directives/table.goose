@@ -15,7 +15,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES_A: DirectiveEntry[58] = [
+const DIRECTIVES_A: DirectiveEntry[61] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -75,6 +75,21 @@ const DIRECTIVES_A: DirectiveEntry[58] = [
         name: "extension",
         scopes: [DirectiveScope.Extension],
         shapes: [YamlKind.Scalar, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "fastcgi.connect",
+        scopes: [DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "fastcgi.timeout.io",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "fastcgi.timeout.keepalive",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "file.custom-handler",
