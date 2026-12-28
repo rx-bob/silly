@@ -74,7 +74,7 @@ fn fcgi_parse_status_value(val: const u8[:]) -> i32 {
         if b < '0' || b > '9' {
             return -1;
         }
-        code = code * 10 + ((b - '0') as i32);
+        code = code * 10 + (b - '0');
     }
     if val.len > 3 && val[3] != ' ' && val[3] != '\t' {
         return -1;
@@ -98,7 +98,7 @@ fn fcgi_parse_content_length(val: const u8[:]) -> i64 {
         if n > 922337203685477580 {
             return -1;
         }
-        n = n * 10 + ((b - '0') as i64);
+        n = n * 10 + (b - '0');
     }
     return n;
 }
@@ -264,13 +264,13 @@ fn fcgi_head_feed(head: FcgiResponseHead&, data: const u8[:]) -> i64 {
 fn fcgi_head_field_name(head: const FcgiResponseHead&, idx: i64) -> const u8[:] {
     let f = head.fields[idx];
     let s = f.name_off as i64;
-    let e = s + (f.name_len as i64);
+    let e = s + f.name_len;
     return head.raw[s..e];
 }
 
 fn fcgi_head_field_value(head: const FcgiResponseHead&, idx: i64) -> const u8[:] {
     let f = head.fields[idx];
     let s = f.val_off as i64;
-    let e = s + (f.val_len as i64);
+    let e = s + f.val_len;
     return head.raw[s..e];
 }

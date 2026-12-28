@@ -161,7 +161,7 @@ fn recv_head(
     s.phase = 3;
     s.head_sent = true;
     s.input_open = false;
-    s.status = head.status_code as i64;
+    s.status = head.status_code;
     if still_sending_input {
         s.keep_conn = false;
     }

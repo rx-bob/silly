@@ -35,8 +35,8 @@ fn fcgi_decode_fail(dec: FcgiStreamDecoder&, err: FcgiError) -> bool {
 fn fcgi_decode_header(dec: FcgiStreamDecoder&) -> bool {
     let ver = dec.header_buf[0];
     let rtype = dec.header_buf[1];
-    let req_id: u16 = (((dec.header_buf[2] as u16) << 8) | (dec.header_buf[3] as u16));
-    let clen: u16 = (((dec.header_buf[4] as u16) << 8) | (dec.header_buf[5] as u16));
+    let req_id: u16 = ((dec.header_buf[2] as u16) << 8) | dec.header_buf[3];
+    let clen: u16 = ((dec.header_buf[4] as u16) << 8) | dec.header_buf[5];
     let plen = dec.header_buf[6];
     let res = dec.header_buf[7];
 
@@ -61,8 +61,8 @@ fn fcgi_decode_header(dec: FcgiStreamDecoder&) -> bool {
         padding_length: plen,
         reserved: res,
     };
-    dec.payload_remaining = clen as i64;
-    dec.padding_remaining = plen as i64;
+    dec.payload_remaining = clen;
+    dec.padding_remaining = plen;
     dec.header_buf.clear();
 
     if dec.payload_remaining == 0 {

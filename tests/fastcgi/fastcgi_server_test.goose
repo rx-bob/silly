@@ -13,15 +13,17 @@ fn test_error_synthesis() {
     var meta = silly::StreamMetadata {
         ..
     };
+    var out_buf: u8[64] = [0; 64];
     var out = silly::ChunkWriter {
-        metadata: &meta,
+        bytes: out_buf[..],
+        metadata: meta,
         ..
     };
     let step1 = silly::fastcgi_publish_error(state, out, silly::FcgiError.Timeout, false, true);
     match step1 {
-        Done => {
+        Wait => {
         },
-        Wait => assert(false),
+        Done => assert(false),
         Chunk => assert(false),
         Failed => assert(false),
     }
@@ -63,8 +65,10 @@ fn test_step_cancelled_and_early_stop() {
     var meta = silly::StreamMetadata {
         ..
     };
+    var out_buf: u8[64] = [0; 64];
     var out = silly::ChunkWriter {
-        metadata: &meta,
+        bytes: out_buf[..],
+        metadata: meta,
         ..
     };
     let s1 = silly::fastcgi_step(state, silly::StreamEvent.Cancelled, out, pool);
@@ -77,6 +81,7 @@ fn test_step_cancelled_and_early_stop() {
     assert(state.failed);
 
     var state2 = silly::FastCgiTransfer {
+        phase: silly::FastCgiPhase.Streaming,
         fd: -1,
         keepalive_timeout_ms: 5000,
         keep_conn_requested: true,
@@ -84,6 +89,7 @@ fn test_step_cancelled_and_early_stop() {
             ..
         }),
         stdin_eof_sent: false,
+        published: true,
         end_request_seen: true,
         ..
     };

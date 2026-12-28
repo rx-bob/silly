@@ -22,7 +22,7 @@ fn parse_fastcgi_port_number(doc: YamlDocument&, id: i64) -> i32 {
         if b < '0' || b > '9' {
             return -1;
         }
-        value = value * 10 + ((b - '0') as i32);
+        value = value * 10 + (b - '0');
     }
     if value < 1 || value > 65535 {
         return -1;
@@ -43,7 +43,7 @@ fn parse_fastcgi_timeout(doc: YamlDocument&, id: i64, min_ms: i64, out_ms: i64&,
         if b < '0' || b > '9' {
             return compile_error(result, doc, id, "fastcgi timeout must be a non-negative integer");
         }
-        value = value * 10 + ((b - '0') as i64);
+        value = value * 10 + (b - '0');
     }
     if value < min_ms || value > FASTCGI_TIMEOUT_MAX_MS {
         return compile_error(result, doc, id, "fastcgi timeout out of range");
