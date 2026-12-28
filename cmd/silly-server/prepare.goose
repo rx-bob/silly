@@ -34,8 +34,7 @@ root struct PreparedSite {
     proxy_actions: i64 = 0,
     fastcgi_spawns: FastCgiSpawnConfig[>..] = [],
     fastcgi_spawn_endpoint_ids: i64[>..] = [],
-    fastcgi_spawn_mgr: FastCgiSpawnManager = FastCgiSpawnManager {
-    },
+    fastcgi_spawn_mgr: FastCgiSpawnManager = default<FastCgiSpawnManager>(),
     tunnel_enabled: bool = false,
     tunnel_io_timeout_ms: i64 = 30000,
     proxy_header_commands: silly::HeaderRewriteCommand[>..] = [],
@@ -250,12 +249,7 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
             || action.kind == ActionKind.Redirect
             || action.kind == ActionKind.FastCgi {
                 if config.proxy_actions == 0 || action.kind == ActionKind.FastCgi {
-                    prepared.app.mounts.push(silly::FileMount {
-                    });
-                    prepared.mount_ext_map_ids.push(-1);
-                    var empty_root: u8[..512] = [];
-                    prepared.app.mount_root_paths.push(empty_root);
-                    prepared.app.mount_action_ids.push(action_idx);
+                    push_empty_file_mount(prepared, action_idx);
                 }
                 continue;
         }

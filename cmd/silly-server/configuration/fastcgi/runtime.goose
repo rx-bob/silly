@@ -2,6 +2,7 @@ namespace standalone;
 
 import silly from "../../../..";
 
+import activation;
 import backends.handler;
 import backends.transfer;
 import config;
@@ -9,6 +10,7 @@ import configuration.custom_handler.runtime;
 import configuration.fastcgi.spawn_manager;
 import configuration.types;
 import prepare;
+import report;
 import site;
 
 struct SiteFileWrap {
@@ -411,4 +413,40 @@ fn stop_prepared_fastcgi_spawns(prepared: PreparedSite&) {
     if prepared.fastcgi_spawn_mgr.count > 0 {
         fastcgi_spawn_stop_all(prepared.fastcgi_spawn_mgr);
     }
+}
+
+fn worker_validate_fastcgi_spawns(path: const u8[:], prepared: PreparedSite&, identity: ServiceIdentity) -> bool {
+    var err_msg = default<FastCgiErrorBuf>();
+    if !validate_prepared_fastcgi_spawns(prepared, identity, err_msg) {
+        write_stderr(str(path, ": ", err_msg.buf[..], " (system error 0)\n"));
+        return false;
+    }
+    return true;
+}
+
+fn worker_bind_stage(path: const u8[:], prepared: PreparedSite&, identity: ServiceIdentity,
+    managed: bool, check_only: bool, activation: SiteActivation&) -> bool {
+        if !managed {
+            activation = activate_site(path, prepared, check_only);
+        }
+        if !activation.ready || check_only || prepared.fastcgi_spawns.len == 0 {
+            return activation.ready;
+        }
+        var err_msg = default<FastCgiErrorBuf>();
+        if start_prepared_fastcgi_spawns(prepared, identity, err_msg) {
+            return true;
+        }
+        write_stderr(str(path, ": ", err_msg.buf[..], " (system error 0)\n"));
+        if !managed {
+            let _ = release_site(path, prepared, activation);
+        }
+        return false;
+    }
+
+fn push_empty_file_mount(prepared: PreparedSite&, action_idx: i64) {
+    prepared.app.mounts.push(default<silly::FileMount>());
+    prepared.mount_ext_map_ids.push(-1);
+    var empty_root: u8[..512] = [];
+    prepared.app.mount_root_paths.push(empty_root);
+    prepared.app.mount_action_ids.push(action_idx);
 }

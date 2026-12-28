@@ -39,9 +39,9 @@ struct EnvSubject {
     send_delegated_uri: bool = false,
     delegated: bool = false,
     doc_root_src: i64 = 0,
-    request_uri_src: i64 = 0,
-    http_host_src: i64 = 0,
-    query_string_src: i64 = 0,
+    request_uri_src: i64 = 1,
+    http_host_src: i64 = 1,
+    query_string_src: i64 = 1,
 }
 
 fn count_live_sockets(mgr: standalone::FastCgiSpawnManager&) -> i64 {
@@ -107,11 +107,9 @@ fn validate_users(s: ProcessSubject&, req_count: i64, is_root: bool, users_valid
     let ok = standalone::fastcgi_validate_spawn_users(specs[..], uid, gid, worker, resolved[..], err);
     s.requested_count = req_count;
     s.is_root = is_root;
-    s.generation_id = s.generation_id + 1;
     if ok {
         s.phase = 1;
         s.priv_verified = true;
-        s.dropped_all_children = true;
     } else {
         s.phase = 5;
         s.priv_verified = false;
@@ -160,7 +158,10 @@ fn start_pool(s: ProcessSubject&, cmd0: const u8[:], cmd1: const u8[:], count: i
     s.children_live = count_live_children(s.manager);
     if ok {
         s.phase = 3;
-        s.dropped_all_children = true;
+        if s.is_root {
+            s.dropped_all_children = true;
+        }
+        s.generation_id = s.generation_id + 1;
     } else {
         s.phase = 5;
         s.unreaped_zombies = 0;
@@ -175,6 +176,7 @@ fn start_pool(s: ProcessSubject&, cmd0: const u8[:], cmd1: const u8[:], count: i
 
 fn fail_startup(s: ProcessSubject&) {
     standalone::fastcgi_spawn_stop_all(s.manager);
+    s.requested_count = 0;
     s.sockets_live = count_live_sockets(s.manager);
     s.children_live = count_live_children(s.manager);
     s.unreaped_zombies = 0;
@@ -240,7 +242,7 @@ fn classify_env_sources(
 
     if contains_bytes(buf, "setenv=1") {
         s.query_string_src = 3;
-    } else if contains_bytes(buf, "d=1") {
+    } else if s.send_delegated_uri && s.delegated && contains_bytes(buf, "d=1") {
         s.query_string_src = 2;
     } else {
         s.query_string_src = 1;
@@ -394,9 +396,11 @@ fn append_i64_json(out: u8[>..]&, v: i64) {
 
 fn snapshot_process(s: ProcessSubject&, accepted: bool) -> u8[>..] {
     var out: u8[>..] = [];
-    out.append("{\"accepted\":");
-    append_bool_json(out, accepted);
-    out.append(",\"state\":{\"phase\":");
+    if !accepted {
+        out.append("{\"status\":\"rejected\",\"reason\":\"invalid_input\",\"state\":{\"phase\":");
+    } else {
+        out.append("{\"status\":\"accepted\",\"state\":{\"phase\":");
+    }
     append_i64_json(out, s.phase);
     out.append(",\"requested_count\":");
     append_i64_json(out, s.requested_count);
@@ -420,9 +424,11 @@ fn snapshot_process(s: ProcessSubject&, accepted: bool) -> u8[>..] {
 
 fn snapshot_env(s: EnvSubject&, accepted: bool) -> u8[>..] {
     var out: u8[>..] = [];
-    out.append("{\"accepted\":");
-    append_bool_json(out, accepted);
-    out.append(",\"state\":{\"send_delegated_uri\":");
+    if !accepted {
+        out.append("{\"status\":\"rejected\",\"reason\":\"invalid_input\",\"state\":{\"send_delegated_uri\":");
+    } else {
+        out.append("{\"status\":\"accepted\",\"state\":{\"send_delegated_uri\":");
+    }
     append_bool_json(out, s.send_delegated_uri);
     out.append(",\"delegated\":");
     append_bool_json(out, s.delegated);

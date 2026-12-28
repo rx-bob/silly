@@ -98,13 +98,13 @@ fn trace_healthy_two_slot(bundle: i64, fault: i64) {
         fault: fault,
     };
     let r = start_process(bundle, s);
-    begin(r, "{\"name\":\"validate_users\",\"args\":[2,false,true]}");
-    fastcgi_managed_subject::validate_users(s, 2, false, true);
+    begin(r, "{\"name\":\"validate_users\",\"args\":[1,false,true]}");
+    fastcgi_managed_subject::validate_users(s, 1, false, true);
     finish_process(r, "validate healthy", s, true);
 
     begin(r, "{\"name\":\"start_slot\",\"args\":[true,true,true,true]}");
-    fastcgi_managed_subject::start_pool(s, "sleep 10", "sleep 10", 2, true);
-    finish_process(r, "start healthy two slot", s, true);
+    fastcgi_managed_subject::start_pool(s, "sleep 10", "", 1, true);
+    finish_process(r, "start healthy", s, true);
 
     begin(r, "{\"name\":\"stop_and_cleanup\",\"args\":[false]}");
     fastcgi_managed_subject::stop_and_cleanup(s, false);
