@@ -90,14 +90,14 @@ fn startup_generation(path: const u8[:], prepared: PreparedSite&, plan: silly::R
         fn step(stage: PrivilegeStage) -> bool {
             match stage {
                 Select => {
-                    return select_identity(path, prepared, identity);
+                    return select_identity(path, prepared, identity)
+                        && worker_validate_fastcgi_spawns(path, prepared, identity);
                 },
                 Bind => {
-                    if managed {
-                        return activation.ready && site_options_valid_for_listeners(prepared, activation.listeners.len);
+                    if managed && !site_options_valid_for_listeners(prepared, activation.listeners.len) {
+                        return false;
                     }
-                    activation = activate_site(path, prepared, startup.check_only);
-                    return activation.ready;
+                    return worker_bind_stage(path, prepared, identity, managed, startup.check_only, activation);
                 },
                 Runtime => {
                     if managed {
@@ -106,6 +106,7 @@ fn startup_generation(path: const u8[:], prepared: PreparedSite&, plan: silly::R
                     return run_process_worker(path, prepared, plan, activation, startup.token);
                 },
                 Release => {
+                    stop_prepared_fastcgi_spawns(prepared);
                     return managed || release_site(path, prepared, activation);
                 },
                 _ => {

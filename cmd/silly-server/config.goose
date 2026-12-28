@@ -164,6 +164,8 @@ root struct Config {
     },
     fastcgi_timeout_keepalive_mark: ConfigMark = ConfigMark {
     },
+    fastcgi_spawns: FastCgiSpawnConfig[>..] = [],
+    fastcgi_doc_roots: u8[..512][>..] = [],
 }
 
 struct ConfigResult {

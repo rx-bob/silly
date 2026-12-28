@@ -75,6 +75,7 @@ struct ReproxyStreamTargetInput {
     orig_method: const u8[:] = "",
     listener_id: i64 = 0,
     is_tls: bool = false,
+    orig_authority: const u8[:] = "",
 }
 
 struct ReproxyTarget {

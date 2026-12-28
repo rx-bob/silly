@@ -255,8 +255,133 @@ fn test_script_config_from_resolution() {
     assert(cfg.server_software == "silly/1.0");
 }
 
+fn test_delegated_uri_and_host_selection() {
+    let hdrs: silly::HeaderView[2] = [
+        silly::HeaderView {
+            name: "Host",
+            value: "internal.scope",
+        },
+        silly::HeaderView {
+            name: "X-Trace",
+            value: "abc",
+        },
+    ];
+    let req = silly::Request {
+        http_version: silly::HttpVersion.Http11,
+        tls: false,
+        host: "internal.scope",
+        method: "GET",
+        target: "/delegated/index.php/extra?d=1",
+        headers: hdrs,
+    };
+    let endpoints = make_test_endpoints();
+    let env = silly::RequestEnvView {
+    };
+    var out: u8[..silly::FCGI_PARAMS_BUF_MAX] = [];
+
+    let cfg_off = silly::FcgiParamsConfig {
+        script_name: "/delegated/index.php",
+        path_info: "/extra",
+        document_root: "/var/www/app",
+        send_delegated_uri: false,
+        orig_target: "/orig/path?o=2",
+        orig_host: "orig.example.com:8080",
+        delegated_host: "backend.example.com:9000",
+    };
+    assert(silly::fcgi_build_params(out, req, endpoints, cfg_off, env) == silly::FcgiError.None);
+    let s_off = out[0..out.len];
+    assert(test_has_param(s_off, "REQUEST_URI", "/orig/path?o=2") == 1);
+    assert(test_has_param(s_off, "QUERY_STRING", "d=1") == 1);
+    assert(test_has_param(s_off, "HTTP_HOST", "orig.example.com:8080") == 1);
+    assert(test_has_param(s_off, "SERVER_NAME", "orig.example.com") == 1);
+    assert(test_has_param(s_off, "SERVER_PORT", "8080") == 1);
+    assert(test_has_param(s_off, "DOCUMENT_ROOT", "/var/www/app") == 1);
+
+    let cfg_on = silly::FcgiParamsConfig {
+        script_name: "/delegated/index.php",
+        path_info: "/extra",
+        document_root: "",
+        send_delegated_uri: true,
+        orig_target: "/orig/path?o=2",
+        orig_host: "orig.example.com:8080",
+        delegated_host: "backend.example.com:9000",
+    };
+    assert(silly::fcgi_build_params(out, req, endpoints, cfg_on, env) == silly::FcgiError.None);
+    let s_on = out[0..out.len];
+    assert(test_has_param(s_on, "REQUEST_URI", "/delegated/index.php/extra?d=1") == 1);
+    assert(test_has_param(s_on, "QUERY_STRING", "d=1") == 1);
+    assert(test_has_param(s_on, "HTTP_HOST", "backend.example.com:9000") == 1);
+    assert(test_has_param(s_on, "SERVER_NAME", "backend.example.com") == 1);
+    assert(test_has_param(s_on, "SERVER_PORT", "9000") == 1);
+    assert(test_has_param(s_on, "DOCUMENT_ROOT", "") == 0);
+}
+
+fn test_setenv_overrides_cgi_env() {
+    let req = silly::Request {
+        http_version: silly::HttpVersion.Http11,
+        host: "orig.example.com",
+        method: "GET",
+        target: "/delegated?a=1",
+    };
+    let endpoints = make_test_endpoints();
+    let cfg = silly::FcgiParamsConfig {
+        document_root: "/var/www/app",
+        send_delegated_uri: false,
+        orig_target: "/orig?b=2",
+        orig_host: "orig.example.com",
+        delegated_host: "backend.example.com",
+    };
+    var env_bytes: u8[..256] = [];
+    for b in "DOCUMENT_ROOT/override/rootREQUEST_URI/override/uriHTTP_HOSToverride.hostQUERY_STRINGoverride=1" {
+        env_bytes.push(b);
+    }
+    let cmds: silly::HeaderRewriteCommand[4] = [
+        silly::HeaderRewriteCommand {
+            operation: silly::HeaderRewrite.EnvSet,
+            name_start: 0,
+            name_bytes: 13,
+            value_start: 13,
+            value_bytes: 14,
+        },
+        silly::HeaderRewriteCommand {
+            operation: silly::HeaderRewrite.EnvSet,
+            name_start: 27,
+            name_bytes: 11,
+            value_start: 38,
+            value_bytes: 13,
+        },
+        silly::HeaderRewriteCommand {
+            operation: silly::HeaderRewrite.EnvSet,
+            name_start: 51,
+            name_bytes: 9,
+            value_start: 60,
+            value_bytes: 13,
+        },
+        silly::HeaderRewriteCommand {
+            operation: silly::HeaderRewrite.EnvSet,
+            name_start: 73,
+            name_bytes: 12,
+            value_start: 85,
+            value_bytes: 10,
+        },
+    ];
+    let env = silly::RequestEnvView {
+        commands: cmds[0..cmds.len],
+        bytes: env_bytes[0..env_bytes.len],
+    };
+    var out: u8[..silly::FCGI_PARAMS_BUF_MAX] = [];
+    assert(silly::fcgi_build_params(out, req, endpoints, cfg, env) == silly::FcgiError.None);
+    let slice = out[0..out.len];
+    assert(test_has_param(slice, "DOCUMENT_ROOT", "/override/root") == 1);
+    assert(test_has_param(slice, "REQUEST_URI", "/override/uri") == 1);
+    assert(test_has_param(slice, "HTTP_HOST", "override.host") == 1);
+    assert(test_has_param(slice, "QUERY_STRING", "override=1") == 1);
+}
+
 fn::main() {
     fastcgi_params_test::test_standard_params_and_headers();
     fastcgi_params_test::test_params_overflow();
     fastcgi_params_test::test_script_config_from_resolution();
+    fastcgi_params_test::test_delegated_uri_and_host_selection();
+    fastcgi_params_test::test_setenv_overrides_cgi_env();
 }

@@ -16,6 +16,9 @@ struct ResponseWireOptions {
     timing_trailer: bool = false,
     timing_value: const u8[:] = "",
     http3_config: i64 = 0,
+    orig_target: const u8[:] = "",
+    orig_host: const u8[:] = "",
+    delegated_host: const u8[:] = "",
 }
 
 struct ResponseWirePlan {

@@ -83,6 +83,46 @@ fn fcgi_append_stdin_eof(tx_buf: u8[..24576]&, req_id: u16) -> bool {
     return true;
 }
 
+fn fcgi_build_params_from_ctx<A>(
+    params_buf: u8[..FCGI_PARAMS_BUF_MAX]&,
+    ctx: const Context<A, FastCgiTransfer> & ,
+    options: FastCgiOptions,
+    endpoints: ForwardingEndpoints,
+    env_view: RequestEnvView,
+) -> FcgiError {
+    let info .= ctx.informational_output;
+    let audit .= ctx.audit;
+    let orig_target = if info != null && info.orig_target.len > 0 {
+        info.orig_target
+    } else if audit != null {
+        audit.target
+    } else {
+        ""
+    };
+    let orig_host = if info != null {
+        info.orig_host
+    } else {
+        ""
+    };
+    let delegated_host = if info != null {
+        info.delegated_host
+    } else {
+        ""
+    };
+    let params_cfg = FcgiParamsConfig {
+        script_name: options.script_name[..],
+        path_info: options.path_info[..],
+        script_filename: options.script_filename[..],
+        document_root: options.document_root[..],
+        server_software: options.server_software[..],
+        send_delegated_uri: options.send_delegated_uri,
+        orig_target: orig_target,
+        orig_host: orig_host,
+        delegated_host: delegated_host,
+    };
+    return fcgi_build_params(params_buf, ctx.request, endpoints, params_cfg, env_view);
+}
+
 fn fcgi_encode_initial_tx<A>(
     ctx: Context<A, FastCgiTransfer> & ,
     state: FastCgiTransfer&,
@@ -91,11 +131,6 @@ fn fcgi_encode_initial_tx<A>(
     env_view: RequestEnvView,
 ) -> bool {
     var tmp: u8[..FCGI_PARAMS_BUF_MAX] = [];
-    let flags: u8 = if state.keep_conn_requested {
-        FCGI_KEEP_CONN
-    } else {
-        0
-    };
     if !fcgi_write_begin_request(tmp, state.request_id, state.keep_conn_requested) {
         return false;
     }
@@ -103,15 +138,7 @@ fn fcgi_encode_initial_tx<A>(
 
     tmp.clear();
     var params_buf: u8[..FCGI_PARAMS_BUF_MAX] = [];
-    let params_cfg = FcgiParamsConfig {
-        script_name: options.script_name[..],
-        path_info: options.path_info[..],
-        script_filename: options.script_filename[..],
-        document_root: options.document_root[..],
-        server_software: options.server_software[..],
-        ..
-    };
-    if fcgi_build_params(params_buf, ctx.request, endpoints, params_cfg, env_view) != FcgiError.None {
+    if fcgi_build_params_from_ctx(params_buf, ctx, options, endpoints, env_view) != FcgiError.None {
         return false;
     }
     if !fcgi_write_params_records(tmp, state.request_id, params_buf[..]) {

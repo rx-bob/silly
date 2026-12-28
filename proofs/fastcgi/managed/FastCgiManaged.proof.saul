@@ -1,0 +1,278 @@
+require "LAWS"
+
+implement FastCgiProcessManager
+  def init() : StepResult(FastCgiProcessManager)
+    StepResult.accepted(FastCgiProcessManager.new(
+      phase: 0,
+      requested_count: 0,
+      sockets_live: 0,
+      children_live: 0,
+      unreaped_zombies: 0,
+      priv_verified: false,
+      is_root: false,
+      dropped_all_children: false,
+      generation_id: 0
+    ))
+  end
+
+  on validate_users(requested_count: Nat, is_root: Bool, users_valid: Bool) do
+    guard self.phase == 0 and requested_count >= 1 and requested_count <= 2, :invalid_state
+    if users_valid
+      self.with(
+        phase: 1,
+        requested_count: requested_count,
+        sockets_live: 0,
+        children_live: 0,
+        unreaped_zombies: 0,
+        priv_verified: true,
+        is_root: is_root,
+        dropped_all_children: false
+      )
+    else
+      self.with(
+        phase: 5,
+        requested_count: requested_count,
+        sockets_live: 0,
+        children_live: 0,
+        unreaped_zombies: 0,
+        priv_verified: false,
+        is_root: is_root,
+        dropped_all_children: false
+      )
+    end
+  end
+
+  on start_slot(socket_ok: Bool, spawn_ok: Bool, settle_ok: Bool, drop_ok: Bool) do
+    guard (self.phase == 1 or self.phase == 2) and self.priv_verified and self.children_live < self.requested_count and self.sockets_live < self.requested_count, :invalid_phase
+    if not socket_ok or not spawn_ok or not settle_ok or (self.is_root and not drop_ok)
+      self.with(
+        phase: 5,
+        sockets_live: 0,
+        children_live: 0,
+        unreaped_zombies: 0,
+        dropped_all_children: false
+      )
+    else
+      if self.children_live + 1 == self.requested_count
+        if self.is_root
+          self.with(
+            phase: 3,
+            sockets_live: self.sockets_live + 1,
+            children_live: self.children_live + 1,
+            dropped_all_children: true,
+            generation_id: self.generation_id + 1
+          )
+        else
+          self.with(
+            phase: 3,
+            sockets_live: self.sockets_live + 1,
+            children_live: self.children_live + 1,
+            dropped_all_children: self.dropped_all_children,
+            generation_id: self.generation_id + 1
+          )
+        end
+      else
+        if self.is_root
+          self.with(
+            phase: 2,
+            sockets_live: self.sockets_live + 1,
+            children_live: self.children_live + 1,
+            dropped_all_children: true,
+            generation_id: self.generation_id + 1
+          )
+        else
+          self.with(
+            phase: 2,
+            sockets_live: self.sockets_live + 1,
+            children_live: self.children_live + 1,
+            dropped_all_children: self.dropped_all_children,
+            generation_id: self.generation_id + 1
+          )
+        end
+      end
+    end
+  end
+
+  on fail_startup() do
+    guard self.phase == 1 or self.phase == 2 or self.phase == 3, :invalid_phase
+    self.with(
+      phase: 5,
+      requested_count: 0,
+      sockets_live: 0,
+      children_live: 0,
+      unreaped_zombies: 0
+    )
+  end
+
+  on child_crash() do
+    guard self.phase == 3, :invalid_phase
+    self.with(
+      phase: 5,
+      requested_count: 0,
+      sockets_live: 0,
+      children_live: 0,
+      unreaped_zombies: 0
+    )
+  end
+
+  on stop_and_cleanup(forced_kill: Bool) do
+    guard self.phase == 2 or self.phase == 3, :invalid_phase
+    if forced_kill
+      self.with(
+        phase: 4,
+        sockets_live: 0,
+        children_live: 0,
+        unreaped_zombies: 0
+      )
+    else
+      self.with(
+        phase: 4,
+        sockets_live: 0,
+        children_live: 0,
+        unreaped_zombies: 0
+      )
+    end
+  end
+end
+
+  proof :bounded_counts do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :no_root_children do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :terminal_clean do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :invalid_user_blocks_spawn do
+    auto
+  end
+
+  proof :socket_failure_rolls_back_all do
+    auto
+  end
+
+  proof :spawn_or_settle_failure_rolls_back_all do
+    auto
+  end
+
+  proof :late_startup_failure_rolls_back_all do
+    auto
+  end
+
+  proof :graceful_stop_cleans_all do
+    auto
+  end
+
+  proof :forced_kill_stop_cleans_all do
+    auto
+  end
+
+  proof :root_spawn_requires_drop do
+    auto
+  end
+
+implement FastCgiEnvSelection
+  def init() : StepResult(FastCgiEnvSelection)
+    StepResult.accepted(FastCgiEnvSelection.new(
+      send_delegated_uri: false,
+      delegated: false,
+      doc_root_src: 0,
+      request_uri_src: 1,
+      http_host_src: 1,
+      query_string_src: 1
+    ))
+  end
+
+  on resolve(send_delegated_uri: Bool, delegated: Bool, has_doc_root_cfg: Bool, has_route_root: Bool, has_setenv_uri: Bool, has_setenv_host: Bool, has_setenv_qs: Bool) do
+    if has_doc_root_cfg
+      self.with(
+        send_delegated_uri: send_delegated_uri,
+        delegated: delegated,
+        doc_root_src: 4,
+        request_uri_src: 1,
+        http_host_src: 1,
+        query_string_src: 1
+      )
+    elsif has_route_root
+      self.with(
+        send_delegated_uri: send_delegated_uri,
+        delegated: delegated,
+        doc_root_src: 5,
+        request_uri_src: 1,
+        http_host_src: 1,
+        query_string_src: 1
+      )
+    elsif has_setenv_uri or has_setenv_host or has_setenv_qs
+      self.with(
+        send_delegated_uri: send_delegated_uri,
+        delegated: delegated,
+        doc_root_src: 0,
+        request_uri_src: 3,
+        http_host_src: 3,
+        query_string_src: 3
+      )
+    elsif send_delegated_uri and delegated
+      self.with(
+        send_delegated_uri: send_delegated_uri,
+        delegated: delegated,
+        doc_root_src: 0,
+        request_uri_src: 2,
+        http_host_src: 2,
+        query_string_src: 2
+      )
+    else
+      self.with(
+        send_delegated_uri: send_delegated_uri,
+        delegated: delegated,
+        doc_root_src: 0,
+        request_uri_src: 1,
+        http_host_src: 1,
+        query_string_src: 1
+      )
+    end
+  end
+end
+
+  proof :valid_sources do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :default_off_sends_original_uri_and_host do
+    auto
+  end
+
+  proof :enabled_on_sends_delegated_uri_and_host do
+    auto
+  end
+
+  proof :doc_root_precedence do
+    auto
+  end
+
+  proof :setenv_overrides_uri_and_host do
+    auto
+  end

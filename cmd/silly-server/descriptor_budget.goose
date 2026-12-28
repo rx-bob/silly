@@ -52,11 +52,15 @@ fn standalone_executor_options() -> silly::FileExecutorOptions {
     };
 }
 
-fn fastcgi_descriptor_count(endpoints: i64) -> i64 {
-    if endpoints <= 0 {
-        return 0;
+fn fastcgi_descriptor_count(endpoints: i64, spawns: i64 = 0) -> i64 {
+    var total: i64 = 0;
+    if endpoints > 0 {
+        total += endpoints;
     }
-    return endpoints;
+    if spawns > 0 {
+        total += 3;
+    }
+    return total;
 }
 
 fn listener_budget(unix: bool, has_address: bool, address: const u8[:]) -> i64 {

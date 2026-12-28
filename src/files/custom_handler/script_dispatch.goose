@@ -48,6 +48,9 @@ fn script_dispatch_call<A, S, D>(
             informational_active: offer.informational_active,
             request_env: merged_env,
             redirect_slot: offer.redirect_slot,
+            orig_target: offer.orig_target,
+            orig_host: offer.orig_host,
+            delegated_host: offer.delegated_host,
         };
         var local_ctx = ctx;
         local_ctx.informational_output .= local_offer;

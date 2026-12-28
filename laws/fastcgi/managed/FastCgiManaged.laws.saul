@@ -1,0 +1,136 @@
+# FastCgiManaged formal state machines:
+#
+# Finite-bound abstractions:
+# - FastCgiProcessManager models a bounded 2-slot managed FastCGI pool
+#   (requested_count <= 2, sockets_live <= 2, children_live <= 2,
+#   unreaped_zombies <= 2) to keep state-space exploration finite.
+# - FastCgiEnvSelection uses symbolic Nat source tags:
+#   0 = unset, 1 = original, 2 = delegated, 3 = setenv,
+#   4 = doc_root_config, 5 = route_root.
+#
+# FastCgiProcessManager phases:
+# 0 = Init, 1 = UsersValidated, 2 = Starting, 3 = Running, 4 = Stopped, 5 = Failed
+
+machine FastCgiProcessManager
+  field phase: Nat
+  field requested_count: Nat
+  field sockets_live: Nat
+  field children_live: Nat
+  field unreaped_zombies: Nat
+  field priv_verified: Bool
+  field is_root: Bool
+  field dropped_all_children: Bool
+  field generation_id: Nat
+
+  init()
+  action validate_users(requested_count: Nat, is_root: Bool, users_valid: Bool)
+  action start_slot(socket_ok: Bool, spawn_ok: Bool, settle_ok: Bool, drop_ok: Bool)
+  action fail_startup()
+  action child_crash()
+  action stop_and_cleanup(forced_kill: Bool)
+
+  invariant :bounded_counts do |s: FastCgiProcessManager|
+    s.phase <= 5 and s.requested_count <= 2 and s.sockets_live <= 2 and s.children_live <= 2 and s.unreaped_zombies <= 2
+  end
+
+  invariant :no_root_children do |s: FastCgiProcessManager|
+    (s.is_root and s.children_live > 0) implies s.dropped_all_children
+  end
+
+  invariant :terminal_clean do |s: FastCgiProcessManager|
+    (s.phase == 4 or s.phase == 5) implies (s.sockets_live == 0 and s.children_live == 0 and s.unreaped_zombies == 0)
+  end
+
+  law :invalid_user_blocks_spawn do |s: FastCgiProcessManager|
+    case s.validate_users(1, false, false)
+    when StepResult.accepted(n) then n.phase == 5 and not n.priv_verified and n.children_live == 0 and n.sockets_live == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :socket_failure_rolls_back_all do |s: FastCgiProcessManager|
+    case s.start_slot(false, true, true, true)
+    when StepResult.accepted(n) then n.phase == 5 and n.sockets_live == 0 and n.children_live == 0 and n.unreaped_zombies == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :spawn_or_settle_failure_rolls_back_all do |s: FastCgiProcessManager|
+    case s.start_slot(true, false, true, true)
+    when StepResult.accepted(n) then n.phase == 5 and n.sockets_live == 0 and n.children_live == 0 and n.unreaped_zombies == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :late_startup_failure_rolls_back_all do |s: FastCgiProcessManager|
+    case s.fail_startup()
+    when StepResult.accepted(n) then n.phase == 5 and n.sockets_live == 0 and n.children_live == 0 and n.unreaped_zombies == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :graceful_stop_cleans_all do |s: FastCgiProcessManager|
+    case s.stop_and_cleanup(false)
+    when StepResult.accepted(n) then n.phase == 4 and n.sockets_live == 0 and n.children_live == 0 and n.unreaped_zombies == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :forced_kill_stop_cleans_all do |s: FastCgiProcessManager|
+    case s.stop_and_cleanup(true)
+    when StepResult.accepted(n) then n.phase == 4 and n.sockets_live == 0 and n.children_live == 0 and n.unreaped_zombies == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :root_spawn_requires_drop do |s: FastCgiProcessManager|
+    case s.start_slot(true, true, true, false)
+    when StepResult.accepted(n) then s.is_root implies (n.phase == 5 and n.children_live == 0 and n.sockets_live == 0)
+    when StepResult.rejected(_) then true
+    end
+  end
+end
+
+machine FastCgiEnvSelection
+  field send_delegated_uri: Bool
+  field delegated: Bool
+  field doc_root_src: Nat
+  field request_uri_src: Nat
+  field http_host_src: Nat
+  field query_string_src: Nat
+
+  init()
+  action resolve(send_delegated_uri: Bool, delegated: Bool, has_doc_root_cfg: Bool, has_route_root: Bool, has_setenv_uri: Bool, has_setenv_host: Bool, has_setenv_qs: Bool)
+
+  invariant :valid_sources do |s: FastCgiEnvSelection|
+    s.doc_root_src <= 5 and s.request_uri_src <= 3 and s.http_host_src <= 3 and s.query_string_src <= 3
+  end
+
+  law :default_off_sends_original_uri_and_host do |s: FastCgiEnvSelection|
+    case s.resolve(false, true, false, false, false, false, false)
+    when StepResult.accepted(n) then not n.send_delegated_uri and n.request_uri_src == 1 and n.http_host_src == 1
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :enabled_on_sends_delegated_uri_and_host do |s: FastCgiEnvSelection|
+    case s.resolve(true, true, false, false, false, false, false)
+    when StepResult.accepted(n) then n.send_delegated_uri and n.delegated and n.request_uri_src == 2 and n.http_host_src == 2
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :doc_root_precedence do |s: FastCgiEnvSelection|
+    case s.resolve(false, false, true, true, false, false, false)
+    when StepResult.accepted(n) then n.doc_root_src == 4
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :setenv_overrides_uri_and_host do |s: FastCgiEnvSelection|
+    case s.resolve(true, true, false, false, true, true, false)
+    when StepResult.accepted(n) then n.request_uri_src == 3 and n.http_host_src == 3
+    when StepResult.rejected(_) then true
+    end
+  end
+end
