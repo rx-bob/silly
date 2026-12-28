@@ -52,7 +52,7 @@ fn standalone_executor_options() -> silly::FileExecutorOptions {
     };
 }
 
-fn fastcgi_descriptor_count(endpoints: i64, spawns: i64) -> i64 {
+fn fastcgi_descriptor_count(endpoints: i64, spawns: i64 = 0) -> i64 {
     var total: i64 = 0;
     if endpoints > 0 {
         total += endpoints;
