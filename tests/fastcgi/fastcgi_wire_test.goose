@@ -131,7 +131,10 @@ fn bytes_eq(a: const u8[:], b: const u8[:]) -> bool {
 
 fn test_decode_whole_and_1byte() {
     var stream: u8[..silly::FCGI_PARAMS_BUF_MAX] = [];
-    let stdout_data = "Status: 201 Created\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nConnection: close\r\nX-Reproxy-URL: http://127.0.0.1/x\r\n\r\nhello world";
+    var stdout_data: u8[..256] = [];
+    stdout_data.append("Status: 201 Created\r\nContent-Type: text/plain\r\n");
+    stdout_data.append("Set-Cookie: a=1\r\nSet-Cookie: b=2\r\nConnection: close\r\n");
+    stdout_data.append("X-Reproxy-URL: http://127.0.0.1/x\r\n\r\nhello world");
     push_fcgi_rec(stream, silly::FCGI_STDOUT, 1, stdout_data, 3);
     push_fcgi_rec(stream, silly::FCGI_STDERR, 1, "warn1\n", 2);
     push_fcgi_rec(stream, silly::FCGI_STDOUT, 1, "", 0);

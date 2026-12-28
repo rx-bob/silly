@@ -48,14 +48,25 @@ struct FastCgiPool {
 
 struct FastCgiTransfer {
     phase: FastCgiPhase = FastCgiPhase.Init,
+    endpoint: FastCgiEndpoint = FastCgiEndpoint {
+    },
+    endpoint_id: i32 = 0,
     fd: i32 = -1,
     reused_conn: bool = false,
+    retried_conn: bool = false,
     request_id: u16 = 1,
+    io_timeout_ms: i64 = 30000,
+    keepalive_timeout_ms: i64 = 0,
+    poll_interval_ms: i64 = 1,
+    pending_bytes_max: i64 = 4096,
+    keep_conn_requested: bool = false,
     tx_buf: u8[..24576] = [],
     tx_off: i64 = 0,
     rx_head: u8[..16384] = [],
     rx_body: u8[..8192] = [],
+    rx_body_off: i64 = 0,
     stderr_buf: u8[..1024] = [],
+    stderr_logged_bytes: i64 = 0,
     decoder: FcgiStreamDecoder = FcgiStreamDecoder {
     },
     head_parser: FcgiResponseHead = FcgiResponseHead {
@@ -63,9 +74,23 @@ struct FastCgiTransfer {
     logger: quill::Logger = quill::Logger {
     },
     start_ms: i64 = 0,
+    last_activity_ms: i64 = 0,
     deadline_ms: i64 = 0,
+    stdin_eof_sent: bool = false,
+    stop_input: bool = false,
+    input_ended: bool = false,
+    published: bool = false,
+    can_reuse: bool = false,
+    early_stopped: bool = false,
+    cl_mismatch: bool = false,
+    failed: bool = false,
+    is_head: bool = false,
     end_request_seen: bool = false,
     head_done: bool = false,
+    rx_any_bytes: bool = false,
+    content_length: i64 = -1,
+    body_bytes_sent: i64 = 0,
+    protocol_status: u8 = 0,
     error: FcgiError = FcgiError.None,
 }
 
