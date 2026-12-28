@@ -39,6 +39,7 @@ struct FastCgiEndpoint {
     host: u8[..256] = [],
     port: u16 = 9000,
     unix_path: u8[..108] = [],
+    resolved_addr: u8[..64] = [],
 }
 
 enum FcgiError {
