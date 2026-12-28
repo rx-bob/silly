@@ -222,14 +222,22 @@ fn fcgi_join_header_values(
 fn fcgi_emit_http_headers(
     buf: u8[..FCGI_PARAMS_BUF_MAX]&,
     request: Request,
-    env: RequestEnvView
+    env: RequestEnvView,
+    effective_host: const u8[:]
 ) -> FcgiError {
     var http_name: u8[..264] = [];
     var joined: u8[..8192] = [];
+    if effective_host.len > 0 {
+        let host_err = fcgi_emit_param(buf, env, "HTTP_HOST", effective_host);
+        if host_err != FcgiError.None {
+            return host_err;
+        }
+    }
     for i in 0..request.headers.len {
         let h = request.headers[i];
         if fcgi_bytes_eq_ci(h.name, "content-type")
-            || fcgi_bytes_eq_ci(h.name, "content-length") {
+            || fcgi_bytes_eq_ci(h.name, "content-length")
+            || (effective_host.len > 0 && fcgi_bytes_eq_ci(h.name, "host")) {
                 continue;
         }
         var seen = false;
@@ -250,12 +258,7 @@ fn fcgi_emit_http_headers(
         if err != FcgiError.None {
             return err;
         }
-        err = fcgi_emit_param(
-            buf,
-            env,
-            http_name[0..http_name.len],
-            joined[0..joined.len]
-        );
+        err = fcgi_emit_param(buf, env, http_name[0..http_name.len], joined[0..joined.len]);
         if err != FcgiError.None {
             return err;
         }
@@ -266,10 +269,16 @@ fn fcgi_emit_http_headers(
 fn fcgi_resolve_server_host_port(
     request: Request,
     endpoints: ForwardingEndpoints,
+    effective_host: const u8[:],
     srv_name: u8[..256]&,
     srv_port: u8[..32]&
 ) {
-    fcgi_split_host_port(request.host, srv_name, srv_port);
+    let host_src = if effective_host.len > 0 {
+        effective_host
+    } else {
+        request.host
+    };
+    fcgi_split_host_port(host_src, srv_name, srv_port);
     if srv_name.len == 0 {
         for b in endpoints.dst_addr.text {
             if srv_name.len < 256 {
@@ -296,11 +305,12 @@ fn fcgi_emit_server_and_peer_params(
     buf: u8[..FCGI_PARAMS_BUF_MAX]&,
     request: Request,
     endpoints: ForwardingEndpoints,
-    env: RequestEnvView
+    env: RequestEnvView,
+    effective_host: const u8[:]
 ) -> FcgiError {
     var srv_name: u8[..256] = [];
     var srv_port: u8[..32] = [];
-    fcgi_resolve_server_host_port(request, endpoints, srv_name, srv_port);
+    fcgi_resolve_server_host_port(request, endpoints, effective_host, srv_name, srv_port);
     var err = fcgi_emit_param(
         buf,
         env,
@@ -437,52 +447,52 @@ fn fcgi_emit_script_and_proto_params(
     return fcgi_emit_param(buf, env, "SERVER_SOFTWARE", cfg.server_software);
 }
 
-fn fcgi_build_params(
-    buf: u8[..FCGI_PARAMS_BUF_MAX]&,
-    request: Request,
-    endpoints: ForwardingEndpoints,
-    cfg: FcgiParamsConfig,
-    env: RequestEnvView
-) -> FcgiError {
-    buf.clear();
-    var err = fcgi_emit_content_params(buf, request, env);
-    if err != FcgiError.None {
-        return err;
-    }
-    err = fcgi_emit_param(buf, env, "REQUEST_METHOD", request.method);
-    if err != FcgiError.None {
-        return err;
-    }
-    err = fcgi_emit_param(buf, env, "REQUEST_URI", request.target);
-    if err != FcgiError.None {
-        return err;
-    }
-    err = fcgi_emit_param(
-        buf,
-        env,
-        "QUERY_STRING",
-        fcgi_query_string(request.target)
-    );
-    if err != FcgiError.None {
-        return err;
-    }
-    err = fcgi_emit_script_and_proto_params(buf, request, cfg, env);
-    if err != FcgiError.None {
-        return err;
-    }
-    err = fcgi_emit_server_and_peer_params(buf, request, endpoints, env);
-    if err != FcgiError.None {
-        return err;
-    }
-    err = fcgi_emit_http_headers(buf, request, env);
-    if err != FcgiError.None {
-        return err;
-    }
-    for cmd in env.commands {
-        let entry = request_env_entry_from(env.bytes, cmd);
-        if !fcgi_write_nvp(buf, entry.name, entry.value) {
-            return FcgiError.ParamsLimit;
+fn fcgi_build_params(buf: u8[..FCGI_PARAMS_BUF_MAX]&, request: Request, endpoints: ForwardingEndpoints,
+    cfg: FcgiParamsConfig, env: RequestEnvView) -> FcgiError {
+        buf.clear();
+        var err = fcgi_emit_content_params(buf, request, env);
+        if err != FcgiError.None {
+            return err;
         }
+        err = fcgi_emit_param(buf, env, "REQUEST_METHOD", request.method);
+        if err != FcgiError.None {
+            return err;
+        }
+        let effective_host = if cfg.send_delegated_uri {
+            cfg.delegated_host
+        } else {
+            cfg.orig_host
+        };
+        let req_uri = if cfg.send_delegated_uri || cfg.orig_target.len == 0 {
+            request.target
+        } else {
+            cfg.orig_target
+        };
+        err = fcgi_emit_param(buf, env, "REQUEST_URI", req_uri);
+        if err != FcgiError.None {
+            return err;
+        }
+        err = fcgi_emit_param(buf, env, "QUERY_STRING", fcgi_query_string(request.target));
+        if err != FcgiError.None {
+            return err;
+        }
+        err = fcgi_emit_script_and_proto_params(buf, request, cfg, env);
+        if err != FcgiError.None {
+            return err;
+        }
+        err = fcgi_emit_server_and_peer_params(buf, request, endpoints, env, effective_host);
+        if err != FcgiError.None {
+            return err;
+        }
+        err = fcgi_emit_http_headers(buf, request, env, effective_host);
+        if err != FcgiError.None {
+            return err;
+        }
+        for cmd in env.commands {
+            let entry = request_env_entry_from(env.bytes, cmd);
+            if !fcgi_write_nvp(buf, entry.name, entry.value) {
+                return FcgiError.ParamsLimit;
+            }
+        }
+        return FcgiError.None;
     }
-    return FcgiError.None;
-}

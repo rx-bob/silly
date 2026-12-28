@@ -31,6 +31,7 @@ struct FastCgiOptions {
     script_filename: u8[..512] = [],
     document_root: u8[..512] = [],
     server_software: u8[..64] = [],
+    send_delegated_uri: bool = false,
 }
 
 struct FastCgiIdleSlot {

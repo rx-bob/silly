@@ -202,7 +202,7 @@ fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, hop: ReproxyHopInput, request: con
     }
 
 fn reproxy_sub_offer<D>(driver: D&, dummy_info: InformationalOutput&, leaf: i64,
-    request: const Request&, target: ReproxyTarget) -> InformationalOffer {
+    request: const Request&, target: const ReproxyTarget&) -> InformationalOffer {
         return InformationalOffer {
             state: dummy_info,
             bytes: EMPTY_INFORMATIONAL_STORAGE,
@@ -327,12 +327,13 @@ fn apply_buffered_reproxy_h1<R, A, S, H>(driver: StreamDriver<R, A, S> & , conne
                 st.local_slot.replay_body_len > 0);
             var app = default<NoState>();
             var dummy_info = default<InformationalOutput>();
+            var sub_offer = reproxy_sub_offer(driver, dummy_info, target.leaf, request, target);
             var sub_ctx = BufferedContext {
                 status_source: null,
                 request: sub_req,
                 response: cur_resp,
                 app: app,
-                informational_output: reproxy_sub_offer(driver, dummy_info, target.leaf, request, target),
+                informational_output: sub_offer,
                 audit: connection.completion,
                 logger: options.resolved_logger,
                 endpoint_cache: connection.endpoint_cache,
@@ -467,12 +468,13 @@ fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: 
                 st.local_slot.replay_body_len > 0);
             var app = default<NoState>();
             var dummy_info = default<InformationalOutput>();
+            var sub_offer = reproxy_sub_offer(driver, dummy_info, target.leaf, request, target);
             var sub_ctx = BufferedContext {
                 status_source: null,
                 request: sub_req,
                 response: cur_resp,
                 app: app,
-                informational_output: reproxy_sub_offer(driver, dummy_info, target.leaf, request, target),
+                informational_output: sub_offer,
                 logger: options.resolved_logger,
             };
             H(driver, sub_ctx);

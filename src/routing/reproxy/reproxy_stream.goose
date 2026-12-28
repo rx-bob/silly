@@ -145,15 +145,24 @@ fn reproxy_stream_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions,
         return true;
     }
 
-fn reproxy_h1_orig_authority(rp: ReproxySlot, connection: Connection&,
-    buffers: ConnectionBuffers, options: ServerOptions) -> const u8[:] {
+fn reproxy_h1_orig_authority(rp: const ReproxySlot&, connection: Connection&,
+    buffers: ConnectionBuffers, options: ServerOptions, fields: HeaderView[>..]&,
+    index: HeaderIndexEntry[>..]&) -> const u8[:] {
         if rp.target_host_len > 0 {
             return rp.target_host_buf[..rp.target_host_len];
         }
-        var fields: HeaderView[>..] = [];
-        var index: HeaderIndexEntry[>..] = [];
         return parse_head(buffers.input[..connection.head_bytes], fields, index, options.limits).host;
     }
+
+fn reproxy_h1_cur_scope<P>(rp: const ReproxySlot&, connection: const Connection&, plan: const P&) -> i64 {
+    if rp.target_host_selection.scope >= 0 {
+        return rp.target_host_selection.scope;
+    }
+    if connection.rewrite_leaf >= 0 && connection.rewrite_leaf < plan.rewrite_path_scopes.len {
+        return plan.rewrite_path_scopes[connection.rewrite_leaf].host_scope;
+    }
+    return 0;
+}
 
 fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slot: StreamSlot<S>&,
     connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions) -> ReproxyStreamAction {
@@ -199,14 +208,11 @@ fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
         var orig_method_buf: u8[32] = [0; 32];
         let orig_method_len = reproxy_copy_orig_method(rp, slot.request_method, orig_method_buf);
         cancel_stream_slot(slot, F);
-        let cur_scope = if rp.target_host_selection.scope >= 0 {
-            rp.target_host_selection.scope
-        } else if connection.rewrite_leaf >= 0 && connection.rewrite_leaf < plan.rewrite_path_scopes.len {
-            plan.rewrite_path_scopes[connection.rewrite_leaf].host_scope
-        } else {
-            0
-        };
-        let orig_authority = reproxy_h1_orig_authority(rp, connection, buffers, options);
+        let cur_scope = reproxy_h1_cur_scope(rp, connection, plan);
+        var orig_fields: HeaderView[>..] = [];
+        var orig_index: HeaderIndexEntry[>..] = [];
+        let orig_authority = reproxy_h1_orig_authority(
+            rp, connection, buffers, options, orig_fields, orig_index);
         if !reproxy_stream_prepare_hop(plan, options, rp, ReproxyStreamTargetInput {
             url: if url_len > 0 {
                 url_buf[..url_len]

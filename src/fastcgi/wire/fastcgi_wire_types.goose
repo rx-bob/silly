@@ -104,6 +104,10 @@ struct FcgiParamsConfig {
     script_filename: const u8[:] = "",
     document_root: const u8[:] = "",
     server_software: const u8[:] = "silly",
+    send_delegated_uri: bool = false,
+    orig_target: const u8[:] = "",
+    orig_host: const u8[:] = "",
+    delegated_host: const u8[:] = "",
 }
 
 fn fcgi_params_config_from_script(
