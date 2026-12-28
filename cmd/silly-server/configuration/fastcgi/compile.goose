@@ -2,7 +2,6 @@ namespace standalone;
 
 import config;
 import configuration.fastcgi.parse;
-import configuration.fastcgi.spawn_manager;
 import configuration.members;
 import configuration.types;
 import yaml.reader;

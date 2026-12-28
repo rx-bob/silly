@@ -4,6 +4,7 @@ import silly from "../../../..";
 
 import std;
 
+import configuration.types;
 import privilege;
 
 extern fn silly_fcgi_listen_create(owner_uid: u64, owner_gid: u64, chown_owner: i32, dir_out: u8[:],
@@ -17,7 +18,6 @@ extern fn silly_fcgi_signal(pid: i32, force: i32) -> i64;
 
 extern fn silly_fcgi_reap(pid: i32) -> i64;
 
-const FASTCGI_SPAWN_MAX: i64 = 16;
 const FASTCGI_SPAWN_SETTLE_MS: i64 = 50;
 const FASTCGI_SPAWN_TERM_GRACE_MS: i64 = 500;
 const FASTCGI_SPAWN_POLL_MS: i64 = 5;
