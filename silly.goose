@@ -2,6 +2,9 @@ namespace silly;
 
 import quill from "./vendors/quill";
 
+import src.fastcgi.wire.fastcgi_encode;
+import src.fastcgi.wire.fastcgi_params;
+import src.fastcgi.wire.fastcgi_wire_types;
 import src.files.core.directory_html;
 import src.files.core.file_conditions;
 import src.files.core.file_metadata;
