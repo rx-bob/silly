@@ -15,7 +15,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES_A: DirectiveEntry[61] = [
+const DIRECTIVES_A: DirectiveEntry[64] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -78,6 +78,21 @@ const DIRECTIVES_A: DirectiveEntry[61] = [
     },
     DirectiveEntry {
         name: "fastcgi.connect",
+        scopes: [DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "fastcgi.document_root",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "fastcgi.send-delegated-uri",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path, DirectiveScope.Extension],
+        shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "fastcgi.spawn",
         scopes: [DirectiveScope.Path, DirectiveScope.Extension],
         shapes: [YamlKind.Scalar, YamlKind.Mapping]
     },

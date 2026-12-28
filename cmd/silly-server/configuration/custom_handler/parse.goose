@@ -37,23 +37,79 @@ fn add_custom_handler_extensions(doc: YamlDocument&, selector: i64, media: const
         return true;
     }
 
-fn read_custom_handler_fastcgi(doc: YamlDocument&, id: i64, fcgi: i64, settings: Settings&,
-    config: Config&, result: ConfigResult&) -> i64 {
-        var io_ms = settings.fastcgi_timeout_io_ms;
-        var ka_ms = settings.fastcgi_timeout_keepalive_ms;
+fn read_custom_handler_fastcgi_options(doc: YamlDocument&, id: i64, settings: Settings&,
+    endpoint: FastCgiEndpointConfig&, result: ConfigResult&) -> bool {
+        endpoint.io_timeout_ms = settings.fastcgi_timeout_io_ms;
+        endpoint.keepalive_timeout_ms = settings.fastcgi_timeout_keepalive_ms;
         let io_node = member(doc, id, "fastcgi.timeout.io");
-        if io_node >= 0 && !parse_fastcgi_timeout(doc, io_node, 1, io_ms, result) {
-            return -1;
+        if io_node >= 0 && !parse_fastcgi_timeout(doc, io_node, 1, endpoint.io_timeout_ms, result) {
+            return false;
         }
         let ka_node = member(doc, id, "fastcgi.timeout.keepalive");
-        if ka_node >= 0 && !parse_fastcgi_timeout(doc, ka_node, 0, ka_ms, result) {
+        if ka_node >= 0 && !parse_fastcgi_timeout(doc, ka_node, 0, endpoint.keepalive_timeout_ms, result) {
+            return false;
+        }
+        let doc_root_node = member(doc, id, "fastcgi.document_root");
+        if doc_root_node >= 0 {
+            if !parse_fastcgi_document_root(doc, doc_root_node, endpoint.document_root, result) {
+                return false;
+            }
+            endpoint.document_root_explicit = true;
+        } else if settings.fastcgi_document_root.len > 0 {
+            endpoint.document_root.append(settings.fastcgi_document_root);
+        }
+        let sdu_node = member(doc, id, "fastcgi.send-delegated-uri");
+        if sdu_node >= 0 {
+            if !parse_fastcgi_send_delegated_uri(doc, sdu_node, endpoint.send_delegated_uri, result) {
+                return false;
+            }
+            endpoint.send_delegated_uri_explicit = true;
+        } else if settings.fastcgi_send_delegated_uri_set {
+            endpoint.send_delegated_uri = settings.fastcgi_send_delegated_uri;
+        }
+        return true;
+    }
+
+fn read_custom_handler_fastcgi(doc: YamlDocument&, id: i64, fcgi: i64, settings: Settings&,
+    config: Config&, result: ConfigResult&) -> i64 {
+        if config.fastcgi_endpoints.len >= FASTCGI_ENDPOINTS_MAX {
+            compile_error(result, doc, fcgi, "fastcgi endpoint limit exceeded");
             return -1;
         }
         var endpoint = FastCgiEndpointConfig {
         };
-        if !parse_fastcgi_connect(doc, fcgi, io_ms, ka_ms, endpoint, result) {
+        if !read_custom_handler_fastcgi_options(doc, id, settings, endpoint, result) {
             return -1;
         }
+        if !parse_fastcgi_connect(doc, fcgi, endpoint.io_timeout_ms,
+            endpoint.keepalive_timeout_ms, endpoint, result) {
+                return -1;
+            }
+        return register_fastcgi_endpoint(config, endpoint);
+    }
+
+fn read_custom_handler_fastcgi_spawn(doc: YamlDocument&, id: i64, spawn_node: i64, settings: Settings&,
+    config: Config&, result: ConfigResult&) -> i64 {
+        if config.fastcgi_spawns.len >= FASTCGI_SPAWN_MAX {
+            compile_error(result, doc, spawn_node, "fastcgi.spawn limit exceeded");
+            return -1;
+        }
+        if config.fastcgi_endpoints.len >= FASTCGI_ENDPOINTS_MAX {
+            compile_error(result, doc, spawn_node, "fastcgi endpoint limit exceeded");
+            return -1;
+        }
+        var endpoint = FastCgiEndpointConfig {
+            kind: FastCgiConnectKind.Unix,
+        };
+        if !read_custom_handler_fastcgi_options(doc, id, settings, endpoint, result) {
+            return -1;
+        }
+        var spawn = FastCgiSpawnConfig {
+        };
+        if !parse_fastcgi_spawn(doc, spawn_node, spawn, result) {
+            return -1;
+        }
+        endpoint.spawn_index = register_fastcgi_spawn(config, spawn);
         return register_fastcgi_endpoint(config, endpoint);
     }
 
@@ -85,13 +141,23 @@ fn read_custom_handler_block(doc: YamlDocument&, id: i64, settings: Settings&,
         }
         let handler = member(doc, id, "silly.file");
         let fcgi = member(doc, id, "fastcgi.connect");
-        if handler >= 0 && fcgi >= 0 {
-            return compile_error(result, doc, fcgi,
-                "file.custom-handler cannot declare both silly.file and fastcgi.connect");
+        let spawn = member(doc, id, "fastcgi.spawn");
+        if handler >= 0 && (fcgi >= 0 || spawn >= 0) {
+            let conflict = if fcgi >= 0 {
+                fcgi
+            } else {
+                spawn
+            };
+            return compile_error(result, doc, conflict,
+                "file.custom-handler cannot combine silly.file with fastcgi");
         }
-        if handler < 0 && fcgi < 0 {
+        if fcgi >= 0 && spawn >= 0 {
+            return compile_error(result, doc, spawn,
+                "file.custom-handler cannot declare both fastcgi.connect and fastcgi.spawn");
+        }
+        if handler < 0 && fcgi < 0 && spawn < 0 {
             return compile_error(result, doc, id,
-                "file.custom-handler requires silly.file or fastcgi.connect");
+                "file.custom-handler requires silly.file, fastcgi.connect, or fastcgi.spawn");
         }
         if handler >= 0 {
             if !is_scalar(doc, handler) {
@@ -143,8 +209,14 @@ fn apply_custom_handler_block(
     }
     var handler_id: i64 = -1;
     let fcgi = member(doc, entry, "fastcgi.connect");
+    let spawn = member(doc, entry, "fastcgi.spawn");
     if fcgi >= 0 {
         handler_id = read_custom_handler_fastcgi(doc, entry, fcgi, settings, config, result);
+        if handler_id < 0 {
+            return false;
+        }
+    } else if spawn >= 0 {
+        handler_id = read_custom_handler_fastcgi_spawn(doc, entry, spawn, settings, config, result);
         if handler_id < 0 {
             return false;
         }

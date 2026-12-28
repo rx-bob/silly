@@ -50,6 +50,17 @@ struct FastCgiEndpointConfig {
     unix_path: u8[..103] = [],
     io_timeout_ms: i64 = 30000,
     keepalive_timeout_ms: i64 = 0,
+    document_root: u8[..512] = [],
+    document_root_explicit: bool = false,
+    send_delegated_uri: bool = false,
+    send_delegated_uri_explicit: bool = false,
+    spawn_index: i64 = -1,
+}
+
+struct FastCgiSpawnConfig {
+    command: u8[..4096] = [],
+    user: u8[..255] = [],
+    has_user: bool = false,
 }
 
 struct ConfigSource {
@@ -367,6 +378,9 @@ struct ActionConfig {
     redirect_internal: bool = false,
     ext_map_id: i64 = -1,
     fastcgi_endpoint: i64 = -1,
+    fastcgi_doc_root_id: i64 = -1,
+    fastcgi_send_delegated_uri: bool = false,
+    fastcgi_send_delegated_uri_set: bool = false,
 }
 
 root struct Settings {
@@ -412,4 +426,7 @@ root struct Settings {
     ext_map: silly::ExtensionHandlerMap = silly::extension_handler_map_empty(),
     fastcgi_timeout_io_ms: i64 = 30000,
     fastcgi_timeout_keepalive_ms: i64 = 0,
+    fastcgi_document_root: u8[..512] = [],
+    fastcgi_send_delegated_uri: bool = false,
+    fastcgi_send_delegated_uri_set: bool = false,
 }

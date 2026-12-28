@@ -114,7 +114,7 @@ fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: S
             || !read_send_compressed_directives(doc, id, settings, result) {
                 return false;
         }
-        return read_fastcgi_timeouts(doc, id, settings, result);
+        return read_fastcgi_settings(doc, id, settings, result);
     }
 
 fn compile_file_action(doc: YamlDocument&, id: i64, settings: Settings&,
@@ -130,6 +130,7 @@ fn compile_file_action(doc: YamlDocument&, id: i64, settings: Settings&,
             send_compressed: settings.send_compressed,
             send_compressed_policy: settings.send_compressed_policy,
         };
+        apply_file_action_fastcgi(action, settings, config);
         let root = member(doc, id, "file.dir");
         if !read_resource(doc, root, action.root_path) {
             return compile_error(result, doc, id, "path requires nonempty file.dir");
@@ -175,9 +176,8 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             || !read_error_doc_rules(doc, id, config, result) {
                 return false;
         }
-        let fcgi_node = member(doc, id, "fastcgi.connect");
-        if fcgi_node >= 0 {
-            return compile_fastcgi_action(doc, id, fcgi_node, settings, config, result);
+        if member(doc, id, "fastcgi.connect") >= 0 || member(doc, id, "fastcgi.spawn") >= 0 {
+            return compile_fastcgi_any_action(doc, id, settings, config, result);
         }
         let redirect_node = member(doc, id, "redirect");
         if redirect_node >= 0 {
@@ -395,6 +395,7 @@ fn clear_config(config: Config&) {
     config.mime_entries.clear();
     config.index_lists.clear();
     config.index_entries.clear();
+    clear_fastcgi_config(config);
     config.materialized_rules = 0;
     config.tls_enabled = false;
     config.proxy_protocol = false;
@@ -463,8 +464,7 @@ fn compile_candidate(doc: YamlDocument&, config: Config&) -> ConfigResult {
     }
     let listener = member(doc, doc.root, "listen");
     global.has_listener = listener >= 0;
-    var global_host = HostConfig {
-    };
+    var global_host = default<HostConfig>();
     if listener >= 0 && !merge_listener(doc, listener, config, global_host, result) {
         return result;
     }
