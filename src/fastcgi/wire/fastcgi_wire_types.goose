@@ -49,6 +49,8 @@ enum FcgiError {
     ReadFailed,
     Timeout,
     ProtocolError,
+    ProtocolStatus,
+    InvalidHead,
     ParamsLimit,
     BufferLimit,
     ResponseLimit,
