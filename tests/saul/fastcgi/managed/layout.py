@@ -189,7 +189,9 @@ def check_protected_structs():
         if old_fields is None or new_fields is None:
             raise AssertionError(f"struct {name} not found in {path}")
         if new_fields[:len(old_fields)] != old_fields:
-            raise AssertionError(f"prefix-protected struct {name} in {path} prefix changed: {old_fields} -> {new_fields}")
+            raise AssertionError(
+                f"prefix-protected struct {name} in {path} prefix changed: {old_fields} -> {new_fields}"
+            )
 
 
 def check_caps_and_etiquette():

@@ -471,7 +471,11 @@ def test_master_sighup_reload(binary: Path, work: Path) -> None:
           command: "PID_FILE={pid_file} python3 {resp}"
 """
     )
-    proc = subprocess.Popen([str(binary), "-m", "master", "-c", str(conf)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(
+        [str(binary), "-m", "master", "-c", str(conf)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     try:
         wait_port(port)
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)

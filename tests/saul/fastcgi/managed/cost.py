@@ -212,7 +212,11 @@ def main() -> None:
         print(f"static p50: baseline={base_p50:.1f}us managed_fcgi={fcgi_p50:.1f}us ratio={ratio:.3f}x")
         assert ratio <= 1.05, f"static p50 ratio {ratio:.3f}x > 1.05x"
 
-        proc = subprocess.Popen([str(binary), "-c", str(conf_fcgi)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(
+            [str(binary), "-c", str(conf_fcgi)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         try:
             wait_port(p2)
             conn = http.client.HTTPConnection("127.0.0.1", p2, timeout=5)

@@ -194,9 +194,9 @@ fn managed_listener_match(prepared: PreparedSite&, count: i32, activation: SiteA
                 let endpoint = endpoints.endpoints[i];
                 if !matched[i] && endpoint.family == fields[0] && endpoint.port == fields[1]
                     && endpoint.scope == fields[2] && endpoint.address == bytes[..16] {
-                    matched[i] = true;
-                    found = true;
-                    break;
+                        matched[i] = true;
+                        found = true;
+                        break;
                 }
             }
             if !found {
@@ -205,8 +205,8 @@ fn managed_listener_match(prepared: PreparedSite&, count: i32, activation: SiteA
             }
         }
         activation.listeners.push(silly_transport::Descriptor {
-                fd: fd,
-            });
+            fd: fd,
+        });
     }
     activation.ready = site_options_valid_for_listeners(prepared, count);
     return activation.ready;
@@ -214,16 +214,16 @@ fn managed_listener_match(prepared: PreparedSite&, count: i32, activation: SiteA
 
 fn managed_candidate_settings(prepared: PreparedSite&, control: silly_transport::Descriptor,
     include_tickets: bool = true) -> bool {
-    let settings = managed_settings(prepared, include_tickets);
-    for byte in settings {
-        let actual = managed_receive(control, 1000);
-        if actual != byte {
-            write_stderr("silly-server: candidate master settings differ\n");
-            return false;
+        let settings = managed_settings(prepared, include_tickets);
+        for byte in settings {
+            let actual = managed_receive(control, 1000);
+            if actual != byte {
+                write_stderr("silly-server: candidate master settings differ\n");
+                return false;
+            }
         }
+        return managed_wait(control, 0);
     }
-    return managed_wait(control, 0);
-}
 
 fn managed_candidate_version(control: silly_transport::Descriptor) -> i64 {
     var version: i64 = 0;
@@ -289,55 +289,55 @@ fn managed_discard(generation: Generation&) {
 
 fn managed_loop(entry: const u8[:], path: const u8[:], prepared: PreparedSite&,
     activation: SiteActivation&, startup: silly_transport::Descriptor&) -> bool {
-    var active = Generation {
-    };
-    var draining = Generation {
-    };
-    if !managed_replace(entry, path, prepared, activation, active, draining) {
-        return false;
-    }
-    write_stderr(str("silly-server: master ", silly_pid_current(), " active\n"));
-    if startup.fd >= 0 {
-        if !managed_send(startup, 'A') {
-            managed_discard(active);
+        var active = Generation {
+        };
+        var draining = Generation {
+        };
+        if !managed_replace(entry, path, prepared, activation, active, draining) {
             return false;
         }
-        silly_transport::close(startup);
+        write_stderr(str("silly-server: master ", silly_pid_current(), " active\n"));
+        if startup.fd >= 0 {
+            if !managed_send(startup, 'A') {
+                managed_discard(active);
+                return false;
+            }
+            silly_transport::close(startup);
+        }
+        var pending = false;
+        while true {
+            managed_ticket_maintain(prepared);
+            let notice = silly_managed_notice();
+            if notice == 2 {
+                break;
+            }
+            if notice == 1 {
+                pending = true;
+            }
+            if !managed_reap(draining)
+                && silly_transport::monotonic_ms().count >= draining.retirement_deadline {
+                    write_stderr("silly-server: old generation retirement deadline exceeded\n");
+                    managed_discard(draining);
+            }
+            if managed_reap(active) {
+                write_stderr("silly-server: active worker exited unexpectedly\n");
+                managed_discard(draining);
+                return false;
+            }
+            if silly_managed_stopping() != 0 {
+                break;
+            }
+            if pending && draining.pid < 0 {
+                pending = false;
+                managed_replace(entry, path, prepared, activation, active, draining);
+            }
+            var fds: i32[1] = [active.control.fd];
+            var interests: i32[1] = [silly_transport::READ];
+            var events: i32[1] = [0];
+            silly_transport::poll(fds, interests, events, 100);
+        }
+        return managed_stop_generations(active, draining);
     }
-    var pending = false;
-    while true {
-        managed_ticket_maintain(prepared);
-        let notice = silly_managed_notice();
-        if notice == 2 {
-            break;
-        }
-        if notice == 1 {
-            pending = true;
-        }
-        if !managed_reap(draining)
-            && silly_transport::monotonic_ms().count >= draining.retirement_deadline {
-            write_stderr("silly-server: old generation retirement deadline exceeded\n");
-            managed_discard(draining);
-        }
-        if managed_reap(active) {
-            write_stderr("silly-server: active worker exited unexpectedly\n");
-            managed_discard(draining);
-            return false;
-        }
-        if silly_managed_stopping() != 0 {
-            break;
-        }
-        if pending && draining.pid < 0 {
-            pending = false;
-            managed_replace(entry, path, prepared, activation, active, draining);
-        }
-        var fds: i32[1] = [active.control.fd];
-        var interests: i32[1] = [silly_transport::READ];
-        var events: i32[1] = [0];
-        silly_transport::poll(fds, interests, events, 100);
-    }
-    return managed_stop_generations(active, draining);
-}
 
 fn managed_stop_generations(active: Generation&, draining: Generation&) -> bool {
     if active.pid > 0 {

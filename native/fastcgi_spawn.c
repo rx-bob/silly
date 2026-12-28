@@ -161,19 +161,20 @@ int64_t silly_fcgi_spawn(FastCgiBytes command, int32_t listen_fd, uint64_t uid, 
                          int32_t drop_user) {
     char cmd_buf[4096];
     int err = copy_text(command, cmd_buf, sizeof(cmd_buf));
-    if (err != 0) {
-        return -(int64_t)err;
-    }
-    if (listen_fd < 0 || (drop_user && uid == 0)) {
-        return -(int64_t)EINVAL;
+    if (err != 0 || listen_fd < 0 || (drop_user && uid == 0)) {
+        if (listen_fd >= 0) close(listen_fd);
+        return -(int64_t)(err != 0 ? err : EINVAL);
     }
     int err_pipe[2];
     if (open_cloexec_pipe(err_pipe) != 0) {
-        return -(int64_t)errno;
+        err = errno;
+        close(listen_fd);
+        return -(int64_t)err;
     }
     pid_t pid = fork();
     if (pid < 0) {
         err = errno;
+        close(listen_fd);
         close(err_pipe[0]);
         close(err_pipe[1]);
         return -(int64_t)err;
@@ -239,7 +240,8 @@ int64_t silly_fcgi_signal(int32_t pid, int32_t force) {
 int64_t silly_fcgi_reap(int32_t pid) {
     if (pid <= 0) return -(int64_t)EINVAL;
     int status = 0;
-    pid_t got = waitpid(pid, &status, WNOHANG);
+    pid_t got;
+    do { got = waitpid(pid, &status, WNOHANG); } while (got < 0 && errno == EINTR);
     if (got < 0) return -(int64_t)errno;
     if (got == 0) return 0;
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return 1;
