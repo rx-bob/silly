@@ -6,6 +6,7 @@ import backends.handler;
 import backends.transfer;
 import config;
 import configuration.custom_handler.runtime;
+import configuration.fastcgi.spawn_manager;
 import configuration.types;
 import prepare;
 import site;
@@ -59,6 +60,56 @@ fn find_dynamic_mount_ext_map(app: SiteApp&, root_fd: i32, mount_idx: i64&) -> s
     return silly::EMPTY_COMPILED_EXTENSION_MAP;
 }
 
+fn resolve_fastcgi_doc_root(
+    app: SiteApp&,
+    mount_idx: i64,
+    handler_id: i64,
+    mount_root: const u8[:],
+) -> const u8[:] {
+    if handler_id < app.fastcgi_doc_root_explicit.len && app.fastcgi_doc_root_explicit[handler_id] {
+        return app.fastcgi_endpoints[handler_id].document_root[..];
+    }
+    if mount_idx >= 0 && mount_idx < app.mount_action_ids.len {
+        let act_id = app.mount_action_ids[mount_idx];
+        if act_id >= 0 && act_id < app.actions.len {
+            let doc_id = app.actions[act_id].fastcgi_doc_root_id;
+            if doc_id >= 0 && doc_id < app.fastcgi_doc_roots.len {
+                return app.fastcgi_doc_roots[doc_id][..];
+            }
+        }
+    }
+    return mount_root;
+}
+
+fn resolve_fastcgi_send_delegated_uri(app: SiteApp&, mount_idx: i64, handler_id: i64) -> bool {
+    if handler_id < app.fastcgi_send_delegated_uri_explicit.len
+        && app.fastcgi_send_delegated_uri_explicit[handler_id] {
+            return app.fastcgi_endpoints[handler_id].send_delegated_uri;
+    }
+    if mount_idx >= 0 && mount_idx < app.mount_action_ids.len {
+        let act_id = app.mount_action_ids[mount_idx];
+        if act_id >= 0 && act_id < app.actions.len
+            && app.actions[act_id].fastcgi_send_delegated_uri_set {
+                return app.actions[act_id].fastcgi_send_delegated_uri;
+        }
+    }
+    return false;
+}
+
+fn finish_fastcgi_sink(
+    sink: silly::StreamStart<SiteTransfer>&,
+    pending: silly::StreamStart<silly::FastCgiTransfer>&,
+) {
+    sink.state.kind = SiteTransferKind.FastCgi;
+    sink.state.proxy = false;
+    sink.state.fastcgi = pending.state;
+    sink.selected = pending.selected;
+    sink.defer_headers = pending.defer_headers;
+    sink.input = pending.input;
+    sink.duplex = pending.duplex;
+    sink.pending_bytes_max = pending.pending_bytes_max;
+}
+
 fn call(
     d: SiteFastCgiDispatcher&,
     ctx: silly::Context<SiteApp, SiteTransfer> & ,
@@ -80,17 +131,19 @@ fn call(
         silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
         return;
     }
-    let doc_root: const u8[:] = if mount_idx >= 0 && mount_idx < ctx.app.mount_root_paths.len {
+    let mount_root: const u8[:] = if mount_idx >= 0 && mount_idx < ctx.app.mount_root_paths.len {
         ctx.app.mount_root_paths[mount_idx][..]
     } else {
         ""
     };
+    let doc_root = resolve_fastcgi_doc_root(ctx.app, mount_idx, handler_id, mount_root);
     var script_path: u8[..512] = [];
-    if !append_fastcgi_script_path(script_path, doc_root, resolved.local_path[..]) {
+    if !append_fastcgi_script_path(script_path, mount_root, resolved.local_path[..]) {
         silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
         return;
     }
     var opts = ctx.app.fastcgi_endpoints[handler_id];
+    opts.send_delegated_uri = resolve_fastcgi_send_delegated_uri(ctx.app, mount_idx, handler_id);
     if resolved.script_name.len > 0 && resolved.script_name.len <= 256 {
         opts.script_name.clear();
         opts.script_name.append(resolved.script_name[..]);
@@ -122,14 +175,7 @@ fn call(
         silly::fail_response(ctx.response, err);
         return;
     }
-    sink.state.kind = SiteTransferKind.FastCgi;
-    sink.state.proxy = false;
-    sink.state.fastcgi = pending.state;
-    sink.selected = pending.selected;
-    sink.defer_headers = pending.defer_headers;
-    sink.input = pending.input;
-    sink.duplex = pending.duplex;
-    sink.pending_bytes_max = pending.pending_bytes_max;
+    finish_fastcgi_sink(sink, pending);
     apply_site_extension_log_env(ctx, ext_map, resolved.local_path[..]);
 }
 
@@ -203,10 +249,20 @@ fn apply_site_fastcgi_mime_metadata(app: SiteApp&, mime_map_id: i64, out: silly:
 }
 
 fn prepare_fastcgi_endpoints(prepared: PreparedSite&, config: Config&) -> PrepareResult {
+    for i in config.fastcgi_doc_roots.len {
+        prepared.app.fastcgi_doc_roots.push(config.fastcgi_doc_roots[i]);
+    }
+    for i in config.fastcgi_spawns.len {
+        prepared.fastcgi_spawns.push(config.fastcgi_spawns[i]);
+        prepared.fastcgi_spawn_endpoint_ids.push(-1);
+    }
     for ep_idx in config.fastcgi_endpoints.len {
         let ep = config.fastcgi_endpoints[ep_idx];
+        if ep.spawn_index >= 0 && ep.spawn_index < prepared.fastcgi_spawn_endpoint_ids.len {
+            prepared.fastcgi_spawn_endpoint_ids[ep.spawn_index] = ep_idx;
+        }
         var fcgi_ep = silly::FastCgiEndpoint {
-            kind: if ep.kind == FastCgiConnectKind.Unix {
+            kind: if ep.kind == FastCgiConnectKind.Unix || ep.spawn_index >= 0 {
                 silly::FcgiEndpointKind.Unix
             } else {
                 silly::FcgiEndpointKind.Tcp
@@ -215,19 +271,26 @@ fn prepare_fastcgi_endpoints(prepared: PreparedSite&, config: Config&) -> Prepar
         };
         fcgi_ep.host.append(ep.host[..]);
         fcgi_ep.unix_path.append(ep.unix_path[..]);
-        if ep.kind == FastCgiConnectKind.Tcp {
+        if ep.kind == FastCgiConnectKind.Tcp && ep.spawn_index < 0 {
             let plan = silly_transport::resolve_endpoints(ep.host, ep.port, true);
             if plan.endpoints.len <= 0 {
                 return prepare_failure("failed to resolve fastcgi.connect host");
             }
         }
-        prepared.app.fastcgi_endpoints.push(silly::FastCgiOptions {
+        var opts = silly::FastCgiOptions {
             endpoint: fcgi_ep,
             endpoint_id: ep_idx as i32,
             io_timeout_ms: ep.io_timeout_ms,
             keepalive_timeout_ms: ep.keepalive_timeout_ms,
+            send_delegated_uri: ep.send_delegated_uri,
             ..
-        });
+        };
+        if ep.document_root_explicit && ep.document_root.len <= 512 {
+            opts.document_root.append(ep.document_root[..]);
+        }
+        prepared.app.fastcgi_endpoints.push(opts);
+        prepared.app.fastcgi_doc_root_explicit.push(ep.document_root_explicit);
+        prepared.app.fastcgi_send_delegated_uri_explicit.push(ep.send_delegated_uri_explicit);
     }
     return PrepareResult {
         ok: true,
@@ -287,4 +350,65 @@ fn serve_site_mixed(
     return silly::run_controlled_stream_server_set<Route, SiteApp, SiteTransfer>(
         options, listeners, wake, managed, plan, prepared.app,
         handle_mixed_site, mixed_step, site_lifecycle);
+}
+
+fn build_fastcgi_spawn_specs(prepared: PreparedSite&, specs: FastCgiSpawnSpec[..16]&) {
+    for i in prepared.fastcgi_spawns.len {
+        specs.push(FastCgiSpawnSpec {
+            command: prepared.fastcgi_spawns[i].command[..],
+            user: prepared.fastcgi_spawns[i].user[..],
+            drop_user: prepared.fastcgi_spawns[i].has_user,
+            ..
+        });
+    }
+}
+
+fn validate_prepared_fastcgi_spawns(prepared: PreparedSite&, identity: ServiceIdentity,
+    error_msg: FastCgiErrorBuf&) -> bool {
+        if prepared.fastcgi_spawns.len == 0 {
+            return true;
+        }
+        var specs: FastCgiSpawnSpec[..16] = [];
+        build_fastcgi_spawn_specs(prepared, specs);
+        var resolved: FastCgiSpawnSpec[..16] = [];
+        for _ in specs.len {
+            resolved.push(FastCgiSpawnSpec {
+                ..
+            });
+        }
+        return fastcgi_validate_spawn_users(
+            specs[..], identity.uid, identity.gid, identity, resolved[..], error_msg);
+    }
+
+fn start_prepared_fastcgi_spawns(prepared: PreparedSite&, identity: ServiceIdentity,
+    error_msg: FastCgiErrorBuf&) -> bool {
+        if prepared.fastcgi_spawns.len == 0 {
+            return true;
+        }
+        var specs: FastCgiSpawnSpec[..16] = [];
+        build_fastcgi_spawn_specs(prepared, specs);
+        if !fastcgi_spawn_start_all(prepared.fastcgi_spawn_mgr, specs[..], identity, error_msg) {
+            return false;
+        }
+        for i in prepared.fastcgi_spawn_mgr.count {
+            let ep_id = if i < prepared.fastcgi_spawn_endpoint_ids.len {
+                prepared.fastcgi_spawn_endpoint_ids[i]
+            } else {
+                -1
+            };
+            if ep_id >= 0 && ep_id < prepared.app.fastcgi_endpoints.len {
+                let proc = prepared.fastcgi_spawn_mgr.processes[i];
+                prepared.app.fastcgi_endpoints[ep_id].endpoint.kind = silly::FcgiEndpointKind.Unix;
+                prepared.app.fastcgi_endpoints[ep_id].endpoint.unix_path.clear();
+                prepared.app.fastcgi_endpoints[ep_id].endpoint.unix_path.append(
+                    proc.sock_buf[0..proc.sock_len]);
+            }
+        }
+        return true;
+    }
+
+fn stop_prepared_fastcgi_spawns(prepared: PreparedSite&) {
+    if prepared.fastcgi_spawn_mgr.count > 0 {
+        fastcgi_spawn_stop_all(prepared.fastcgi_spawn_mgr);
+    }
 }

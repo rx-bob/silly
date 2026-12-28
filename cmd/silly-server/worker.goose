@@ -90,14 +90,37 @@ fn startup_generation(path: const u8[:], prepared: PreparedSite&, plan: silly::R
         fn step(stage: PrivilegeStage) -> bool {
             match stage {
                 Select => {
-                    return select_identity(path, prepared, identity);
+                    if !select_identity(path, prepared, identity) {
+                        return false;
+                    }
+                    var err_msg = FastCgiErrorBuf {
+                    };
+                    if !validate_prepared_fastcgi_spawns(prepared, identity, err_msg) {
+                        worker_error(path, err_msg.buf[..], 0);
+                        return false;
+                    }
+                    return true;
                 },
                 Bind => {
-                    if managed {
-                        return activation.ready && site_options_valid_for_listeners(prepared, activation.listeners.len);
+                    let bound = if managed {
+                        activation.ready && site_options_valid_for_listeners(prepared, activation.listeners.len)
+                    } else {
+                        activation = activate_site(path, prepared, startup.check_only);
+                        activation.ready
+                    };
+                    if !bound || startup.check_only || prepared.fastcgi_spawns.len == 0 {
+                        return bound;
                     }
-                    activation = activate_site(path, prepared, startup.check_only);
-                    return activation.ready;
+                    var err_msg = FastCgiErrorBuf {
+                    };
+                    if start_prepared_fastcgi_spawns(prepared, identity, err_msg) {
+                        return true;
+                    }
+                    worker_error(path, err_msg.buf[..], 0);
+                    if !managed {
+                        let _ = release_site(path, prepared, activation);
+                    }
+                    return false;
                 },
                 Runtime => {
                     if managed {
@@ -106,6 +129,7 @@ fn startup_generation(path: const u8[:], prepared: PreparedSite&, plan: silly::R
                     return run_process_worker(path, prepared, plan, activation, startup.token);
                 },
                 Release => {
+                    stop_prepared_fastcgi_spawns(prepared);
                     return managed || release_site(path, prepared, activation);
                 },
                 _ => {

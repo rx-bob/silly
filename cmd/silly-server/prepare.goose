@@ -12,6 +12,7 @@ import config;
 import configuration.custom_handler.compile;
 import configuration.custom_handler.runtime;
 import configuration.fastcgi.runtime;
+import configuration.fastcgi.spawn_manager;
 import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
@@ -31,6 +32,10 @@ root struct PreparedSite {
     backend_members: BackendMemberConfig[>..] = [],
     backend_bytes: u8[>..] = [],
     proxy_actions: i64 = 0,
+    fastcgi_spawns: FastCgiSpawnConfig[>..] = [],
+    fastcgi_spawn_endpoint_ids: i64[>..] = [],
+    fastcgi_spawn_mgr: FastCgiSpawnManager = FastCgiSpawnManager {
+    },
     tunnel_enabled: bool = false,
     tunnel_io_timeout_ms: i64 = 30000,
     proxy_header_commands: silly::HeaderRewriteCommand[>..] = [],
@@ -126,7 +131,6 @@ root struct PreparedSite {
     index_lists: CompiledIndexSpan[>..] = [],
     index_entries: silly::IndexEntry[>..] = [],
 }
-
 struct PrepareResult {
     ok: bool = false,
     descriptor_failure: bool = false,
@@ -142,7 +146,6 @@ struct PrepareResult {
     parent_source: u8[..4096] = [],
     parent_line: i64 = 0,
 }
-
 fn site_options(prepared: PreparedSite&, quic_port: i64 = 0) -> silly::ServerOptions {
     let defaults = silly::ServerOptions {
     };
@@ -203,7 +206,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
         let proc_count = process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
             + backend_descriptor_count(config)
-            + fastcgi_descriptor_count(config.fastcgi_endpoints.len)
+            + fastcgi_descriptor_count(config.fastcgi_endpoints.len, config.fastcgi_spawns.len)
             + (if site_opts.tunnel.enabled {
                 site_opts.tunnel.max_tunnels
             } else {
@@ -241,7 +244,8 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     }
 
 fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResult {
-    for action in config.actions {
+    for action_idx in config.actions.len {
+        let action = config.actions[action_idx];
         if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus
             || action.kind == ActionKind.Redirect
             || action.kind == ActionKind.FastCgi {
@@ -251,6 +255,7 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
                     prepared.mount_ext_map_ids.push(-1);
                     var empty_root: u8[..512] = [];
                     prepared.app.mount_root_paths.push(empty_root);
+                    prepared.app.mount_action_ids.push(action_idx);
                 }
                 continue;
         }
@@ -275,6 +280,7 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
             root_copy.append(action.root_path[..]);
         }
         prepared.app.mount_root_paths.push(root_copy);
+        prepared.app.mount_action_ids.push(action_idx);
         h3_capture_docroot(prepared.docroot_path, action.root_path);
         prepared.owns_roots = true;
         if !silly::valid_file_mount(mount) {
@@ -479,6 +485,7 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
     }
 
 fn close_prepared_site(site: PreparedSite&) -> bool {
+    stop_prepared_fastcgi_spawns(site);
     if site.ocsp_gate.fd >= 0 {
         silly_transport::close(site.ocsp_gate);
     }

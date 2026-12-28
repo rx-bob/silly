@@ -268,6 +268,18 @@ fn managed_discard(generation: Generation&) {
         silly_transport::close(generation.ocsp_gate);
     }
     if generation.pid > 0 {
+        if generation.control.fd >= 0 {
+            managed_send(generation.control, 'X');
+            silly_transport::close(generation.control);
+            var waited: i64 = 0;
+            while waited < 500 {
+                if managed_reap(generation) {
+                    return;
+                }
+                sleep_ms(10);
+                waited += 10;
+            }
+        }
         silly_managed_kill(generation.pid);
         while !managed_reap(generation) {
             sleep_ms(1);

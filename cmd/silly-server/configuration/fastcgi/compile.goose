@@ -2,11 +2,11 @@ namespace standalone;
 
 import config;
 import configuration.fastcgi.parse;
+import configuration.fastcgi.spawn_manager;
 import configuration.members;
 import configuration.types;
 import yaml.reader;
 
-const FASTCGI_SPAWN_MAX = 16;
 const FASTCGI_ENDPOINTS_MAX = 64;
 
 fn clear_fastcgi_config(config: Config&) {
