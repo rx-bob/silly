@@ -11,6 +11,7 @@ import backends.resources;
 import config;
 import configuration.custom_handler.compile;
 import configuration.custom_handler.runtime;
+import configuration.fastcgi.runtime;
 import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
@@ -202,6 +203,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
         let proc_count = process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
             + backend_descriptor_count(config)
+            + fastcgi_descriptor_count(config.fastcgi_endpoints.len)
             + (if site_opts.tunnel.enabled {
                 site_opts.tunnel.max_tunnels
             } else {
@@ -211,7 +213,7 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
             listeners, unix, prepared.executor_options, proc_count);
         if config.quic_enabled && budget.valid {
             budget = descriptor_budget(roots, site_opts.connections_max, listeners, unix,
-                prepared.executor_options, proc_count, 1 + 2 * config.http3.num_quic_threads);
+                prepared.executor_options, proc_count + 1 + 2 * config.http3.num_quic_threads);
         }
         if inherited > 0 {
             budget = managed_worker_descriptor_budget(budget, listeners, unix, config.pid_path.len > 0,
@@ -241,11 +243,14 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
 fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResult {
     for action in config.actions {
         if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus
-            || action.kind == ActionKind.Redirect {
-                if config.proxy_actions == 0 {
+            || action.kind == ActionKind.Redirect
+            || action.kind == ActionKind.FastCgi {
+                if config.proxy_actions == 0 || action.kind == ActionKind.FastCgi {
                     prepared.app.mounts.push(silly::FileMount {
                     });
                     prepared.mount_ext_map_ids.push(-1);
+                    var empty_root: u8[..512] = [];
+                    prepared.app.mount_root_paths.push(empty_root);
                 }
                 continue;
         }
@@ -265,6 +270,11 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
         };
         prepared.app.mounts.push(mount);
         prepared.mount_ext_map_ids.push(action.ext_map_id);
+        var root_copy: u8[..512] = [];
+        if action.root_path.len <= 512 {
+            root_copy.append(action.root_path[..]);
+        }
+        prepared.app.mount_root_paths.push(root_copy);
         h3_capture_docroot(prepared.docroot_path, action.root_path);
         prepared.owns_roots = true;
         if !silly::valid_file_mount(mount) {
@@ -445,6 +455,9 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                 }
                 if result.ok {
                     result = prepare_resources(prepared, config, inherited);
+                }
+                if result.ok && config.fastcgi_endpoints.len > 0 {
+                    result = prepare_fastcgi_endpoints(prepared, config);
                 }
                 if result.ok && prepared.ocsp_count > 0 {
                     result = prepare_descriptor_budget(prepared, config, live, inherited);

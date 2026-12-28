@@ -157,6 +157,13 @@ root struct Config {
     ext_entries: silly::ExtensionHandlerEntry[>..] = [],
     ext_env_rules: silly::ExtensionEnvRule[>..] = [],
     ext_env_bytes: u8[>..] = [],
+    fastcgi_endpoints: FastCgiEndpointConfig[>..] = [],
+    fastcgi_timeout_io_ms: i64 = 30000,
+    fastcgi_timeout_keepalive_ms: i64 = 0,
+    fastcgi_timeout_io_mark: ConfigMark = ConfigMark {
+    },
+    fastcgi_timeout_keepalive_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct ConfigResult {

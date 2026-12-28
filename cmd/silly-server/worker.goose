@@ -16,6 +16,7 @@ import backends.transfer;
 import client.proxy_step;
 import client.proxy_types;
 import configuration.custom_handler.runtime;
+import configuration.fastcgi.runtime;
 import configuration.index.compile;
 import crash_report;
 import http3.resumption_runtime;
@@ -470,29 +471,25 @@ fn serve_site(path: const u8[:], prepared: PreparedSite&, plan: silly::RoutePlan
                 return silly::static_file_step_with_media(state, event, out,
                     silly::default_file_validator, silly::default_static_policy, site_media);
             }
-        let result = if prepared.app.pools.len == 0 {
+        let result = if prepared.app.pools.len == 0 && prepared.app.fastcgi_endpoints.len == 0 {
             silly::run_controlled_stream_server_set<Route, SiteApp, silly::StaticTransfer>(
                 options, activation.listeners, wake, managed, plan, prepared.app,
                 handle_site, site_file_step, site_lifecycle)
-        } else if prepared.app.mounts.len == 0 && prepared.mime_maps.len == 0 {
-            silly::run_controlled_stream_server_set<Route, SiteApp, silly_client::ProxyTransfer>(
-                options, activation.listeners, wake, managed, plan, prepared.app,
-                handle_pool_site, silly_client::proxy_step, site_lifecycle)
+        } else if prepared.app.mounts.len == 0 && prepared.mime_maps.len == 0
+            && prepared.app.fastcgi_endpoints.len == 0 {
+                silly::run_controlled_stream_server_set<Route, SiteApp, silly_client::ProxyTransfer>(
+                    options, activation.listeners, wake, managed, plan, prepared.app,
+                    handle_pool_site, silly_client::proxy_step, site_lifecycle)
+        } else if prepared.app.pools.len == 0 && prepared.app.mounts.len == 0
+            && prepared.app.fastcgi_endpoints.len > 0 {
+                serve_site_fastcgi(options, activation.listeners, wake, managed, plan, prepared.app)
         } else {
-            fn mixed_step(state: SiteTransfer&, event: silly::StreamEvent,
-                out: silly::ChunkWriter&) -> silly::StreamStep {
-                    if state.proxy {
-                        let step = silly_client::proxy_step(state.upstream, event, out);
-                        apply_proxy_mime_metadata(prepared.app, state.mime_map_id, out);
-                        return step;
-                    }
-                    return site_file_step(state.file, event, out);
-                }
-            silly::run_controlled_stream_server_set<Route, SiteApp, SiteTransfer>(
-                options, activation.listeners, wake, managed, plan, prepared.app,
-                handle_mixed_site, mixed_step, site_lifecycle)
+            serve_site_mixed(options, activation.listeners, wake, managed, plan, prepared)
         };
         stop_quic_workers(quic_workers);
+        if prepared.app.fastcgi_endpoints.len > 0 {
+            silly::fastcgi_pool_close_all(prepared.app.fastcgi_pool);
+        }
         if !result.ok {
             worker_error(path, result.message, result.system_error);
         }

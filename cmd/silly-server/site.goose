@@ -17,6 +17,7 @@ type Route = i64;
 struct SiteAction {
     mount: i64 = -1,
     pool: i64 = -1,
+    fastcgi_endpoint: i64 = -1,
     mime_map_id: i64 = -1,
     proxy_fallback: bool = false,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
@@ -65,6 +66,10 @@ struct SiteApp {
     ext_env_rules: const silly::ExtensionEnvRule[:] = silly::EMPTY_EXTENSION_ENV_RULES,
     ext_env_bytes: const u8[:] = silly::EMPTY_EXTENSION_ENV_BYTES,
     mount_ext_map_ids: const i64[:] = EMPTY_MOUNT_EXT_MAP_IDS,
+    fastcgi_endpoints: silly::FastCgiOptions[..64] = [],
+    mount_root_paths: u8[..512][..64] = [],
+    fastcgi_pool: silly::FastCgiPool = silly::FastCgiPool {
+    },
     mounts: silly::FileMount[>..] = [],
 }
 

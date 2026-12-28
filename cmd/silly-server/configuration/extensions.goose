@@ -79,6 +79,8 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
     if parent.ext_customized {
         out.ext_map = silly::extension_handler_map_clone(parent.ext_map);
     }
+    out.fastcgi_timeout_io_ms = parent.fastcgi_timeout_io_ms;
+    out.fastcgi_timeout_keepalive_ms = parent.fastcgi_timeout_keepalive_ms;
     out.mime_customized = parent.mime_customized;
     if parent.mime_customized {
         out.mime_map = silly::mime_map_clone(parent.mime_map);

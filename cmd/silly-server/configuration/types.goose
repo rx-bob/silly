@@ -35,6 +35,21 @@ enum ActionKind {
     Status,
     Prometheus,
     Redirect,
+    FastCgi,
+}
+
+enum FastCgiConnectKind {
+    Tcp,
+    Unix,
+}
+
+struct FastCgiEndpointConfig {
+    kind: FastCgiConnectKind = FastCgiConnectKind.Tcp,
+    host: u8[..255] = [],
+    port: i32 = 0,
+    unix_path: u8[..103] = [],
+    io_timeout_ms: i64 = 30000,
+    keepalive_timeout_ms: i64 = 0,
 }
 
 struct ConfigSource {
@@ -351,6 +366,7 @@ struct ActionConfig {
     redirect_status: i32 = 302,
     redirect_internal: bool = false,
     ext_map_id: i64 = -1,
+    fastcgi_endpoint: i64 = -1,
 }
 
 root struct Settings {
@@ -394,4 +410,6 @@ root struct Settings {
     },
     ext_customized: bool = false,
     ext_map: silly::ExtensionHandlerMap = silly::extension_handler_map_empty(),
+    fastcgi_timeout_io_ms: i64 = 30000,
+    fastcgi_timeout_keepalive_ms: i64 = 0,
 }

@@ -52,6 +52,13 @@ fn standalone_executor_options() -> silly::FileExecutorOptions {
     };
 }
 
+fn fastcgi_descriptor_count(endpoints: i64) -> i64 {
+    if endpoints <= 0 {
+        return 0;
+    }
+    return endpoints;
+}
+
 fn listener_budget(unix: bool, has_address: bool, address: const u8[:]) -> i64 {
     if unix || (has_address && silly_transport::valid_numeric_address(address)) {
         return 1;
@@ -68,21 +75,20 @@ fn descriptor_budget(
     listeners: i64,
     unix: bool,
     executor: silly::FileExecutorOptions,
-    process: i64 = 0,
-    quic_listeners: i64 = 0,
+    extra: i64 = 0,
 ) -> DescriptorBudget {
     if !silly::stream_poll_capacity_valid(connections, listeners)
-        || roots < 0 || process < 0 || quic_listeners < 0 || executor.capacity <= 0 || executor.workers <= 0 {
-        return DescriptorBudget {
-        };
+        || roots < 0 || extra < 0 || executor.capacity <= 0 || executor.workers <= 0 {
+            return DescriptorBudget {
+            };
     }
     var total: i64 = 0;
     var parent = 0;
     if unix {
         parent = 1;
     }
-    let terms: i64[9] = [roots, connections, listeners, parent, 4, executor.capacity,
-        2 * (executor.workers as i64), process, quic_listeners];
+    let terms: i64[8] = [roots, connections, listeners, parent, 4, executor.capacity,
+        2 * (executor.workers as i64), extra];
     for term in terms {
         if term > DESCRIPTOR_DOMAIN - total {
             return DescriptorBudget {
@@ -176,7 +182,7 @@ fn confirm_descriptor_budget<Get, Slot, Set>(budget: DescriptorBudget) -> Descri
     if confirmed.hard != original.hard || confirmed.hard_unlimited != original.hard_unlimited
         || !covers_limit(confirmed.hard, confirmed.hard_unlimited, target)
         || !covers_limit(confirmed.soft, confirmed.soft_unlimited, target) {
-        return decision;
+            return decision;
     }
     decision.stage = DescriptorStage.Ready;
     return decision;
@@ -227,12 +233,12 @@ fn process_descriptor_count(pid: bool) -> i64 {
 // duplicated spawn inputs, and daemon startup even if already inherited.
 fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i64 = 0,
     tickets: bool = false) -> DescriptorBudget {
-    if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX
-        || challenge < 0 || challenge > silly_transport::ENDPOINT_MAX {
-        return DescriptorBudget {
-        };
-    }
-    let ownership = (if unix {
+        if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX
+            || challenge < 0 || challenge > silly_transport::ENDPOINT_MAX {
+                return DescriptorBudget {
+                };
+        }
+        let ownership = (if unix {
             1
         } else {
             0
@@ -241,23 +247,23 @@ fn master_descriptor_budget(listeners: i64, unix: bool, pid: bool, challenge: i6
         } else {
             0
         });
-    let ticket_descriptors = if tickets {
-        2
-    } else {
-        0
-    };
-    let master = 2 * listeners + ownership + 5 + ticket_descriptors;
-    let additional = if challenge > 0 {
-        max(max(master + 3, listeners + 2 * challenge + ownership + 5),
-            challenge + 1 + acme_challenge_descriptor_budget().additional)
-    } else {
-        master
-    };
-    return DescriptorBudget {
-        valid: true,
-        additional: additional,
-    };
-}
+        let ticket_descriptors = if tickets {
+            2
+        } else {
+            0
+        };
+        let master = 2 * listeners + ownership + 5 + ticket_descriptors;
+        let additional = if challenge > 0 {
+            max(max(master + 3, listeners + 2 * challenge + ownership + 5),
+                challenge + 1 + acme_challenge_descriptor_budget().additional)
+        } else {
+            master
+        };
+        return DescriptorBudget {
+            valid: true,
+            additional: additional,
+        };
+    }
 
 fn acme_challenge_descriptor_budget() -> DescriptorBudget {
     return DescriptorBudget {
@@ -268,29 +274,29 @@ fn acme_challenge_descriptor_budget() -> DescriptorBudget {
 
 fn managed_worker_descriptor_budget(budget: DescriptorBudget, listeners: i64, unix: bool,
     pid: bool, ticket: bool = false) -> DescriptorBudget {
-    if !budget.valid {
-        return budget;
+        if !budget.valid {
+            return budget;
+        }
+        let parent = if unix {
+            1
+        } else {
+            0
+        };
+        let pid_lease = if pid {
+            2
+        } else {
+            0
+        };
+        let ticket_inherited = if ticket {
+            1
+        } else {
+            0
+        };
+        return DescriptorBudget {
+            valid: true,
+            additional: budget.additional - listeners - parent - pid_lease - 4 - ticket_inherited,
+        };
     }
-    let parent = if unix {
-        1
-    } else {
-        0
-    };
-    let pid_lease = if pid {
-        2
-    } else {
-        0
-    };
-    let ticket_inherited = if ticket {
-        1
-    } else {
-        0
-    };
-    return DescriptorBudget {
-        valid: true,
-        additional: budget.additional - listeners - parent - pid_lease - 4 - ticket_inherited,
-    };
-}
 
 fn ticket_candidate_descriptor_budget(listeners: i64) -> DescriptorBudget {
     if listeners < 1 || listeners > silly_transport::ENDPOINT_MAX {

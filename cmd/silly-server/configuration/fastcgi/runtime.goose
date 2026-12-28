@@ -1,0 +1,290 @@
+namespace standalone;
+
+import silly from "../../../..";
+
+import backends.handler;
+import backends.transfer;
+import config;
+import configuration.custom_handler.runtime;
+import configuration.types;
+import prepare;
+import site;
+
+struct SiteFileWrap {
+}
+
+fn wrap(w: SiteFileWrap, file: silly::StaticTransfer) -> SiteTransfer {
+    return SiteTransfer {
+        kind: SiteTransferKind.File,
+        file: file,
+    };
+}
+
+struct SiteFastCgiDispatcher {
+}
+
+fn find_site_mount_index(app: SiteApp&, mount: silly::FileMount&) -> i64 {
+    for i in app.mounts.len {
+        if app.mounts[i].root.fd == mount.root.fd
+            && app.mounts[i].mime_map_id == mount.mime_map_id {
+                return i;
+        }
+    }
+    return -1;
+}
+
+fn append_fastcgi_script_path(dst: u8[..512]&, root: const u8[:], local: const u8[:]) -> bool {
+    if root.len == 0 || root.len + 1 + local.len > 512 {
+        return false;
+    }
+    dst.append(root);
+    if root[root.len - 1] != '/' && (local.len == 0 || local[0] != '/') {
+        dst.push('/');
+    }
+    dst.append(local);
+    return true;
+}
+
+fn find_dynamic_mount_ext_map(app: SiteApp&, root_fd: i32, mount_idx: i64&) -> silly::CompiledExtensionMap {
+    for i in app.mounts.len {
+        if app.mounts[i].root.fd == root_fd && i < app.mount_ext_map_ids.len {
+            mount_idx = i;
+            let em_id = app.mount_ext_map_ids[i];
+            if em_id >= 0 && em_id < app.ext_maps.len {
+                return site_compiled_extension_map(app, em_id);
+            }
+            return silly::EMPTY_COMPILED_EXTENSION_MAP;
+        }
+    }
+    return silly::EMPTY_COMPILED_EXTENSION_MAP;
+}
+
+fn call(
+    d: SiteFastCgiDispatcher&,
+    ctx: silly::Context<SiteApp, SiteTransfer> & ,
+    resolved: silly::ScriptResolution,
+) {
+    let sink = ctx.stream_start;
+    guard sink else {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    var mount_idx: i64 = -1;
+    let ext_map = find_dynamic_mount_ext_map(ctx.app, resolved.root.fd, mount_idx);
+    if resolved.entry_index < 0 || resolved.entry_index >= ext_map.entries.len {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    let handler_id = ext_map.entries[resolved.entry_index].handler_id;
+    if handler_id < 0 || handler_id >= ctx.app.fastcgi_endpoints.len {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    let doc_root: const u8[:] = if mount_idx >= 0 && mount_idx < ctx.app.mount_root_paths.len {
+        ctx.app.mount_root_paths[mount_idx][..]
+    } else {
+        ""
+    };
+    var script_path: u8[..512] = [];
+    if !append_fastcgi_script_path(script_path, doc_root, resolved.local_path[..]) {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    var opts = ctx.app.fastcgi_endpoints[handler_id];
+    if resolved.script_name.len > 0 && resolved.script_name.len <= 256 {
+        opts.script_name.clear();
+        opts.script_name.append(resolved.script_name[..]);
+    }
+    if resolved.path_info.len > 0 && resolved.path_info.len <= 256 {
+        opts.path_info.clear();
+        opts.path_info.append(resolved.path_info[..]);
+    }
+    var pending = silly::StreamStart<silly::FastCgiTransfer> {
+    };
+    var leaf = silly::Context<SiteApp, silly::FastCgiTransfer> {
+        request: ctx.request,
+        response: ctx.response,
+        app: ctx.app,
+        informational_output: ctx.informational_output,
+        stream_start: pending,
+        audit: ctx.audit,
+        logger: ctx.logger,
+        prefix_attempt: ctx.prefix_attempt,
+        prefix_suffix_start: ctx.prefix_suffix_start,
+        mount_prefix: ctx.mount_prefix,
+        endpoint_cache: ctx.endpoint_cache,
+        upstream_headers: ctx.upstream_headers,
+        ..
+    };
+    let err = silly::fastcgi_script_response(
+        leaf, opts, script_path[..], doc_root, ctx.app.fastcgi_pool);
+    if err != silly::ResponseError.None {
+        silly::fail_response(ctx.response, err);
+        return;
+    }
+    sink.state.kind = SiteTransferKind.FastCgi;
+    sink.state.proxy = false;
+    sink.state.fastcgi = pending.state;
+    sink.selected = pending.selected;
+    sink.defer_headers = pending.defer_headers;
+    sink.input = pending.input;
+    sink.duplex = pending.duplex;
+    sink.pending_bytes_max = pending.pending_bytes_max;
+    apply_site_extension_log_env(ctx, ext_map, resolved.local_path[..]);
+}
+
+fn handle_fastcgi_site(ctx: silly::Context<SiteApp, silly::FastCgiTransfer> & , route: Route) {
+    if ctx.status_view == silly::StatusView.Prometheus {
+        let _ = silly::serve_prometheus(ctx);
+        return;
+    }
+    if ctx.status_view != silly::StatusView.None {
+        let _ = silly::serve_status(ctx);
+        return;
+    }
+    let action = ctx.app.actions[route];
+    if action.fastcgi_endpoint < 0 || action.fastcgi_endpoint >= ctx.app.fastcgi_endpoints.len {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    let opts = ctx.app.fastcgi_endpoints[action.fastcgi_endpoint];
+    let err = silly::fastcgi_response(ctx, opts, ctx.app.fastcgi_pool);
+    if err != silly::ResponseError.None {
+        silly::fail_response(ctx.response, err);
+    }
+}
+
+fn start_site_fastcgi(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAction) {
+    let sink = ctx.stream_start;
+    guard sink else {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    if action.fastcgi_endpoint < 0 || action.fastcgi_endpoint >= ctx.app.fastcgi_endpoints.len {
+        silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
+        return;
+    }
+    var pending = silly::StreamStart<silly::FastCgiTransfer> {
+    };
+    var leaf = silly::Context<SiteApp, silly::FastCgiTransfer> {
+        request: ctx.request,
+        response: ctx.response,
+        app: ctx.app,
+        informational_output: ctx.informational_output,
+        stream_start: pending,
+        audit: ctx.audit,
+        logger: ctx.logger,
+        prefix_attempt: ctx.prefix_attempt,
+        prefix_suffix_start: ctx.prefix_suffix_start,
+        mount_prefix: ctx.mount_prefix,
+        endpoint_cache: ctx.endpoint_cache,
+        upstream_headers: ctx.upstream_headers,
+        ..
+    };
+    let opts = ctx.app.fastcgi_endpoints[action.fastcgi_endpoint];
+    let err = silly::fastcgi_response(leaf, opts, ctx.app.fastcgi_pool);
+    if err != silly::ResponseError.None {
+        silly::fail_response(ctx.response, err);
+        return;
+    }
+    sink.state.kind = SiteTransferKind.FastCgi;
+    sink.state.proxy = false;
+    sink.state.mime_map_id = action.mime_map_id;
+    sink.state.fastcgi = pending.state;
+    sink.selected = pending.selected;
+    sink.defer_headers = pending.defer_headers;
+    sink.input = pending.input;
+    sink.duplex = pending.duplex;
+    sink.pending_bytes_max = pending.pending_bytes_max;
+}
+
+fn apply_site_fastcgi_mime_metadata(app: SiteApp&, mime_map_id: i64, out: silly::ChunkWriter&) {
+    apply_proxy_mime_metadata(app, mime_map_id, out);
+}
+
+fn prepare_fastcgi_endpoints(prepared: PreparedSite&, config: Config&) -> PrepareResult {
+    for ep_idx in config.fastcgi_endpoints.len {
+        let ep = config.fastcgi_endpoints[ep_idx];
+        var fcgi_ep = silly::FastCgiEndpoint {
+            kind: if ep.kind == FastCgiConnectKind.Unix {
+                silly::FcgiEndpointKind.Unix
+            } else {
+                silly::FcgiEndpointKind.Tcp
+            },
+            port: ep.port as u16,
+        };
+        fcgi_ep.host.append(ep.host[..]);
+        fcgi_ep.unix_path.append(ep.unix_path[..]);
+        if ep.kind == FastCgiConnectKind.Tcp {
+            let plan = silly_transport::resolve_endpoints(ep.host, ep.port, true);
+            if plan.endpoints.len <= 0 {
+                return prepare_failure("failed to resolve fastcgi.connect host");
+            }
+        }
+        prepared.app.fastcgi_endpoints.push(silly::FastCgiOptions {
+            endpoint: fcgi_ep,
+            endpoint_id: ep_idx as i32,
+            io_timeout_ms: ep.io_timeout_ms,
+            keepalive_timeout_ms: ep.keepalive_timeout_ms,
+            ..
+        });
+    }
+    return PrepareResult {
+        ok: true,
+    };
+}
+
+fn serve_site_fastcgi(
+    options: silly::ServerOptions,
+    listeners: silly_transport::Descriptor[..4]&,
+    wake: silly_transport::Descriptor,
+    managed: bool,
+    plan: silly::RoutePlan<Route>,
+    app: SiteApp&,
+) -> silly::ServerResult {
+    fn fastcgi_only_step(
+        state: silly::FastCgiTransfer&,
+        event: silly::StreamEvent,
+        out: silly::ChunkWriter&,
+    ) -> silly::StreamStep {
+        return silly::fastcgi_step(state, event, out);
+    }
+    return silly::run_controlled_stream_server_set<Route, SiteApp, silly::FastCgiTransfer>(
+        options, listeners, wake, managed, plan, app,
+        handle_fastcgi_site, fastcgi_only_step, site_lifecycle);
+}
+
+fn serve_site_mixed(
+    options: silly::ServerOptions,
+    listeners: silly_transport::Descriptor[..4]&,
+    wake: silly_transport::Descriptor,
+    managed: bool,
+    plan: silly::RoutePlan<Route>,
+    prepared: PreparedSite&,
+) -> silly::ServerResult {
+    fn site_media(state: silly::StaticTransfer&) {
+        apply_site_extension_media(prepared.app, prepared.extensions[..], state);
+    }
+
+    fn mixed_step(
+        state: SiteTransfer&,
+        event: silly::StreamEvent,
+        out: silly::ChunkWriter&,
+    ) -> silly::StreamStep {
+        if state.kind == SiteTransferKind.FastCgi {
+            let step = silly::fastcgi_step(state.fastcgi, event, out, prepared.app.fastcgi_pool);
+            apply_site_fastcgi_mime_metadata(prepared.app, state.mime_map_id, out);
+            return step;
+        }
+        if state.proxy || state.kind == SiteTransferKind.Proxy {
+            let step = silly_client::proxy_step(state.upstream, event, out);
+            apply_proxy_mime_metadata(prepared.app, state.mime_map_id, out);
+            return step;
+        }
+        return silly::static_file_step_with_media(
+            state.file, event, out, silly::default_file_validator, silly::default_static_policy, site_media);
+    }
+    return silly::run_controlled_stream_server_set<Route, SiteApp, SiteTransfer>(
+        options, listeners, wake, managed, plan, prepared.app,
+        handle_mixed_site, mixed_step, site_lifecycle);
+}

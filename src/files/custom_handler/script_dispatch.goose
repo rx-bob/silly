@@ -154,7 +154,7 @@ fn script_finish_static_direct<A, S>(
     }
 }
 
-fn script_resolve_index_candidate<A, S, D>(
+fn script_resolve_index_candidate<A, S, D, W>(
     ctx: Context<A, S> & ,
     sink: StreamStart<S>&,
     mount: FileMount,
@@ -196,17 +196,17 @@ fn script_resolve_index_candidate<A, S, D>(
         prepare_response(ctx.response);
         return;
     }
-    finish_resolved_prefix_index(ctx, sink, mount);
+    finish_resolved_prefix_index<A, S, W>(ctx, sink, mount);
 }
 
-fn script_resolve_candidate<A, S, D>(
+fn script_resolve_candidate<A, S, D, W>(
     ctx: Context<A, S> & ,
     sink: StreamStart<S>&,
     mount: FileMount,
     ext_map: CompiledExtensionMap,
 ) {
     if sink.prefix_index.script_mode == SCRIPT_MODE_INDEX {
-        script_resolve_index_candidate<A, S, D>(ctx, sink, mount, ext_map);
+        script_resolve_index_candidate<A, S, D, W>(ctx, sink, mount, ext_map);
         return;
     }
     var file = sink.prefix_file;
@@ -321,17 +321,28 @@ fn try_static_mount_dispatch<A, S, D, W>(
     mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP,
 ) {
     let sink = ctx.stream_start;
-    if !sink || !clean_prefix_attempt(ctx) || !valid_file_mount(mount)
-        || !static_prefix_buffered(ctx.request.body_state) {
-            fail_response(ctx.response, ResponseError.InvalidState);
-            return;
+    let body_ok = if ext_map.has_dynamic {
+        match ctx.request.body_state {
+            Failed => false,
+            _ => true,
+        }
+    } else {
+        static_prefix_buffered(ctx.request.body_state)
+    };
+    guard sink else {
+        fail_response(ctx.response, ResponseError.InvalidState);
+        return;
+    }
+    if !clean_prefix_attempt(ctx) || !valid_file_mount(mount) || !body_ok {
+        fail_response(ctx.response, ResponseError.InvalidState);
+        return;
     }
     if sink.prefix_index.resolved {
-        finish_resolved_prefix_index(ctx, sink, mount);
+        finish_resolved_prefix_index<A, S, W>(ctx, sink, mount);
         return;
     }
     if sink.prefix_index.script_resolved {
-        script_resolve_candidate<A, S, D>(ctx, sink, mount, ext_map);
+        script_resolve_candidate<A, S, D, W>(ctx, sink, mount, ext_map);
         return;
     }
     let path = route_request_path(ctx.request.target);

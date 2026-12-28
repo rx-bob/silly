@@ -68,8 +68,8 @@ fn apply_site_extension_media(
     apply_site_media(extensions, app.mime_maps, app.mime_entries, state);
 }
 
-fn apply_site_extension_log_env<A>(
-    ctx: silly::Context<A, silly::StaticTransfer> & ,
+fn apply_site_extension_log_env<A, S>(
+    ctx: silly::Context<A, S> & ,
     ext_map: const silly::CompiledExtensionMap&,
     resolved_path: const u8[:],
 ) {
