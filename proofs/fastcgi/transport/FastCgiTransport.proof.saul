@@ -1,0 +1,339 @@
+require "LAWS"
+
+implement FastCgiExchange
+  def init() : StepResult(FastCgiExchange)
+    StepResult.accepted(FastCgiExchange.new(
+      phase: 0,
+      head_sent: false,
+      input_open: false,
+      status: 0,
+      reusable: false,
+      keep_conn: false,
+      stderr_seen: false
+    ))
+  end
+
+  on begin_exchange(keep_conn: Bool) do
+    guard self.phase == 0, :not_idle
+    self.with(
+      phase: 1,
+      head_sent: false,
+      input_open: true,
+      status: 0,
+      reusable: false,
+      keep_conn: keep_conn,
+      stderr_seen: false
+    )
+  end
+
+  on recv_stderr() do
+    guard self.phase == 1 or self.phase == 2 or self.phase == 3, :invalid_phase
+    self.with(stderr_seen: true)
+  end
+
+  on recv_head(has_status: Bool, has_location: Bool, explicit_status: Nat, still_sending_input: Bool) do
+    guard (self.phase == 1 or self.phase == 2) and not self.head_sent, :invalid_phase
+    if has_status and (explicit_status == 200 or explicit_status == 302 or explicit_status == 502 or explicit_status == 504)
+      self.with(
+        phase: 3,
+        head_sent: true,
+        input_open: false,
+        status: explicit_status,
+        reusable: false,
+        keep_conn: (if still_sending_input false else self.keep_conn end)
+      )
+    elsif not has_status and has_location
+      self.with(
+        phase: 3,
+        head_sent: true,
+        input_open: false,
+        status: 302,
+        reusable: false,
+        keep_conn: (if still_sending_input false else self.keep_conn end)
+      )
+    else
+      self.with(
+        phase: 3,
+        head_sent: true,
+        input_open: false,
+        status: 200,
+        reusable: false,
+        keep_conn: (if still_sending_input false else self.keep_conn end)
+      )
+    end
+  end
+
+  on recv_stdout(eof: Bool) do
+    guard self.phase == 3, :invalid_phase
+    if eof
+      self.with(phase: 3)
+    else
+      self.with(phase: 3)
+    end
+  end
+
+  on recv_end_request(protocol_status: Nat) do
+    guard self.phase == 3, :invalid_phase
+    if protocol_status == 0
+      self.with(
+        phase: 4,
+        reusable: self.keep_conn
+      )
+    else
+      self.with(
+        phase: 5,
+        reusable: false
+      )
+    end
+  end
+
+  on recv_bad_record() do
+    guard self.phase == 1 or self.phase == 2 or self.phase == 3, :invalid_phase
+    self.with(
+      phase: 5,
+      input_open: false,
+      reusable: false
+    )
+  end
+
+  on io_eof() do
+    guard self.phase == 1 or self.phase == 2 or self.phase == 3, :invalid_phase
+    if not self.head_sent
+      self.with(
+        phase: 5,
+        input_open: false,
+        status: 502,
+        reusable: false
+      )
+    else
+      self.with(
+        phase: 5,
+        input_open: false,
+        reusable: false
+      )
+    end
+  end
+
+  on io_timeout() do
+    guard self.phase == 1 or self.phase == 2 or self.phase == 3, :invalid_phase
+    if not self.head_sent
+      self.with(
+        phase: 5,
+        input_open: false,
+        status: 504,
+        reusable: false
+      )
+    else
+      self.with(
+        phase: 5,
+        input_open: false,
+        reusable: false
+      )
+    end
+  end
+
+  on client_cancel() do
+    guard self.phase == 1 or self.phase == 2 or self.phase == 3, :invalid_phase
+    self.with(
+      phase: 5,
+      input_open: false,
+      reusable: false
+    )
+  end
+end
+
+implement FastCgiIdlePool
+  def init() : StepResult(FastCgiIdlePool)
+    StepResult.accepted(FastCgiIdlePool.new(
+      capacity: 2,
+      idle_count: 0,
+      oldest_peer: 0,
+      newest_peer: 0,
+      last_reused_peer: 0,
+      last_reused_slot: 0,
+      evicted_count: 0
+    ))
+  end
+
+  on put_idle(peer: Nat, keepalive_ms: Nat, reusable: Bool) do
+    guard peer == 1 or peer == 2, :invalid_peer
+    if keepalive_ms == 0 or not reusable
+      self.with(last_reused_peer: 0, last_reused_slot: 0)
+    elsif self.idle_count == 0
+      self.with(
+        idle_count: 1,
+        oldest_peer: peer,
+        newest_peer: peer,
+        last_reused_peer: 0,
+        last_reused_slot: 0
+      )
+    elsif self.idle_count == 1
+      self.with(
+        idle_count: 2,
+        newest_peer: peer,
+        last_reused_peer: 0,
+        last_reused_slot: 0
+      )
+    else
+      self.with(
+        idle_count: 2,
+        oldest_peer: self.newest_peer,
+        newest_peer: peer,
+        last_reused_peer: 0,
+        last_reused_slot: 0,
+        evicted_count: self.evicted_count + 1
+      )
+    end
+  end
+
+  on take_idle(peer: Nat, expired: Bool) do
+    guard peer == 1 or peer == 2, :invalid_peer
+    if expired
+      self.with(
+        idle_count: 0,
+        oldest_peer: 0,
+        newest_peer: 0,
+        last_reused_peer: 0,
+        last_reused_slot: 0
+      )
+    elsif self.idle_count == 0
+      self.with(last_reused_peer: 0, last_reused_slot: 0)
+    elsif self.idle_count == 1
+      if self.newest_peer == peer
+        self.with(
+          idle_count: 0,
+          oldest_peer: 0,
+          newest_peer: 0,
+          last_reused_peer: peer,
+          last_reused_slot: 2
+        )
+      else
+        self.with(last_reused_peer: 0, last_reused_slot: 0)
+      end
+    else
+      if self.newest_peer == peer
+        self.with(
+          idle_count: 1,
+          newest_peer: self.oldest_peer,
+          last_reused_peer: peer,
+          last_reused_slot: 2
+        )
+      elsif self.oldest_peer == peer
+        self.with(
+          idle_count: 1,
+          oldest_peer: self.newest_peer,
+          last_reused_peer: peer,
+          last_reused_slot: 1
+        )
+      else
+        self.with(last_reused_peer: 0, last_reused_slot: 0)
+      end
+    end
+  end
+
+  on shutdown() do
+    self.with(
+      capacity: 2,
+      idle_count: 0,
+      oldest_peer: 0,
+      newest_peer: 0,
+      last_reused_peer: 0,
+      last_reused_slot: 0
+    )
+  end
+end
+
+  proof :bounded_state do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :no_reuse_without_clean_end do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :early_response_stops_input_and_forbids_reuse do
+    auto
+  end
+
+  proof :premature_eof_before_head_yields_502 do
+    auto
+  end
+
+  proof :premature_eof_after_head_fails_without_reuse do
+    auto
+  end
+
+  proof :io_timeout_before_head_yields_504 do
+    auto
+  end
+
+  proof :io_timeout_after_head_fails_without_reuse do
+    auto
+  end
+
+  proof :bad_record_or_protocol_status_fails_closed do
+    auto
+  end
+
+  proof :bad_protocol_status_fails_closed do
+    auto
+  end
+
+  proof :location_without_status_defaults_302 do
+    auto
+  end
+
+  proof :stderr_preserves_exchange_state do
+    auto
+  end
+
+  proof :client_cancel_forbids_reuse do
+    auto
+  end
+
+  proof :bounded_idle_count do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :zero_keepalive_never_pools do
+    auto
+  end
+
+  proof :non_reusable_never_pools do
+    auto
+  end
+
+  proof :expired_socket_never_reused do
+    auto
+  end
+
+  proof :stale_peer_never_reused do
+    auto
+  end
+
+  proof :fresh_socket_reused_lifo do
+    auto
+  end
+
+  proof :capacity_evicts_oldest do
+    auto
+  end
+
+  proof :shutdown_closes_all do
+    auto
+  end

@@ -1,0 +1,176 @@
+# FastCgiTransport formal state machines:
+# 1. FastCgiExchange: single-request FastCGI exchange lifecycle, early response,
+#    premature EOF / IO timeout before vs after head, bad record / protocol status,
+#    Location without Status defaulting to 302, STDERR preservation, client cancel.
+# 2. FastCgiIdlePool: bounded LIFO idle-connection pool, zero-keepalive /
+#    non-reusable exclusion, expired / stale-peer rejection, capacity eviction,
+#    and shutdown cleanup.
+
+# FastCgiExchange phases:
+# 0 = Idle, 1 = SendingInput, 2 = WaitingHead, 3 = StreamingBody, 4 = Done, 5 = Failed
+machine FastCgiExchange
+  field phase: Nat
+  field head_sent: Bool
+  field input_open: Bool
+  field status: Nat
+  field reusable: Bool
+  field keep_conn: Bool
+  field stderr_seen: Bool
+
+  init()
+  action begin_exchange(keep_conn: Bool)
+  action recv_stderr()
+  action recv_head(has_status: Bool, has_location: Bool, explicit_status: Nat, still_sending_input: Bool)
+  action recv_stdout(eof: Bool)
+  action recv_end_request(protocol_status: Nat)
+  action recv_bad_record()
+  action io_eof()
+  action io_timeout()
+  action client_cancel()
+
+  invariant :bounded_state do |s: FastCgiExchange|
+    s.phase <= 5 and (s.status == 0 or s.status == 200 or s.status == 302 or s.status == 502 or s.status == 504)
+  end
+
+  invariant :no_reuse_without_clean_end do |s: FastCgiExchange|
+    s.phase != 4 implies not s.reusable
+  end
+
+  law :early_response_stops_input_and_forbids_reuse do |s: FastCgiExchange|
+    case s.recv_head(true, false, 200, true)
+    when StepResult.accepted(n) then not n.input_open and not n.reusable and not n.keep_conn
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :premature_eof_before_head_yields_502 do |s: FastCgiExchange|
+    case s.io_eof()
+    when StepResult.accepted(n) then (not s.head_sent and (s.phase == 1 or s.phase == 2)) implies (n.phase == 5 and n.status == 502 and not n.reusable)
+    when StepResult.rejected(_) then not (not s.head_sent and (s.phase == 1 or s.phase == 2))
+    end
+  end
+
+  law :premature_eof_after_head_fails_without_reuse do |s: FastCgiExchange|
+    case s.io_eof()
+    when StepResult.accepted(n) then (s.head_sent and s.phase == 3) implies (n.phase == 5 and not n.reusable)
+    when StepResult.rejected(_) then not (s.head_sent and s.phase == 3)
+    end
+  end
+
+  law :io_timeout_before_head_yields_504 do |s: FastCgiExchange|
+    case s.io_timeout()
+    when StepResult.accepted(n) then (not s.head_sent and (s.phase == 1 or s.phase == 2)) implies (n.phase == 5 and n.status == 504 and not n.reusable)
+    when StepResult.rejected(_) then not (not s.head_sent and (s.phase == 1 or s.phase == 2))
+    end
+  end
+
+  law :io_timeout_after_head_fails_without_reuse do |s: FastCgiExchange|
+    case s.io_timeout()
+    when StepResult.accepted(n) then (s.head_sent and s.phase == 3) implies (n.phase == 5 and not n.reusable)
+    when StepResult.rejected(_) then not (s.head_sent and s.phase == 3)
+    end
+  end
+
+  law :bad_record_or_protocol_status_fails_closed do |s: FastCgiExchange|
+    case s.recv_bad_record()
+    when StepResult.accepted(n) then (s.phase == 1 or s.phase == 2 or s.phase == 3) implies (n.phase == 5 and not n.reusable)
+    when StepResult.rejected(_) then not (s.phase == 1 or s.phase == 2 or s.phase == 3)
+    end
+  end
+
+  law :bad_protocol_status_fails_closed do |s: FastCgiExchange|
+    case s.recv_end_request(1)
+    when StepResult.accepted(n) then (s.phase == 3) implies (n.phase == 5 and not n.reusable)
+    when StepResult.rejected(_) then not (s.phase == 3)
+    end
+  end
+
+  law :location_without_status_defaults_302 do |s: FastCgiExchange|
+    case s.recv_head(false, true, 0, false)
+    when StepResult.accepted(n) then ((s.phase == 1 or s.phase == 2) and not s.head_sent) implies (n.head_sent and n.status == 302)
+    when StepResult.rejected(_) then not ((s.phase == 1 or s.phase == 2) and not s.head_sent)
+    end
+  end
+
+  law :stderr_preserves_exchange_state do |s: FastCgiExchange|
+    case s.recv_stderr()
+    when StepResult.accepted(n) then (s.phase == 1 or s.phase == 2 or s.phase == 3) implies (n.phase == s.phase and n.head_sent == s.head_sent and n.status == s.status and n.reusable == s.reusable)
+    when StepResult.rejected(_) then not (s.phase == 1 or s.phase == 2 or s.phase == 3)
+    end
+  end
+
+  law :client_cancel_forbids_reuse do |s: FastCgiExchange|
+    case s.client_cancel()
+    when StepResult.accepted(n) then (s.phase == 1 or s.phase == 2 or s.phase == 3) implies (n.phase == 5 and not n.reusable)
+    when StepResult.rejected(_) then not (s.phase == 1 or s.phase == 2 or s.phase == 3)
+    end
+  end
+end
+
+machine FastCgiIdlePool
+  field capacity: Nat
+  field idle_count: Nat
+  field oldest_peer: Nat
+  field newest_peer: Nat
+  field last_reused_peer: Nat
+  field last_reused_slot: Nat
+  field evicted_count: Nat
+
+  init()
+  action put_idle(peer: Nat, keepalive_ms: Nat, reusable: Bool)
+  action take_idle(peer: Nat, expired: Bool)
+  action shutdown()
+
+  invariant :bounded_idle_count do |s: FastCgiIdlePool|
+    s.idle_count <= s.capacity and s.capacity == 2
+  end
+
+  law :zero_keepalive_never_pools do |s: FastCgiIdlePool|
+    case s.put_idle(1, 0, true)
+    when StepResult.accepted(n) then n.idle_count == s.idle_count
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :non_reusable_never_pools do |s: FastCgiIdlePool|
+    case s.put_idle(1, 1000, false)
+    when StepResult.accepted(n) then n.idle_count == s.idle_count
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :expired_socket_never_reused do |s: FastCgiIdlePool|
+    case s.take_idle(1, true)
+    when StepResult.accepted(n) then n.last_reused_peer == 0 and n.last_reused_slot == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :stale_peer_never_reused do |s: FastCgiIdlePool|
+    case s.take_idle(2, false)
+    when StepResult.accepted(n) then (s.idle_count == 1 and s.newest_peer == 1) implies (n.last_reused_peer == 0 and n.last_reused_slot == 0)
+    when StepResult.rejected(_) then not (s.idle_count == 1 and s.newest_peer == 1)
+    end
+  end
+
+  law :fresh_socket_reused_lifo do |s: FastCgiIdlePool|
+    case s.take_idle(1, false)
+    when StepResult.accepted(n) then (s.idle_count == 2 and s.newest_peer == 1) implies (n.last_reused_peer == 1 and n.last_reused_slot == 2 and n.idle_count == 1)
+    when StepResult.rejected(_) then not (s.idle_count == 2 and s.newest_peer == 1)
+    end
+  end
+
+  law :capacity_evicts_oldest do |s: FastCgiIdlePool|
+    case s.put_idle(1, 1000, true)
+    when StepResult.accepted(n) then (s.idle_count == 2) implies (n.idle_count == 2 and n.evicted_count == s.evicted_count + 1)
+    when StepResult.rejected(_) then not (s.idle_count == 2)
+    end
+  end
+
+  law :shutdown_closes_all do |s: FastCgiIdlePool|
+    case s.shutdown()
+    when StepResult.accepted(n) then n.idle_count == 0 and n.oldest_peer == 0 and n.newest_peer == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
