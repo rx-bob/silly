@@ -69,10 +69,14 @@ fn build_reply<D, H, E, O>(connection: Connection&, buffers: ConnectionBuffers, 
     let eff_parsed = resolve_h1_dispatch_head(
         driver, connection.listener_id, connection.tls_provider != 0, parsed, resolved);
     let request = build_buffered_request(connection, buffers, eff_parsed, fields, index, driver);
+    let delegated_host = driver_reproxy_host(driver, connection.slot, -1, eff_parsed.host);
     let wire_options = ResponseWireOptions {
         http_minor: parsed.http_minor,
         request_method: eff_parsed.method,
         close: connection.close_after_reply,
+        orig_target: parsed.target,
+        orig_host: parsed.host,
+        delegated_host: delegated_host,
         ..
     };
     let failure = application_reply(connection, buffers, options, request, wire_options, driver, H, O);
@@ -170,7 +174,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         var output: u8[>..] = [];
         var response = application_reply_response(options.limits, fields, headers, output);
         prepare_application_informational(connection, options, wire_options);
-        var interim = build_application_informational(connection, buffers);
+        var interim = build_application_informational(connection, buffers, wire_options);
         var app = default<NoState>();
         var tunnel_accept = default<TunnelAccept>();
         bind_application_reply_telemetry(connection, buffers.hooks, response, tunnel_accept, interim);
@@ -266,15 +270,19 @@ fn invoke_application_handler<D, H>(driver: D&, connection: Connection&, options
         return true;
     }
 
-fn build_application_informational(connection: Connection&, buffers: ConnectionBuffers) -> InformationalOffer {
-    return InformationalOffer {
-        state: connection.informational,
-        bytes: buffers.informational,
-        rewrite_early: header_rewrite_program(
-            buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
-        request_env: request_env_view(buffers.rewrite_plan, connection.rewrite_leaf),
-    };
-}
+fn build_application_informational(connection: Connection&, buffers: ConnectionBuffers,
+    wire_options: ResponseWireOptions) -> InformationalOffer {
+        return InformationalOffer {
+            state: connection.informational,
+            bytes: buffers.informational,
+            rewrite_early: header_rewrite_program(
+                buffers.rewrite_plan, connection.rewrite_leaf, HeaderRewritePhase.Early),
+            request_env: request_env_view(buffers.rewrite_plan, connection.rewrite_leaf),
+            orig_target: wire_options.orig_target,
+            orig_host: wire_options.orig_host,
+            delegated_host: wire_options.delegated_host,
+        };
+    }
 
 fn policy_failure_result(error: ResponseError, rewrite_failed: bool) -> ResponseFailure {
     return ResponseFailure {

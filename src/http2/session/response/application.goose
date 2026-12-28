@@ -33,6 +33,9 @@ struct H2ApplicationRequest {
     streaming_input: bool,
     queued_outcome: ExecutionOutcome,
     endpoint_cache: EndpointCache? = null,
+    orig_target: const u8[:] = "",
+    orig_host: const u8[:] = "",
+    delegated_host: const u8[:] = "",
 }
 
 struct H2AppRequestInputs {
@@ -135,6 +138,9 @@ fn h2_dispatch_request<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connection
             streaming_input: streaming_input,
             queued_outcome: queued_outcome,
             endpoint_cache: session.endpoint_cache,
+            orig_target: parsed.target,
+            orig_host: parsed.host,
+            delegated_host: eff_parsed.host,
         }, H, E, O);
         if !request.stream_input {
             h2_release_streaming_permit(session, request);
@@ -214,14 +220,18 @@ fn h2_fetch_buffered_error_doc<D, H>(driver: D&, app: H2ApplicationRequest,
     }
 
 fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionState&,
-    turn: H2Turn&, slot: i64, response_policy: ResponsePolicy, driver: D&) -> InformationalOffer {
-        let request .= owner.requests[slot];
+    turn: H2Turn&, app: H2ApplicationRequest, response_policy: ResponsePolicy,
+    driver: D&) -> InformationalOffer {
+        let request .= owner.requests[app.key.slot];
         h2_application_init_informational(request, session, turn);
         return InformationalOffer {
             state: request.informational,
-            bytes: h2_informational_payload(owner, slot),
+            bytes: h2_informational_payload(owner, app.key.slot),
             rewrite_early: response_policy.rewrite_early,
             request_env: request_env_view(driver, request.rewrite_leaf),
+            orig_target: app.orig_target,
+            orig_host: app.orig_host,
+            delegated_host: app.delegated_host,
         };
     }
 
@@ -241,7 +251,7 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         var output: u8[>..] = [];
         var response = application_reply_response(turn.options.limits, fields, headers, output);
         let response_policy = full_response_policy(request.policy, driver, request.rewrite_leaf);
-        var interim = h2_init_informational_offer(owner, session, turn, app.key.slot, response_policy, driver);
+        var interim = h2_init_informational_offer(owner, session, turn, app, response_policy, driver);
         var tunnel_accept = default<TunnelAccept>();
         h2_bind_response_telemetry(request, turn, app.key.slot, response, tunnel_accept, interim);
         let allowed, result = h2_invoke_response(request, response, turn, driver, app, interim, H, O);

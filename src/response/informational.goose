@@ -72,6 +72,9 @@ struct InformationalOffer {
     request_env: RequestEnvView = RequestEnvView {
     },
     redirect_slot: InternalRedirectSlot? = null,
+    orig_target: const u8[:] = "",
+    orig_host: const u8[:] = "",
+    delegated_host: const u8[:] = "",
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {

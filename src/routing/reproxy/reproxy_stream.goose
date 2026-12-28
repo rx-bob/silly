@@ -105,7 +105,11 @@ fn reproxy_resolve_stream_target<R>(plan: RoutePlan<R>, input: ReproxyStreamTarg
             orig_method: input.orig_method,
             orig_host: HostContext {
                 listener_id: input.listener_id,
-                authority: host_scope_name(plan, input.cur_scope),
+                authority: if input.orig_authority.len > 0 {
+                    input.orig_authority
+                } else {
+                    host_scope_name(plan, input.cur_scope)
+                },
                 port: if input.is_tls {
                     443
                 } else {
@@ -139,6 +143,16 @@ fn reproxy_stream_prepare_hop<R>(plan: RoutePlan<R>, options: ServerOptions,
         reproxy_store_target_in_slot(rp, target, input.orig_method);
         rp.pending_dispatch = true;
         return true;
+    }
+
+fn reproxy_h1_orig_authority(rp: ReproxySlot, connection: Connection&,
+    buffers: ConnectionBuffers, options: ServerOptions) -> const u8[:] {
+        if rp.target_host_len > 0 {
+            return rp.target_host_buf[..rp.target_host_len];
+        }
+        var fields: HeaderView[>..] = [];
+        var index: HeaderIndexEntry[>..] = [];
+        return parse_head(buffers.input[..connection.head_bytes], fields, index, options.limits).host;
     }
 
 fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slot: StreamSlot<S>&,
@@ -192,6 +206,7 @@ fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
         } else {
             0
         };
+        let orig_authority = reproxy_h1_orig_authority(rp, connection, buffers, options);
         if !reproxy_stream_prepare_hop(plan, options, rp, ReproxyStreamTargetInput {
             url: if url_len > 0 {
                 url_buf[..url_len]
@@ -203,6 +218,7 @@ fn intercept_h1_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
             orig_method: orig_method_buf[..orig_method_len],
             listener_id: connection.listener_id,
             is_tls: connection.tls_session != 0,
+            orig_authority: orig_authority,
         }) {
             render_h1_reproxy_502(connection, buffers, options, rp);
             reproxy_pool_release(driver.reproxies, driver.reproxy_active_count, owner_slot, -1);
@@ -308,6 +324,11 @@ fn intercept_h2_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
         } else {
             ""
         };
+        let orig_authority = if rp.target_host_len > 0 {
+            rp.target_host_buf[..rp.target_host_len]
+        } else {
+            h2_request_head(request.headers, session.limits.enable_connect_protocol).parsed.host
+        };
         if !reproxy_stream_prepare_hop(plan, options, rp, ReproxyStreamTargetInput {
             url: url_slice,
             cur_scope: cur_scope,
@@ -315,6 +336,7 @@ fn intercept_h2_stream_reproxy<R, A, S, F>(driver: StreamDriver<R, A, S> & , slo
             orig_method: orig_method_buf[..orig_method_len],
             listener_id: request.completion.listener_id,
             is_tls: request.tls,
+            orig_authority: orig_authority,
         }) {
             reproxy_pool_release(
                 driver.reproxies, driver.reproxy_active_count, owner_slot, key.stream_id);
@@ -367,6 +389,9 @@ fn service_h2_pending_reproxy<R, A, S, H, F, O>(storage: ServerStorage&, options
             streaming_input: false,
             queued_outcome: ExecutionOutcome.None,
             endpoint_cache: session.endpoint_cache,
+            orig_target: parsed.target,
+            orig_host: parsed.host,
+            delegated_host: driver_reproxy_host(driver, owner_slot, key.stream_id, eff_parsed.host),
         }, H, default_response_error, O) {
             release_driver_reproxy(driver, owner_slot, key.stream_id);
             h2_reset_request(storage.http2, session, key.stream_id, 2, driver, storage.hooks, O);

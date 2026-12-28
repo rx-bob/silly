@@ -86,6 +86,37 @@ fn driver_resume_reproxy_or_error_doc<R, A, S>(driver: StreamDriver<R, A, S> & ,
     return driver_resume_error_doc_request(driver, orig);
 }
 
+fn driver_reproxy_host(driver: NoState&, owner_slot: i64, stream_id: i64,
+    fallback: const u8[:]) -> const u8[:] {
+        return fallback;
+    }
+
+fn driver_reproxy_host<R>(driver: RoutePlan<R>&, owner_slot: i64, stream_id: i64,
+    fallback: const u8[:]) -> const u8[:] {
+        return fallback;
+    }
+
+fn driver_reproxy_host<R, A>(driver: RouteDriver<R, A> & , owner_slot: i64, stream_id: i64,
+    fallback: const u8[:]) -> const u8[:] {
+        return fallback;
+    }
+
+fn driver_reproxy_host<R, A>(driver: LifecycleDriver<R, A> & , owner_slot: i64, stream_id: i64,
+    fallback: const u8[:]) -> const u8[:] {
+        return fallback;
+    }
+
+fn driver_reproxy_host<R, A, S>(driver: StreamDriver<R, A, S> & , owner_slot: i64, stream_id: i64,
+    fallback: const u8[:]) -> const u8[:] {
+        if driver.reproxy_active_count > 0 {
+            let idx = reproxy_pool_find(driver.reproxies, owner_slot, stream_id);
+            if idx >= 0 && driver.reproxies[idx].target_host_len > 0 {
+                return driver.reproxies[idx].target_host_buf[..driver.reproxies[idx].target_host_len];
+            }
+        }
+        return fallback;
+    }
+
 fn driver_resume_h2_reproxy_request(driver: NoState&, owner_slot: i64, stream_id: i64, orig: Request) -> Request {
     return orig;
 }
@@ -168,6 +199,19 @@ fn reproxy_prepare_hop<R>(plan: RoutePlan<R>, hop: ReproxyHopInput, request: con
         }
         reproxy_store_target_in_slot(st.local_slot, target, request.method);
         return 1;
+    }
+
+fn reproxy_sub_offer<D>(driver: D&, dummy_info: InformationalOutput&, leaf: i64,
+    request: const Request&, target: ReproxyTarget) -> InformationalOffer {
+        return InformationalOffer {
+            state: dummy_info,
+            bytes: EMPTY_INFORMATIONAL_STORAGE,
+            informational_active: false,
+            request_env: request_env_view(driver, leaf),
+            orig_target: request.target,
+            orig_host: request.host,
+            delegated_host: target.host_buf[..target.host_len],
+        };
     }
 
 fn apply_buffered_reproxy_h1<H>(driver: NoState&, connection: Connection&,
@@ -282,11 +326,13 @@ fn apply_buffered_reproxy_h1<R, A, S, H>(driver: StreamDriver<R, A, S> & , conne
                 st.local_slot.replay_body[..st.local_slot.replay_body_len],
                 st.local_slot.replay_body_len > 0);
             var app = default<NoState>();
+            var dummy_info = default<InformationalOutput>();
             var sub_ctx = BufferedContext {
                 status_source: null,
                 request: sub_req,
                 response: cur_resp,
                 app: app,
+                informational_output: reproxy_sub_offer(driver, dummy_info, target.leaf, request, target),
                 audit: connection.completion,
                 logger: options.resolved_logger,
                 endpoint_cache: connection.endpoint_cache,
@@ -420,11 +466,13 @@ fn apply_buffered_reproxy_h2<R, A, S, H>(driver: StreamDriver<R, A, S> & , ctx: 
                 st.local_slot.replay_body[..st.local_slot.replay_body_len],
                 st.local_slot.replay_body_len > 0);
             var app = default<NoState>();
+            var dummy_info = default<InformationalOutput>();
             var sub_ctx = BufferedContext {
                 status_source: null,
                 request: sub_req,
                 response: cur_resp,
                 app: app,
+                informational_output: reproxy_sub_offer(driver, dummy_info, target.leaf, request, target),
                 logger: options.resolved_logger,
             };
             H(driver, sub_ctx);
