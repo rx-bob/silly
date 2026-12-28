@@ -11,6 +11,7 @@ import backends.resources;
 import config;
 import configuration.custom_handler.compile;
 import configuration.custom_handler.runtime;
+import configuration.fastcgi.runtime;
 import configuration.ocsp;
 import configuration.types;
 import descriptor_budget;
