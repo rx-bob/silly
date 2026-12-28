@@ -324,12 +324,16 @@ fn try_static_mount_dispatch<A, S, D, W>(
     let body_ok = if ext_map.has_dynamic {
         match ctx.request.body_state {
             Failed => false,
-            default => true,
+            _ => true,
         }
     } else {
         static_prefix_buffered(ctx.request.body_state)
     };
-    if !sink || !clean_prefix_attempt(ctx) || !valid_file_mount(mount) || !body_ok {
+    guard sink else {
+        fail_response(ctx.response, ResponseError.InvalidState);
+        return;
+    }
+    if !clean_prefix_attempt(ctx) || !valid_file_mount(mount) || !body_ok {
         fail_response(ctx.response, ResponseError.InvalidState);
         return;
     }

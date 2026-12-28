@@ -81,7 +81,7 @@ fn mount_suffix_boundary(path: u8[:], offset: i64) -> bool {
         && (offset == path.len || path[offset] == '/' || (offset > 0 && path[offset - 1] == '/'));
 }
 
-fn stage_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: StaticTransfer, file: OwnedFile,
+fn stage_static_file_stream<A, S>(ctx: Context<A, S> & , state: StaticTransfer, file: OwnedFile,
     staged: StreamStart<StaticTransfer>&) -> ResponseError {
         var copy = state;
         var fields: HeaderField[>..] = [];
@@ -104,7 +104,7 @@ fn stage_static_file_stream<A>(ctx: Context<A, StaticTransfer> & , state: Static
         return select_static_file_stream(file_ctx, copy, file);
     }
 
-fn finish_resolved_prefix_index<A>(ctx: Context<A, StaticTransfer> & , sink: StreamStart<StaticTransfer>&,
+fn finish_resolved_prefix_index<A, S, W>(ctx: Context<A, S> & , sink: StreamStart<S>&,
     mount: FileMount) {
         var state = StaticTransfer {
             mount: mount,
@@ -140,15 +140,21 @@ fn finish_resolved_prefix_index<A>(ctx: Context<A, StaticTransfer> & , sink: Str
             fail_response(ctx.response, error);
             return;
         }
-        let selected = start_stream(ctx, 200, staged.state);
+        let wrapper = W {
+        };
+        let selected = start_stream(ctx, 200, wrapper.wrap(staged.state));
         if selected != ResponseError.None {
             close_file(staged.state.transfer.file);
             fail_response(ctx.response, selected);
-        } else {
-            sink.pending_bytes_max = staged.pending_bytes_max;
-            sink.defer_headers = true;
         }
     }
+
+struct StaticPrefixIdentityWrap {
+}
+
+fn wrap(w: StaticPrefixIdentityWrap, state: StaticTransfer) -> StaticTransfer {
+    return state;
+}
 
 fn init_prefix_index_probe(sink: StreamStart<StaticTransfer>&, mount: FileMount, state: StaticTransfer&,
     has_mime_map: bool = false, mime_map: CompiledMimeMap = EMPTY_COMPILED_MIME_MAP) {
@@ -188,7 +194,7 @@ fn try_static_mount_inner<A>(ctx: Context<A, StaticTransfer> & , mount: FileMoun
                 return;
         }
         if sink.prefix_index.resolved {
-            finish_resolved_prefix_index(ctx, sink, mount);
+            finish_resolved_prefix_index<A, StaticTransfer, StaticPrefixIdentityWrap>(ctx, sink, mount);
             return;
         }
         let path = route_request_path(ctx.request.target);

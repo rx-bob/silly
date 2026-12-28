@@ -9,6 +9,8 @@ import client.proxy;
 import client.proxy_types;
 import client.tunnel.handshake;
 import client.tunnel.tunnel;
+import configuration.custom_handler.runtime;
+import configuration.fastcgi.runtime;
 import silly.src.http.core.http_headers;
 import site;
 
@@ -57,14 +59,48 @@ fn handle_mixed_site(ctx: silly::Context<SiteApp, SiteTransfer> & , route: Route
         start_site_remote_reproxy(ctx);
     } else {
         let action = ctx.app.actions[route];
-        if action.pool >= 0 {
+        if action.fastcgi_endpoint >= 0 {
+            start_site_fastcgi(ctx, action);
+        } else if action.pool >= 0 {
             start_site_proxy(ctx, action);
         } else if action.proxy_fallback && !file_request(ctx.request) {
             silly::decline(ctx);
         } else {
-            start_site_file(ctx, action);
+            start_site_file_or_dynamic(ctx, action);
         }
     }
+}
+
+fn start_site_file_or_dynamic(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAction) {
+    if action.mount >= 0 && action.mount < ctx.app.mounts.len {
+        let ext_map_id = if action.mount < ctx.app.mount_ext_map_ids.len {
+            ctx.app.mount_ext_map_ids[action.mount]
+        } else {
+            -1
+        };
+        if ext_map_id >= 0 && ext_map_id < ctx.app.ext_maps.len {
+            let ext_map = site_compiled_extension_map(ctx.app, ext_map_id);
+            if ext_map.has_dynamic {
+                let mount = ctx.app.mounts[action.mount];
+                let has_mime = mount.mime_map_id >= 0 && mount.mime_map_id < ctx.app.mime_maps.len;
+                if has_mime {
+                    let span = ctx.app.mime_maps[mount.mime_map_id];
+                    let compiled_mime = silly::CompiledMimeMap {
+                        entries: ctx.app.mime_entries[span.entry_start..span.entry_start + span.entry_count],
+                        default_type: span.default_type[..],
+                        default_attributes: span.default_attributes,
+                    };
+                    silly::try_static_mount_dispatch<SiteApp, SiteTransfer, SiteFastCgiDispatcher, SiteFileWrap>(
+                        ctx, mount, ext_map, true, compiled_mime);
+                } else {
+                    silly::try_static_mount_dispatch<SiteApp, SiteTransfer, SiteFastCgiDispatcher, SiteFileWrap>(
+                        ctx, mount, ext_map);
+                }
+                return;
+            }
+        }
+    }
+    start_site_file(ctx, action);
 }
 
 fn start_site_file(ctx: silly::Context<SiteApp, SiteTransfer> & , action: SiteAction) {

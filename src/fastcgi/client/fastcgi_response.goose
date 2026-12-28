@@ -96,27 +96,22 @@ fn fcgi_encode_initial_tx<A>(
     } else {
         0
     };
-    if !fcgi_write_begin_request(tmp, state.request_id, FCGI_RESPONDER, flags) {
+    if !fcgi_write_begin_request(tmp, state.request_id, state.keep_conn_requested) {
         return false;
     }
     state.tx_buf.append(tmp[..]);
 
     tmp.clear();
     var params_buf: u8[..FCGI_PARAMS_BUF_MAX] = [];
-    let params_meta = FcgiParamsInput {
+    let params_cfg = FcgiParamsConfig {
         script_name: options.script_name[..],
         path_info: options.path_info[..],
         script_filename: options.script_filename[..],
         document_root: options.document_root[..],
         server_software: options.server_software[..],
-        remote_addr: endpoints.client_ip[..],
-        remote_port: endpoints.client_port,
-        server_addr: endpoints.local_ip[..],
-        server_port: endpoints.local_port,
-        https_enabled: endpoints.https,
         ..
     };
-    if !fcgi_build_params(params_buf, ctx.request, env_view, params_meta) {
+    if fcgi_build_params(params_buf, ctx.request, endpoints, params_cfg, env_view) != FcgiError.None {
         return false;
     }
     if !fcgi_write_params_records(tmp, state.request_id, params_buf[..]) {
@@ -127,25 +122,31 @@ fn fcgi_encode_initial_tx<A>(
     }
     state.tx_buf.append(tmp[..]);
 
-    if ctx.request.body_state == RequestBody.Buffered {
-        if ctx.request.body.len > 0 {
-            if !fcgi_append_stdin_bytes(state.tx_buf, state.request_id, ctx.request.body) {
+    match ctx.request.body_state {
+        Buffered b => {
+            if b.bytes.len > 0 {
+                if !fcgi_append_stdin_bytes(state.tx_buf, state.request_id, b.bytes) {
+                    return false;
+                }
+            }
+            if !fcgi_append_stdin_eof(state.tx_buf, state.request_id) {
                 return false;
             }
-        }
-        if !fcgi_append_stdin_eof(state.tx_buf, state.request_id) {
+            state.stdin_eof_sent = true;
+            state.input_ended = true;
+        },
+        Streamed => {
+        },
+        Failed => {
             return false;
-        }
-        state.stdin_eof_sent = true;
-        state.input_ended = true;
-    } else if ctx.request.body_state == RequestBody.None {
-        if !fcgi_append_stdin_eof(state.tx_buf, state.request_id) {
-            return false;
-        }
-        state.stdin_eof_sent = true;
-        state.input_ended = true;
-    } else if ctx.request.body_state == RequestBody.Failed {
-        return false;
+        },
+        _ => {
+            if !fcgi_append_stdin_eof(state.tx_buf, state.request_id) {
+                return false;
+            }
+            state.stdin_eof_sent = true;
+            state.input_ended = true;
+        },
     }
     return true;
 }
@@ -177,10 +178,13 @@ fn fastcgi_response<A>(
         poll_interval_ms: options.poll_interval_ms,
         pending_bytes_max: options.pending_bytes_max,
         keep_conn_requested: options.keepalive_timeout_ms > 0,
-        logger: ctx.logger,
         is_head: ctx.request.method == "HEAD",
         ..
     };
+    let logger = ctx.logger;
+    if logger {
+        state.logger = logger;
+    }
 
     if !fcgi_encode_initial_tx(ctx, state, options, endpoints, env_view) {
         return ResponseError.InvalidState;

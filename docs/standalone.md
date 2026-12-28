@@ -423,6 +423,9 @@ limits. The 64 KiB document allowance includes whitespace and comments.
 | `file.mime.settypes` | global, host, path | MIME-to-extension map replacing the inherited table (supports `{}`) |
 | `file.mime.setdefaulttype` | global, host, path | fallback media type string (default `application/octet-stream`) |
 | `file.custom-handler` | global, host, path | extension map |
+| `fastcgi.connect` | path, extension | port or `{host, port, type}` |
+| `fastcgi.timeout.io` | global, host, path, extension | integer (ms) |
+| `fastcgi.timeout.keepalive` | global, host, path, extension | integer (ms) |
 | `extension` | extension | suffix, list, or `default` |
 | `silly.file` | extension | media type |
 | `stash` | all | inert YAML value |
@@ -595,10 +598,10 @@ rules. Extension blocks may also declare `setenv` / `unsetenv` overlays, which
 are emitted to `access-log` `%{VAR}e` when the extension matches. Text media
 types retain the UTF-8 charset policy. The lookup uses the logical decoded
 filename's final suffix, excluding query and compression sidecar. No configured
-handler means ordinary static MIME selection. A configured unsupported gateway
-handler (including `fastcgi.connect` and `fastcgi.spawn`) is rejected
-fail-closed at config load; FastCGI transport and managed FastCGI process
-spawning are deferred to future work. Managed FastCGI/CGI request-env
+handler means ordinary static MIME selection. Extension blocks may configure
+`fastcgi.connect` (see [docs/fastcgi.md](fastcgi.md)), while unsupported
+gateway handlers such as `fastcgi.spawn` are rejected fail-closed at config load
+and remain deferred to future work. Managed FastCGI/CGI request-env
 propagation, extension-level filters/loggers, and HTTP/3 docroot integration
 remain deferred.
 

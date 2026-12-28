@@ -134,7 +134,7 @@ fn select_static_stream<A>(ctx: Context<A, StaticTransfer> & , state: StaticTran
     return result;
 }
 
-fn capture_static_encoding<A>(state: StaticTransfer&, ctx: Context<A, StaticTransfer> & ) {
+fn capture_static_encoding<A, S>(state: StaticTransfer&, ctx: Context<A, S> & ) {
     var values = header_values(ctx.request, "Accept-Encoding");
     var combined: u8[..4096] = [];
     var present = false;

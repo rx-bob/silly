@@ -72,6 +72,13 @@ struct FastCgiTransfer {
     head_parser: FcgiResponseHead = FcgiResponseHead {
     },
     logger: quill::Logger = quill::Logger {
+        cfg: quill::Config {
+            level: quill::OFF,
+            ..
+        },
+        use_color: false,
+        fd: -1,
+        ..
     },
     start_ms: i64 = 0,
     last_activity_ms: i64 = 0,

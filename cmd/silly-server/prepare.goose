@@ -247,6 +247,8 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
                     prepared.app.mounts.push(silly::FileMount {
                     });
                     prepared.mount_ext_map_ids.push(-1);
+                    var empty_root: u8[..512] = [];
+                    prepared.app.mount_root_paths.push(empty_root);
                 }
                 continue;
         }
@@ -266,6 +268,11 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
         };
         prepared.app.mounts.push(mount);
         prepared.mount_ext_map_ids.push(action.ext_map_id);
+        var root_copy: u8[..512] = [];
+        if action.root_path.len <= 512 {
+            root_copy.append(action.root_path[..]);
+        }
+        prepared.app.mount_root_paths.push(root_copy);
         h3_capture_docroot(prepared.docroot_path, action.root_path);
         prepared.owns_roots = true;
         if !silly::valid_file_mount(mount) {
@@ -448,15 +455,7 @@ fn prepare_site(path: const u8[:], prepared: PreparedSite&,
                     result = prepare_resources(prepared, config, inherited);
                 }
                 if result.ok && config.fastcgi_endpoints.len > 0 {
-                    for ep in config.fastcgi_endpoints {
-                        if ep.kind == FastCgiConnectKind.Tcp {
-                            let plan = silly_transport::resolve_endpoints(ep.host, ep.port, true);
-                            if plan.endpoints.len <= 0 {
-                                result = prepare_failure("failed to resolve fastcgi.connect host");
-                                break;
-                            }
-                        }
-                    }
+                    result = prepare_fastcgi_endpoints(prepared, config);
                 }
                 if result.ok && prepared.ocsp_count > 0 {
                     result = prepare_descriptor_budget(prepared, config, live, inherited);
