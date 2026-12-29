@@ -1,0 +1,165 @@
+require "LAWS"
+
+implement CgiGateway
+  def init() : StepResult(CgiGateway)
+    StepResult.accepted(CgiGateway.new(
+      phase: 0,
+      active_workers: 0,
+      max_workers: 1,
+      waiters: 0,
+      draining: false,
+      accept_paused: false,
+      headers_complete: false,
+      status_code: 0
+    ))
+  end
+
+  on configure(max_workers: Nat) do
+    guard self.phase == 0 and max_workers >= 1 and max_workers <= 2 and self.active_workers <= max_workers, :invalid_state
+    self.with(
+      phase: 1,
+      max_workers: max_workers,
+      accept_paused: self.active_workers == max_workers or self.draining
+    )
+  end
+
+  on enqueue_waiter() do
+    guard self.phase == 1 and self.active_workers <= self.max_workers and self.waiters == 0, :invalid_state
+    self.with(
+      phase: 2,
+      waiters: 1,
+      accept_paused: self.active_workers == self.max_workers or self.draining
+    )
+  end
+
+  on promote_waiter() do
+    guard self.phase == 2 and self.waiters > 0 and self.active_workers < self.max_workers, :invalid_state
+    self.with(
+      phase: 3,
+      active_workers: self.active_workers + 1,
+      waiters: self.waiters - 1,
+      accept_paused: self.active_workers + 1 == self.max_workers or self.draining
+    )
+  end
+
+  on feed_headers(complete: Bool, overflow: Bool) do
+    guard self.phase == 3 and self.max_workers >= 1 and self.active_workers <= self.max_workers, :invalid_state
+    if overflow
+      self.with(
+        phase: 5,
+        active_workers: 0,
+        waiters: 0,
+        headers_complete: false,
+        status_code: 502,
+        accept_paused: self.draining
+      )
+    else
+      self.with(
+        phase: 3,
+        headers_complete: complete,
+        accept_paused: self.active_workers == self.max_workers or self.draining
+      )
+    end
+  end
+
+  on finish_request(status_code: Nat) do
+    guard self.phase == 3 and self.max_workers >= 1, :invalid_state
+    self.with(
+      phase: 4,
+      active_workers: 0,
+      waiters: 0,
+      status_code: status_code,
+      accept_paused: self.draining
+    )
+  end
+
+  on drain() do
+    guard self.phase <= 5, :invalid_state
+    self.with(
+      draining: true,
+      accept_paused: true
+    )
+  end
+end
+
+  proof :bounded_counts do
+    init do
+      auto
+    end
+    step do |s, act, ih|
+      case act
+      when CgiGatewayAction.configure(mw) then auto
+      when CgiGatewayAction.enqueue_waiter then auto
+      when CgiGatewayAction.promote_waiter then auto
+      when CgiGatewayAction.feed_headers(c, o) then
+        lean do
+          simp [CgiGateway.step] at *
+          saul_auto
+        end
+      when CgiGatewayAction.finish_request(sc) then
+        lean do
+          simp [CgiGateway.step] at *
+          saul_auto
+        end
+      when CgiGatewayAction.drain then
+        lean do
+          simp [CgiGateway.step] at *
+          saul_auto
+        end
+      end
+    end
+  end
+
+  proof :worker_cap_respected do
+    init do
+      auto
+    end
+    step do |s, act, ih|
+      case act
+      when CgiGatewayAction.configure(mw) then auto
+      when CgiGatewayAction.enqueue_waiter then auto
+      when CgiGatewayAction.promote_waiter then auto
+      when CgiGatewayAction.feed_headers(c, o) then auto
+      when CgiGatewayAction.finish_request(sc) then auto
+      when CgiGatewayAction.drain then
+        lean do
+          simp [CgiGateway.step] at *
+          saul_auto
+        end
+      end
+    end
+  end
+
+  proof :accept_paused_when_full_or_draining do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :terminal_clean do
+    init do
+      auto
+    end
+    step do
+      auto
+    end
+  end
+
+  proof :cap_blocks_direct_spawn do
+    auto
+  end
+
+  proof :overflow_fails_with_502 do
+    auto
+  end
+
+  proof :drain_pauses_accept do
+    auto
+  end
+
+  proof :finish_cleans_worker do
+    auto
+  end

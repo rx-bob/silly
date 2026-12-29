@@ -1,0 +1,73 @@
+# CgiGateway formal state machine:
+#
+# Finite-bound abstractions:
+# - Models a bounded 2-worker CGI gateway pool
+#   (max_workers <= 2, active_workers <= 2, waiters <= 2)
+#   to keep state-space exploration finite.
+#
+# Phases:
+# 0 = Init, 1 = ReadingRequest, 2 = WaitingWorker, 3 = RunningWorker,
+# 4 = Completed, 5 = Failed
+
+machine CgiGateway
+  field phase: Nat
+  field active_workers: Nat
+  field max_workers: Nat
+  field waiters: Nat
+  field draining: Bool
+  field accept_paused: Bool
+  field headers_complete: Bool
+  field status_code: Nat
+
+  init()
+  action configure(max_workers: Nat)
+  action enqueue_waiter()
+  action promote_waiter()
+  action feed_headers(complete: Bool, overflow: Bool)
+  action finish_request(status_code: Nat)
+  action drain()
+
+  invariant :bounded_counts do |s: CgiGateway|
+    s.phase <= 5 and s.active_workers <= 2 and s.max_workers <= 2 and s.waiters <= 2
+  end
+
+  invariant :worker_cap_respected do |s: CgiGateway|
+    s.active_workers <= s.max_workers
+  end
+
+  invariant :accept_paused_when_full_or_draining do |s: CgiGateway|
+    (s.active_workers == s.max_workers or s.draining) implies s.accept_paused
+  end
+
+  invariant :terminal_clean do |s: CgiGateway|
+    (s.phase == 4 or s.phase == 5) implies (s.active_workers == 0 and s.waiters == 0)
+  end
+
+  law :cap_blocks_direct_spawn do |s: CgiGateway|
+    case s.enqueue_waiter()
+    when StepResult.accepted(n) then n.active_workers <= n.max_workers and n.phase == 2
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :overflow_fails_with_502 do |s: CgiGateway|
+    case s.feed_headers(false, true)
+    when StepResult.accepted(n) then n.phase == 5 and n.status_code == 502 and n.active_workers == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :drain_pauses_accept do |s: CgiGateway|
+    case s.drain()
+    when StepResult.accepted(n) then n.draining and n.accept_paused
+    when StepResult.rejected(_) then true
+    end
+  end
+
+  law :finish_cleans_worker do |s: CgiGateway|
+    case s.finish_request(200)
+    when StepResult.accepted(n) then n.phase == 4 and n.active_workers == 0 and n.waiters == 0
+    when StepResult.rejected(_) then true
+    end
+  end
+end
