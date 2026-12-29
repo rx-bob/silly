@@ -153,7 +153,7 @@ fn cgi_env_build(params: const u8[:], pass_authz: bool) -> CgiEnv {
         if env("PATH", parent_path) && parent_path.len > 0 && cgi_env_valid_val(parent_path[..]) {
             let _ = cgi_env_append_kv(out, "PATH", parent_path[..]);
         } else {
-            let _ = cgi_env_append_kv(out, "PATH", "/usr/local/bin:/usr/bin:/bin");
+            let _ = cgi_env_append_kv(out, "PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
         }
     }
     if out.cwd.len == 0 {

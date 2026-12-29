@@ -90,16 +90,9 @@ int64_t silly_cgi_prepare_inherited_fd(int32_t fd) {
     socklen_t slen = sizeof(stype);
     if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0) return -(int64_t)errno;
     if (stype != SOCK_STREAM) return -(int64_t)ENOTSOCK;
-#ifdef SO_ACCEPTCONN
-    int acc = 0;
-    socklen_t alen = sizeof(acc);
-    if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &acc, &alen) != 0) return -(int64_t)errno;
-    if (acc == 0) return -(int64_t)EINVAL;
-#else
     struct sockaddr_storage ss;
     socklen_t sslen = sizeof(ss);
     if (getsockname(fd, (struct sockaddr *)&ss, &sslen) != 0) return -(int64_t)errno;
-#endif
     if (set_fd_flag(fd, F_GETFL, F_SETFL, O_NONBLOCK) != 0 ||
         set_fd_flag(fd, F_GETFD, F_SETFD, FD_CLOEXEC) != 0) {
         return -(int64_t)errno;

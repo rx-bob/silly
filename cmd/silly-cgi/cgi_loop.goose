@@ -39,9 +39,9 @@ fn cgi_begin_terminate(slot: CgiSlot&, now_ms: i64) {
 
 fn cgi_step_terminating(slot: CgiSlot&, pool: CgiPool&, now_ms: i64) {
     if slot.child_pid > 0 && !slot.child_reaped {
-        var st: i32[1] = [0];
+        var st: i32[2] = [0, 0];
         let rc = cgi_reap(slot.child_pid, st[..]);
-        if rc == 1 {
+        if rc == 1 || rc == 2 || rc < 0 {
             slot.child_reaped = true;
             if pool.active_workers > 0 {
                 pool.active_workers -= 1;
@@ -66,14 +66,26 @@ fn cgi_queue_error(slot: CgiSlot&, status_code: i32) {
 
 fn cgi_spawn_slot(slot: CgiSlot&, pool: CgiPool&, pass_authz: bool, verbose: bool) {
     let env = cgi_env_build(slot.dec.params_buf[0..slot.dec.params_buf.len], pass_authz);
-    if env.overflow || env.script_filename.len == 0 {
-        cgi_log_verbose(verbose, "silly-cgi: env build failed\n");
+    if env.overflow {
+        cgi_log_verbose(verbose, "silly-cgi: env build overflow\n");
         cgi_queue_error(slot, 500);
+        return;
+    }
+    if env.script_filename.len == 0 {
+        cgi_log_verbose(verbose, "silly-cgi: missing SCRIPT_FILENAME\n");
+        cgi_queue_error(slot, 404);
         return;
     }
     let st = cgi_stat_script(env.script_filename[0..env.script_filename.len]);
     if st != 0 {
-        cgi_queue_error(slot, st as i32);
+        let code: i32 = if st == 1 {
+            404
+        } else if st == 2 {
+            403
+        } else {
+            500
+        };
+        cgi_queue_error(slot, code);
         return;
     }
     var fds: i32[3] = [-1, -1, -1];
@@ -206,11 +218,21 @@ fn cgi_handle_fcgi_write(slot: CgiSlot&, pool: CgiPool&) {
 
 fn cgi_finish_child(slot: CgiSlot&, pool: CgiPool&) {
     if !slot.child_reaped && slot.child_pid > 0 {
-        var st: i32[1] = [0];
+        var st: i32[2] = [0, 0];
         let rc = cgi_reap(slot.child_pid, st[..]);
-        if rc == 1 {
+        if rc == 1 || rc == 2 {
             slot.child_reaped = true;
-            slot.exit_status = st[0];
+            slot.exit_status = if rc == 1 {
+                st[1]
+            } else {
+                128 + st[1]
+            };
+            if pool.active_workers > 0 {
+                pool.active_workers -= 1;
+            }
+        } else if rc < 0 {
+            slot.child_reaped = true;
+            slot.exit_status = 1;
             if pool.active_workers > 0 {
                 pool.active_workers -= 1;
             }
@@ -350,8 +372,12 @@ fn cgi_dispatch_slot(
     if (ev_fcgi & (CGI_POLL_READ + CGI_POLL_ERR)) != 0 {
         cgi_handle_fcgi_read(slot, pool, pass_authz, verbose, now_ms);
     }
-    if slot.phase == CgiSlotPhase.Running && ev_pipes != 0 {
-        cgi_handle_child_pipes(slot, pool, verbose, now_ms);
+    if slot.phase == CgiSlotPhase.Running {
+        if ev_pipes != 0 {
+            cgi_handle_child_pipes(slot, pool, verbose, now_ms);
+        } else if slot.stdout_eof && slot.stderr_eof {
+            cgi_finish_child(slot, pool);
+        }
     }
     if slot.phase != CgiSlotPhase.Free && (ev_fcgi & CGI_POLL_WRITE) != 0 {
         cgi_handle_fcgi_write(slot, pool);
