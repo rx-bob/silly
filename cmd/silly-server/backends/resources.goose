@@ -202,6 +202,7 @@ fn finish_proxy_client(app: SiteApp&) -> bool {
 }
 
 fn start_proxy_client(prepared: PreparedSite&) -> bool {
+    prepared.app.actions = prepared.site_actions[..];
     if prepared.proxy_actions == 0 {
         return true;
     }

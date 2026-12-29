@@ -288,7 +288,7 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
 }
 
 fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
-    if config.proxy_actions > 0 {
+    if config.proxy_actions > 0 || config.fastcgi_endpoints.len > 0 {
         prepare_proxy_routes(prepared, config);
         prepared.backend_pools.append(config.backend_pools);
         prepared.backend_members.append(config.backend_members);

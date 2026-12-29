@@ -65,9 +65,87 @@ Static files in the same `file.dir` mount continue to be served directly, while 
 - Privilege rules: spawn users are validated during `Select` (including `--check-bind`, which never spawns processes or creates `/tmp/silly-fcgi-*`).
 - Lifecycle: spawns are started during `Bind` before worker privilege drop, and are idempotently terminated, reaped, and unlinked on `Release`, `SIGTERM`, failed startup, and live `SIGHUP` reload/abort.
 
+## CGI Gateway (`silly-cgi`)
+
+`silly-cgi` is a standalone FastCGI-to-CGI/1.1 gateway binary that bridges FastCGI requests from `silly-server` to local CGI scripts.
+
+### Building
+
+Build `cmd/silly-cgi/main.goose` with the Goose compiler:
+
+```sh
+goose build cmd/silly-cgi/main.goose
+```
+
+### CLI Flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-l`, `--listen PATH` | inherited fd `0` | Unix-domain socket path to listen on (max 103 bytes; `--listen=PATH` also supported). |
+| `--max-workers N`, `--max-children N` | `64` | Maximum concurrent CGI child processes (`1..64`; `=N` also supported). |
+| `--pass-authz` | `false` | Forward `HTTP_AUTHORIZATION` to the CGI child environment. |
+| `-v`, `--verbose` | `false` | Log diagnostics to `stderr`. |
+| `-h`, `--help` | — | Show help and exit. |
+
+### Behavior
+
+- **CGI/1.1 status & failure handling**:
+  - `404 Not Found` when the target `SCRIPT_FILENAME` does not exist.
+  - `403 Forbidden` when the target script is not executable or cannot be accessed.
+  - `500 Internal Server Error` on internal gateway/spawn/exec failures.
+  - `502 Bad Gateway` when the CGI child exits abnormally or produces malformed/incomplete CGI headers.
+- **Worker-cap queuing**: Concurrent CGI executions are capped at `--max-workers` (up to `64`). Additional incoming requests are queued until an active worker slot completes.
+- **Cleanup on disconnect / `SIGTERM`**: On client disconnect or `SIGTERM`, active CGI child processes are terminated and reaped, and any socket created via `--listen` is cleaned up on shutdown.
+
+### Configuration Examples
+
+#### Managed Spawning (`fastcgi.spawn` + `file.custom-handler`)
+
+Run `.cgi` scripts under `/var/www/cgi-bin`:
+
+```yaml
+paths:
+  /cgi-bin:
+    file.dir: /var/www/cgi-bin
+    file.custom-handler:
+      extension: .cgi
+      fastcgi.spawn: ./silly-cgi
+```
+
+Or use `extension: default` to dispatch all non-static requests in a mount to `silly-cgi`:
+
+```yaml
+paths:
+  /cgi:
+    file.dir: /var/www/cgi
+    file.custom-handler:
+      extension: default
+      fastcgi.spawn: ./silly-cgi --max-workers 16
+```
+
+#### Standalone (`--listen` + `fastcgi.connect`)
+
+Start `silly-cgi` on a Unix-domain socket:
+
+```sh
+./silly-cgi --listen /run/silly-cgi.sock --max-workers 32
+```
+
+Connect `silly-server` to it:
+
+```yaml
+paths:
+  /cgi-bin:
+    file.dir: /var/www/cgi-bin
+    file.custom-handler:
+      extension: .cgi
+      fastcgi.connect:
+        port: /run/silly-cgi.sock
+        type: unix
+```
+
 ## Deferred Items
 
-- CGI gateway
 - `fastcgi.buffer`
 - FastCGI connection multiplexing
 - HTTP/3 FastCGI
