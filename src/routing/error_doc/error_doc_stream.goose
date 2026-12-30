@@ -1,5 +1,7 @@
 namespace silly;
 
+import std;
+
 import src.handlers.context;
 import src.handlers.state;
 import src.http.core.http_headers;
@@ -277,6 +279,80 @@ fn is_buffered_error_doc_candidate(response: const Response&) -> bool {
         && response.mode == ResponseBodyMode.Buffered
         && response.status >= ERROR_DOC_STATUS_MIN
         && response.status <= ERROR_DOC_STATUS_MAX;
+}
+
+fn finish_buffered_error_doc(driver: NoState&, doc_response: Response&) {
+}
+
+fn finish_buffered_error_doc<R>(driver: RoutePlan<R>&, doc_response: Response&) {
+}
+
+fn finish_buffered_error_doc<R, A>(driver: RouteDriver<R, A> & , doc_response: Response&) {
+}
+
+fn finish_buffered_error_doc<R, A>(driver: LifecycleDriver<R, A> & , doc_response: Response&) {
+}
+
+fn finish_buffered_error_doc<R, A, S>(driver: StreamDriver<R, A, S> & , doc_response: Response&) {
+    let slot .= driver.slots[driver.current];
+    if !slot.start.prefix_pending {
+        return;
+    }
+    var file = slot.start.prefix_file;
+    slot.start.prefix_file = OwnedFile {
+    };
+    slot.start.prefix_pending = false;
+    slot.start.prefix_resume = false;
+    slot.start.state = default<S>();
+    var st = file_status(file);
+    var tries: i64 = 0;
+    while st.status == FileStatus.Pending && tries < 200 {
+        sleep_ms(1);
+        st = file_status(file);
+        tries += 1;
+    }
+    if st.status != FileStatus.Open {
+        close_file(file);
+        return;
+    }
+    let info = static_file_info(file);
+    if !info.ok || info.directory {
+        close_file(file);
+        return;
+    }
+    if begin_response(doc_response, 200) != ResponseError.None {
+        close_file(file);
+        return;
+    }
+    var offset: i64 = 0;
+    var buf: u8[16384] = [0; 16384];
+    while offset < st.size {
+        let count = min(st.size - offset, min(16384, file.chunk_bytes));
+        if count <= 0 || !read_file(file, offset, count).ok {
+            break;
+        }
+        var rst = file_status(file);
+        var rtries: i64 = 0;
+        while rst.status == FileStatus.Pending && rtries < 200 {
+            sleep_ms(1);
+            rst = file_status(file);
+            rtries += 1;
+        }
+        if rst.status != FileStatus.Chunk || rst.size <= 0 {
+            break;
+        }
+        let n = min(rst.size, 16384);
+        if !take_file_chunk(file, buf[..n]).ok {
+            break;
+        }
+        if append_body(doc_response, buf[..n]) != ResponseError.None {
+            close_file(file);
+            return;
+        }
+        offset += n;
+    }
+    close_file(file);
+    let _ = prepare_response(doc_response);
 }
 
 fn fetch_buffered_error_doc<D, H>(driver: D&, request: const Request&, orig_status: i32,

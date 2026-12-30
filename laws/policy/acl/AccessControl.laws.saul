@@ -1,0 +1,225 @@
+machine TrieAddrMatch
+  field valid: Bool
+  field matched: Bool
+  field prefix_len: Nat
+  field node_count: Nat
+
+  init()
+  action check_case(case_id: Nat)
+
+  invariant :valid_or_unmatched do |s: TrieAddrMatch|
+    s.valid or not s.matched
+  end
+
+  invariant :prefix_and_nodes_bounded do |s: TrieAddrMatch|
+    s.prefix_len <= 32 and s.node_count <= 64
+  end
+
+  law :slash_zero_matches_any do |s: TrieAddrMatch|
+    case s.check_case(0)
+    when StepResult.accepted(n) then n.valid and n.matched and n.prefix_len == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :exact_host_matches_self do |s: TrieAddrMatch|
+    case s.check_case(1)
+    when StepResult.accepted(n) then n.valid and n.matched and n.prefix_len == 32
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :subnet_matches_member do |s: TrieAddrMatch|
+    case s.check_case(2)
+    when StepResult.accepted(n) then n.valid and n.matched and n.prefix_len == 24
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :subnet_rejects_outside do |s: TrieAddrMatch|
+    case s.check_case(3)
+    when StepResult.accepted(n) then n.valid and not n.matched
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :v4_mapped_v6_matches_v4 do |s: TrieAddrMatch|
+    case s.check_case(4)
+    when StepResult.accepted(n) then n.valid and n.matched
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :native_v6_never_matches do |s: TrieAddrMatch|
+    case s.check_case(5)
+    when StepResult.accepted(n) then n.valid and not n.matched
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_cidr_rejected do |s: TrieAddrMatch|
+    case s.check_case(6)
+    when StepResult.accepted(n) then not n.valid and not n.matched
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :malformed_ip_rejected do |s: TrieAddrMatch|
+    case s.check_case(7)
+    when StepResult.accepted(n) then n.valid and not n.matched
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ClientIpTrust
+  field valid: Bool
+  field source_code: Nat
+  field ip_code: Nat
+  field spoof_rejected: Bool
+
+  init()
+  action resolve_case(case_id: Nat)
+
+  invariant :source_and_ip_bounded do |s: ClientIpTrust|
+    s.source_code <= 5 and s.ip_code <= 5
+  end
+
+  invariant :invalid_has_zero_ip do |s: ClientIpTrust|
+    s.valid or s.ip_code == 0
+  end
+
+  law :direct_mode_ignores_xff do |s: ClientIpTrust|
+    case s.resolve_case(0)
+    when StepResult.accepted(n) then n.valid and n.source_code == 1 and n.ip_code == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :untrusted_peer_ignores_xff do |s: ClientIpTrust|
+    case s.resolve_case(1)
+    when StepResult.accepted(n) then n.valid and n.source_code == 1 and n.ip_code == 1 and n.spoof_rejected
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trusted_peer_uses_rightmost_untrusted do |s: ClientIpTrust|
+    case s.resolve_case(2)
+    when StepResult.accepted(n) then n.valid and n.source_code == 2 and n.ip_code == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :all_trusted_xff_uses_leftmost do |s: ClientIpTrust|
+    case s.resolve_case(3)
+    when StepResult.accepted(n) then n.valid and n.source_code == 2 and n.ip_code == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :malformed_xff_hop_stops_walk do |s: ClientIpTrust|
+    case s.resolve_case(4)
+    when StepResult.accepted(n) then n.valid and n.source_code == 2 and n.ip_code == 4 and n.spoof_rejected
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :empty_xff_falls_back_to_direct do |s: ClientIpTrust|
+    case s.resolve_case(5)
+    when StepResult.accepted(n) then n.valid and n.source_code == 1 and n.ip_code == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :missing_peer_marks_invalid do |s: ClientIpTrust|
+    case s.resolve_case(6)
+    when StepResult.accepted(n) then not n.valid and n.source_code == 0 and n.ip_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine AclEvaluate
+  field outcome_code: Nat
+  field status: Nat
+  field matched_rule: Nat
+  field downstream_ran: Bool
+
+  init()
+  action eval_case(case_id: Nat)
+
+  invariant :outcome_bounded do |s: AclEvaluate|
+    s.outcome_code <= 5
+  end
+
+  invariant :allow_runs_downstream do |s: AclEvaluate|
+    s.outcome_code != 1 or (s.downstream_ran and s.status == 200)
+  end
+
+  invariant :terminal_blocks_downstream do |s: AclEvaluate|
+    (s.outcome_code != 2 and s.outcome_code != 3 and s.outcome_code != 4) or not s.downstream_ran
+  end
+
+  law :first_match_wins do |s: AclEvaluate|
+    case s.eval_case(0)
+    when StepResult.accepted(n) then n.outcome_code == 1 and n.matched_rule == 1 and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :deny_blocks_downstream do |s: AclEvaluate|
+    case s.eval_case(1)
+    when StepResult.accepted(n) then n.outcome_code == 2 and n.status == 403 and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :redirect_sets_302 do |s: AclEvaluate|
+    case s.eval_case(2)
+    when StepResult.accepted(n) then n.outcome_code == 3 and n.status == 302 and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :respond_sets_custom_status do |s: AclEvaluate|
+    case s.eval_case(3)
+    when StepResult.accepted(n) then n.outcome_code == 4 and n.status == 429 and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :use_action_runs_handler do |s: AclEvaluate|
+    case s.eval_case(4)
+    when StepResult.accepted(n) then n.outcome_code == 5 and n.status == 200 and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unmatched_defaults_to_allow do |s: AclEvaluate|
+    case s.eval_case(5)
+    when StepResult.accepted(n) then n.outcome_code == 1 and n.matched_rule == 0 and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :path_deny_beats_global_allow do |s: AclEvaluate|
+    case s.eval_case(6)
+    when StepResult.accepted(n) then n.outcome_code == 2 and n.status == 403 and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trusted_proxy_enables_xff_allow do |s: AclEvaluate|
+    case s.eval_case(7)
+    when StepResult.accepted(n) then n.outcome_code == 1 and n.status == 200 and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :untrusted_proxy_spoof_denied do |s: AclEvaluate|
+    case s.eval_case(8)
+    when StepResult.accepted(n) then n.outcome_code == 2 and n.status == 403 and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+end

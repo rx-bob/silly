@@ -75,6 +75,7 @@ struct InformationalOffer {
     orig_target: const u8[:] = "",
     orig_host: const u8[:] = "",
     delegated_host: const u8[:] = "",
+    skip_acl: bool = false,
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {

@@ -166,6 +166,19 @@ root struct Config {
     },
     fastcgi_spawns: FastCgiSpawnConfig[>..] = [],
     fastcgi_doc_roots: u8[..512][>..] = [],
+    acl_rules: AclRuleConfig[>..] = [],
+    acl_predicates: AclPredicateConfig[>..] = [],
+    acl_headers: AclHeaderConfig[>..] = [],
+    acl_trusted_proxies: AclTrustedProxyConfig[>..] = [],
+    acl_bytes: u8[>..] = [],
+    global_acl_start: i64 = 0,
+    acl_use_depth: i64 = 0,
+    global_acl_count: i64 = 0,
+    global_acl_trusted_start: i64 = 0,
+    global_acl_trusted_count: i64 = 0,
+    global_acl_trusted_declared: bool = false,
+    global_acl_trusted_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct ConfigResult {

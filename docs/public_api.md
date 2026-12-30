@@ -3,7 +3,7 @@
 The package now implements routing, request/response helpers, lifecycle scheduling,
 streams, files and the optional client/proxy. All reference applications build in
 debug and optimized modes. Start with the current [README](../README.md),
-[handler guide](handlers.md) and [streaming guide](streaming.md); those guides link
+[handler guide](handlers.md), [streaming guide](streaming.md), and [access-control guide](access_control.md); those guides link
 working examples and explicit public declarations.
 
 The API tables below preserve the initial E1 specification notation and are followed

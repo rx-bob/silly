@@ -74,9 +74,62 @@ fn append_proxy_rewrite_range(prepared: PreparedSite&, config: Config&, start: i
     }
 }
 
+fn build_site_action(config: Config&, act: ActionConfig, mount: i64) -> SiteAction {
+    let ca_span = if act.tls_ca_index >= 0 {
+        config.upstream_tls_ca_spans[act.tls_ca_index]
+    } else {
+        TlsCaSpan {
+        }
+    };
+    return SiteAction {
+        mount: mount,
+        pool: act.pool,
+        fastcgi_endpoint: act.fastcgi_endpoint,
+        fastcgi_doc_root_id: act.fastcgi_doc_root_id,
+        fastcgi_send_delegated_uri: act.fastcgi_send_delegated_uri,
+        fastcgi_send_delegated_uri_set: act.fastcgi_send_delegated_uri_set,
+        mime_map_id: act.mime_map_id,
+        proxy_fallback: false,
+        keepalive_timeout_ms: act.keepalive_timeout_ms,
+        tunnel: act.tunnel,
+        tunnel_io_timeout_ms: act.tunnel_io_timeout_ms,
+        expect: act.expect,
+        forward_close_connection: act.forward_close_connection,
+        preserve_host: act.preserve_host,
+        proxy_protocol: act.proxy_protocol,
+        tls_verify: act.tls_verify,
+        tls_ca_start: ca_span.start,
+        tls_ca_len: ca_span.len,
+        tls_cache_mode: act.tls_cache_mode,
+        tls_cache_capacity: act.tls_cache_capacity,
+        tls_cache_lifetime: act.tls_cache_lifetime,
+        tls_cache_scope: act.tls_cache_scope,
+        tls_cache_scope_id: act.tls_cache_scope_id,
+        http2_ratio: act.http2_ratio,
+        http2_force_cleartext: act.http2_force_cleartext,
+        http2_max_concurrent_streams: act.http2_max_concurrent_streams,
+        http3_ratio: act.http3_ratio,
+        http3_ecn: act.http3_ecn,
+        http3_max_concurrent_streams: act.http3_max_concurrent_streams,
+        ..
+    };
+}
+
+fn assign_acl_proxy_spans(config: Config&, acl_start: i64, acl_count: i64,
+    span: silly::HeaderRewriteSpan, spans: silly::HeaderRewriteSpan[>..]&) {
+        if span.count <= 0 {
+            return;
+        }
+        for offset in acl_count {
+            let use_id = config.acl_rules[acl_start + offset].use_action_id;
+            if use_id >= 0 && use_id < config.actions.len && config.actions[use_id].pool >= 0 {
+                spans[use_id] = span;
+            }
+        }
+    }
+
 fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig,
-    host_rules: silly::HeaderRewriteSpan, mount: i64&,
-    spans: silly::HeaderRewriteSpan[>..]&) {
+    host_rules: silly::HeaderRewriteSpan, spans: silly::HeaderRewriteSpan[>..]&) {
         let cmd_start = prepared.proxy_header_commands.len;
         append_proxy_rewrite_range(prepared, config, config.global_proxy_header_start,
             config.global_proxy_header_count);
@@ -91,60 +144,58 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
                 last_proxy = index;
             }
         }
+        let span = if cmd_count > 0 {
+            silly::HeaderRewriteSpan {
+                start: cmd_start,
+                count: cmd_count,
+            }
+        } else {
+            silly::HeaderRewriteSpan {
+            }
+        };
         for index in start..end {
-            let act = config.actions[index];
-            let pool = act.pool;
-            let ca_span = if act.tls_ca_index >= 0 {
-                config.upstream_tls_ca_spans[act.tls_ca_index]
-            } else {
-                TlsCaSpan {
-                }
-            };
-            prepared.site_actions.push(SiteAction {
-                mount: mount,
-                pool: pool,
-                fastcgi_endpoint: act.fastcgi_endpoint,
-                fastcgi_doc_root_id: act.fastcgi_doc_root_id,
-                fastcgi_send_delegated_uri: act.fastcgi_send_delegated_uri,
-                fastcgi_send_delegated_uri_set: act.fastcgi_send_delegated_uri_set,
-                mime_map_id: act.mime_map_id,
-                proxy_fallback: index < last_proxy,
-                keepalive_timeout_ms: act.keepalive_timeout_ms,
-                tunnel: act.tunnel,
-                tunnel_io_timeout_ms: act.tunnel_io_timeout_ms,
-                expect: act.expect,
-                forward_close_connection: act.forward_close_connection,
-                preserve_host: act.preserve_host,
-                proxy_protocol: act.proxy_protocol,
-                tls_verify: act.tls_verify,
-                tls_ca_start: ca_span.start,
-                tls_ca_len: ca_span.len,
-                tls_cache_mode: act.tls_cache_mode,
-                tls_cache_capacity: act.tls_cache_capacity,
-                tls_cache_lifetime: act.tls_cache_lifetime,
-                tls_cache_scope: act.tls_cache_scope,
-                tls_cache_scope_id: act.tls_cache_scope_id,
-                http2_ratio: act.http2_ratio,
-                http2_force_cleartext: act.http2_force_cleartext,
-                http2_max_concurrent_streams: act.http2_max_concurrent_streams,
-                http3_ratio: act.http3_ratio,
-                http3_ecn: act.http3_ecn,
-                http3_max_concurrent_streams: act.http3_max_concurrent_streams,
-                ..
-            });
-            spans.push(if pool >= 0 && cmd_count > 0 {
-                silly::HeaderRewriteSpan {
-                    start: cmd_start,
-                    count: cmd_count,
-                }
-            } else {
-                silly::HeaderRewriteSpan {
-                }
-            });
-            if pool < 0 {
-                mount += 1;
+            prepared.site_actions[index].proxy_fallback = index < last_proxy;
+            if config.actions[index].pool >= 0 && span.count > 0 {
+                spans[index] = span;
             }
         }
+        assign_acl_proxy_spans(config, path.acl_start, path.acl_count, span, spans);
+    }
+
+fn init_proxy_site_actions(prepared: PreparedSite&, config: Config&,
+    spans: silly::HeaderRewriteSpan[>..]&) {
+        var mount: i64 = 0;
+        for index in config.actions.len {
+            let act = config.actions[index];
+            let has_mount = act.kind == ActionKind.FastCgi
+                || (act.pool < 0 && act.kind != ActionKind.Status
+                && act.kind != ActionKind.Prometheus && act.kind != ActionKind.Redirect);
+            var action_mount: i64 = -1;
+            if has_mount {
+                action_mount = mount;
+                mount += 1;
+            }
+            prepared.site_actions.push(build_site_action(config, act, action_mount));
+            spans.push(silly::HeaderRewriteSpan {
+            });
+        }
+    }
+
+fn assign_scope_acl_proxy_spans(prepared: PreparedSite&, config: Config&,
+    host_rules: silly::HeaderRewriteSpan, acl_start: i64, acl_count: i64,
+    spans: silly::HeaderRewriteSpan[>..]&) {
+        if acl_count <= 0 {
+            return;
+        }
+        let cmd_start = prepared.proxy_header_commands.len;
+        append_proxy_rewrite_range(prepared, config, config.global_proxy_header_start,
+            config.global_proxy_header_count);
+        append_proxy_rewrite_range(prepared, config, host_rules.start, host_rules.count);
+        let cmd_count = prepared.proxy_header_commands.len - cmd_start;
+        assign_acl_proxy_spans(config, acl_start, acl_count, silly::HeaderRewriteSpan {
+            start: cmd_start,
+            count: cmd_count,
+        }, spans);
     }
 
 fn prepare_proxy_routes(prepared: PreparedSite&, config: Config&) {
@@ -153,23 +204,26 @@ fn prepare_proxy_routes(prepared: PreparedSite&, config: Config&) {
     prepared.app.preserve_x_forwarded_proto = config.preserve_x_forwarded_proto;
     prepared.app.upstream_tls_ca_bytes.clear();
     prepared.app.upstream_tls_ca_bytes.append(config.upstream_tls_ca_bytes);
-    var mount: i64 = 0;
     var spans: silly::HeaderRewriteSpan[>..] = [];
+    init_proxy_site_actions(prepared, config, spans);
+    let empty_host_rules = silly::HeaderRewriteSpan {
+    };
+    assign_scope_acl_proxy_spans(prepared, config, empty_host_rules, config.global_acl_start,
+        config.global_acl_count, spans);
     if config.hosts.len > 0 {
         for host in config.hosts {
             let host_rules = silly::HeaderRewriteSpan {
                 start: host.proxy_header_start,
                 count: host.proxy_header_count,
             };
+            assign_scope_acl_proxy_spans(prepared, config, host_rules, host.acl_start, host.acl_count, spans);
             for path in config.paths[host.path_start..host.path_start + host.path_count] {
-                prepare_proxy_path(prepared, config, path, host_rules, mount, spans);
+                prepare_proxy_path(prepared, config, path, host_rules, spans);
             }
         }
     } else {
-        let empty_host_rules = silly::HeaderRewriteSpan {
-        };
         for path in config.paths {
-            prepare_proxy_path(prepared, config, path, empty_host_rules, mount, spans);
+            prepare_proxy_path(prepared, config, path, empty_host_rules, spans);
         }
     }
     for index in prepared.site_actions.len {

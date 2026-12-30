@@ -3,6 +3,8 @@ namespace standalone;
 import silly from "../../../..";
 
 import config;
+import configuration.acl.parse;
+import configuration.reproxy.parse;
 import configuration.types;
 import directives;
 import yaml.reader;
@@ -106,6 +108,62 @@ fn read_process_policy(doc: YamlDocument&, config: Config&, result: ConfigResult
             return compile_error(result, doc, wait, "crash-handler.wait-pipe-close requires ON or OFF");
         }
         config.crash_wait = value == "ON";
+    }
+    return true;
+}
+
+fn clear_policy_extras(config: Config&) {
+    clear_reproxy_config(config);
+    clear_acl_config(config);
+}
+
+fn read_global_policy_extras(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
+    return read_global_reproxy(doc, config, result) && read_global_acl(doc, config, result);
+}
+
+fn read_host_policy_extras(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig&,
+    result: ConfigResult&) -> bool {
+        return read_host_reproxy(doc, id, host, result) && read_host_acl(doc, id, config, host, result);
+    }
+
+fn read_path_policy_extras(doc: YamlDocument&, id: i64, config: Config&, path: PathConfig&,
+    result: ConfigResult&) -> bool {
+        return read_path_reproxy(doc, id, path, result) && read_path_acl(doc, id, config, path, result);
+    }
+
+fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
+    let user = member(doc, doc.root, "user");
+    if user >= 0 {
+        config.user_mark = config_mark(doc, user);
+        if !is_string(doc, user) || !copy_bounded(config.user_name, yaml_text(doc, user), ACCOUNT_NAME_BYTES_MAX) {
+            return compile_error(result, doc, user, "user requires a nonempty account name within the 255 byte limit");
+        }
+    }
+    let capabilities = member(doc, doc.root, "capabilities");
+    if capabilities >= 0 {
+        config.capabilities_explicit = true;
+        config.capabilities_mark = config_mark(doc, capabilities);
+        if !capability_directive_supported() {
+            return compile_error(result, doc, capabilities, "capabilities directive is supported only on Linux");
+        }
+        if !is_sequence(doc, capabilities) {
+            return compile_error(result, doc, capabilities, "capabilities requires a sequence of supported names");
+        }
+        var edge = doc.nodes[capabilities].first;
+        while edge >= 0 {
+            let item = doc.edges[edge].value;
+            if !is_string(doc, item) {
+                return compile_error(result, doc, item, "capability names must be strings");
+            }
+            let name = yaml_text(doc, item);
+            if name == "CAP_NET_BIND_SERVICE" || name == "cap_net_bind_service" {
+                config.retain_bind_service = true;
+            } else {
+                return compile_error(result, doc, item,
+                    "unsupported capability name; supported name is CAP_NET_BIND_SERVICE");
+            }
+            edge = doc.edges[edge].next;
+        }
     }
     return true;
 }

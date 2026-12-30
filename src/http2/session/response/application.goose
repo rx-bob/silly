@@ -216,7 +216,13 @@ fn h2_fetch_buffered_error_doc<D, H>(driver: D&, app: H2ApplicationRequest,
             return false;
         }
         var ed_target = default<ErrorDocTarget>();
-        return fetch_buffered_error_doc(driver, app.request, response.status, 0, ed_resp, ed_target, H);
+        if fetch_buffered_error_doc(driver, app.request, response.status, 0, ed_resp, ed_target, H) {
+            return true;
+        }
+        finish_buffered_error_doc(driver, ed_resp);
+        return ed_resp.phase == ResponsePhase.Prepared
+            && ed_resp.mode == ResponseBodyMode.Buffered
+            && ed_resp.status == 200;
     }
 
 fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionState&,
@@ -232,6 +238,7 @@ fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionS
             orig_target: app.orig_target,
             orig_host: app.orig_host,
             delegated_host: app.delegated_host,
+            skip_acl: driver_has_active_error_doc(driver),
         };
     }
 
