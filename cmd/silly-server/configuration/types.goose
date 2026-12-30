@@ -486,8 +486,8 @@ struct AclRuleConfig {
     header_count: i64 = 0,
     predicate_start: i64 = 0,
     predicate_count: i64 = 0,
-    use_action_start: i64 = 0,
-    use_action_bytes: i64 = 0,
+    use_node_id: i64 = -1,
+    use_action_id: i64 = -1,
     mark: ConfigMark = ConfigMark {
     },
 }

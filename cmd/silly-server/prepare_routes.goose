@@ -6,6 +6,7 @@ import std;
 
 import access_log.prepare;
 import config;
+import configuration.acl.apply;
 import configuration.types;
 import site;
 
@@ -126,7 +127,8 @@ fn apply_reproxy_policy(
 fn path_has_scope_policies(path: PathConfig) -> bool {
     return path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
         || path.min_size_declared || path.expiry_declared || path.env_count > 0
-        || path.error_doc_count > 0 || path.reproxy_declared;
+        || path.error_doc_count > 0 || path.reproxy_declared
+        || path.acl_count > 0 || path.acl_trusted_declared;
 }
 
 fn apply_path_scope_policies(
@@ -159,6 +161,13 @@ fn apply_path_scope_policies(
     }
     if path_scope.issue.error == silly::RouteError.None {
         failing = apply_reproxy_policy(path_scope, path.reproxy_mark, path.reproxy_enabled, path.reproxy_declared);
+    }
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_acl_trusted_proxies(path_scope, config, path.acl_trusted_start,
+            path.acl_trusted_count, path.acl_trusted_declared, path.acl_trusted_mark);
+    }
+    if path_scope.issue.error == silly::RouteError.None {
+        failing = apply_acl_rules(path_scope, config, path.acl_start, path.acl_count);
     }
 }
 
@@ -280,6 +289,16 @@ fn configure_path_route(scope: silly::Router<Route>&, config: Config&, path: Pat
             }
             actions.push(path.action_start + index);
         }
+        for offset in path.acl_count {
+            let rule = config.acl_rules[path.acl_start + offset];
+            if rule.action == silly::AclAction.Use && rule.use_action_id >= 0 {
+                let act = config.actions[rule.use_action_id];
+                if act.pool >= 0 || act.kind == ActionKind.FastCgi
+                    || (act.ext_map_id >= 0 && config.ext_maps[act.ext_map_id].has_dynamic) {
+                        options.body = silly::BodyMode.Streamed;
+                }
+            }
+        }
         if path_has_scope_policies(path) {
             scope.scope(path.prefix) {
                 path_scope => {
@@ -325,8 +344,48 @@ fn configure_global_policies(router: silly::Router<Route>&, config: Config&) -> 
     if router.issue.error != silly::RouteError.None {
         return failing;
     }
-    return apply_reproxy_policy(router, config.reproxy_mark, config.reproxy_enabled, config.reproxy_declared);
+    failing = apply_reproxy_policy(router, config.reproxy_mark, config.reproxy_enabled, config.reproxy_declared);
+    if router.issue.error != silly::RouteError.None {
+        return failing;
+    }
+    failing = apply_acl_trusted_proxies(router, config, config.global_acl_trusted_start,
+        config.global_acl_trusted_count, config.global_acl_trusted_declared, config.global_acl_trusted_mark);
+    if router.issue.error != silly::RouteError.None {
+        return failing;
+    }
+    return apply_acl_rules(router, config, config.global_acl_start, config.global_acl_count);
 }
+
+fn configure_host_policies(scope: silly::Router<Route>&, config: Config&, host: HostConfig,
+    failing: ConfigMark&) {
+        failing = apply_header_rewrites(scope, config, host.header_start, host.header_count);
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_access_logs(scope, config, host.access_log_start, host.access_log_count);
+        }
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_compression_policy(scope, host.mark, host.compression,
+                host.compression_declared, host.min_size_declared);
+        }
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_expiry_policy(scope, host.expiry_mark, host.expiry, host.expiry_declared);
+        }
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_request_env_rules(scope, config, host.env_start, host.env_count);
+        }
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_error_doc_rules(scope, config, host.error_doc_start, host.error_doc_count);
+        }
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_reproxy_policy(scope, host.reproxy_mark, host.reproxy_enabled, host.reproxy_declared);
+        }
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_acl_trusted_proxies(scope, config, host.acl_trusted_start,
+                host.acl_trusted_count, host.acl_trusted_declared, host.acl_trusted_mark);
+        }
+        if scope.issue.error == silly::RouteError.None {
+            failing = apply_acl_rules(scope, config, host.acl_start, host.acl_count);
+        }
+    }
 
 fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMark {
     var failing = ConfigMark {
@@ -357,27 +416,7 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
         let name = str("site", index);
         router.host(name) {
             scope =>
-                failing = apply_header_rewrites(scope, config, host.header_start, host.header_count);
-            if scope.issue.error == silly::RouteError.None {
-                failing = apply_access_logs(scope, config, host.access_log_start,
-                    host.access_log_count);
-            }
-            if scope.issue.error == silly::RouteError.None {
-                failing = apply_compression_policy(scope, host.mark, host.compression,
-                    host.compression_declared, host.min_size_declared);
-            }
-            if scope.issue.error == silly::RouteError.None {
-                failing = apply_expiry_policy(scope, host.expiry_mark, host.expiry, host.expiry_declared);
-            }
-            if scope.issue.error == silly::RouteError.None {
-                failing = apply_request_env_rules(scope, config, host.env_start, host.env_count);
-            }
-            if scope.issue.error == silly::RouteError.None {
-                failing = apply_error_doc_rules(scope, config, host.error_doc_start, host.error_doc_count);
-            }
-            if scope.issue.error == silly::RouteError.None {
-                failing = apply_reproxy_policy(scope, host.reproxy_mark, host.reproxy_enabled, host.reproxy_declared);
-            }
+                configure_host_policies(scope, config, host, failing);
             if scope.issue.error == silly::RouteError.None {
                 for path in config.paths[host.path_start..host.path_start + host.path_count] {
                     if !configure_path_route(scope, config, path, failing) {

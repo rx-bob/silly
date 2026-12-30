@@ -130,3 +130,40 @@ fn read_path_policy_extras(doc: YamlDocument&, id: i64, config: Config&, path: P
     result: ConfigResult&) -> bool {
         return read_path_reproxy(doc, id, path, result) && read_path_acl(doc, id, config, path, result);
     }
+
+fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
+    let user = member(doc, doc.root, "user");
+    if user >= 0 {
+        config.user_mark = config_mark(doc, user);
+        if !is_string(doc, user) || !copy_bounded(config.user_name, yaml_text(doc, user), ACCOUNT_NAME_BYTES_MAX) {
+            return compile_error(result, doc, user, "user requires a nonempty account name within the 255 byte limit");
+        }
+    }
+    let capabilities = member(doc, doc.root, "capabilities");
+    if capabilities >= 0 {
+        config.capabilities_explicit = true;
+        config.capabilities_mark = config_mark(doc, capabilities);
+        if !capability_directive_supported() {
+            return compile_error(result, doc, capabilities, "capabilities directive is supported only on Linux");
+        }
+        if !is_sequence(doc, capabilities) {
+            return compile_error(result, doc, capabilities, "capabilities requires a sequence of supported names");
+        }
+        var edge = doc.nodes[capabilities].first;
+        while edge >= 0 {
+            let item = doc.edges[edge].value;
+            if !is_string(doc, item) {
+                return compile_error(result, doc, item, "capability names must be strings");
+            }
+            let name = yaml_text(doc, item);
+            if name == "CAP_NET_BIND_SERVICE" || name == "cap_net_bind_service" {
+                config.retain_bind_service = true;
+            } else {
+                return compile_error(result, doc, item,
+                    "unsupported capability name; supported name is CAP_NET_BIND_SERVICE");
+            }
+            edge = doc.edges[edge].next;
+        }
+    }
+    return true;
+}

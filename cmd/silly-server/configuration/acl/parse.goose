@@ -16,6 +16,7 @@ fn clear_acl_config(config: Config&) {
     config.acl_trusted_proxies.clear();
     config.acl_bytes.clear();
     config.global_acl_start = 0;
+    config.acl_use_depth = 0;
     config.global_acl_count = 0;
     config.global_acl_trusted_start = 0;
     config.global_acl_trusted_count = 0;
@@ -246,6 +247,10 @@ fn acl_validate_action_fields(doc: YamlDocument&, node_id: i64, config: Config&,
         if use_id < 0 || !is_mapping(doc, use_id) || doc.nodes[use_id].first < 0 {
             return compile_error(result, doc, node_id, "acl use requires a non-empty action mapping");
         }
+        if config.acl_use_depth > 0 {
+            return compile_error(result, doc, use_id, "acl use cannot be nested");
+        }
+        rule.use_node_id = use_id;
         if status_id >= 0 || loc_id >= 0 || hdrs_id >= 0 || body_id >= 0 {
             return compile_error(result, doc, node_id, "acl use cannot set status, location, headers, or body");
         }

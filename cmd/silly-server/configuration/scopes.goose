@@ -37,43 +37,6 @@ import http3.config;
 import response_identity;
 import yaml.reader;
 
-fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
-    let user = member(doc, doc.root, "user");
-    if user >= 0 {
-        config.user_mark = config_mark(doc, user);
-        if !is_string(doc, user) || !copy_bounded(config.user_name, yaml_text(doc, user), ACCOUNT_NAME_BYTES_MAX) {
-            return compile_error(result, doc, user, "user requires a nonempty account name within the 255 byte limit");
-        }
-    }
-    let capabilities = member(doc, doc.root, "capabilities");
-    if capabilities >= 0 {
-        config.capabilities_explicit = true;
-        config.capabilities_mark = config_mark(doc, capabilities);
-        if !capability_directive_supported() {
-            return compile_error(result, doc, capabilities, "capabilities directive is supported only on Linux");
-        }
-        if !is_sequence(doc, capabilities) {
-            return compile_error(result, doc, capabilities, "capabilities requires a sequence of supported names");
-        }
-        var edge = doc.nodes[capabilities].first;
-        while edge >= 0 {
-            let item = doc.edges[edge].value;
-            if !is_string(doc, item) {
-                return compile_error(result, doc, item, "capability names must be strings");
-            }
-            let name = yaml_text(doc, item);
-            if name == "CAP_NET_BIND_SERVICE" || name == "cap_net_bind_service" {
-                config.retain_bind_service = true;
-            } else {
-                return compile_error(result, doc, item,
-                    "unsupported capability name; supported name is CAP_NET_BIND_SERVICE");
-            }
-            edge = doc.edges[edge].next;
-        }
-    }
-    return true;
-}
-
 fn read_settings(doc: YamlDocument&, id: i64, scope: DirectiveScope, settings: Settings&,
     config: Config&, result: ConfigResult&) -> bool {
         if !is_mapping(doc, id) {
@@ -236,6 +199,9 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
             return false;
         }
         path.action_count = config.actions.len - path.action_start;
+        if !compile_acl_use_subactions(doc, settings, path, config, result) {
+            return false;
+        }
         end_path_header_scope(path, config);
         end_path_access_log_scope(path, config);
         end_path_env_scope(path, config);
@@ -244,6 +210,29 @@ fn compile_path(doc: YamlDocument&, key: i64, id: i64, settings: Settings&,
             return compile_error(result, doc, id, "path requires at least one action");
         }
         config.paths.push(path);
+        return true;
+    }
+
+fn compile_acl_use_subactions(doc: YamlDocument&, settings: Settings&, path: PathConfig&,
+    config: Config&, result: ConfigResult&) -> bool {
+        for offset in path.acl_count {
+            let rule_idx = path.acl_start + offset;
+            if config.acl_rules[rule_idx].action != silly::AclAction.Use {
+                continue;
+            }
+            let use_id = config.acl_rules[rule_idx].use_node_id;
+            if config.acl_use_depth > 0 {
+                return compile_error(result, doc, use_id, "acl use cannot be nested");
+            }
+            config.acl_use_depth += 1;
+            let action_idx = config.actions.len;
+            let ok = compile_action(doc, use_id, settings, path, config, result);
+            config.acl_use_depth -= 1;
+            if !ok {
+                return false;
+            }
+            config.acl_rules[rule_idx].use_action_id = action_idx;
+        }
         return true;
     }
 
