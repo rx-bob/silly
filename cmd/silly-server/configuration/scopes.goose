@@ -226,7 +226,9 @@ fn compile_acl_use_subactions(doc: YamlDocument&, settings: Settings&, path: Pat
             }
             config.acl_use_depth += 1;
             let action_idx = config.actions.len;
-            let ok = compile_action(doc, use_id, settings, path, config, result);
+            var use_path = PathConfig {
+            };
+            let ok = compile_action(doc, use_id, settings, use_path, config, result);
             config.acl_use_depth -= 1;
             if !ok {
                 return false;

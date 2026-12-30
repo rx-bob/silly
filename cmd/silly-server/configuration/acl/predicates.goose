@@ -111,6 +111,45 @@ fn acl_parse_cidr_item(doc: YamlDocument&, node_id: i64, config: Config&, pred_t
         return acl_push_predicate(doc, node_id, config, pred, result);
     }
 
+fn acl_parse_seq_items(doc: YamlDocument&, seq_id: i64, config: Config&,
+    pred: AclPredicateConfig&, is_addr: bool, result: ConfigResult&) -> bool {
+        var edge = doc.nodes[seq_id].first;
+        if edge < 0 {
+            return compile_error(result, doc, seq_id, "acl sequence must not be empty");
+        }
+        pred.value_start = config.acl_bytes.len;
+        var count: i64 = 0;
+        while edge >= 0 {
+            let item_id = doc.edges[edge].value;
+            if !is_scalar(doc, item_id) {
+                return compile_error(result, doc, item_id, "acl sequence item must be a scalar");
+            }
+            let text = yaml_text(doc, item_id);
+            if is_addr {
+                var cidr = silly::Ipv4Cidr {
+                };
+                if !silly::parse_ipv4_cidr(text, cidr) {
+                    return compile_error(result, doc, item_id, "invalid acl addr cidr");
+                }
+            } else if !acl_is_valid_method(text) {
+                return compile_error(result, doc, item_id, "invalid acl method");
+            }
+            var s: i64 = 0;
+            var l: i64 = 0;
+            if count > 0 && !append_acl_bytes(config, ",", s, l) {
+                return compile_error(result, doc, item_id, "acl bytes budget exceeded");
+            }
+            if !append_acl_bytes(config, text, s, l) {
+                return compile_error(result, doc, item_id, "acl bytes budget exceeded");
+            }
+            count = count + 1;
+            edge = doc.edges[edge].next;
+        }
+        pred.value_bytes = config.acl_bytes.len - pred.value_start;
+        pred.mark = config_mark(doc, seq_id);
+        return acl_push_predicate(doc, seq_id, config, pred, result);
+    }
+
 fn acl_parse_addr_pred(doc: YamlDocument&, node_id: i64, config: Config&, result: ConfigResult&) -> bool {
     var pred = AclPredicateConfig {
         kind: silly::AclPredicateKind.Addr,
@@ -120,17 +159,7 @@ fn acl_parse_addr_pred(doc: YamlDocument&, node_id: i64, config: Config&, result
         return acl_parse_cidr_item(doc, node_id, config, pred, result);
     }
     if is_sequence(doc, node_id) {
-        var edge = doc.nodes[node_id].first;
-        if edge < 0 {
-            return compile_error(result, doc, node_id, "acl addr sequence must not be empty");
-        }
-        while edge >= 0 {
-            if !acl_parse_cidr_item(doc, doc.edges[edge].value, config, pred, result) {
-                return false;
-            }
-            edge = doc.edges[edge].next;
-        }
-        return true;
+        return acl_parse_seq_items(doc, node_id, config, pred, true, result);
     }
     if !is_mapping(doc, node_id) {
         return compile_error(result, doc, node_id, "acl addr must be a scalar, sequence, or mapping");
@@ -171,14 +200,7 @@ fn acl_parse_addr_pred(doc: YamlDocument&, node_id: i64, config: Config&, result
     if !is_sequence(doc, cidrs_id) || doc.nodes[cidrs_id].first < 0 {
         return compile_error(result, doc, cidrs_id, "acl addr.cidrs must be a non-empty sequence or scalar");
     }
-    var c_edge = doc.nodes[cidrs_id].first;
-    while c_edge >= 0 {
-        if !acl_parse_cidr_item(doc, doc.edges[c_edge].value, config, pred, result) {
-            return false;
-        }
-        c_edge = doc.edges[c_edge].next;
-    }
-    return true;
+    return acl_parse_seq_items(doc, cidrs_id, config, pred, true, result);
 }
 
 fn acl_parse_path_pred(doc: YamlDocument&, node_id: i64, config: Config&, result: ConfigResult&) -> bool {
@@ -266,17 +288,7 @@ fn acl_parse_method_pred(doc: YamlDocument&, node_id: i64, config: Config&, resu
         return acl_parse_method_item(doc, node_id, config, pred, result);
     }
     if is_sequence(doc, node_id) {
-        var edge = doc.nodes[node_id].first;
-        if edge < 0 {
-            return compile_error(result, doc, node_id, "acl method sequence must not be empty");
-        }
-        while edge >= 0 {
-            if !acl_parse_method_item(doc, doc.edges[edge].value, config, pred, result) {
-                return false;
-            }
-            edge = doc.edges[edge].next;
-        }
-        return true;
+        return acl_parse_seq_items(doc, node_id, config, pred, false, result);
     }
     if !is_mapping(doc, node_id) {
         return compile_error(result, doc, node_id, "acl method must be a scalar, sequence, or mapping");
@@ -307,14 +319,7 @@ fn acl_parse_method_pred(doc: YamlDocument&, node_id: i64, config: Config&, resu
     if !is_sequence(doc, val_id) || doc.nodes[val_id].first < 0 {
         return compile_error(result, doc, val_id, "acl method.methods must be a non-empty sequence or scalar");
     }
-    var m_edge = doc.nodes[val_id].first;
-    while m_edge >= 0 {
-        if !acl_parse_method_item(doc, doc.edges[m_edge].value, config, pred, result) {
-            return false;
-        }
-        m_edge = doc.edges[m_edge].next;
-    }
-    return true;
+    return acl_parse_seq_items(doc, val_id, config, pred, false, result);
 }
 
 fn acl_parse_header_pred(doc: YamlDocument&, node_id: i64, config: Config&, result: ConfigResult&) -> bool {

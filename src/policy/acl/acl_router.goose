@@ -89,6 +89,12 @@ fn maybe_dispatch_plan_acl<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A
         }
         let pending .= routed.stream_start;
         if pending && pending.prefix_resume {
+            let first = pending.prefix_action;
+            let end = entry.prefix_action_start + entry.prefix_action_count;
+            if first >= 0 && first < plan.prefix_actions.len
+                && (first < entry.prefix_action_start || first >= end) {
+                    return acl_resume_use(plan, routed, first, H, C);
+            }
             return false;
         }
         let leaf = header_rewrite_leaf(plan, entry.scope, selected.route_id, routed.request.target);
@@ -169,22 +175,25 @@ fn acl_pack_decl_spec(bytes: u8[>..]&, spec: AclRuleSpec, scope_id: i64) -> AclS
     let start = bytes.len;
     let loc_span = acl_pack_bytes_span(bytes, spec.location);
     let body_span = acl_pack_bytes_span(bytes, spec.body);
-    let headers_off = bytes.len;
+    var h_n_offs: i64[..16] = [];
+    var h_n_lens: i64[..16] = [];
+    var h_v_offs: i64[..16] = [];
+    var h_v_lens: i64[..16] = [];
     for i in spec.headers.len {
         let n_span = acl_pack_bytes_span(bytes, spec.headers[i].name);
         let v_span = acl_pack_bytes_span(bytes, spec.headers[i].value);
-        acl_pack_i32_le(bytes, n_span.offset as i32);
-        acl_pack_i32_le(bytes, n_span.len as i32);
-        acl_pack_i32_le(bytes, v_span.offset as i32);
-        acl_pack_i32_le(bytes, v_span.len as i32);
+        h_n_offs.push(n_span.offset);
+        h_n_lens.push(n_span.len);
+        h_v_offs.push(v_span.offset);
+        h_v_lens.push(v_span.len);
     }
     let preds_off = acl_pack_predicates(bytes, spec.predicates);
     let hdr_table_off = bytes.len;
     for i in spec.headers.len {
-        let base = headers_off + i * 16;
-        for b in 16 {
-            bytes.push(bytes[base + b]);
-        }
+        acl_pack_i32_le(bytes, h_n_offs[i] as i32);
+        acl_pack_i32_le(bytes, h_n_lens[i] as i32);
+        acl_pack_i32_le(bytes, h_v_offs[i] as i32);
+        acl_pack_i32_le(bytes, h_v_lens[i] as i32);
     }
     let rule_off = bytes.len;
     acl_pack_i32_le(bytes, scope_id as i32);
@@ -381,7 +390,7 @@ fn prepare_acl_trusted_leaf<R>(router: Router<R>&, leaf: i64) -> HeaderRewriteSp
     };
 }
 
-fn acl_eval_packed_pred(request: Request, bytes: const u8[:], pred_off: i64,
+fn acl_eval_packed_pred<A, S>(routed: Context<A, S> & , bytes: const u8[:], pred_off: i64,
     ip_cache: AclIpCache&, trusted_off: i64, trusted_count: i64) -> bool {
         let kind = acl_u8_to_kind(bytes[pred_off]);
         let mode = acl_u8_to_mode(bytes[pred_off + 1]);
@@ -402,7 +411,8 @@ fn acl_eval_packed_pred(request: Request, bytes: const u8[:], pred_off: i64,
                 ip_cache.fwd
             };
             if !ip.valid {
-                ip = resolve_client_ip_packed(request, request.actual_peer_addr, addr_src, bytes,
+                let peer = acl_resolve_peer(routed);
+                ip = resolve_client_ip_packed(routed.request, peer, addr_src, bytes,
                     trusted_off, trusted_count);
                 if addr_src == AclAddrSource.Direct {
                     ip_cache.direct = ip;
@@ -414,11 +424,12 @@ fn acl_eval_packed_pred(request: Request, bytes: const u8[:], pred_off: i64,
                 matched = acl_trie_bytes_match_u32(bytes, trie_off, trie_count, ip.ipv4);
             }
         } else if kind == AclPredicateKind.Path {
-            matched = acl_match_string(request.target, acl_bytes_slice(bytes, val_off, val_len), mode, ignore_case);
+            matched = acl_match_string(acl_request_path(routed.request.target),
+                acl_bytes_slice(bytes, val_off, val_len), mode, ignore_case);
         } else if kind == AclPredicateKind.Method {
-            matched = acl_match_string(request.method, acl_bytes_slice(bytes, val_off, val_len), mode, ignore_case);
+            matched = acl_match_methods(routed.request.method, acl_bytes_slice(bytes, val_off, val_len));
         } else {
-            matched = acl_match_header(request, acl_bytes_slice(bytes, name_off, name_len),
+            matched = acl_match_header(routed.request, acl_bytes_slice(bytes, name_off, name_len),
                 acl_bytes_slice(bytes, val_off, val_len), mode, ignore_case);
         }
         return if negated {
@@ -449,7 +460,7 @@ fn dispatch_plan_acl<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A, S> &
             var all_match = true;
             for p in pred_count {
                 let pred_off = preds_off + p * ACL_PRED_RECORD_BYTES;
-                if !acl_eval_packed_pred(routed.request, plan.bytes, pred_off,
+                if !acl_eval_packed_pred(routed, plan.bytes, pred_off,
                     ip_cache, sel.acl_trusted.start, sel.acl_trusted.count) {
                         all_match = false;
                         break;
@@ -466,13 +477,18 @@ fn dispatch_plan_acl<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A, S> &
             if action == AclAction.Use {
                 let handler_id = acl_read_i32_le(plan.bytes, rule_off + 9) as i64;
                 routed.prefix_attempt = true;
-                routed.attempt_disposition = AttemptDisposition.Pending;
+                routed.attempt_disposition = AttemptDisposition.Final;
                 endpoint(routed, plan.prefix_actions[handler_id], H);
+                let pending = routed.stream_start;
+                if routed.attempt_disposition == AttemptDisposition.Pending && pending {
+                    pending.prefix_action = handler_id;
+                    return true;
+                }
                 if routed.attempt_disposition == AttemptDisposition.Declined {
                     routed.prefix_attempt = false;
                     continue;
                 }
-                C(routed, HandlerOutcome.Prepared);
+                C(routed.app, handler_outcome(routed.response, RouteSelection.Matched));
                 return true;
             }
             acl_write_packed_response(routed, plan.bytes, rule_off, action);

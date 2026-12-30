@@ -202,6 +202,14 @@ fn acl_u8_to_addr_source(v: u8) -> AclAddrSource {
     return AclAddrSource.Forwarded;
 }
 
+fn acl_resolve_peer<A, S>(routed: Context<A, S> & ) -> PeerAddress {
+    let ep = resolve_forwarding_endpoints(routed, true, false);
+    if ep.client_addr.origin != PeerOrigin.None {
+        return ep.client_addr;
+    }
+    return routed.request.actual_peer_addr;
+}
+
 fn acl_write_packed_response<A, S>(ctx: Context<A, S> & , bytes: const u8[:], rule_off: i64,
     action: AclAction) {
         let status = acl_read_i32_le(bytes, rule_off + 5);
@@ -240,6 +248,40 @@ fn acl_write_packed_response<A, S>(ctx: Context<A, S> & , bytes: const u8[:], ru
             }
         }
         if body_len > 0 {
-            let _ = append_body(ctx.response, bytes[body_off..body_off + body_len]);
+            if append_body(ctx.response, bytes[body_off..body_off + body_len]) != ResponseError.None {
+                return;
+            }
         }
+        let _ = prepare_response(ctx.response);
+    }
+
+fn acl_resume_use<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A, S> & ,
+    first: i64) -> bool {
+        let pending .= routed.stream_start;
+        if !pending {
+            return false;
+        }
+        pending.prefix_resume = false;
+        pending.prefix_pending = false;
+        let disposition = complete_prefix_file(routed);
+        if disposition == AttemptDisposition.Pending {
+            pending.prefix_action = first;
+            return true;
+        }
+        if pending.prefix_index.resolved || pending.prefix_index.script_resolved {
+            routed.attempt_disposition = AttemptDisposition.Final;
+            endpoint(routed, plan.prefix_actions[first], H);
+            if routed.attempt_disposition == AttemptDisposition.Pending {
+                pending.prefix_action = first;
+                return true;
+            }
+            if routed.attempt_disposition != AttemptDisposition.Declined {
+                C(routed.app, handler_outcome(routed.response, RouteSelection.Matched));
+                return true;
+            }
+        } else if disposition != AttemptDisposition.Declined {
+            C(routed.app, handler_outcome(routed.response, RouteSelection.Matched));
+            return true;
+        }
+        return false;
     }

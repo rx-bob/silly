@@ -8,10 +8,13 @@ import descriptor_budget;
 
 fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure: bool,
     tunnel_enabled: bool = false, tunnel_io_timeout_ms: i64 = 30000) {
+        var h2_limits = silly::Http2Limits {
+            max_streams: 8,
+            max_running_requests: 8,
+            max_streaming_requests: 4,
+        };
         if proxy {
             options.tls_provider = 0;
-            var h2_limits = silly::Http2Limits {
-            };
             if tunnel_enabled {
                 h2_limits.enable_connect_protocol = true;
                 var max_tunnels = options.connections_max;
@@ -28,15 +31,15 @@ fn configure_site_protocols(options: silly::ServerOptions&, proxy: bool, secure:
                     io_timeout_ms: tunnel_io_timeout_ms,
                 };
             }
-            options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
-                tls_provider: if secure {
-                    silly_tls::dispatch_http2()
-                } else {
-                    0
-                },
-                limits: h2_limits,
-            };
         }
+        options.protocols = silly::ListenerProtocols.Http1AndHttp2 {
+            tls_provider: if secure {
+                silly_tls::dispatch_http2()
+            } else {
+                0
+            },
+            limits: h2_limits,
+        };
     }
 
 fn server_options_valid_for_listeners(options: silly::ServerOptions, listener_count: i64) -> bool {
