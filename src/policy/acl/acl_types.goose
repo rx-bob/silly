@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.server.proxy_protocol.types;
+
 enum AclError {
     None,
     InvalidCidr,
@@ -39,3 +41,27 @@ struct TrieAddr {
     nodes_max: i64 = TRIE_ADDR_NODES_MAX,
     nodes: TrieAddrNode[>..] = [],
 }
+
+enum AclAddrSource {
+    Direct,
+    Forwarded,
+}
+
+enum ClientIpSource {
+    None,
+    DirectPeer,
+    ProxyProtocol,
+    ForwardedHeader,
+}
+
+struct ResolvedClientIp {
+    valid: bool = false,
+    has_ipv4: bool = false,
+    ipv4: u32 = 0,
+    family: PeerFamily = PeerFamily.Unspecified,
+    source: ClientIpSource = ClientIpSource.None,
+    text: u8[..46] = [],
+}
+
+const ACL_XFF_HEADERS_MAX: i64 = 16;
+const ACL_XFF_HOPS_MAX: i64 = 64;
