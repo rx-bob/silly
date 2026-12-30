@@ -1,3 +1,6 @@
+import .acl.acl_eval;
+import .acl.acl_policy;
+import .acl.acl_predicates;
 import .acl.acl_types;
 import .acl.trie_addr;
 import .acl.trie_addr_build;
@@ -96,6 +99,53 @@ fn proxy_retain_headers<R>(router: silly::Router<R>&, names: const u8[:][:]) {
 
 fn proxy_remove_cookies<R>(router: silly::Router<R>&, names: const u8[:][:]) {
     silly::proxy_remove_cookies(router, names);
+}
+
+fn add_trusted_proxy(policy: silly::AclPolicy&, cidr_text: const u8[:]) {
+    silly::add_trusted_proxy(policy, cidr_text);
+}
+
+fn set_trusted_proxies(policy: silly::AclPolicy&, cidrs: const u8[:][:]) {
+    silly::set_trusted_proxies(policy, cidrs);
+}
+
+fn add_rule(policy: silly::AclPolicy&, rule: silly::AclRuleSpec) {
+    silly::add_rule(policy, rule);
+}
+
+fn allow(policy: silly::AclPolicy&, predicates: const silly::AclPredicateSpec[:]) {
+    silly::allow(policy, predicates);
+}
+
+fn deny(policy: silly::AclPolicy&, predicates: const silly::AclPredicateSpec[:]) {
+    silly::deny(policy, predicates);
+}
+
+fn redirect(
+    policy: silly::AclPolicy&,
+    status: i32,
+    location: const u8[:],
+    predicates: const silly::AclPredicateSpec[:]
+) {
+    silly::redirect(policy, status, location, predicates);
+}
+
+fn respond(
+    policy: silly::AclPolicy&,
+    status: i32,
+    body: const u8[:],
+    headers: const silly::AclHeaderSpec[:],
+    predicates: const silly::AclPredicateSpec[:]
+) {
+    silly::respond(policy, status, body, headers, predicates);
+}
+
+fn use_handler(policy: silly::AclPolicy&, handler_id: i64, predicates: const silly::AclPredicateSpec[:]) {
+    silly::use_handler(policy, handler_id, predicates);
+}
+
+fn view(policy: silly::AclPolicy&) -> silly::CompiledAcl {
+    return silly::acl_policy_view(policy);
 }
 
 fn proxy_retain_cookies<R>(router: silly::Router<R>&, names: const u8[:][:]) {
