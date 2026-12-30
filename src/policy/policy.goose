@@ -1,5 +1,9 @@
 namespace silly;
 
+import .acl.acl_types;
+import .acl.ip_addr;
+import .acl.trie_addr;
+import .acl.trie_addr_build;
 import .cors;
 import .cors_config;
 import .cors_metadata;

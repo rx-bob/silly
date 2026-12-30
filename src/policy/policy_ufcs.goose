@@ -1,3 +1,6 @@
+import .acl.acl_types;
+import .acl.trie_addr;
+import .acl.trie_addr_build;
 import .compression.compression_policy;
 import .compression.compression_types;
 import .cors_types;
@@ -97,6 +100,26 @@ fn proxy_remove_cookies<R>(router: silly::Router<R>&, names: const u8[:][:]) {
 
 fn proxy_retain_cookies<R>(router: silly::Router<R>&, names: const u8[:][:]) {
     silly::proxy_retain_cookies(router, names);
+}
+
+fn add(trie: silly::TrieAddr&, text: const u8[:]) -> silly::AclError {
+    return silly::trie_addr_add(trie, text);
+}
+
+fn add_many(trie: silly::TrieAddr&, texts: const u8[:][:]) -> silly::AclError {
+    return silly::trie_addr_add_many(trie, texts);
+}
+
+fn view(trie: silly::TrieAddr&) -> silly::CompiledTrieAddr {
+    return silly::trie_addr_view(trie);
+}
+
+fn match_u32(trie: silly::CompiledTrieAddr, ip: u32) -> bool {
+    return silly::trie_addr_match_u32(trie, ip);
+}
+
+fn match_ip(trie: silly::CompiledTrieAddr, text: const u8[:]) -> bool {
+    return silly::trie_addr_match_ip(trie, text);
 }
 
 fn add(rules: silly::UpstreamHeaderRules&, name: u8[:], value: u8[:]) {
