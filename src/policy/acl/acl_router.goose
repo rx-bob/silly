@@ -492,7 +492,7 @@ fn dispatch_plan_acl<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A, S> &
                 return true;
             }
             acl_write_packed_response(routed, plan.bytes, rule_off, action);
-            C(routed, HandlerOutcome.Prepared);
+            C(routed.app, HandlerOutcome.Prepared);
             return true;
         }
         return false;

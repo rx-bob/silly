@@ -81,38 +81,43 @@ def h2c_multiplex(port, requests):
         sock.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
         sock.sendall(h2_frame(0x4, 0x0, 0, b""))
         authority = f"127.0.0.1:{port}"
-        sids = []
-        for idx, (method, path, hdrs) in enumerate(requests):
-            sid = 1 + idx * 2
-            sids.append(sid)
-            block = h2_req_block(method, path, authority, hdrs)
-            sock.sendall(h2_frame(0x1, 0x5, sid, block))
+        out = []
+        for batch_start in range(0, len(requests), 2):
+            batch = requests[batch_start : batch_start + 2]
+            sids = []
+            for offset, (method, path, hdrs) in enumerate(batch):
+                sid = 1 + (batch_start + offset) * 2
+                sids.append(sid)
+                block = h2_req_block(method, path, authority, hdrs)
+                sock.sendall(h2_frame(0x1, 0x5, sid, block))
 
-        results = {sid: {"status": None, "body": bytearray()} for sid in sids}
-        done = set()
-        while len(done) < len(sids):
-            fh = read_exact(sock, 9)
-            length = (fh[0] << 16) | (fh[1] << 8) | fh[2]
-            ftype = fh[3]
-            flags = fh[4]
-            sid = struct.unpack("!I", fh[5:9])[0] & 0x7FFFFFFF
-            payload = read_exact(sock, length) if length else b""
-            if ftype == 0x4 and not (flags & 0x1):
-                sock.sendall(h2_frame(0x4, 0x1, 0, b""))
-            elif ftype == 0x1 and sid in results:
-                if payload and payload[0] == 0x88:
-                    results[sid]["status"] = 200
-                elif payload and payload[0] == 0x8D:
-                    results[sid]["status"] = 404
-                else:
-                    results[sid]["status"] = _decode_hpack_status(payload)
-                if flags & 0x1:
-                    done.add(sid)
-            elif ftype == 0x0 and sid in results:
-                results[sid]["body"] += payload
-                if flags & 0x1:
-                    done.add(sid)
-        return [(results[sid]["status"], bytes(results[sid]["body"])) for sid in sids]
+            results = {sid: {"status": None, "body": bytearray()} for sid in sids}
+            done = set()
+            while len(done) < len(sids):
+                fh = read_exact(sock, 9)
+                length = (fh[0] << 16) | (fh[1] << 8) | fh[2]
+                ftype = fh[3]
+                flags = fh[4]
+                sid = struct.unpack("!I", fh[5:9])[0] & 0x7FFFFFFF
+                payload = read_exact(sock, length) if length else b""
+                if ftype == 0x4 and not (flags & 0x1):
+                    sock.sendall(h2_frame(0x4, 0x1, 0, b""))
+                elif ftype == 0x1 and sid in results:
+                    if payload and payload[0] == 0x88:
+                        results[sid]["status"] = 200
+                    elif payload and payload[0] == 0x8D:
+                        results[sid]["status"] = 404
+                    else:
+                        results[sid]["status"] = _decode_hpack_status(payload)
+                    if flags & 0x1:
+                        done.add(sid)
+                elif ftype == 0x0 and sid in results:
+                    results[sid]["body"] += payload
+                    if flags & 0x1:
+                        done.add(sid)
+            for sid in sids:
+                out.append((results[sid]["status"], bytes(results[sid]["body"])))
+        return out
     finally:
         sock.close()
 
@@ -197,7 +202,8 @@ def main():
         port = free_port()
         cfg = td / "silly.yaml"
         cfg.write_text(
-            f"""listen:
+            f"""max-connections: 8
+listen:
   host: 127.0.0.1
   port: {port}
 acl.trusted-proxies:
@@ -213,6 +219,8 @@ hosts:
           name: X-Global-Bypass
           exact: yes
     paths:
+      /__h2_enable:
+        proxy.reverse.url: "http://127.0.0.1:1/"
       /:
         file.dir: {pub}
       /err:
