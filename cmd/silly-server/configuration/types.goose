@@ -209,6 +209,13 @@ struct HostConfig {
     reproxy_enabled: bool = false,
     reproxy_mark: ConfigMark = ConfigMark {
     },
+    acl_start: i64 = 0,
+    acl_count: i64 = 0,
+    acl_trusted_start: i64 = 0,
+    acl_trusted_count: i64 = 0,
+    acl_trusted_declared: bool = false,
+    acl_trusted_mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct PathConfig {
@@ -239,6 +246,13 @@ struct PathConfig {
     reproxy_declared: bool = false,
     reproxy_enabled: bool = false,
     reproxy_mark: ConfigMark = ConfigMark {
+    },
+    acl_start: i64 = 0,
+    acl_count: i64 = 0,
+    acl_trusted_start: i64 = 0,
+    acl_trusted_count: i64 = 0,
+    acl_trusted_declared: bool = false,
+    acl_trusted_mark: ConfigMark = ConfigMark {
     },
 }
 
@@ -430,4 +444,57 @@ root struct Settings {
     fastcgi_document_root: u8[..512] = [],
     fastcgi_send_delegated_uri: bool = false,
     fastcgi_send_delegated_uri_set: bool = false,
+}
+
+const CONFIG_ACL_RULES_MAX: i64 = 1024;
+const CONFIG_ACL_PREDICATES_MAX: i64 = 4096;
+const CONFIG_ACL_HEADERS_MAX: i64 = 2048;
+const CONFIG_ACL_TRUSTED_PROXIES_MAX: i64 = 256;
+const CONFIG_ACL_BYTES_MAX: i64 = 131072;
+
+struct AclHeaderConfig {
+    name_start: i64 = 0,
+    name_bytes: i64 = 0,
+    value_start: i64 = 0,
+    value_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
+}
+
+struct AclPredicateConfig {
+    kind: silly::AclPredicateKind = silly::AclPredicateKind.Path,
+    match_mode: silly::AclStringMatch = silly::AclStringMatch.Exact,
+    addr_source: silly::AclAddrSource = silly::AclAddrSource.Forwarded,
+    negated: bool = false,
+    ignore_case: bool = false,
+    name_start: i64 = 0,
+    name_bytes: i64 = 0,
+    value_start: i64 = 0,
+    value_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
+}
+
+struct AclRuleConfig {
+    action: silly::AclAction = silly::AclAction.Allow,
+    status: i32 = 0,
+    location_start: i64 = 0,
+    location_bytes: i64 = 0,
+    body_start: i64 = 0,
+    body_bytes: i64 = 0,
+    header_start: i64 = 0,
+    header_count: i64 = 0,
+    predicate_start: i64 = 0,
+    predicate_count: i64 = 0,
+    use_action_start: i64 = 0,
+    use_action_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
+}
+
+struct AclTrustedProxyConfig {
+    cidr_start: i64 = 0,
+    cidr_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
 }

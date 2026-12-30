@@ -4,6 +4,8 @@ import sys
 def expected_directives():
     names = [
         "access-log",
+        "acl",
+        "acl.trusted-proxies",
         "acme",
         "compress",
         "compress-minimum-size",

@@ -15,11 +15,21 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES_A: DirectiveEntry[64] = [
+const DIRECTIVES_A: DirectiveEntry[66] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
         shapes: [YamlKind.Scalar, YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "acl",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Mapping, YamlKind.Sequence]
+    },
+    DirectiveEntry {
+        name: "acl.trusted-proxies",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Sequence]
     },
     DirectiveEntry {
         name: "acme",
