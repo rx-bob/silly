@@ -100,8 +100,13 @@ fn prepare_prefix_scopes<R>(router: Router<R>&) {
     }
 }
 
+fn plan_acl_enabled<R>(plan: RoutePlan<R>&) -> bool {
+    return (plan.status_modules & ROUTE_ACL_ENABLED_BIT) != 0;
+}
+
 fn compute_plan_status_modules<R>(router: Router<R>&, compression_enabled: bool,
-    redirects_enabled: bool, error_docs_enabled: bool, reproxy_enabled: bool) -> i64 {
+    redirects_enabled: bool, error_docs_enabled: bool, reproxy_enabled: bool,
+    acl_enabled: bool) -> i64 {
         var bits = router.status_modules;
         if router.allow_connect {
             bits |= ROUTE_ALLOW_CONNECT_BIT;
@@ -117,6 +122,9 @@ fn compute_plan_status_modules<R>(router: Router<R>&, compression_enabled: bool,
         }
         if reproxy_enabled {
             bits |= ROUTE_REPROXY_ENABLED_BIT;
+        }
+        if acl_enabled {
+            bits |= ROUTE_ACL_ENABLED_BIT;
         }
         return bits;
     }
@@ -146,8 +154,16 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
             compression_enabled = true;
         }
     }
+    var acl_enabled = false;
+    for sel in router.rewrite_selections {
+        if sel.acl.count > 0 {
+            acl_enabled = true;
+            break;
+        }
+    }
     let plan_status_modules = compute_plan_status_modules(
-        router, compression_enabled, redirects_enabled, error_docs_enabled, reproxy_enabled);
+        router, compression_enabled, redirects_enabled, error_docs_enabled,
+        reproxy_enabled, acl_enabled);
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
         entries: router.entries,

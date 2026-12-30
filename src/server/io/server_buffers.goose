@@ -174,7 +174,7 @@ fn application_reply_with<D, H, O, Select>(connection: Connection&, buffers: Con
         var output: u8[>..] = [];
         var response = application_reply_response(options.limits, fields, headers, output);
         prepare_application_informational(connection, options, wire_options);
-        var interim = build_application_informational(connection, buffers, wire_options);
+        var interim = build_application_informational(driver, connection, buffers, wire_options);
         var app = default<NoState>();
         var tunnel_accept = default<TunnelAccept>();
         bind_application_reply_telemetry(connection, buffers.hooks, response, tunnel_accept, interim);
@@ -270,7 +270,7 @@ fn invoke_application_handler<D, H>(driver: D&, connection: Connection&, options
         return true;
     }
 
-fn build_application_informational(connection: Connection&, buffers: ConnectionBuffers,
+fn build_application_informational<D>(driver: D&, connection: Connection&, buffers: ConnectionBuffers,
     wire_options: ResponseWireOptions) -> InformationalOffer {
         return InformationalOffer {
             state: connection.informational,
@@ -281,6 +281,7 @@ fn build_application_informational(connection: Connection&, buffers: ConnectionB
             orig_target: wire_options.orig_target,
             orig_host: wire_options.orig_host,
             delegated_host: wire_options.delegated_host,
+            skip_acl: driver_has_active_error_doc(driver),
         };
     }
 

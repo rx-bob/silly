@@ -13,12 +13,20 @@ fn pack_trie_nodes(nodes: const silly::TrieAddrNode[:]) -> u8[>..] {
     var out: u8[>..] = [];
     for i in nodes.len {
         let n = nodes[i];
-        let c0 = n.child0 as u32;
+        let c0: i64 = if n.child0 < 0 {
+            (n.child0 as i64) + 4294967296
+        } else {
+            n.child0
+        };
         out.push((c0 & 0xff) as u8);
         out.push(((c0 >> 8) & 0xff) as u8);
         out.push(((c0 >> 16) & 0xff) as u8);
         out.push(((c0 >> 24) & 0xff) as u8);
-        let c1 = n.child1 as u32;
+        let c1: i64 = if n.child1 < 0 {
+            (n.child1 as i64) + 4294967296
+        } else {
+            n.child1
+        };
         out.push((c1 & 0xff) as u8);
         out.push(((c1 >> 8) & 0xff) as u8);
         out.push(((c1 >> 16) & 0xff) as u8);

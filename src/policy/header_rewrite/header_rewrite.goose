@@ -49,7 +49,8 @@ fn header_rewrite_non_env_count<R>(router: Router<R>&) -> i64 {
     for declaration in router.rewrite_declarations {
         if !is_env_rewrite_op(declaration.command.operation)
             && !is_error_doc_op(declaration.command.operation)
-            && !is_reproxy_op(declaration.command.operation) {
+            && !is_reproxy_op(declaration.command.operation)
+            && !is_acl_op(declaration.command.operation) {
                 count += 1;
         }
     }
@@ -213,6 +214,7 @@ fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRew
             && !is_env_rewrite_op(declaration.command.operation)
             && !is_error_doc_op(declaration.command.operation)
             && !is_reproxy_op(declaration.command.operation)
+            && !is_acl_op(declaration.command.operation)
             && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                 count += 1;
         }
@@ -358,6 +360,7 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
                     && !is_env_rewrite_op(declaration.command.operation)
                     && !is_error_doc_op(declaration.command.operation)
                     && !is_reproxy_op(declaration.command.operation)
+                    && !is_acl_op(declaration.command.operation)
                     && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                         assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
                         router.rewrite_commands.push(declaration.command);
@@ -408,6 +411,17 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
     }
     for leaf in router.access_log_path_scopes.len {
         router.rewrite_selections[leaf].reproxy = prepare_reproxy_leaf(router, leaf);
+    }
+    var acl_compiled_total: i64 = 0;
+    for leaf in router.access_log_path_scopes.len {
+        router.rewrite_selections[leaf].acl = prepare_acl_leaf(router, leaf, acl_compiled_total);
+        if router.issue.error != RouteError.None {
+            return;
+        }
+        router.rewrite_selections[leaf].acl_trusted = prepare_acl_trusted_leaf(router, leaf);
+        if router.issue.error != RouteError.None {
+            return;
+        }
     }
 }
 

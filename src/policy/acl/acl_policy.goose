@@ -41,7 +41,11 @@ fn acl_append_bytes(dst: u8[>..]&, src: const u8[:]) -> AclSpan {
 }
 
 fn acl_append_le_i32(dst: u8[>..]&, val: i32) {
-    let u = val as u32;
+    let u: i64 = if val < 0 {
+        (val as i64) + 4294967296
+    } else {
+        val
+    };
     dst.push((u & 255) as u8);
     dst.push(((u >> 8) & 255) as u8);
     dst.push(((u >> 16) & 255) as u8);

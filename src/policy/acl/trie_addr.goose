@@ -37,11 +37,16 @@ fn trie_addr_match_ip(trie: CompiledTrieAddr, text: const u8[:]) -> bool {
 }
 
 fn read_le_i32(bytes: const u8[:], offset: i64) -> i32 {
-    let b0 = bytes[offset] as u32;
-    let b1 = (bytes[offset + 1] as u32) << 8;
-    let b2 = (bytes[offset + 2] as u32) << 16;
-    let b3 = (bytes[offset + 3] as u32) << 24;
-    return (b0 | b1 | b2 | b3) as i32;
+    let b0 = bytes[offset] as i64;
+    let b1 = (bytes[offset + 1] as i64) << 8;
+    let b2 = (bytes[offset + 2] as i64) << 16;
+    let b3 = (bytes[offset + 3] as i64) << 24;
+    let u = b0 | b1 | b2 | b3;
+    return if u >= 2147483648 {
+        (u - 4294967296) as i32
+    } else {
+        u as i32
+    };
 }
 
 fn trie_addr_match_packed(bytes: const u8[:], offset: i64, node_count: i64, ip: u32) -> bool {
