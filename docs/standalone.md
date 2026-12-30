@@ -17,6 +17,7 @@ export LIBRARY_PATH="$(brew --prefix openssl@3)/lib"
 
 The executable is independent of the native-quality CMake targets. Importing
 the core Silly package does not require OpenSSL or import the standalone main.
+For standalone `acl` and `acl.trusted-proxies` directives, see the [access-control guide](access_control.md).
 
 ## Local installable release
 
