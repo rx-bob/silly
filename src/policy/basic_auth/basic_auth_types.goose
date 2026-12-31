@@ -52,6 +52,7 @@ struct HtpasswdStore {
 
 struct CompiledHtpasswd {
     error: BasicAuthError = BasicAuthError.None,
+    error_line: i64 = 0,
     store: HtpasswdStore = HtpasswdStore {
     },
     user_count: i64 = 0,

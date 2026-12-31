@@ -13,6 +13,8 @@ import .acl.trie_addr_build;
 import .basic_auth.basic_auth_types;
 import .basic_auth.crypto_md5;
 import .basic_auth.crypto_sha1;
+import .basic_auth.ht_path;
+import .basic_auth.htpasswd_parse;
 import .cors;
 import .cors_config;
 import .cors_metadata;

@@ -137,6 +137,8 @@ import src.policy.acl.trie_addr_build;
 import src.policy.basic_auth.basic_auth_types;
 import src.policy.basic_auth.crypto_md5;
 import src.policy.basic_auth.crypto_sha1;
+import src.policy.basic_auth.ht_path;
+import src.policy.basic_auth.htpasswd_parse;
 import src.policy.compression.compression_buffered;
 import src.policy.compression.compression_headers;
 import src.policy.compression.compression_hints;
