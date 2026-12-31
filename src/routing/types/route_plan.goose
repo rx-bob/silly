@@ -121,7 +121,7 @@ fn driver_basic_auth_enabled<R, A>(driver: RouteDriver<R, A> & ) -> bool {
 }
 
 fn driver_basic_auth_enabled<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
-    return driver_basic_auth_enabled(driver.inner);
+    return plan_basic_auth_enabled(driver.plan);
 }
 
 fn driver_basic_auth_enabled<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {

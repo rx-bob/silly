@@ -179,6 +179,22 @@ root struct Config {
     global_acl_trusted_declared: bool = false,
     global_acl_trusted_mark: ConfigMark = ConfigMark {
     },
+    basic_auth_configs: BasicAuthRuleConfig[>..] = [],
+    basic_auth_bytes: u8[>..] = [],
+    global_basic_auth_id: i64 = -1,
+}
+
+const CONFIG_BASIC_AUTH_RULES_MAX: i64 = 1024;
+const CONFIG_BASIC_AUTH_BYTES_MAX: i64 = 4194304;
+
+struct BasicAuthRuleConfig {
+    off: bool = false,
+    realm_start: i64 = 0,
+    realm_bytes: i64 = 0,
+    file_bytes_start: i64 = 0,
+    file_bytes_len: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
 }
 
 struct ConfigResult {
@@ -299,6 +315,13 @@ fn load_config(path: const u8[:], config: Config&) -> ConfigResult {
         return config_error("configuration exceeds the 65536 byte limit");
     }
     return parse_config(path, bytes, config);
+}
+
+struct AclTrustedProxyConfig {
+    cidr_start: i64 = 0,
+    cidr_bytes: i64 = 0,
+    mark: ConfigMark = ConfigMark {
+    },
 }
 
 fn parse_config(path: const u8[:], input: const u8[:], config: Config&) -> ConfigResult {

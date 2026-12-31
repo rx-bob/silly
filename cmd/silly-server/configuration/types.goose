@@ -216,6 +216,7 @@ struct HostConfig {
     acl_trusted_declared: bool = false,
     acl_trusted_mark: ConfigMark = ConfigMark {
     },
+    basic_auth_id: i64 = -1,
 }
 
 struct PathConfig {
@@ -254,6 +255,7 @@ struct PathConfig {
     acl_trusted_declared: bool = false,
     acl_trusted_mark: ConfigMark = ConfigMark {
     },
+    basic_auth_id: i64 = -1,
 }
 
 const CONFIG_ERROR_DOCS_MAX: i64 = 2048;
@@ -488,13 +490,6 @@ struct AclRuleConfig {
     predicate_count: i64 = 0,
     use_node_id: i64 = -1,
     use_action_id: i64 = -1,
-    mark: ConfigMark = ConfigMark {
-    },
-}
-
-struct AclTrustedProxyConfig {
-    cidr_start: i64 = 0,
-    cidr_bytes: i64 = 0,
     mark: ConfigMark = ConfigMark {
     },
 }
