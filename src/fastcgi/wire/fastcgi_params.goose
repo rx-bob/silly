@@ -237,6 +237,8 @@ fn fcgi_emit_http_headers(
         let h = request.headers[i];
         if fcgi_bytes_eq_ci(h.name, "content-type")
             || fcgi_bytes_eq_ci(h.name, "content-length")
+            || fcgi_bytes_eq_ci(h.name, "proxy")
+            || fcgi_name_has_underscore(h.name)
             || (effective_host.len > 0 && fcgi_bytes_eq_ci(h.name, "host")) {
                 continue;
         }
@@ -450,13 +452,11 @@ fn fcgi_emit_script_and_proto_params(
 fn fcgi_build_params(buf: u8[..FCGI_PARAMS_BUF_MAX]&, request: Request, endpoints: ForwardingEndpoints,
     cfg: FcgiParamsConfig, env: RequestEnvView) -> FcgiError {
         buf.clear();
-        var err = fcgi_emit_content_params(buf, request, env);
-        if err != FcgiError.None {
-            return err;
+        if fcgi_emit_content_params(buf, request, env) != FcgiError.None {
+            return FcgiError.ParamsLimit;
         }
-        err = fcgi_emit_param(buf, env, "REQUEST_METHOD", request.method);
-        if err != FcgiError.None {
-            return err;
+        if fcgi_emit_param(buf, env, "REQUEST_METHOD", request.method) != FcgiError.None {
+            return FcgiError.ParamsLimit;
         }
         let effective_host = if cfg.send_delegated_uri {
             cfg.delegated_host
@@ -468,23 +468,25 @@ fn fcgi_build_params(buf: u8[..FCGI_PARAMS_BUF_MAX]&, request: Request, endpoint
         } else {
             cfg.orig_target
         };
-        err = fcgi_emit_param(buf, env, "REQUEST_URI", req_uri);
-        if err != FcgiError.None {
-            return err;
+        if fcgi_emit_param(buf, env, "REQUEST_URI", req_uri) != FcgiError.None {
+            return FcgiError.ParamsLimit;
         }
-        err = fcgi_emit_param(buf, env, "QUERY_STRING", fcgi_query_string(request.target));
-        if err != FcgiError.None {
-            return err;
+        if fcgi_emit_param(buf, env, "QUERY_STRING", fcgi_query_string(request.target)) != FcgiError.None {
+            return FcgiError.ParamsLimit;
         }
-        err = fcgi_emit_script_and_proto_params(buf, request, cfg, env);
-        if err != FcgiError.None {
-            return err;
+        if fcgi_emit_script_and_proto_params(buf, request, cfg, env) != FcgiError.None {
+            return FcgiError.ParamsLimit;
         }
-        err = fcgi_emit_server_and_peer_params(buf, request, endpoints, env, effective_host);
-        if err != FcgiError.None {
-            return err;
+        if fcgi_emit_server_and_peer_params(buf, request, endpoints, env, effective_host) != FcgiError.None {
+            return FcgiError.ParamsLimit;
         }
-        err = fcgi_emit_http_headers(buf, request, env, effective_host);
+        if cfg.remote_user.len > 0 && fcgi_emit_param(buf, env, "REMOTE_USER", cfg.remote_user) != FcgiError.None {
+            return FcgiError.ParamsLimit;
+        }
+        if cfg.auth_type.len > 0 && fcgi_emit_param(buf, env, "AUTH_TYPE", cfg.auth_type) != FcgiError.None {
+            return FcgiError.ParamsLimit;
+        }
+        var err = fcgi_emit_http_headers(buf, request, env, effective_host);
         if err != FcgiError.None {
             return err;
         }
