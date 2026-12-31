@@ -72,17 +72,17 @@ fn md5_transform(ctx: Md5State&, blk: const u8[:]) {
             f = c ^ (b | (~d));
             g = (7 * i) % 16;
         }
-        let sum = ((a as u64) + (f as u64) + (MD5_K[i] as u64) + (m[g] as u64)) & 0xFFFFFFFF;
+        let sum = ((a as u64) + f + MD5_K[i] + m[g]) & 0xFFFFFFFF;
         a = d;
         d = c;
         c = b;
-        b = (((b as u64) + (md5_rotl(sum as u32, MD5_S[i]) as u64)) & 0xFFFFFFFF) as u32;
+        b = (((b as u64) + md5_rotl(sum as u32, MD5_S[i])) & 0xFFFFFFFF) as u32;
     }
 
-    ctx.state[0] = (((ctx.state[0] as u64) + (a as u64)) & 0xFFFFFFFF) as u32;
-    ctx.state[1] = (((ctx.state[1] as u64) + (b as u64)) & 0xFFFFFFFF) as u32;
-    ctx.state[2] = (((ctx.state[2] as u64) + (c as u64)) & 0xFFFFFFFF) as u32;
-    ctx.state[3] = (((ctx.state[3] as u64) + (d as u64)) & 0xFFFFFFFF) as u32;
+    ctx.state[0] = (((ctx.state[0] as u64) + a) & 0xFFFFFFFF) as u32;
+    ctx.state[1] = (((ctx.state[1] as u64) + b) & 0xFFFFFFFF) as u32;
+    ctx.state[2] = (((ctx.state[2] as u64) + c) & 0xFFFFFFFF) as u32;
+    ctx.state[3] = (((ctx.state[3] as u64) + d) & 0xFFFFFFFF) as u32;
 }
 
 fn md5_init(ctx: Md5State&) {
@@ -191,11 +191,11 @@ fn apr1_round(r: i64, password: const u8[:], salt_slice: const u8[:], final_buf:
 }
 
 fn apr1_encode(final_buf: u8[16], out: u8[22]&) {
-    let l0 = ((final_buf[0] as u32) << 16) | ((final_buf[6] as u32) << 8) | (final_buf[12] as u32);
-    let l1 = ((final_buf[1] as u32) << 16) | ((final_buf[7] as u32) << 8) | (final_buf[13] as u32);
-    let l2 = ((final_buf[2] as u32) << 16) | ((final_buf[8] as u32) << 8) | (final_buf[14] as u32);
-    let l3 = ((final_buf[3] as u32) << 16) | ((final_buf[9] as u32) << 8) | (final_buf[15] as u32);
-    let l4 = ((final_buf[4] as u32) << 16) | ((final_buf[10] as u32) << 8) | (final_buf[5] as u32);
+    let l0 = ((final_buf[0] as u32) << 16) | ((final_buf[6] as u32) << 8) | final_buf[12];
+    let l1 = ((final_buf[1] as u32) << 16) | ((final_buf[7] as u32) << 8) | final_buf[13];
+    let l2 = ((final_buf[2] as u32) << 16) | ((final_buf[8] as u32) << 8) | final_buf[14];
+    let l3 = ((final_buf[3] as u32) << 16) | ((final_buf[9] as u32) << 8) | final_buf[15];
+    let l4 = ((final_buf[4] as u32) << 16) | ((final_buf[10] as u32) << 8) | final_buf[5];
     let l5 = final_buf[11] as u32;
 
     apr1_to64(out, 0, l0, 4);

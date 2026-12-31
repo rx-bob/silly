@@ -26,7 +26,7 @@ fn test_exact_cap_and_overflow() {
     t.query_bytes = copy_into(t.query, "k=v\x02");
     let data = silly::AccessLogData {
         error: "bad\x03",
-        telemetry: &t,
+        telemetry: t,
     };
 
     var full: u8[256] = [0; 256];
@@ -59,7 +59,7 @@ fn test_clamped_oversized_counts() {
     t.remote_user_bytes = 999999;
     t.query_bytes = 999999;
     let data = silly::AccessLogData {
-        telemetry: &t,
+        telemetry: t,
     };
 
     var out: u8[4096] = [0; 4096];

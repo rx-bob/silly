@@ -50,7 +50,7 @@ fn sha1_transform(ctx: Sha1State&, blk: const u8[:]) {
             f = b ^ c ^ d;
             k = 0xCA62C1D6;
         }
-        let temp = ((sha1_rotl(a, 5) as u64) + (f as u64) + (e as u64) + (k as u64) + (w[t] as u64)) & 0xFFFFFFFF;
+        let temp = ((sha1_rotl(a, 5) as u64) + f + e + k + w[t]) & 0xFFFFFFFF;
         e = d;
         d = c;
         c = sha1_rotl(b, 30);
@@ -58,11 +58,11 @@ fn sha1_transform(ctx: Sha1State&, blk: const u8[:]) {
         a = temp as u32;
     }
 
-    ctx.state[0] = (((ctx.state[0] as u64) + (a as u64)) & 0xFFFFFFFF) as u32;
-    ctx.state[1] = (((ctx.state[1] as u64) + (b as u64)) & 0xFFFFFFFF) as u32;
-    ctx.state[2] = (((ctx.state[2] as u64) + (c as u64)) & 0xFFFFFFFF) as u32;
-    ctx.state[3] = (((ctx.state[3] as u64) + (d as u64)) & 0xFFFFFFFF) as u32;
-    ctx.state[4] = (((ctx.state[4] as u64) + (e as u64)) & 0xFFFFFFFF) as u32;
+    ctx.state[0] = (((ctx.state[0] as u64) + a) & 0xFFFFFFFF) as u32;
+    ctx.state[1] = (((ctx.state[1] as u64) + b) & 0xFFFFFFFF) as u32;
+    ctx.state[2] = (((ctx.state[2] as u64) + c) & 0xFFFFFFFF) as u32;
+    ctx.state[3] = (((ctx.state[3] as u64) + d) & 0xFFFFFFFF) as u32;
+    ctx.state[4] = (((ctx.state[4] as u64) + e) & 0xFFFFFFFF) as u32;
 }
 
 fn sha1_init(ctx: Sha1State&) {
@@ -142,7 +142,7 @@ fn sha1_final(ctx: Sha1State&, out: u8[20]&) {
 
 fn base64_char_val(c: u8) -> i32 {
     if c >= 'A' && c <= 'Z' {
-        return (c - 'A') as i32;
+        return c - 'A';
     }
     if c >= 'a' && c <= 'z' {
         return ((c - 'a') as i32) + 26;
