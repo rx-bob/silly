@@ -82,6 +82,7 @@ enum AclAction {
     Redirect,
     Respond,
     Use,
+    BasicAuth,
 }
 
 enum AclOutcome {

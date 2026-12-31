@@ -76,6 +76,10 @@ struct InformationalOffer {
     orig_host: const u8[:] = "",
     delegated_host: const u8[:] = "",
     skip_acl: bool = false,
+    skip_auth: bool = false,
+    auth_user: u8[..128] = [],
+    auth_type: u8[..16] = [],
+    access_telemetry_ref: AccessTelemetry? = null,
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {

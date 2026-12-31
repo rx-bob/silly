@@ -109,6 +109,16 @@ fn fcgi_build_params_from_ctx<A>(
     } else {
         ""
     };
+    let remote_user_val = if info != null && info.auth_user.len > 0 {
+        info.auth_user
+    } else {
+        ""
+    };
+    let auth_type_val = if info != null && info.auth_type.len > 0 {
+        info.auth_type
+    } else {
+        ""
+    };
     let params_cfg = FcgiParamsConfig {
         script_name: options.script_name[..],
         path_info: options.path_info[..],
@@ -119,6 +129,8 @@ fn fcgi_build_params_from_ctx<A>(
         orig_target: orig_target,
         orig_host: orig_host,
         delegated_host: delegated_host,
+        remote_user: remote_user_val,
+        auth_type: auth_type_val,
     };
     return fcgi_build_params(params_buf, ctx.request, endpoints, params_cfg, env_view);
 }

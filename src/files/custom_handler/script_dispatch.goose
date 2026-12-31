@@ -51,6 +51,11 @@ fn script_dispatch_call<A, S, D>(
             orig_target: offer.orig_target,
             orig_host: offer.orig_host,
             delegated_host: offer.delegated_host,
+            skip_acl: offer.skip_acl,
+            skip_auth: offer.skip_auth,
+            auth_user: offer.auth_user,
+            auth_type: offer.auth_type,
+            access_telemetry_ref: offer.access_telemetry_ref,
         };
         var local_ctx = ctx;
         local_ctx.informational_output .= local_offer;

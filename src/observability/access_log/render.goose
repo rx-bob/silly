@@ -179,12 +179,12 @@ fn access_core_field_value(field: AccessLogField, data: AccessLogData, buf: u8[:
     let t .= data.telemetry;
     if t != null {
         return match field {
-            U => access_telemetry_slice_field(t.remote_user[..t.remote_user_bytes]),
-            LocalAddr => access_telemetry_slice_field(t.local_addr[..t.local_addr_bytes]),
-            Protocol => access_telemetry_slice_field(t.protocol[..t.protocol_bytes]),
-            UrlPath => access_telemetry_slice_field(t.url_path[..t.url_path_bytes]),
-            ServerName => access_telemetry_slice_field(t.host_name[..t.host_name_bytes]),
-            Query => access_present(t.query[..t.query_bytes]),
+            U => access_telemetry_slice_field(access_clamp_slice(t.remote_user, t.remote_user_bytes)),
+            LocalAddr => access_telemetry_slice_field(access_clamp_slice(t.local_addr, t.local_addr_bytes)),
+            Protocol => access_telemetry_slice_field(access_clamp_slice(t.protocol, t.protocol_bytes)),
+            UrlPath => access_telemetry_slice_field(access_clamp_slice(t.url_path, t.url_path_bytes)),
+            ServerName => access_telemetry_slice_field(access_clamp_slice(t.host_name, t.host_name_bytes)),
+            Query => access_present(access_clamp_slice(t.query, t.query_bytes)),
             Port => access_telemetry_i64_field(t.local_port, buf),
             LocalPort => access_telemetry_i64_field(t.local_port, buf),
             RemotePort => access_telemetry_i64_field(t.remote_port, buf),
@@ -202,6 +202,13 @@ fn access_core_field_value(field: AccessLogField, data: AccessLogData, buf: u8[:
     }
     return FieldValue {
     };
+}
+
+fn access_clamp_slice(buf: const u8[:], n: i64) -> const u8[:] {
+    if n <= 0 {
+        return "";
+    }
+    return buf[..min(n, buf.len)];
 }
 
 fn access_render_telemetry_op(out: AccessRecordWriter&, source: const u8[:], op: AccessLogOperation,

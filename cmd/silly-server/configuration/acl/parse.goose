@@ -4,6 +4,7 @@ import silly from "../../../..";
 
 import config;
 import configuration.acl.predicates;
+import configuration.basic_auth.parse;
 import configuration.members;
 import configuration.types;
 import yaml.nodes;
@@ -256,6 +257,22 @@ fn acl_validate_action_fields(doc: YamlDocument&, node_id: i64, config: Config&,
         }
         if member(doc, use_id, "use") >= 0 || member(doc, use_id, "acl") >= 0 {
             return compile_error(result, doc, use_id, "nested acl or use is forbidden inside acl.use");
+        }
+        let ba_id = member(doc, use_id, "basic-auth");
+        if ba_id >= 0 {
+            if doc.edges[doc.nodes[use_id].first].next >= 0 {
+                return compile_error(result, doc, use_id, "acl.use basic-auth cannot be combined with other actions");
+            }
+            if !is_mapping(doc, ba_id) {
+                return compile_error(result, doc, ba_id, "acl.use basic-auth must be a mapping");
+            }
+            var ba_rule_id: i64 = -1;
+            if !compile_basic_auth_mapping(config, doc, ba_id, result, ba_rule_id) {
+                return false;
+            }
+            rule.action = silly::AclAction.BasicAuth;
+            rule.use_action_id = ba_rule_id;
+            rule.use_node_id = -1;
         }
         return true;
     }

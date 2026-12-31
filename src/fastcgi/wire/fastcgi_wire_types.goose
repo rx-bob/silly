@@ -108,6 +108,8 @@ struct FcgiParamsConfig {
     orig_target: const u8[:] = "",
     orig_host: const u8[:] = "",
     delegated_host: const u8[:] = "",
+    remote_user: const u8[:] = "",
+    auth_type: const u8[:] = "",
 }
 
 fn fcgi_params_config_from_script(
@@ -122,4 +124,13 @@ fn fcgi_params_config_from_script(
         document_root: document_root,
         server_software: server_software,
     };
+}
+
+fn fcgi_name_has_underscore(name: const u8[:]) -> bool {
+    for b in name {
+        if b == '_' {
+            return true;
+        }
+    }
+    return false;
 }

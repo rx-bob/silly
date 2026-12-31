@@ -7,6 +7,7 @@ def expected_directives():
         "acl",
         "acl.trusted-proxies",
         "acme",
+        "basic-auth",
         "compress",
         "compress-minimum-size",
         "crash-handler",

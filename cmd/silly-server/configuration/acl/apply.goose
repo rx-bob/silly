@@ -79,6 +79,19 @@ fn apply_acl_rules(scope: silly::Router<Route>&, config: Config&, start: i64, co
         apply_acl_rule_predicates(config, rule, predicates, cidr_pool);
         if rule.action == silly::AclAction.Use {
             scope.acl_use(predicates[..], rule.use_action_id);
+        } else if rule.action == silly::AclAction.BasicAuth {
+            let ba_rule = config.basic_auth_configs[rule.use_action_id];
+            let realm = config.basic_auth_bytes[ba_rule.realm_start..ba_rule.realm_start + ba_rule.realm_bytes];
+            let file_bytes = config.basic_auth_bytes[
+                ba_rule.file_bytes_start..ba_rule.file_bytes_start + ba_rule.file_bytes_len
+            ];
+            let parsed = silly::parse_htpasswd_bytes(file_bytes);
+            let auth_off = silly::basic_auth_pack(scope.bytes, parsed, realm);
+            scope.acl_rule(silly::AclRuleSpec {
+                action: silly::AclAction.BasicAuth,
+                handler_id: auth_off,
+                predicates: predicates[..],
+            });
         } else {
             var headers: silly::AclHeaderSpec[..] = [..rule.header_count];
             for h_idx in rule.header_count {

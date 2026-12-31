@@ -40,13 +40,58 @@ fn test_basic_auth_and_reset() {
     assert(hooks.access_telemetry[0].connection_id == 7);
     assert(hooks.access_telemetry[0].http1_request_index == 1);
     assert(hooks.access_telemetry[0].request_id == 1);
-    assert(hooks.access_telemetry[0].remote_user_bytes == 5);
-    assert(hooks.access_telemetry[0].remote_user[..5] == "alice");
+    assert(hooks.access_telemetry[0].remote_user_bytes == 0);
 
-    // Reset on next keep-alive request preserves connection_id and clears remote_user
     silly::reset_slot_access_telemetry(hooks, 0);
     assert(hooks.access_telemetry[0].connection_id == 7);
     assert(hooks.access_telemetry[0].http1_request_index == -1);
+    assert(hooks.access_telemetry[0].remote_user_bytes == 0);
+}
+
+fn test_set_authenticated_user() {
+    var hooks = silly::HookState {
+    };
+    var telems: silly::AccessTelemetry[1] = [silly::default_access_telemetry()];
+    hooks.access_telemetry = telems;
+    var info_state = silly::InformationalOutput {
+    };
+    var info_offer = silly::InformationalOffer {
+        state: info_state,
+        bytes: silly::EMPTY_INFORMATIONAL_STORAGE,
+        access_telemetry_ref: hooks.access_telemetry[0],
+    };
+    var req = silly::Request {
+        method: "GET",
+        target: "/",
+        ..
+    };
+    var fields: silly::HeaderField[>..] = [];
+    var buf: u8[>..] = [];
+    var resp = silly::Response {
+        limits: silly::Limits {
+            ..
+        },
+        header_fields: fields,
+        header_bytes: buf,
+        output: buf,
+        ..
+    };
+    var app: i32 = 0;
+    var ctx = silly::Context<i32, i32> {
+        request: req,
+        response: resp,
+        app: app,
+        informational_output: info_offer,
+    };
+    silly::set_authenticated_user(ctx, "alice", "Basic");
+    assert(hooks.access_telemetry[0].remote_user_bytes == 5);
+    assert(hooks.access_telemetry[0].remote_user[..5] == "alice");
+    assert(silly::remote_user(ctx).present);
+    assert(silly::remote_user(ctx).value == "alice");
+    assert(silly::auth_type(ctx).present);
+    assert(silly::auth_type(ctx).value == "Basic");
+
+    silly::reset_slot_access_telemetry(hooks, 0);
     assert(hooks.access_telemetry[0].remote_user_bytes == 0);
 }
 
@@ -118,6 +163,7 @@ fn test_zero_sidecar_on_narrow_formats() {
 fn main() {
     test_zero_sidecar_on_narrow_formats();
     test_basic_auth_and_reset();
+    test_set_authenticated_user();
     test_set_log_env();
     print("telemetry_sidecar_test passed\n");
 }

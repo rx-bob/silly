@@ -282,6 +282,7 @@ fn build_application_informational<D>(driver: D&, connection: Connection&, buffe
             orig_host: wire_options.orig_host,
             delegated_host: wire_options.delegated_host,
             skip_acl: driver_has_active_error_doc(driver),
+            skip_auth: driver_has_active_error_doc(driver),
         };
     }
 
@@ -323,6 +324,7 @@ fn bind_application_reply_telemetry(connection: Connection&, hooks: HookState&,
         response.access_telemetry_mask = connection.access_selection.fields;
         if connection.slot >= 0 && connection.slot < hooks.access_telemetry.len {
             interim.access_env .= hooks.access_telemetry[connection.slot].env;
+            interim.access_telemetry_ref .= hooks.access_telemetry[connection.slot];
         }
     }
 

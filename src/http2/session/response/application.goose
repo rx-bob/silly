@@ -189,6 +189,7 @@ fn h2_bind_response_telemetry(request: H2RequestSlot&, turn: H2Turn&, slot: i64,
         response.access_telemetry_mask = request.access_selection.fields;
         if slot >= 0 && slot < turn.hooks.h2_access_telemetry.len {
             interim.access_env .= turn.hooks.h2_access_telemetry[slot].env;
+            interim.access_telemetry_ref .= turn.hooks.h2_access_telemetry[slot];
         }
     }
 
@@ -239,6 +240,7 @@ fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionS
             orig_host: app.orig_host,
             delegated_host: app.delegated_host,
             skip_acl: driver_has_active_error_doc(driver),
+            skip_auth: driver_has_active_error_doc(driver),
         };
     }
 
