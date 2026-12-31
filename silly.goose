@@ -134,6 +134,7 @@ import src.policy.acl.client_ip;
 import src.policy.acl.ip_addr;
 import src.policy.acl.trie_addr;
 import src.policy.acl.trie_addr_build;
+import src.policy.basic_auth.basic_auth_eval;
 import src.policy.basic_auth.basic_auth_types;
 import src.policy.basic_auth.crypto_md5;
 import src.policy.basic_auth.crypto_sha1;

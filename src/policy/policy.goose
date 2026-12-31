@@ -10,6 +10,7 @@ import .acl.client_ip;
 import .acl.ip_addr;
 import .acl.trie_addr;
 import .acl.trie_addr_build;
+import .basic_auth.basic_auth_eval;
 import .basic_auth.basic_auth_types;
 import .basic_auth.crypto_md5;
 import .basic_auth.crypto_sha1;
