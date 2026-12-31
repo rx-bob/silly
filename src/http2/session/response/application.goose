@@ -240,6 +240,7 @@ fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionS
             orig_host: app.orig_host,
             delegated_host: app.delegated_host,
             skip_acl: driver_has_active_error_doc(driver),
+            skip_auth: driver_has_active_error_doc(driver),
         };
     }
 

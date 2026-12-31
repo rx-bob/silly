@@ -385,6 +385,9 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
     if maybe_dispatch_plan_acl(plan, routed, entry, selected, offer, H, C) {
         return;
     }
+    if maybe_dispatch_plan_basic_auth(plan, routed, entry, selected, offer, H, C) {
+        return;
+    }
     if entry_is_redirect(entry.redirect_flags) && !entry_redirect_internal(entry.redirect_flags) {
         dispatch_external_redirect(plan, entry, selected, routed);
     } else if entry.is_prefix {

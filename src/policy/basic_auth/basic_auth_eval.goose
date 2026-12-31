@@ -224,10 +224,13 @@ fn write_basic_auth_response<A, S>(ctx: Context<A, S> & , decision: BasicAuthDec
         if !format_www_authenticate(realm, hdr) {
             return false;
         }
+        if begin_response(ctx.response, 401) != ResponseError.None {
+            return false;
+        }
         if add_header(ctx.response, "WWW-Authenticate", hdr) != ResponseError.None {
             return false;
         }
-        return respond_empty(ctx, 401) == ResponseError.None;
+        return prepare_response(ctx.response) == ResponseError.None;
     }
     return false;
 }

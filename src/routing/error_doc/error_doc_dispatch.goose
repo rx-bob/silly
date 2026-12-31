@@ -135,6 +135,7 @@ fn dispatch_buffered_error_doc_once<R, A, S, H, C>(plan: RoutePlan<R>&, request:
             bytes: EMPTY_INFORMATIONAL_STORAGE,
             informational_active: false,
             skip_acl: true,
+            skip_auth: true,
         };
         var sub_ctx = Context<A, S> {
             request: sub_req,

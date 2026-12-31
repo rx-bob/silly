@@ -17,6 +17,7 @@ enum HeaderRewrite {
     Reproxy,
     AclRule,
     AclTrustedProxy,
+    BasicAuth,
 }
 
 enum HeaderRewritePolicy {
@@ -63,10 +64,18 @@ struct HeaderRewriteSelection {
     },
     acl_trusted: HeaderRewriteSpan = HeaderRewriteSpan {
     },
+    basic_auth: HeaderRewriteSpan = HeaderRewriteSpan {
+    },
 }
 
 const EMPTY_HEADER_REWRITE_COMMANDS: HeaderRewriteCommand[0] = [];
 const EMPTY_HEADER_REWRITE_SELECTIONS: HeaderRewriteSelection[0] = [];
+
+fn is_header_rewrite_passthrough_op(op: HeaderRewrite) -> bool {
+    return op == HeaderRewrite.EnvSet || op == HeaderRewrite.EnvUnset || op == HeaderRewrite.ErrorDoc
+        || op == HeaderRewrite.Reproxy || op == HeaderRewrite.AclRule || op == HeaderRewrite.AclTrustedProxy
+        || op == HeaderRewrite.BasicAuth;
+}
 
 struct HeaderRewriteProgram {
     commands: const HeaderRewriteCommand[:] = EMPTY_HEADER_REWRITE_COMMANDS,

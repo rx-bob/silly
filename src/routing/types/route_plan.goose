@@ -105,7 +105,7 @@ fn plan_acl_enabled<R>(plan: RoutePlan<R>&) -> bool {
 }
 
 fn plan_basic_auth_enabled<R>(plan: RoutePlan<R>&) -> bool {
-    return false;
+    return (plan.status_modules & ROUTE_BASIC_AUTH_ENABLED_BIT) != 0;
 }
 
 fn driver_basic_auth_enabled(driver: NoState&) -> bool {
@@ -153,6 +153,21 @@ fn compute_plan_status_modules<R>(router: Router<R>&, compression_enabled: bool,
         return bits;
     }
 
+fn plan_has_basic_auth(selections: const HeaderRewriteSelection[:], bytes: const u8[:]) -> bool {
+    for sel in selections {
+        if sel.basic_auth.count > 0 {
+            return true;
+        }
+        for i in sel.acl.count {
+            let rule_off = sel.acl.start + i * ACL_RULE_RECORD_BYTES;
+            if acl_u8_to_action(bytes[rule_off + 4]) == AclAction.BasicAuth {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     if !valid_route_limits(router.limits) {
         route_fail(router, RouteError.InvalidLimits);
@@ -185,9 +200,14 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
             break;
         }
     }
+    let basic_auth_bit = if plan_has_basic_auth(router.rewrite_selections, router.bytes) {
+        ROUTE_BASIC_AUTH_ENABLED_BIT
+    } else {
+        0
+    };
     let plan_status_modules = compute_plan_status_modules(
         router, compression_enabled, redirects_enabled, error_docs_enabled,
-        reproxy_enabled, acl_enabled);
+        reproxy_enabled, acl_enabled) | basic_auth_bit;
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
         entries: router.entries,

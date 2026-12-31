@@ -107,13 +107,6 @@ fn maybe_dispatch_plan_acl<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A
         return false;
     }
 
-fn acl_clear_trusted_proxies<R>(router: Router<R>&) {
-    if !acl_router_ready(router) {
-        return;
-    }
-    acl_push_decl(router, HeaderRewrite.AclTrustedProxy, 0, 0, 1);
-}
-
 fn acl_pack_predicates(bytes: u8[>..]&, predicates: const AclPredicateSpec[:]) -> i64 {
     var pred_starts: i64[>..] = [];
     var pred_lens: i64[>..] = [];
@@ -490,6 +483,13 @@ fn dispatch_plan_acl<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A, S> &
                 }
                 C(routed.app, handler_outcome(routed.response, RouteSelection.Matched));
                 return true;
+            }
+            if action == AclAction.BasicAuth {
+                let auth_off = acl_read_i32_le(plan.bytes, rule_off + 9) as i64;
+                if acl_dispatch_basic_auth(routed, plan.bytes, auth_off, C) {
+                    return true;
+                }
+                continue;
             }
             acl_write_packed_response(routed, plan.bytes, rule_off, action);
             C(routed.app, HandlerOutcome.Prepared);

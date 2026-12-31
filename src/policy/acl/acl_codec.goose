@@ -8,6 +8,13 @@ fn is_acl_op(op: HeaderRewrite) -> bool {
     return op == HeaderRewrite.AclRule || op == HeaderRewrite.AclTrustedProxy;
 }
 
+fn acl_clear_trusted_proxies<R>(router: Router<R>&) {
+    if !acl_router_ready(router) {
+        return;
+    }
+    acl_push_decl(router, HeaderRewrite.AclTrustedProxy, 0, 0, 1);
+}
+
 struct AclIpCache {
     direct: ResolvedClientIp,
     fwd: ResolvedClientIp,
@@ -118,6 +125,7 @@ fn acl_action_to_u8(action: AclAction) -> u8 {
         Redirect => 2,
         Respond => 3,
         Use => 4,
+        BasicAuth => 5,
     };
 }
 
@@ -133,6 +141,9 @@ fn acl_u8_to_action(v: u8) -> AclAction {
     }
     if v == 4 {
         return AclAction.Use;
+    }
+    if v == 5 {
+        return AclAction.BasicAuth;
     }
     return AclAction.Allow;
 }

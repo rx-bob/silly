@@ -47,11 +47,8 @@ fn header_rewrite_protected(name: u8[:]) -> bool {
 fn header_rewrite_non_env_count<R>(router: Router<R>&) -> i64 {
     var count: i64 = 0;
     for declaration in router.rewrite_declarations {
-        if !is_env_rewrite_op(declaration.command.operation)
-            && !is_error_doc_op(declaration.command.operation)
-            && !is_reproxy_op(declaration.command.operation)
-            && !is_acl_op(declaration.command.operation) {
-                count += 1;
+        if !is_header_rewrite_passthrough_op(declaration.command.operation) {
+            count += 1;
         }
     }
     return count;
@@ -214,7 +211,7 @@ fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRew
             && !is_env_rewrite_op(declaration.command.operation)
             && !is_error_doc_op(declaration.command.operation)
             && !is_reproxy_op(declaration.command.operation)
-            && !is_acl_op(declaration.command.operation)
+            && !is_acl_op(declaration.command.operation) && !is_basic_auth_op(declaration.command.operation)
             && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                 count += 1;
         }
@@ -360,7 +357,7 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
                     && !is_env_rewrite_op(declaration.command.operation)
                     && !is_error_doc_op(declaration.command.operation)
                     && !is_reproxy_op(declaration.command.operation)
-                    && !is_acl_op(declaration.command.operation)
+                    && !is_acl_op(declaration.command.operation) && !is_basic_auth_op(declaration.command.operation)
                     && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                         assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
                         router.rewrite_commands.push(declaration.command);
@@ -390,7 +387,7 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
         let early = prepare_header_rewrite_phase(router, leaf, HeaderRewritePhase.Early);
         router.rewrite_selections.push(HeaderRewriteSelection {
             final: final,
-            early: early,
+            early: early
         });
     }
     var env_compiled_total: i64 = 0;
@@ -418,6 +415,7 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
         if router.issue.error != RouteError.None {
             return;
         }
+        prepare_basic_auth_leaf(router, leaf);
         router.rewrite_selections[leaf].acl_trusted = prepare_acl_trusted_leaf(router, leaf);
         if router.issue.error != RouteError.None {
             return;
