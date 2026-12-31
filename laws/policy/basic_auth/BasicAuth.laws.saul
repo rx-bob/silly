@@ -1,0 +1,255 @@
+machine HtpasswdVerify
+  field parsed_ok: Bool
+  field verified: Bool
+  field dummy_apr1_ran: Bool
+  field rejected_o1: Bool
+  field user_count: Nat
+
+  init()
+  action verify_case(case_id: Nat)
+
+  invariant :verified_implies_parsed do |s: HtpasswdVerify|
+    not s.verified or s.parsed_ok
+  end
+
+  invariant :dummy_and_o1_mutually_exclusive_with_verified do |s: HtpasswdVerify|
+    not s.verified or (not s.dummy_apr1_ran and not s.rejected_o1)
+  end
+
+  invariant :user_count_bounded do |s: HtpasswdVerify|
+    s.user_count <= 4096
+  end
+
+  law :valid_apr1_succeeds do |s: HtpasswdVerify|
+    case s.verify_case(0)
+    when StepResult.accepted(n) then n.parsed_ok and n.verified and not n.dummy_apr1_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_apr1_fails do |s: HtpasswdVerify|
+    case s.verify_case(1)
+    when StepResult.accepted(n) then n.parsed_ok and not n.verified and not n.dummy_apr1_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :valid_sha1_succeeds do |s: HtpasswdVerify|
+    case s.verify_case(2)
+    when StepResult.accepted(n) then n.parsed_ok and n.verified and not n.dummy_apr1_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_sha1_fails do |s: HtpasswdVerify|
+    case s.verify_case(3)
+    when StepResult.accepted(n) then n.parsed_ok and not n.verified and not n.dummy_apr1_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :colon_in_password_succeeds do |s: HtpasswdVerify|
+    case s.verify_case(4)
+    when StepResult.accepted(n) then n.parsed_ok and n.verified
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :comments_and_blank_lines_parsed do |s: HtpasswdVerify|
+    case s.verify_case(5)
+    when StepResult.accepted(n) then n.parsed_ok and n.verified and n.user_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unsupported_hash_rejected do |s: HtpasswdVerify|
+    case s.verify_case(6)
+    when StepResult.accepted(n) then not n.parsed_ok and not n.verified
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unknown_user_runs_dummy_apr1 do |s: HtpasswdVerify|
+    case s.verify_case(7)
+    when StepResult.accepted(n) then n.parsed_ok and not n.verified and n.dummy_apr1_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :oversized_auth_rejected_o1 do |s: HtpasswdVerify|
+    case s.verify_case(8)
+    when StepResult.accepted(n) then n.parsed_ok and not n.verified and n.rejected_o1
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine HtPathGuard
+  field is_ht: Bool
+  field status: Nat
+  field creds_valid: Bool
+
+  init()
+  action guard_case(case_id: Nat)
+
+  invariant :ht_always_404 do |s: HtPathGuard|
+    not s.is_ht or s.status == 404
+  end
+
+  invariant :non_ht_never_404 do |s: HtPathGuard|
+    s.is_ht or s.status == 200
+  end
+
+  invariant :status_valid_code do |s: HtPathGuard|
+    s.status == 0 or s.status == 200 or s.status == 404
+  end
+
+  law :direct_htaccess_404 do |s: HtPathGuard|
+    case s.guard_case(0)
+    when StepResult.accepted(n) then n.is_ht and n.status == 404
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :direct_htpasswd_404 do |s: HtPathGuard|
+    case s.guard_case(1)
+    when StepResult.accepted(n) then n.is_ht and n.status == 404
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :nested_htaccess_404 do |s: HtPathGuard|
+    case s.guard_case(2)
+    when StepResult.accepted(n) then n.is_ht and n.status == 404
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :uppercase_htaccess_404 do |s: HtPathGuard|
+    case s.guard_case(3)
+    when StepResult.accepted(n) then n.is_ht and n.status == 404
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :dot_segment_htaccess_404 do |s: HtPathGuard|
+    case s.guard_case(4)
+    when StepResult.accepted(n) then n.is_ht and n.status == 404
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :percent_encoded_htpasswd_404 do |s: HtPathGuard|
+    case s.guard_case(5)
+    when StepResult.accepted(n) then n.is_ht and n.status == 404
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ht_path_with_valid_creds_still_404 do |s: HtPathGuard|
+    case s.guard_case(6)
+    when StepResult.accepted(n) then n.is_ht and n.creds_valid and n.status == 404
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :normal_path_allowed do |s: HtPathGuard|
+    case s.guard_case(7)
+    when StepResult.accepted(n) then not n.is_ht and n.status == 200
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :well_known_path_allowed do |s: HtPathGuard|
+    case s.guard_case(8)
+    when StepResult.accepted(n) then not n.is_ht and n.status == 200
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine BasicAuthPolicy
+  field status: Nat
+  field challenge_sent: Bool
+  field remote_user_set: Bool
+  field auth_checked: Bool
+  field downstream_ran: Bool
+
+  init()
+  action policy_case(case_id: Nat)
+
+  invariant :challenge_only_on_401 do |s: BasicAuthPolicy|
+    not s.challenge_sent or s.status == 401
+  end
+
+  invariant :remote_user_only_when_allowed do |s: BasicAuthPolicy|
+    not s.remote_user_set or (s.status == 200 and s.downstream_ran)
+  end
+
+  invariant :non_200_never_runs_downstream do |s: BasicAuthPolicy|
+    s.status == 200 or not s.downstream_ran
+  end
+
+  law :missing_auth_401_no_user do |s: BasicAuthPolicy|
+    case s.policy_case(0)
+    when StepResult.accepted(n) then n.status == 401 and n.challenge_sent and not n.remote_user_set and n.auth_checked and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :wrong_scheme_401_no_user do |s: BasicAuthPolicy|
+    case s.policy_case(1)
+    when StepResult.accepted(n) then n.status == 401 and n.challenge_sent and not n.remote_user_set and n.auth_checked and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :malformed_auth_401_no_user do |s: BasicAuthPolicy|
+    case s.policy_case(2)
+    when StepResult.accepted(n) then n.status == 401 and n.challenge_sent and not n.remote_user_set and n.auth_checked and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :valid_creds_200_with_remote_user do |s: BasicAuthPolicy|
+    case s.policy_case(3)
+    when StepResult.accepted(n) then n.status == 200 and not n.challenge_sent and n.remote_user_set and n.auth_checked and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :child_basic_auth_off_bypasses do |s: BasicAuthPolicy|
+    case s.policy_case(4)
+    when StepResult.accepted(n) then n.status == 200 and not n.challenge_sent and not n.remote_user_set and not n.auth_checked and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :acl_deny_before_auth do |s: BasicAuthPolicy|
+    case s.policy_case(5)
+    when StepResult.accepted(n) then n.status == 403 and not n.challenge_sent and not n.remote_user_set and not n.auth_checked and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :acl_allow_bypasses_use_basic_auth do |s: BasicAuthPolicy|
+    case s.policy_case(6)
+    when StepResult.accepted(n) then n.status == 200 and not n.challenge_sent and not n.remote_user_set and not n.auth_checked and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :error_doc_skips_basic_auth do |s: BasicAuthPolicy|
+    case s.policy_case(7)
+    when StepResult.accepted(n) then n.status == 200 and not n.challenge_sent and not n.remote_user_set and not n.auth_checked and n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ht_path_404_even_with_valid_creds do |s: BasicAuthPolicy|
+    case s.policy_case(8)
+    when StepResult.accepted(n) then n.status == 404 and not n.challenge_sent and not n.remote_user_set and not n.downstream_ran
+    when StepResult.rejected(_) then false
+    end
+  end
+end
