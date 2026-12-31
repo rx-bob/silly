@@ -214,9 +214,6 @@ fn capture_http1_request_telemetry(hooks: HookState&, connection: Connection&,
         t.capture_mask = mask;
         t.http1_request_index = connection.request_generation as i64;
         t.request_id = connection.request_generation as i64;
-        if (mask & ACCESS_FIELD_U) != 0 {
-            t.remote_user_bytes = decode_basic_auth_user(headers, t.remote_user);
-        }
         if (mask & (ACCESS_CAP_LOCAL_ADDR | ACCESS_CAP_PORTS)) != 0 {
             let local_addr = if connection.dst_addr.origin != PeerOrigin.None {
                 connection.dst_addr

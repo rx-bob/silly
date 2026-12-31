@@ -189,6 +189,7 @@ fn h2_bind_response_telemetry(request: H2RequestSlot&, turn: H2Turn&, slot: i64,
         response.access_telemetry_mask = request.access_selection.fields;
         if slot >= 0 && slot < turn.hooks.h2_access_telemetry.len {
             interim.access_env .= turn.hooks.h2_access_telemetry[slot].env;
+            interim.access_telemetry_ref .= turn.hooks.h2_access_telemetry[slot];
         }
     }
 

@@ -28,12 +28,25 @@ fn h2_reset_access_telemetry(hooks: HookState&, slot: i64) {
     reset_access_telemetry(hooks.h2_access_telemetry[slot]);
 }
 
+fn h2_capture_should_skip(hooks: HookState&, slot: i64, fields_mask: i64) -> bool {
+    if slot < 0 || slot >= hooks.h2_access_telemetry.len {
+        return true;
+    }
+    if (fields_mask & ACCESS_CAP_ANY_TELEMETRY) == 0 {
+        if (fields_mask & ACCESS_FIELD_U) != 0 {
+            reset_access_telemetry(hooks.h2_access_telemetry[slot]);
+        }
+        return true;
+    }
+    return false;
+}
+
 fn h2_capture_request_start(hooks: HookState&, key: H2StreamKey, request: const H2RequestSlot&,
     connection: const Connection&, fields_mask: i64) {
         let slot = key.slot;
         let connection_slot = key.connection_slot;
         let stream_id = key.stream_id;
-        if slot < 0 || slot >= hooks.h2_access_telemetry.len || (fields_mask & ACCESS_CAP_ANY_TELEMETRY) == 0 {
+        if h2_capture_should_skip(hooks, slot, fields_mask) {
             return;
         }
         let t .= hooks.h2_access_telemetry[slot];

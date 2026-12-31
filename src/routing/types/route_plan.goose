@@ -104,6 +104,30 @@ fn plan_acl_enabled<R>(plan: RoutePlan<R>&) -> bool {
     return (plan.status_modules & ROUTE_ACL_ENABLED_BIT) != 0;
 }
 
+fn plan_basic_auth_enabled<R>(plan: RoutePlan<R>&) -> bool {
+    return false;
+}
+
+fn driver_basic_auth_enabled(driver: NoState&) -> bool {
+    return false;
+}
+
+fn driver_basic_auth_enabled<R>(driver: RoutePlan<R>&) -> bool {
+    return plan_basic_auth_enabled(driver);
+}
+
+fn driver_basic_auth_enabled<R, A>(driver: RouteDriver<R, A> & ) -> bool {
+    return plan_basic_auth_enabled(driver.plan);
+}
+
+fn driver_basic_auth_enabled<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
+    return driver_basic_auth_enabled(driver.inner);
+}
+
+fn driver_basic_auth_enabled<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
+    return driver_basic_auth_enabled(driver.lifecycle);
+}
+
 fn compute_plan_status_modules<R>(router: Router<R>&, compression_enabled: bool,
     redirects_enabled: bool, error_docs_enabled: bool, reproxy_enabled: bool,
     acl_enabled: bool) -> i64 {

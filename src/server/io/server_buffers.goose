@@ -323,6 +323,7 @@ fn bind_application_reply_telemetry(connection: Connection&, hooks: HookState&,
         response.access_telemetry_mask = connection.access_selection.fields;
         if connection.slot >= 0 && connection.slot < hooks.access_telemetry.len {
             interim.access_env .= hooks.access_telemetry[connection.slot].env;
+            interim.access_telemetry_ref .= hooks.access_telemetry[connection.slot];
         }
     }
 

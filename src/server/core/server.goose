@@ -191,10 +191,15 @@ fn init_owned_tunnels(tunnels: TunnelStorage&, tunnel_slots: TunnelSlot[:], tunn
         };
     }
 
+fn owner_has_telemetry<D>(access: AccessLogPlan, driver: D&) -> bool {
+    return access.declarations.len > 0 && ((access.fields & ACCESS_CAP_ANY_TELEMETRY) != 0
+        || ((access.fields & ACCESS_FIELD_U) != 0 && driver_basic_auth_enabled(driver)));
+}
+
 fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_transport::Descriptor[:],
     wake: silly_transport::Descriptor, driver: D&, hooks: HookState&, http2: H2OwnerStorage) -> ServerResult {
         let access = driver_access_plan(driver);
-        let has_telem = access.declarations.len > 0 && (access.fields & ACCESS_CAP_ANY_TELEMETRY) != 0;
+        let has_telem = owner_has_telemetry(access, driver);
         var access_telemetry: AccessTelemetry[..] = [..owner_telemetry_count(has_telem, options.connections_max)];
         access_telemetry.resize(access_telemetry.cap, default_access_telemetry());
         var h2_access_telemetry: AccessTelemetry[..] = [..owner_telemetry_count(has_telem, http2.requests.len)];

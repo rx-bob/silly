@@ -232,9 +232,67 @@ fn write_basic_auth_response<A, S>(ctx: Context<A, S> & , decision: BasicAuthDec
     return false;
 }
 
+fn copy_bounded_bytes(dst: u8[:], src: const u8[:]) -> i64 {
+    let n = min(dst.len, src.len);
+    for i in n {
+        dst[i] = src[i];
+    }
+    return n;
+}
+
+fn set_authenticated_user<A, S>(ctx: Context<A, S> & , user: const u8[:], scheme: const u8[:]) {
+    let offer .= ctx.informational_output;
+    if offer {
+        let ulen = min(user.len, 128);
+        offer.auth_user.resize(ulen, 0);
+        copy_bounded_bytes(offer.auth_user, user[..ulen]);
+        let slen = min(scheme.len, 16);
+        offer.auth_type.resize(slen, 0);
+        copy_bounded_bytes(offer.auth_type, scheme[..slen]);
+        let telem .= offer.access_telemetry_ref;
+        if telem {
+            telem.remote_user_bytes = copy_bounded_bytes(telem.remote_user, user);
+        }
+    }
+    if (ctx.response.access_telemetry_mask & ACCESS_CAP_ENV_VARS) != 0 {
+        set_log_env(ctx, "REMOTE_USER", user);
+        set_log_env(ctx, "AUTH_TYPE", scheme);
+    }
+}
+
+fn remote_user<A, S>(ctx: Context<A, S> & ) -> FieldValue {
+    let offer .= ctx.informational_output;
+    if offer && offer.auth_user.len > 0 {
+        return FieldValue {
+            present: true,
+            value: offer.auth_user,
+        };
+    }
+    return FieldValue {
+        present: false,
+        value: "",
+    };
+}
+
+fn auth_type<A, S>(ctx: Context<A, S> & ) -> FieldValue {
+    let offer .= ctx.informational_output;
+    if offer && offer.auth_type.len > 0 {
+        return FieldValue {
+            present: true,
+            value: offer.auth_type,
+        };
+    }
+    return FieldValue {
+        present: false,
+        value: "",
+    };
+}
+
 fn apply_basic_auth<A, S>(ctx: Context<A, S> & , auth: CompiledHtpasswd, realm: const u8[:]) -> BasicAuthOutcome {
     let decision = evaluate_basic_auth(ctx.request, auth);
-    if decision.outcome != BasicAuthOutcome.Allow {
+    if decision.outcome == BasicAuthOutcome.Allow {
+        set_authenticated_user(ctx, decision.username, "Basic");
+    } else {
         write_basic_auth_response(ctx, decision, realm);
     }
     return decision.outcome;
