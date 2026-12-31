@@ -70,14 +70,24 @@ fn decode_basic_token(
     decoded: u8[768]&,
     decoded_len: i64&
 ) -> bool {
-    if val.len < 7 || val.len > 6 + BASIC_AUTH_CRED_B64_MAX {
+    if val.len < 7 || val.len > 6 + BASIC_AUTH_CRED_B64_MAX + 64 {
         return false;
     }
-    if !ascii_eq_ignore_case(val[0..5], "basic") || val[5] != ' ' {
+    var ows: i64 = 0;
+    while ows < val.len && (val[ows] == ' ' || val[ows] == '\t') {
+        ows += 1;
+    }
+    if val.len - ows < 7 {
         return false;
     }
-    var start: i64 = 6;
-    while start < val.len && val[start] == ' ' {
+    if !ascii_eq_ignore_case(val[ows..(ows + 5)], "basic") {
+        return false;
+    }
+    if val[ows + 5] != ' ' && val[ows + 5] != '\t' {
+        return false;
+    }
+    var start: i64 = ows + 6;
+    while start < val.len && (val[start] == ' ' || val[start] == '\t') {
         start += 1;
     }
     var end = val.len;

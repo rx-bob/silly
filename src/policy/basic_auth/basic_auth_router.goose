@@ -146,10 +146,6 @@ fn maybe_dispatch_plan_basic_auth<R, A, S, H, C>(
     if offer && (offer.skip_auth || offer.skip_acl) {
         return false;
     }
-    let pending .= routed.stream_start;
-    if pending && pending.prefix_resume {
-        return false;
-    }
     let leaf = header_rewrite_leaf(plan, entry.scope, selected.route_id, routed.request.target);
     if leaf >= 0 && leaf < plan.rewrite_selections.len {
         let sel = plan.rewrite_selections[leaf];

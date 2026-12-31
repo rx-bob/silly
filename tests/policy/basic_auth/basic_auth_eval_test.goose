@@ -222,6 +222,13 @@ fn test_dummy_apr1_and_middleware() {
     };
     let terminated2 = silly::apply_basic_auth_middleware(ctx2, auth, "My Realm");
     assert(!terminated2);
+
+    var hdrs_ows: silly::HeaderView[..64] = [];
+    hdrs_ows.push(make_header("Authorization", " Basic Ym9iOnBhc3N3b3Jk"));
+    let req_ows = make_request("/secret", hdrs_ows);
+    let dec_ows = silly::evaluate_basic_auth(req_ows, auth);
+    assert(dec_ows.outcome == silly::BasicAuthOutcome.Allow);
+    assert(dec_ows.status == 200);
 }
 
 fn::main() {

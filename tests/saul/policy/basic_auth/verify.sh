@@ -61,14 +61,8 @@ done
 cp "$work/subject.goose.orig" "$subj"
 cd "$root"
 
-if [ -f "$root/tests/saul/policy/basic_auth/layout.py" ]; then
-    python3 "$root/tests/saul/policy/basic_auth/layout.py"
-fi
-if [ -f "$root/tests/saul/policy/basic_auth/wire.py" ]; then
-    python3 "$root/tests/saul/policy/basic_auth/wire.py"
-fi
-if [ -f "$root/tests/saul/policy/basic_auth/cost.py" ]; then
-    python3 "$root/tests/saul/policy/basic_auth/cost.py"
-fi
+python3 "$root/tests/saul/policy/basic_auth/layout.py"
+python3 "$root/tests/saul/policy/basic_auth/wire.py"
+python3 "$root/tests/saul/policy/basic_auth/cost.py"
 
 echo "basic_auth saul verification passed"
