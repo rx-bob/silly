@@ -62,4 +62,8 @@ done
 cp "$work/subject.goose.orig" "$subj"
 cd "$root"
 
+python3 "$root/tests/saul/policy/dos_detector/layout.py"
+python3 "$root/tests/saul/policy/dos_detector/wire.py"
+python3 "$root/tests/saul/policy/dos_detector/cost.py"
+
 echo "dos_detector saul verification passed"

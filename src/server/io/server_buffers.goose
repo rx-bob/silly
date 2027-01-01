@@ -284,7 +284,7 @@ fn build_application_informational<D>(driver: D&, connection: Connection&, buffe
             skip_acl: driver_has_active_error_doc(driver),
             skip_auth: driver_has_active_error_doc(driver),
         };
-        bind_dos_offer(offer, buffers.hooks, connection.turn_ms, driver_has_active_error_doc(driver));
+        bind_dos_offer(offer, buffers.hooks, connection.turn_ms, false);
         return offer;
     }
 

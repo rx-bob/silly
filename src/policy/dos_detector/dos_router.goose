@@ -234,17 +234,11 @@ fn driver_dos_detector_storage<R, A>(driver: RouteDriver<R, A> & ) -> DosStorage
 }
 
 fn driver_dos_detector_storage<R, A>(driver: LifecycleDriver<R, A> & ) -> DosStorageDemand {
-    return DosStorageDemand {
-        slots: 0,
-        bytes: 0,
-    };
+    return plan_dos_detector_storage(driver.plan);
 }
 
 fn driver_dos_detector_storage<R, A, S>(driver: StreamDriver<R, A, S> & ) -> DosStorageDemand {
-    return DosStorageDemand {
-        slots: 0,
-        bytes: 0,
-    };
+    return plan_dos_detector_storage(driver.lifecycle.plan);
 }
 
 fn init_dos_table_entry(
@@ -332,6 +326,7 @@ fn init_dos_worker_tables<R, A>(
     dos_slots: DosSlot[:],
     seed: u64
 ) {
+    init_dos_worker_tables_for_plan(driver.plan, dos_tables, dos_slots, seed);
 }
 
 fn init_dos_worker_tables<R, A, S>(
@@ -340,6 +335,7 @@ fn init_dos_worker_tables<R, A, S>(
     dos_slots: DosSlot[:],
     seed: u64
 ) {
+    init_dos_worker_tables_for_plan(driver.lifecycle.plan, dos_tables, dos_slots, seed);
 }
 
 fn dos_worker_state_for_plan<R>(
@@ -383,7 +379,8 @@ fn bind_dos_offer(offer: InformationalOffer&, hooks: HookState&, now_ms: i64, ac
 fn dos_eval_packed_record<A, S>(
     routed: Context<A, S> & ,
     bytes: const u8[:],
-    record_off: i64
+    record_off: i64,
+    trusted: HeaderRewriteSpan
 ) -> DosDecision {
     let offer .= routed.informational_output;
     if offer == null {
@@ -412,12 +409,22 @@ fn dos_eval_packed_record<A, S>(
         headers: [],
         body: [],
     };
-    let key = dos_resolve_client_key(
-        routed.request,
-        client_addr(routed),
-        cfg.forwarded,
-        default<CompiledTrieAddr>()
-    );
+    let peer = acl_resolve_peer(routed);
+    let key = if cfg.forwarded && trusted.count > 0 {
+        dos_canonical_key_from_resolved(
+            resolve_client_ip_packed(
+            routed.request,
+            peer,
+            AclAddrSource.Forwarded,
+            bytes,
+            trusted.start,
+            trusted.count
+            ),
+            peer
+        )
+    } else {
+        dos_canonical_key_from_peer(peer)
+    };
     let now_ms = dos_resolve_now_ms(routed);
     return dos_counting_evaluate_raw(
         offer.dos_tables[tid],
@@ -445,11 +452,16 @@ fn maybe_dispatch_plan_dos_detector<R, A, S, C>(
     if pending != null && pending.prefix_resume {
         return false;
     }
-    let sel = plan.rewrite_selections[selected.scope].dos_detector;
+    let leaf = header_rewrite_leaf(plan, entry.scope, selected.route_id, routed.request.target);
+    if leaf < 0 || leaf >= plan.rewrite_selections.len {
+        return false;
+    }
+    let scope_sel = plan.rewrite_selections[leaf];
+    let sel = scope_sel.dos_detector;
     if sel.count <= 0 || sel.start < 0 {
         return false;
     }
-    let decision = dos_eval_packed_record(routed, plan.bytes, sel.start);
+    let decision = dos_eval_packed_record(routed, plan.bytes, sel.start, scope_sel.acl_trusted);
     if decision.outcome == DosOutcome.Allow {
         return false;
     }
@@ -475,7 +487,8 @@ fn acl_dispatch_dos_detector<A, S, C>(
     if record_off < 0 {
         return false;
     }
-    let decision = dos_eval_packed_record(routed, bytes, record_off);
+    let decision = dos_eval_packed_record(routed, bytes, record_off, HeaderRewriteSpan {
+    });
     if decision.outcome == DosOutcome.Allow {
         return false;
     }
