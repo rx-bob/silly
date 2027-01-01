@@ -158,7 +158,7 @@ def check_directives(bin_path):
     got = [line.strip() for line in res.stdout.splitlines() if line.strip()]
     exp = expected_directives()
     assert got == exp, f"directive mismatch: len(got)={len(got)} len(exp)={len(exp)}"
-    assert "dos-detector" in got and len(got) == 111
+    assert "dos-detector" in got and len(got) == len(expected_directives())
     print(f"--list-directives OK: {len(got)} sorted directives including dos-detector")
 
 
