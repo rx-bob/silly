@@ -49,7 +49,9 @@ end
 
 implement ResolverSlotLifecycle
   def init() : StepResult(ResolverSlotLifecycle)
-    StepResult.accepted(ResolverSlotLifecycle.new(workers_spawned: 0, active_slots: 0, stale_dropped: false, safe: true))
+    StepResult.accepted(
+      ResolverSlotLifecycle.new(workers_spawned: 0, active_slots: 0, stale_dropped: false, safe: true)
+    )
   end
 
   on slot_case(case_id: Nat) do
