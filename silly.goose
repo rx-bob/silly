@@ -155,6 +155,7 @@ import src.policy.cors_config;
 import src.policy.cors_metadata;
 import src.policy.cors_types;
 import src.policy.dos_detector.dos_key;
+import src.policy.dos_detector.dos_table;
 import src.policy.dos_detector.dos_types;
 import src.policy.expiry.expiry_headers;
 import src.policy.expiry.expiry_policy;
