@@ -133,6 +133,19 @@ fn acl_dispatch_basic_auth<A, S, C>(
     return true;
 }
 
+fn acl_dispatch_builtin_policy<A, S, C>(
+    routed: Context<A, S> & ,
+    bytes: const u8[:],
+    rule_off: i64,
+    action: AclAction
+) -> bool {
+    if action == AclAction.BasicAuth {
+        let auth_off = acl_read_i32_le(bytes, rule_off + 9) as i64;
+        return acl_dispatch_basic_auth<A, S, C>(routed, bytes, auth_off);
+    }
+    return false;
+}
+
 fn maybe_dispatch_plan_basic_auth<R, A, S, H, C>(
     plan: RoutePlan<R>&,
     routed: Context<A, S> & ,

@@ -126,6 +126,7 @@ fn acl_action_to_u8(action: AclAction) -> u8 {
         Respond => 3,
         Use => 4,
         BasicAuth => 5,
+        DosDetector => 6,
     };
 }
 
@@ -144,6 +145,9 @@ fn acl_u8_to_action(v: u8) -> AclAction {
     }
     if v == 5 {
         return AclAction.BasicAuth;
+    }
+    if v == 6 {
+        return AclAction.DosDetector;
     }
     return AclAction.Allow;
 }

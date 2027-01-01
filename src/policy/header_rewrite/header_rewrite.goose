@@ -3,6 +3,7 @@ namespace silly;
 import .header_rewrite_types;
 import src.handlers.state;
 import src.http.core.http_headers;
+import src.policy.dos_detector.dos_router;
 import src.policy.request_env.request_env_policy;
 import src.policy.request_env.request_env_types;
 import src.policy.response_policy;
@@ -208,10 +209,7 @@ fn header_rewrite_local_count<R>(router: Router<R>&, leaf: i64, phase: HeaderRew
     for declaration in router.rewrite_declarations {
         if declaration.scope == leaf
             && declaration.command.operation != HeaderRewrite.Expires
-            && !is_env_rewrite_op(declaration.command.operation)
-            && !is_error_doc_op(declaration.command.operation)
-            && !is_reproxy_op(declaration.command.operation)
-            && !is_acl_op(declaration.command.operation) && !is_basic_auth_op(declaration.command.operation)
+            && !is_header_rewrite_passthrough_op(declaration.command.operation)
             && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                 count += 1;
         }
@@ -354,10 +352,7 @@ fn prepare_header_rewrite_phase<R>(router: Router<R>&, leaf: i64,
             for declaration in router.rewrite_declarations {
                 if declaration.scope == lineage[index]
                     && declaration.command.operation != HeaderRewrite.Expires
-                    && !is_env_rewrite_op(declaration.command.operation)
-                    && !is_error_doc_op(declaration.command.operation)
-                    && !is_reproxy_op(declaration.command.operation)
-                    && !is_acl_op(declaration.command.operation) && !is_basic_auth_op(declaration.command.operation)
+                    && !is_header_rewrite_passthrough_op(declaration.command.operation)
                     && (declaration.phase == phase || declaration.phase == HeaderRewritePhase.All) {
                         assert(router.rewrite_commands.len < router.limits.header_rewrite_commands_max);
                         router.rewrite_commands.push(declaration.command);
@@ -421,6 +416,7 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
             return;
         }
     }
+    prepare_dos_detector_selections(router);
 }
 
 fn header_rewrite_leaf<R>(plan: RoutePlan<R>, scope: i64, route_id: i64, path: u8[:]) -> i64 {
