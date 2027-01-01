@@ -67,6 +67,7 @@ def expected_directives():
         "max-delegations",
         "max-quic-connections",
         "max-reprocesses",
+        "num-name-resolution-threads",
         "num-ocsp-updaters",
         "num-quic-threads",
         "paths",

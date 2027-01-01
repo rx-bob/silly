@@ -190,6 +190,9 @@ root struct Config {
     global_dos_detector_id: i64 = -1,
     throttle_response_configs: ThrottleResponseRuleConfig[>..] = [],
     global_throttle_response_id: i64 = -1,
+    name_resolution_threads: i64 = silly::RESOLVER_THREADS_DEFAULT,
+    name_resolution_threads_mark: ConfigMark = ConfigMark {
+    },
 }
 
 const CONFIG_BASIC_AUTH_RULES_MAX: i64 = 1024;
