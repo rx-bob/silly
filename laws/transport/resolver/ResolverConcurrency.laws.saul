@@ -1,0 +1,239 @@
+machine ResolverHostValidation
+  field ok: Bool
+  field is_numeric: Bool
+  field family: Nat
+  field endpoint_count: Nat
+
+  init()
+  action host_case(case_id: Nat)
+
+  invariant :rejected_has_zero_family do |s: ResolverHostValidation|
+    s.ok or s.family == 0
+  end
+
+  invariant :numeric_implies_ok_and_valid_family do |s: ResolverHostValidation|
+    (not s.is_numeric) or (s.ok and (s.family == 4 or s.family == 6))
+  end
+
+  invariant :endpoints_bounded do |s: ResolverHostValidation|
+    s.endpoint_count <= 16
+  end
+
+  law :ipv4_numeric_fast_path do |s: ResolverHostValidation|
+    case s.host_case(0)
+    when StepResult.accepted(n) then n.ok and n.is_numeric and n.family == 4 and n.endpoint_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :bracketed_ipv6_numeric do |s: ResolverHostValidation|
+    case s.host_case(1)
+    when StepResult.accepted(n) then n.ok and n.is_numeric and n.family == 6 and n.endpoint_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ipv4_mapped_v6_canonicalized do |s: ResolverHostValidation|
+    case s.host_case(2)
+    when StepResult.accepted(n) then n.ok and n.is_numeric and n.family == 4 and n.endpoint_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :empty_host_ai_passive_blocked do |s: ResolverHostValidation|
+    case s.host_case(3)
+    when StepResult.accepted(n) then (not n.ok) and (not n.is_numeric) and n.family == 0 and n.endpoint_count == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :nul_crlf_zone_rejected do |s: ResolverHostValidation|
+    case s.host_case(4)
+    when StepResult.accepted(n) then (not n.ok) and (not n.is_numeric) and n.family == 0 and n.endpoint_count == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unbracketed_ipv6_authority_rejected do |s: ResolverHostValidation|
+    case s.host_case(5)
+    when StepResult.accepted(n) then (not n.ok) and (not n.is_numeric) and n.family == 0 and n.endpoint_count == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :overlong_bad_label_all_digit_tld_rejected do |s: ResolverHostValidation|
+    case s.host_case(6)
+    when StepResult.accepted(n) then (not n.ok) and (not n.is_numeric) and n.family == 0 and n.endpoint_count == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :invalid_port_rejected do |s: ResolverHostValidation|
+    case s.host_case(7)
+    when StepResult.accepted(n) then (not n.ok) and (not n.is_numeric) and n.family == 0 and n.endpoint_count == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :valid_hostname_accepted do |s: ResolverHostValidation|
+    case s.host_case(8)
+    when StepResult.accepted(n) then n.ok and (not n.is_numeric) and n.family == 0 and n.endpoint_count == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :rfc6724_normalized_dedup do |s: ResolverHostValidation|
+    case s.host_case(9)
+    when StepResult.accepted(n) then n.ok and (not n.is_numeric) and n.family == 4 and n.endpoint_count == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ResolverSlotLifecycle
+  field workers_spawned: Nat
+  field active_slots: Nat
+  field stale_dropped: Bool
+  field safe: Bool
+
+  init()
+  action slot_case(case_id: Nat)
+
+  invariant :workers_bounded do |s: ResolverSlotLifecycle|
+    s.workers_spawned <= 64
+  end
+
+  invariant :slots_bounded do |s: ResolverSlotLifecycle|
+    s.active_slots <= 256
+  end
+
+  invariant :lifecycle_always_safe do |s: ResolverSlotLifecycle|
+    s.safe
+  end
+
+  law :numeric_fast_path_zero_threads do |s: ResolverSlotLifecycle|
+    case s.slot_case(0)
+    when StepResult.accepted(n) then n.workers_spawned == 0 and n.active_slots == 0 and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :lazy_spawn_and_complete do |s: ResolverSlotLifecycle|
+    case s.slot_case(1)
+    when StepResult.accepted(n) then n.workers_spawned == 1 and n.active_slots == 0 and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :queue_full_rejected do |s: ResolverSlotLifecycle|
+    case s.slot_case(2)
+    when StepResult.accepted(n) then n.workers_spawned == 1 and n.active_slots == 2 and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :cancel_queued_skips_resolve do |s: ResolverSlotLifecycle|
+    case s.slot_case(3)
+    when StepResult.accepted(n) then n.workers_spawned == 1 and n.active_slots == 0 and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :cancel_blocked_drops_stale do |s: ResolverSlotLifecycle|
+    case s.slot_case(4)
+    when StepResult.accepted(n) then n.workers_spawned == 1 and n.active_slots == 0 and n.stale_dropped and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :cancel_reuse_monotonic_generation do |s: ResolverSlotLifecycle|
+    case s.slot_case(5)
+    when StepResult.accepted(n) then n.workers_spawned == 1 and n.active_slots == 0 and n.stale_dropped and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :double_cancel_safe do |s: ResolverSlotLifecycle|
+    case s.slot_case(6)
+    when StepResult.accepted(n) then n.workers_spawned == 1 and n.active_slots == 0 and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :deadline_expiry_queued_and_blocked do |s: ResolverSlotLifecycle|
+    case s.slot_case(7)
+    when StepResult.accepted(n) then n.workers_spawned == 1 and n.active_slots == 0 and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :clean_stop_and_epoch_isolation do |s: ResolverSlotLifecycle|
+    case s.slot_case(8)
+    when StepResult.accepted(n) then n.workers_spawned == 0 and n.active_slots == 0 and n.stale_dropped and n.safe
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ResolverConcurrencyPolicy
+  field accepted: Bool
+  field threads: Nat
+  field bounded: Bool
+
+  init()
+  action policy_case(case_id: Nat)
+
+  invariant :accepted_threads_in_range do |s: ResolverConcurrencyPolicy|
+    (not s.accepted) or (s.threads >= 1 and s.threads <= 64)
+  end
+
+  invariant :rejected_has_zero_threads do |s: ResolverConcurrencyPolicy|
+    s.accepted or s.threads == 0
+  end
+
+  invariant :policy_always_bounded do |s: ResolverConcurrencyPolicy|
+    s.bounded
+  end
+
+  law :default_threads_32 do |s: ResolverConcurrencyPolicy|
+    case s.policy_case(0)
+    when StepResult.accepted(n) then n.accepted and n.threads == 32 and n.bounded
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :valid_custom_threads_8 do |s: ResolverConcurrencyPolicy|
+    case s.policy_case(1)
+    when StepResult.accepted(n) then n.accepted and n.threads == 8 and n.bounded
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :zero_threads_rejected do |s: ResolverConcurrencyPolicy|
+    case s.policy_case(2)
+    when StepResult.accepted(n) then (not n.accepted) and n.threads == 0 and n.bounded
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :over_max_threads_rejected do |s: ResolverConcurrencyPolicy|
+    case s.policy_case(3)
+    when StepResult.accepted(n) then (not n.accepted) and n.threads == 0 and n.bounded
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :wrong_scope_non_int_rejected do |s: ResolverConcurrencyPolicy|
+    case s.policy_case(4)
+    when StepResult.accepted(n) then (not n.accepted) and n.threads == 0 and n.bounded
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :options_bounds_and_clean_stop do |s: ResolverConcurrencyPolicy|
+    case s.policy_case(5)
+    when StepResult.accepted(n) then n.accepted and n.threads == 64 and n.bounded
+    when StepResult.rejected(_) then false
+    end
+  end
+end
