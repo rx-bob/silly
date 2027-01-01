@@ -246,9 +246,9 @@ fn parse_connect_acl_rule(text: const u8[:], out: ConnectAclRule&) -> bool {
     }
     acl_canonicalize_rule(rule);
     if rule.family == ConnectAclFamily.Ipv4 {
-        acl_mask_address(rule.address, 4, rule.prefix_len as i32);
+        acl_mask_address(rule.address, 4, rule.prefix_len);
     } else if rule.family == ConnectAclFamily.Ipv6 {
-        acl_mask_address(rule.address, 16, rule.prefix_len as i32);
+        acl_mask_address(rule.address, 16, rule.prefix_len);
     }
     out = rule;
     return true;

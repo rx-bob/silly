@@ -107,8 +107,8 @@ fn connect_prefix_matches(family: i32, addr: const u8[:], rule: ConnectAclRule) 
     if rem_bits > 0 {
         let shift = 8 - rem_bits;
         let mask = (255 << shift) & 255;
-        let a = (addr[full_bytes] as i32) & mask;
-        let b = (rule.address[full_bytes] as i32) & mask;
+        let a = addr[full_bytes] & mask;
+        let b = rule.address[full_bytes] & mask;
         if a != b {
             return false;
         }
@@ -140,7 +140,7 @@ fn hex_digit(nibble: i32) -> u8 {
 }
 
 fn append_hex_u16(hi: u8, lo: u8, out: u8[..46]&) {
-    let v = ((hi as i32) << 8) | (lo as i32);
+    let v = ((hi as i32) << 8) | lo;
     var started = false;
     let n3 = (v >> 12) & 15;
     let n2 = (v >> 8) & 15;

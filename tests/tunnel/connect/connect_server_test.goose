@@ -282,7 +282,7 @@ fn test_connect_loopback_and_cancel() {
     var port_tmp: u8[..16] = [];
     var p = bound_port;
     while p > 0 {
-        port_tmp.push(('0' as i32 + (p % 10)) as u8);
+        port_tmp.push(('0' + (p % 10)) as u8);
         p /= 10;
     }
     var i = port_tmp.len - 1;

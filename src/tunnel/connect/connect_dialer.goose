@@ -128,8 +128,8 @@ fn connect_start_numeric(
     var first_denial = ConnectFailureKind.None;
     filter_connect_endpoints(policy.rules, raw[..], filtered, first_denial);
     if filtered.len == 0 {
-        let kind = if connect_endpoint_unspecified(canonicalize_connect_endpoint(ep)) {
-            ConnectFailureKind.UnspecifiedAddress
+        let kind = if first_denial != ConnectFailureKind.None {
+            first_denial
         } else {
             ConnectFailureKind.AclDenied
         };
@@ -194,6 +194,9 @@ fn connect_dialer_start(
     let kind = classify_resolver_host(auth.host[..], auth.port, num_ep);
     if kind == HostClassify.Invalid {
         return connect_fail_result(ConnectFailureKind.InvalidAuthority);
+    }
+    if policy.rules.len > CONNECT_RULES_MAX {
+        return connect_fail_result(ConnectFailureKind.CapacityExceeded);
     }
     let slot_idx = connect_dialer_alloc_slot(dialer);
     if slot_idx < 0 {
@@ -302,10 +305,15 @@ fn connect_handle_resolve_event(dialer: ConnectDialer&, ev: ResolverEvent, now_m
     var first_denial = ConnectFailureKind.None;
     filter_connect_endpoints(slot.rules[..], ev.endpoints[..], filtered, first_denial);
     if filtered.len == 0 {
+        let kind = if first_denial != ConnectFailureKind.None {
+            first_denial
+        } else {
+            ConnectFailureKind.AclDenied
+        };
         slot.phase = ConnectDialPhase.ReadyFailed;
         slot.outcome = ConnectOutcome {
             ok: false,
-            failure: ConnectFailureKind.AclDenied,
+            failure: kind,
             ..
         };
         slot.ready_to_resume = true;
