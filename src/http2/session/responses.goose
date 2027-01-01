@@ -13,6 +13,7 @@ import src.http2.session.response.encoding;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
+import src.policy.throttle_response.throttle_h2;
 import src.request.headers.headers;
 import src.response.response;
 import src.routing.redirect.redirect_dispatch;
@@ -156,6 +157,7 @@ fn h2_complete_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&
 
 fn h2_force_complete_request<D, O>(owner: H2OwnerStorage&, session: H2ConnectionState&, key: H2StreamKey,
     driver: D&, hooks: HookState&, outcome: TransferOutcome) {
+        h2_release_throttle(hooks, key.slot);
         if !h2_stream_current(owner.streams, key) {
             return;
         }

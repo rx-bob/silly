@@ -176,6 +176,7 @@ import src.policy.response_policy_headers;
 import src.policy.response_policy_types;
 import src.policy.throttle_response.throttle_bucket;
 import src.policy.throttle_response.throttle_h1;
+import src.policy.throttle_response.throttle_h2;
 import src.policy.throttle_response.throttle_parse;
 import src.policy.throttle_response.throttle_router;
 import src.policy.throttle_response.throttle_types;

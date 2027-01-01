@@ -12,6 +12,8 @@ import src.http2.session.response.encoding;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
+import src.policy.throttle_response.throttle_h2;
+import src.policy.throttle_response.throttle_router;
 import src.request.headers.headers;
 import src.response.response;
 import src.routing.error_doc.error_doc_merge;
@@ -325,8 +327,25 @@ fn h2_application_reply<D, H, E, O>(owner: H2OwnerStorage&, session: H2Connectio
         return h2_application_stage_reply(owner, session, turn, driver, app, response);
     }
 
+fn h2_apply_app_throttle<D>(turn: H2Turn&, driver: D&, app: H2ApplicationRequest, leaf: i64, response: Response&,
+    enabled: bool) {
+        if !enabled {
+            return;
+        }
+        let throttle_on = throttle_response_leaf_enabled(header_rewrite_view(driver), leaf);
+        h2_apply_response_throttle(turn.hooks, throttle_on, H2ThrottleArm {
+            slot_index: app.key.slot,
+            conn_gen: app.key.connection_generation,
+            stream_gen: app.key.slot_generation,
+            method: app.request.method,
+            now_ms: turn.now,
+        }, response);
+    }
+
 fn h2_application_stage_reply<D>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,
     driver: D&, app: H2ApplicationRequest, response: Response&) -> bool {
+        let leaf = owner.requests[app.key.slot].rewrite_leaf;
+        h2_apply_app_throttle(turn, driver, app, leaf, response, !identity_deferred(driver, response));
         let cap = turn.options.response_head_bytes_max;
         let staged = if response.mode == ResponseBodyMode.Stream {
             h2_stage_stream_response(driver, owner, session, response, H2StreamStage {
