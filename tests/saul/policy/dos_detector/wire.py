@@ -340,8 +340,16 @@ hosts:
         for name, cpath in (("backend", backend_cfg), ("proxy", proxy_cfg)):
             chk = subprocess.run([str(bin_path), "-m", "test", "-c", str(cpath)], capture_output=True, text=True)
             assert chk.returncode == 0, f"{name} config invalid:\n{chk.stdout}\n{chk.stderr}"
-        backend = subprocess.Popen([str(bin_path), "-c", str(backend_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        proxy = subprocess.Popen([str(bin_path), "-c", str(proxy_cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        backend = subprocess.Popen(
+            [str(bin_path), "-c", str(backend_cfg)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        proxy = subprocess.Popen(
+            [str(bin_path), "-c", str(proxy_cfg)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         try:
             wait_port(backend_port)
             wait_port(proxy_port)
@@ -402,7 +410,8 @@ hosts:
             st, _, _ = h1_get(proxy_port, "/dual/index.html", {"X-Forwarded-For": "203.0.113.5"})
             assert st == 429
 
-            st, _, _ = h1_get(proxy_port, "/dual/index.html", {"X-Forwarded-For": "2001:0db8:0000:0000:0000:0000:0000:0001"})
+            v6_long = "2001:0db8:0000:0000:0000:0000:0000:0001"
+            st, _, _ = h1_get(proxy_port, "/dual/index.html", {"X-Forwarded-For": v6_long})
             assert st == 200
             st, _, _ = h1_get(proxy_port, "/dual/index.html", {"X-Forwarded-For": "2001:db8::1"})
             assert st == 200

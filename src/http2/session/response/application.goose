@@ -242,7 +242,7 @@ fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionS
             skip_acl: driver_has_active_error_doc(driver),
             skip_auth: driver_has_active_error_doc(driver),
         };
-        bind_dos_offer(offer, turn.hooks, turn.now, false);
+        bind_dos_offer(offer, turn.hooks, turn.now, driver_has_active_error_doc(driver));
         return offer;
     }
 

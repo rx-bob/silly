@@ -62,7 +62,7 @@ fn dos_format_retry_after_seconds(retry_after_ms: i64, out: u8[..24]&) {
         out.push('0');
         return;
     }
-    var secs = (retry_after_ms + 999) / 1000;
+    var secs = (retry_after_ms - 1) / 1000 + 1;
     if secs < 1 {
         secs = 1;
     }

@@ -45,7 +45,14 @@ end
 
 implement DosCacheEviction
   def init() : StepResult(DosCacheEviction)
-    StepResult.accepted(DosCacheEviction.new(active_ban_preserved: false, key_unified: false, isolated: false, occupied_slots: 0))
+    StepResult.accepted(
+      DosCacheEviction.new(
+        active_ban_preserved: false,
+        key_unified: false,
+        isolated: false,
+        occupied_slots: 0
+      )
+    )
   end
 
   on cache_case(case_id: Nat) do
@@ -84,7 +91,14 @@ end
 
 implement DosPolicyDispatch
   def init() : StepResult(DosPolicyDispatch)
-    StepResult.accepted(DosPolicyDispatch.new(status: 200, retry_after_sent: false, downstream_ran: false, counted: false))
+    StepResult.accepted(
+      DosPolicyDispatch.new(
+        status: 200,
+        retry_after_sent: false,
+        downstream_ran: false,
+        counted: false
+      )
+    )
   end
 
   on policy_case(case_id: Nat) do
