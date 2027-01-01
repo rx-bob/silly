@@ -4,6 +4,8 @@ import std;
 
 import src.observability.status.snapshot;
 import src.policy.header_rewrite.header_rewrite;
+import src.policy.throttle_response.throttle_h1;
+import src.policy.throttle_response.throttle_h2;
 import src.routing.reproxy.reproxy_buffered;
 import src.routing.reproxy.reproxy_stream;
 import src.server.io.server_buffers;
@@ -63,7 +65,17 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
                 && connection.tls_want == silly_transport::WRITE) {
                     storage.interests[index + 2] = connection.tls_want;
             }
-            if connection.tls_operation != 2 {
+            let stream_throttled = !slot.deferred && connection.head_sent == connection.head_bytes
+                && !slot.ending && connection.tls_operation != 2
+                && h1_stream_throttle_paused(storage.hooks, connection);
+            if stream_throttled {
+                storage.interests[index + 2] &= ~silly_transport::WRITE;
+                let tw = h1_stream_wait_ms(storage.hooks, connection, slot.fixed_remaining, now);
+                if tw >= 0 {
+                    timeout = min(timeout, tw);
+                }
+            }
+            if connection.tls_operation != 2 && !stream_throttled {
                 timeout = min(timeout, stream_wait_ms(slot.producer, now));
             }
             if terminal(slot.producer.continuation) && connection.head_sent == connection.head_bytes
@@ -302,8 +314,12 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
                 && connection_timeout(connection, options, now) == TimeoutKind.None {
                     continue;
             }
+            let throttle_due = h1_throttle_due(storage.hooks, connection, now)
+                || (connection.h2_active
+                && h2_throttle_session_due(storage.http2, storage.http2.connections[index],
+                storage.hooks.throttle_h2, now));
             if !slot.active && !slot.start.prefix_pending && events == 0 && !tunnel_ready_event(storage, index)
-                && !owner_input_pending(storage, index)
+                && !owner_input_pending(storage, index) && !throttle_due
                 && server_connection_timeout_with_work(storage, options, index, now, server_timer)
                 == TimeoutKind.None {
                     continue;
@@ -343,6 +359,7 @@ fn service_active_stream<R, A, S, F, O>(storage: ServerStorage&, options: Server
         let buffers = connection_buffers(storage, options, index, header_rewrite_view(driver));
         let events = storage.events[index + 2];
         let slot .= driver.slots[index];
+        connection.turn_ms = now;
         slot.input_stepped = false;
         if connection.tls_operation == 2 {
             service_stream(driver, connection, buffers, options, now, events, F, O);

@@ -9,6 +9,7 @@ import config;
 import configuration.acl.apply;
 import configuration.basic_auth.apply;
 import configuration.dos_detector.apply;
+import configuration.throttle_response.apply;
 import configuration.types;
 import site;
 
@@ -131,7 +132,7 @@ fn path_has_scope_policies(path: PathConfig) -> bool {
         || path.min_size_declared || path.expiry_declared || path.env_count > 0
         || path.error_doc_count > 0 || path.reproxy_declared
         || path.acl_count > 0 || path.acl_trusted_declared || path.basic_auth_id >= 0
-        || path.dos_detector_id >= 0;
+        || path.dos_detector_id >= 0 || path.throttle_response_id >= 0;
 }
 
 fn apply_path_scope_policies(
@@ -177,6 +178,9 @@ fn apply_path_scope_policies(
     }
     if path_scope.issue.error == silly::RouteError.None && path.dos_detector_id >= 0 {
         failing = apply_dos_detector_rule(path_scope, config, path.dos_detector_id);
+    }
+    if path_scope.issue.error == silly::RouteError.None && path.throttle_response_id >= 0 {
+        failing = apply_throttle_response_rule(path_scope, config, path.throttle_response_id);
     }
 }
 
@@ -369,6 +373,9 @@ fn configure_global_policies(router: silly::Router<Route>&, config: Config&) -> 
     if router.issue.error == silly::RouteError.None && config.global_dos_detector_id >= 0 {
         failing = apply_dos_detector_rule(router, config, config.global_dos_detector_id);
     }
+    if router.issue.error == silly::RouteError.None && config.global_throttle_response_id >= 0 {
+        failing = apply_throttle_response_rule(router, config, config.global_throttle_response_id);
+    }
     return failing;
 }
 
@@ -406,6 +413,9 @@ fn configure_host_policies(scope: silly::Router<Route>&, config: Config&, host: 
         }
         if scope.issue.error == silly::RouteError.None && host.dos_detector_id >= 0 {
             failing = apply_dos_detector_rule(scope, config, host.dos_detector_id);
+        }
+        if scope.issue.error == silly::RouteError.None && host.throttle_response_id >= 0 {
+            failing = apply_throttle_response_rule(scope, config, host.throttle_response_id);
         }
     }
 

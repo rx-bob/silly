@@ -6,6 +6,9 @@ import src.http2.session.response.stream_head;
 import src.http2.session.responses;
 import src.http2.session.streaming.stage;
 import src.policy.header_rewrite.header_rewrite;
+import src.policy.throttle_response.throttle_bucket;
+import src.policy.throttle_response.throttle_h2;
+import src.policy.throttle_response.throttle_router;
 import src.routing.reproxy.reproxy_buffered;
 import src.routing.reproxy.reproxy_stream;
 import src.routing.reproxy.reproxy_types;
@@ -61,6 +64,17 @@ fn h2_stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions, driv
             }
             if !slot.active {
                 continue;
+            }
+            if !slot.deferred && request.response_sent == request.response_acked
+                && request.response_sent == request.response_count
+                && h2_throttle_producer_paused(storage.hooks.throttle_h2, stream.key, now) {
+                    let rem = if slot.fixed_remaining > 0 {
+                        slot.fixed_remaining
+                    } else {
+                        0
+                    };
+                    timeout = min(timeout, throttle_slot_wait_ms(storage.hooks.throttle_h2[index], rem));
+                    continue;
             }
             if h2_producer_ready(slot, request, stream, now) {
                 return 0;
@@ -149,6 +163,7 @@ struct H2StreamAdvance {
     configured_bytes: const u8[:],
     rewrite_early: HeaderRewriteProgram,
     response_policy: ResponsePolicyState,
+    throttle_enabled: bool = false,
 }
 
 fn h2_acknowledge_stream<S>(slot: StreamSlot<S>&, request: H2RequestSlot&) -> bool {
@@ -210,8 +225,9 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
             now: advance.now,
             offer: pending,
         }, F);
-        if !input && !terminal(producer.continuation) && stream_pending_bytes(producer) == 0 {
-            stream_resume(producer, transfer, StreamEvent.Ready, advance.now, pending, F);
+        if !input && !terminal(producer.continuation) && stream_pending_bytes(producer) == 0
+            && (slot.deferred || !h2_throttle_producer_paused(hooks.throttle_h2, key, advance.now)) {
+                stream_resume(producer, transfer, StreamEvent.Ready, advance.now, pending, F);
         }
         if producer.render_error || producer.close_required {
             return false;
@@ -220,7 +236,14 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
             if !producer.continuation.metadata.ready {
                 return !terminal(producer.continuation);
             }
-            if !h2_finalize_stream_head(slot, request, session, owner, advance.response_policy) {
+            if !h2_finalize_stream_head(slot, request, session, owner, H2StreamHeadInput {
+                now: advance.now,
+                throttle_enabled: advance.throttle_enabled,
+                slot_index: key.slot,
+                conn_gen: key.connection_generation,
+                stream_gen: key.slot_generation,
+                response_policy: advance.response_policy,
+            }, hooks) {
                 return false;
             }
         }
@@ -450,6 +473,7 @@ fn service_h2_stream_producers<R, A, S, H, F, O>(storage: ServerStorage&, option
                 rewrite_early: header_rewrite_program(driver.lifecycle.plan, request.rewrite_leaf,
                     HeaderRewritePhase.Early),
                 response_policy: full_response_policy(request.policy, driver.lifecycle.plan, request.rewrite_leaf),
+                throttle_enabled: throttle_response_leaf_enabled(header_rewrite_view(driver), request.rewrite_leaf),
             }, storage.hooks, F) {
                 h2_handle_stream_advance_failure(storage, options, driver, index, key, F, O);
             } else {

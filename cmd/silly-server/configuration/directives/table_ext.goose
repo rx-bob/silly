@@ -3,7 +3,7 @@ namespace standalone;
 import .table;
 import yaml.nodes;
 
-const DIRECTIVES_B: DirectiveEntry[44] = [
+const DIRECTIVES_B: DirectiveEntry[45] = [
     DirectiveEntry {
         name: "pid-file",
         scopes: [DirectiveScope.Global],
@@ -213,6 +213,11 @@ const DIRECTIVES_B: DirectiveEntry[44] = [
         name: "status",
         scopes: [DirectiveScope.Path],
         shapes: [YamlKind.Scalar, YamlKind.Mapping]
+    },
+    DirectiveEntry {
+        name: "throttle-response",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar]
     },
     DirectiveEntry {
         name: "unsetenv",

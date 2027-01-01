@@ -1,0 +1,247 @@
+machine ThrottleHeaderParse
+  field accepted: Bool
+  field stripped: Bool
+  field rate_bps: Nat
+  field header_count: Nat
+
+  init()
+  action parse_case(case_id: Nat)
+
+  invariant :accepted_implies_stripped do |s: ThrottleHeaderParse|
+    (not s.accepted) or s.stripped
+  end
+
+  invariant :accepted_implies_positive_rate do |s: ThrottleHeaderParse|
+    (not s.accepted) or (s.rate_bps > 0 and s.rate_bps <= 10737418240)
+  end
+
+  invariant :rejected_has_zero_rate do |s: ThrottleHeaderParse|
+    s.accepted or s.rate_bps == 0
+  end
+
+  law :valid_rate_accepted_and_stripped do |s: ThrottleHeaderParse|
+    case s.parse_case(0)
+    when StepResult.accepted(n) then n.accepted and n.stripped and n.rate_bps == 65536 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :case_insensitive_ows_accepted do |s: ThrottleHeaderParse|
+    case s.parse_case(1)
+    when StepResult.accepted(n) then n.accepted and n.stripped and n.rate_bps == 4096 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :zero_rate_rejected_and_stripped do |s: ThrottleHeaderParse|
+    case s.parse_case(2)
+    when StepResult.accepted(n) then (not n.accepted) and n.stripped and n.rate_bps == 0 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :negative_rate_rejected_and_stripped do |s: ThrottleHeaderParse|
+    case s.parse_case(3)
+    when StepResult.accepted(n) then (not n.accepted) and n.stripped and n.rate_bps == 0 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_digit_rejected_and_stripped do |s: ThrottleHeaderParse|
+    case s.parse_case(4)
+    when StepResult.accepted(n) then (not n.accepted) and n.stripped and n.rate_bps == 0 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :multi_value_rejected_and_stripped do |s: ThrottleHeaderParse|
+    case s.parse_case(5)
+    when StepResult.accepted(n) then (not n.accepted) and n.stripped and n.rate_bps == 0 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :overflow_rejected_and_stripped do |s: ThrottleHeaderParse|
+    case s.parse_case(6)
+    when StepResult.accepted(n) then (not n.accepted) and n.stripped and n.rate_bps == 0 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :off_scope_preserves_header do |s: ThrottleHeaderParse|
+    case s.parse_case(7)
+    when StepResult.accepted(n) then (not n.accepted) and (not n.stripped) and n.rate_bps == 0 and n.header_count == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_header_set_evaluated do |s: ThrottleHeaderParse|
+    case s.parse_case(8)
+    when StepResult.accepted(n) then n.accepted and n.stripped and n.rate_bps == 8192 and n.header_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ThrottleTokenBucket
+  field active: Bool
+  field tokens: Nat
+  field rem_milli: Nat
+  field wait_ms: Nat
+
+  init()
+  action bucket_case(case_id: Nat)
+
+  invariant :tokens_bounded_by_burst_cap do |s: ThrottleTokenBucket|
+    s.tokens <= 262144
+  end
+
+  invariant :rem_milli_sub_thousand do |s: ThrottleTokenBucket|
+    s.rem_milli < 1000
+  end
+
+  invariant :depleted_active_never_zero_wait do |s: ThrottleTokenBucket|
+    (not s.active) or s.tokens > 0 or s.wait_ms >= 1
+  end
+
+  law :initial_100ms_burst do |s: ThrottleTokenBucket|
+    case s.bucket_case(0)
+    when StepResult.accepted(n) then n.active and n.tokens == 1000 and n.rem_milli == 0 and n.wait_ms == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :depletion_pauses_with_positive_wait do |s: ThrottleTokenBucket|
+    case s.bucket_case(1)
+    when StepResult.accepted(n) then n.active and n.tokens == 0 and n.wait_ms >= 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :exact_refill_after_50ms do |s: ThrottleTokenBucket|
+    case s.bucket_case(2)
+    when StepResult.accepted(n) then n.active and n.tokens == 500 and n.wait_ms == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :backward_clock_grants_no_tokens do |s: ThrottleTokenBucket|
+    case s.bucket_case(3)
+    when StepResult.accepted(n) then n.active and n.tokens == 0 and n.wait_ms >= 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :long_stall_clamped_to_burst_cap do |s: ThrottleTokenBucket|
+    case s.bucket_case(4)
+    when StepResult.accepted(n) then n.active and n.tokens == 1000 and n.wait_ms == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :one_bps_fractional_rem_preserved do |s: ThrottleTokenBucket|
+    case s.bucket_case(5)
+    when StepResult.accepted(n) then n.active and n.tokens == 0 and n.rem_milli == 800 and n.wait_ms == 200
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ten_gib_overflow_safe do |s: ThrottleTokenBucket|
+    case s.bucket_case(6)
+    when StepResult.accepted(n) then n.active and n.tokens == 262144 and n.wait_ms == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :tail_remaining_clamps_wait do |s: ThrottleTokenBucket|
+    case s.bucket_case(7)
+    when StepResult.accepted(n) then n.active and n.tokens == 0 and n.wait_ms == 5
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :release_scrubs_slot do |s: ThrottleTokenBucket|
+    case s.bucket_case(8)
+    when StepResult.accepted(n) then (not n.active) and n.tokens == 0 and n.rem_milli == 0 and n.wait_ms == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ThrottleScheduling
+  field enabled: Bool
+  field disjoint: Bool
+  field isolated: Bool
+  field slots_allocated: Nat
+
+  init()
+  action sched_case(case_id: Nat)
+
+  invariant :disjoint_bits_always_hold do |s: ThrottleScheduling|
+    s.disjoint
+  end
+
+  invariant :disabled_allocates_zero_slots do |s: ThrottleScheduling|
+    s.enabled or s.slots_allocated == 0
+  end
+
+  invariant :slots_bounded do |s: ThrottleScheduling|
+    s.slots_allocated <= 1024
+  end
+
+  law :scope_inheritance_with_child_off do |s: ThrottleScheduling|
+    case s.sched_case(0)
+    when StepResult.accepted(n) then n.enabled and n.disjoint and n.isolated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :status_modules_bitfield_coexistence do |s: ThrottleScheduling|
+    case s.sched_case(1)
+    when StepResult.accepted(n) then n.enabled and n.disjoint and n.isolated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :h1_keepalive_generation_scrub do |s: ThrottleScheduling|
+    case s.sched_case(2)
+    when StepResult.accepted(n) then n.enabled and n.disjoint and n.isolated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :h1_stream_producer_backpressure do |s: ThrottleScheduling|
+    case s.sched_case(3)
+    when StepResult.accepted(n) then n.enabled and n.disjoint and n.isolated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :h2_non_hol_sibling_scheduling do |s: ThrottleScheduling|
+    case s.sched_case(4)
+    when StepResult.accepted(n) then n.enabled and n.disjoint and n.isolated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :h2_timer_wakeup_resumes do |s: ThrottleScheduling|
+    case s.sched_case(5)
+    when StepResult.accepted(n) then n.enabled and n.disjoint and n.isolated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :h2_rst_stream_scrubs_slot do |s: ThrottleScheduling|
+    case s.sched_case(6)
+    when StepResult.accepted(n) then n.enabled and n.disjoint and n.isolated
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :disabled_plan_zero_slots do |s: ThrottleScheduling|
+    case s.sched_case(7)
+    when StepResult.accepted(n) then (not n.enabled) and n.disjoint and n.isolated and n.slots_allocated == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end

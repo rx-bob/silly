@@ -5,6 +5,7 @@ import std;
 import src.http.response.response_identity;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy_headers;
+import src.policy.throttle_response.throttle_h1;
 import src.routing.error_doc.error_doc_stream;
 import src.routing.reproxy.reproxy_stream;
 import src.streaming.core.stream_driver;
@@ -95,6 +96,7 @@ fn finalize_stream_head<R, A, S>(driver: StreamDriver<R, A, S> & , slot: StreamS
         if slot.compressor.active {
             options.stream_length = -1;
         }
+        h1_apply_response_throttle(connection, buffers, response, options.request_method, connection.turn_ms);
         return commit_stream_head(slot, connection, buffers, response, options);
     }
 

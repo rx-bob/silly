@@ -7,6 +7,7 @@ import os;
 
 import configuration.dos_detector.types;
 import configuration.scopes;
+import configuration.throttle_response.types;
 import configuration.types;
 import directives;
 import yaml.reader;
@@ -187,6 +188,8 @@ root struct Config {
     dos_detector_headers: DosHeaderConfig[>..] = [],
     dos_detector_bytes: u8[>..] = [],
     global_dos_detector_id: i64 = -1,
+    throttle_response_configs: ThrottleResponseRuleConfig[>..] = [],
+    global_throttle_response_id: i64 = -1,
 }
 
 const CONFIG_BASIC_AUTH_RULES_MAX: i64 = 1024;

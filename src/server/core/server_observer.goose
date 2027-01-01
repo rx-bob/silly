@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.observability.status.counters;
+import src.policy.throttle_response.throttle_h1;
 import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
@@ -58,6 +59,7 @@ fn finish_transfer<D, O>(connection: Connection&, driver: D&, hooks: HookState&,
 }
 
 fn finish_transfer_with<D, O, Q>(connection: Connection&, driver: D&, hooks: HookState&, outcome: TransferOutcome) {
+    h1_release_throttle(hooks, connection.slot);
     if !connection.completion_pending {
         return;
     }

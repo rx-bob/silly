@@ -7,6 +7,7 @@ import src.policy.dos_detector.dos_router;
 import src.policy.request_env.request_env_policy;
 import src.policy.request_env.request_env_types;
 import src.policy.response_policy;
+import src.policy.throttle_response.throttle_router;
 import src.request.headers.headers;
 import src.routing.error_doc.error_doc_register;
 import src.routing.error_doc.error_doc_types;
@@ -417,6 +418,7 @@ fn prepare_header_rewrites<R>(router: Router<R>&) {
         }
     }
     prepare_dos_detector_selections(router);
+    prepare_throttle_response_selections(router);
 }
 
 fn header_rewrite_leaf<R>(plan: RoutePlan<R>, scope: i64, route_id: i64, path: u8[:]) -> i64 {

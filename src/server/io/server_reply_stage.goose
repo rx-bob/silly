@@ -4,6 +4,7 @@ import std;
 
 import src.http.response.response_identity;
 import src.http3.session.options;
+import src.policy.throttle_response.throttle_h1;
 import src.server.access_log.response_capture;
 import src.server.connection.connection;
 import src.server.core.server_loop;
@@ -38,6 +39,12 @@ fn stage_reply(connection: Connection&, buffers: ConnectionBuffers, response: Re
         if response.output.len > buffers.body.len {
             return ResponseError.OutputLimit;
         }
+        let throttle_now = if stamp >= 0 {
+            stamp
+        } else {
+            connection.turn_ms
+        };
+        h1_apply_response_throttle(connection, buffers, response, wire_options.request_method, throttle_now);
         let plan = prepare_timed_h1_head(wire, response, wire_options, min(cap, buffers.head.len), connection, stamp);
         if plan.error != ResponseError.None {
             return plan.error;

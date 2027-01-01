@@ -218,6 +218,7 @@ struct HostConfig {
     },
     basic_auth_id: i64 = -1,
     dos_detector_id: i64 = -1,
+    throttle_response_id: i64 = -1,
 }
 
 struct PathConfig {
@@ -258,6 +259,7 @@ struct PathConfig {
     },
     basic_auth_id: i64 = -1,
     dos_detector_id: i64 = -1,
+    throttle_response_id: i64 = -1,
 }
 
 const CONFIG_ERROR_DOCS_MAX: i64 = 2048;

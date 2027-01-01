@@ -3,6 +3,7 @@ namespace silly;
 import std;
 
 import src.http3.session.options;
+import src.policy.throttle_response.throttle_h1;
 import src.streaming.core.continuation;
 import src.streaming.core.stream;
 import src.streaming.core.stream_driver;
@@ -69,6 +70,7 @@ fn stage_application_reply<R, A, S>(driver: StreamDriver<R, A, S> & , connection
             if slot.compressor.active {
                 stream_wire.stream_length = -1;
             }
+            h1_apply_response_throttle(connection, buffers, response, stream_wire.request_method, connection.turn_ms);
             plan = prepare_timed_h1_head(wire, response, stream_wire, min(cap, buffers.head.len), connection);
         }
         if plan.error != ResponseError.None {

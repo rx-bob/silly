@@ -7,13 +7,25 @@ import src.http2.session.response.encoding;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy_headers;
 import src.policy.response_policy_types;
+import src.policy.throttle_response.throttle_h2;
 import src.request.headers.headers;
 import src.response.response;
+import src.runtime.lifecycle.lifecycle_types;
 import src.streaming.core.stream_driver;
 import src.streaming.metadata.stream_metadata;
 
+struct H2StreamHeadInput {
+    now: i64 = 0,
+    throttle_enabled: bool = false,
+    slot_index: i64 = -1,
+    conn_gen: u64 = 0,
+    stream_gen: u64 = 0,
+    response_policy: ResponsePolicyState = ResponsePolicyState {
+    },
+}
+
 fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, session: H2ConnectionState&,
-    owner: H2OwnerStorage&, response_policy: ResponsePolicyState) -> bool {
+    owner: H2OwnerStorage&, head_in: H2StreamHeadInput, hooks: HookState&) -> bool {
         let metadata = slot.producer.continuation.metadata;
         var fields: HeaderField[>..] = [];
         var bytes: u8[>..] = [];
@@ -34,10 +46,17 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
             ..
         };
         if restore_stream_headers(slot, response) != ResponseError.None
-            || apply_response_policy(response, response_policy) != ResponseError.None
-            || apply_header_rewrite(response, response_policy.rewrite_final) != ResponseError.None {
+            || apply_response_policy(response, head_in.response_policy) != ResponseError.None
+            || apply_header_rewrite(response, head_in.response_policy.rewrite_final) != ResponseError.None {
                 return false;
         }
+        h2_apply_stream_throttle(hooks, head_in.throttle_enabled, H2ThrottleArm {
+            slot_index: head_in.slot_index,
+            conn_gen: head_in.conn_gen,
+            stream_gen: head_in.stream_gen,
+            method: slot.request_method,
+            now_ms: head_in.now,
+        }, response);
         if slot.request_method == "HEAD" || metadata.status == 304 {
             options.representation_length = metadata.representation_length;
         }

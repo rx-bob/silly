@@ -3,6 +3,7 @@ namespace silly;
 import src.observability.access_log.telemetry;
 import src.observability.status.types;
 import src.policy.dos_detector.dos_types;
+import src.policy.throttle_response.throttle_types;
 import src.runtime.execution.execution_types;
 import src.runtime.lifecycle.timeout_types;
 import src.server.connection.server_errors;
@@ -128,4 +129,6 @@ struct HookState {
     failure_stage: ServerStage = ServerStage.Service,
     dos_tables: DosTableMeta[:] = EMPTY_DOS_TABLES,
     dos_slots: DosSlot[:] = EMPTY_DOS_SLOTS,
+    throttle_h1: ThrottleSlot[:] = EMPTY_THROTTLE_SLOTS,
+    throttle_h2: ThrottleSlot[:] = EMPTY_THROTTLE_SLOTS,
 }
