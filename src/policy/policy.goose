@@ -43,6 +43,7 @@ import .response_policy;
 import .response_policy_headers;
 import .response_policy_types;
 import .throttle_response.throttle_bucket;
+import .throttle_response.throttle_h1;
 import .throttle_response.throttle_parse;
 import .throttle_response.throttle_router;
 import .throttle_response.throttle_types;

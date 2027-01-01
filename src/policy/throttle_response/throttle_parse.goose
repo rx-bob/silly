@@ -89,3 +89,39 @@ fn extract_and_strip_x_traffic(response: Response&) -> ThrottleHeaderResult {
         stripped_count: stripped,
     };
 }
+
+fn extract_and_mask_x_traffic(response: Response&) -> ThrottleHeaderResult {
+    let head_count = response_head_count(response);
+    var stripped: i64 = 0;
+    var parsed = ThrottleRateParse {
+    };
+    for index in head_count {
+        let field = response.header_fields[index];
+        if field.name_bytes == 0 {
+            continue;
+        }
+        let name = response.header_bytes[field.name_start..field.name_start + field.name_bytes];
+        if header_name_equal(name, "X-Traffic") {
+            stripped += 1;
+            if stripped == 1 {
+                let value = response.header_bytes[field.value_start..field.value_start + field.value_bytes];
+                parsed = parse_x_traffic(value);
+            } else {
+                parsed = ThrottleRateParse {
+                };
+            }
+            response.header_fields[index].name_bytes = 0;
+            response.header_fields[index].value_bytes = 0;
+        }
+    }
+    return ThrottleHeaderResult {
+        found: stripped > 0,
+        valid: stripped == 1 && parsed.valid,
+        rate_bps: if stripped == 1 && parsed.valid {
+            parsed.rate_bps
+        } else {
+            0
+        },
+        stripped_count: stripped,
+    };
+}
