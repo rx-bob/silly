@@ -180,7 +180,15 @@ def main():
         print(f"--list-directives OK: {len(got_dirs)} sorted directives")
 
         bad_conf = td / "bad.conf"
-        bad_conf.write_text('listen: 8080\nthrottle-response: MAYBE\nhosts:\n  "127.0.0.1:8080":\n    paths:\n      /:\n        file.dir: /tmp\n')
+        bad_conf.write_text(
+            "listen: 8080\n"
+            "throttle-response: MAYBE\n"
+            "hosts:\n"
+            '  "127.0.0.1:8080":\n'
+            "    paths:\n"
+            "      /:\n"
+            "        file.dir: /tmp\n"
+        )
         r = subprocess.run([str(server_bin), "-m", "test", "-c", str(bad_conf)], capture_output=True, text=True)
         assert r.returncode != 0, "expected -m test to reject invalid throttle-response"
 
