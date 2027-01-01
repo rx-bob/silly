@@ -230,10 +230,10 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
         var tunnel_rings: u8[..] = [..tunnel_slots_count * 2 * TUNNEL_RING_CAP];
         var tunnels = default<TunnelStorage>();
         init_tunnel_arrays(tunnels, tunnel_slots, tunnel_rings, options.tunnel.io_timeout_ms);
-        var connect_slots: ConnectDialSlot[..] = [..tunnel_slots_count];
+        var connect_slots: ConnectDialSlot[..] = [..min(tunnel_slots_count, 32)];
         var connect_resolver: AsyncResolver[..] = [..owner_telemetry_count(tunnel_slots_count > 0, 1)];
         let tunnel_base = connection_count + listeners.len + 1;
-        let extra_connect_poll = connect_poll_extra_slots(tunnel_slots_count, tunnel_base + tunnel_slots_count);
+        let extra_connect_poll = connect_poll_extra_slots(connect_slots.cap, tunnel_base + tunnel_slots_count);
         var fds: i32[..] = [..min(silly_transport::POLL_MAX, tunnel_base + tunnel_slots_count + extra_connect_poll)];
         var interests: i32[..] = [..fds.cap];
         var events: i32[..] = [..fds.cap];

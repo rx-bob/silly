@@ -24,6 +24,17 @@ mkdir -p "$subject/tests/saul/proxy" "$subject/laws/proxy" "$subject/proofs/prox
 cp -R "$root/tests/saul/proxy/forward-connect" "$subject/tests/saul/proxy/"
 cp -R "$root/laws/proxy/forward-connect" "$subject/laws/proxy/"
 cp -R "$root/proofs/proxy/forward-connect" "$subject/proofs/proxy/"
+for d in /opt/homebrew/opt/libngtcp2/include /opt/homebrew/include; do
+    if [ -d "$d" ]; then
+        CPATH="${CPATH:+$CPATH:}$d"
+    fi
+done
+for d in /opt/homebrew/opt/libngtcp2/lib /opt/homebrew/lib; do
+    if [ -d "$d" ]; then
+        LIBRARY_PATH="${LIBRARY_PATH:+$LIBRARY_PATH:}$d"
+    fi
+done
+export CPATH
 export LIBRARY_PATH="$saul_dir/zig-out/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export DYLD_LIBRARY_PATH="$saul_dir/zig-out/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 export LD_LIBRARY_PATH="$saul_dir/zig-out/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -76,3 +87,4 @@ if [ -f "$root/tests/saul/proxy/forward-connect/cost.py" ]; then
     fi
     "$py" "$root/tests/saul/proxy/forward-connect/cost.py" "$work/silly-server"
 fi
+echo "forward-connect verify.sh: all checks passed"
