@@ -6,6 +6,8 @@ import silly from "../..";
 import os;
 
 import configuration.dos_detector.types;
+import configuration.error_doc.types;
+import configuration.request_env.types;
 import configuration.scopes;
 import configuration.throttle_response.types;
 import configuration.types;
@@ -193,6 +195,8 @@ root struct Config {
     name_resolution_threads: i64 = silly::RESOLVER_THREADS_DEFAULT,
     name_resolution_threads_mark: ConfigMark = ConfigMark {
     },
+    connect_actions: i64 = 0,
+    connect_rules: silly::ConnectAclRule[>..] = [],
 }
 
 const CONFIG_BASIC_AUTH_RULES_MAX: i64 = 1024;

@@ -4,6 +4,7 @@ import silly from "../../../..";
 
 import config;
 import configuration.members;
+import configuration.request_env.types;
 import configuration.types;
 import yaml.nodes;
 import yaml.reader;

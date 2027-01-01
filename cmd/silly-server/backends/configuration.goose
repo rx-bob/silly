@@ -8,6 +8,7 @@ import backends.http2_policy;
 import backends.http3_policy;
 import client.backend_pool;
 import config;
+import configuration.connect.parse;
 import configuration.members;
 import configuration.types;
 import yaml.reader;
@@ -18,6 +19,7 @@ fn clear_backend_config(config: Config&) {
     config.backend_bytes.clear();
     config.backend_name_bytes = 0;
     config.proxy_actions = 0;
+    clear_connect_config(config);
 }
 
 fn pool_index(config: Config&, name: u8[:]) -> i64 {
@@ -246,6 +248,9 @@ fn read_proxy_policy(doc: YamlDocument&, id: i64, settings: Settings&, result: C
             return false;
         }
     if !read_upstream_http2_policy(doc, id, settings, result) {
+        return false;
+    }
+    if !read_connect_happy_eyeballs_policy(doc, id, settings, result) {
         return false;
     }
     return read_upstream_http3_policy(doc, id, settings, result);
