@@ -77,6 +77,8 @@ struct InformationalOffer {
     delegated_host: const u8[:] = "",
     skip_acl: bool = false,
     skip_auth: bool = false,
+    skip_dos: bool = false,
+    dos_now_ms: i64 = -1,
     auth_user: u8[..128] = [],
     auth_type: u8[..16] = [],
     access_telemetry_ref: AccessTelemetry? = null,

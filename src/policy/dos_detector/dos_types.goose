@@ -38,8 +38,8 @@ enum DosOutcome {
 }
 
 enum DosResult {
-    Ok,
-    Err,
+    Continue,
+    Handled,
 }
 
 struct DosClientKey {
@@ -59,6 +59,7 @@ struct DosDetectorConfig {
     cache_size: i64,
     forwarded: bool,
     status_code: u16,
+    retry_after: bool = false,
     headers: DosHeaderSpec[..8],
     body: u8[..4096],
 }
