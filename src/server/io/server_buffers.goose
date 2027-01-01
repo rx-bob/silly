@@ -272,7 +272,7 @@ fn invoke_application_handler<D, H>(driver: D&, connection: Connection&, options
 
 fn build_application_informational<D>(driver: D&, connection: Connection&, buffers: ConnectionBuffers,
     wire_options: ResponseWireOptions) -> InformationalOffer {
-        return InformationalOffer {
+        var offer = InformationalOffer {
             state: connection.informational,
             bytes: buffers.informational,
             rewrite_early: header_rewrite_program(
@@ -284,6 +284,8 @@ fn build_application_informational<D>(driver: D&, connection: Connection&, buffe
             skip_acl: driver_has_active_error_doc(driver),
             skip_auth: driver_has_active_error_doc(driver),
         };
+        bind_dos_offer(offer, buffers.hooks, connection.turn_ms, driver_has_active_error_doc(driver));
+        return offer;
     }
 
 fn policy_failure_result(error: ResponseError, rewrite_failed: bool) -> ResponseFailure {

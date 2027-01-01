@@ -86,9 +86,14 @@ struct DosCounterTable {
     slots: DosSlot[:],
 }
 
+let EMPTY_DOS_TABLES: DosTableMeta[0] = [];
+let EMPTY_DOS_SLOTS: DosSlot[0] = [];
+
 struct DosWorkerState {
     table: DosCounterTable,
     seed: u64,
+    tables: DosTableMeta[:] = EMPTY_DOS_TABLES,
+    slots: DosSlot[:] = EMPTY_DOS_SLOTS,
 }
 
 struct DosDecision {

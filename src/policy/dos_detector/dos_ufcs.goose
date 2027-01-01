@@ -15,11 +15,11 @@ fn reset(table: DosCounterTable&) {
 }
 
 fn dos_detector<R>(router: Router<R>&, cfg: DosDetectorConfig) {
-    dos_detector(router, cfg);
+    dos_detector_router(router, cfg);
 }
 
 fn dos_detector_off<R>(router: Router<R>&) {
-    dos_detector_off(router);
+    dos_detector_off_router(router);
 }
 
 fn acl_dos_detector<R>(
@@ -27,5 +27,5 @@ fn acl_dos_detector<R>(
     cfg: DosDetectorConfig,
     predicates: const AclPredicateSpec[:] = EMPTY_ACL_PREDICATES
 ) {
-    acl_dos_detector(router, cfg, predicates);
+    acl_dos_detector_router(router, cfg, predicates);
 }

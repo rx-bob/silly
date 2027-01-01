@@ -197,25 +197,7 @@ fn dispatch_route_with_slot<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, 
             dispatch_route_once(plan, ctx, H, C);
             return;
         }
-        var local_offer = InformationalOffer {
-            state: offer.state,
-            bytes: offer.bytes,
-            configured_fields: offer.configured_fields,
-            configured_bytes: offer.configured_bytes,
-            rewrite_early: offer.rewrite_early,
-            access_env: offer.access_env,
-            informational_active: offer.informational_active,
-            request_env: offer.request_env,
-            redirect_slot: slot,
-            orig_target: offer.orig_target,
-            orig_host: offer.orig_host,
-            delegated_host: offer.delegated_host,
-            skip_acl: offer.skip_acl,
-            skip_auth: offer.skip_auth,
-            auth_user: offer.auth_user,
-            auth_type: offer.auth_type,
-            access_telemetry_ref: offer.access_telemetry_ref,
-        };
+        var local_offer = clone_informational_offer_for_slot(offer, slot);
         var local_ctx = ctx;
         local_ctx.informational_output .= local_offer;
         dispatch_route_once(plan, local_ctx, H, C);
@@ -357,8 +339,9 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
         app: ctx.app,
         informational_output: if offer {
             ctx.informational_output
-        } else if env_view.commands.len > 0 || plan_basic_auth_enabled(plan) || plan_acl_enabled(plan) {
-            fallback_offer
+        } else if env_view.commands.len > 0 || plan_basic_auth_enabled(plan)
+            || plan_acl_enabled(plan) || plan_dos_detector_enabled(plan) {
+                fallback_offer
         } else {
             null
         },
@@ -382,7 +365,20 @@ fn dispatch_matched_route<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S>
         upstream_headers: matched_upstream_headers(plan, entry, selected),
         ..
     };
+    dispatch_matched_action(plan, entry, selected, routed, offer, H, C);
+}
+
+fn dispatch_matched_action<R, A, S, H, C>(
+    plan: RoutePlan<R>&,
+    entry: RouteEntry<R>,
+    selected: RouteMatch,
+    routed: Context<A, S> & ,
+    offer: InformationalOffer?
+) {
     if maybe_dispatch_plan_acl(plan, routed, entry, selected, offer, H, C) {
+        return;
+    }
+    if maybe_dispatch_plan_dos_detector(plan, routed, entry, selected, offer, C) {
         return;
     }
     if maybe_dispatch_plan_basic_auth(plan, routed, entry, selected, offer, H, C) {

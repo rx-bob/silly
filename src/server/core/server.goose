@@ -386,6 +386,19 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly
             source.prom_breakdown = prom_breakdown;
             serving_hooks.status_source .= source;
         }
+        let dos_demand = driver_dos_detector_storage(driver);
+        var dos_tables: DosTableMeta[..] = [..dos_demand.bytes];
+        dos_tables.resize(dos_demand.bytes, DosTableMeta {
+            num_sets: 0,
+            ways: 0,
+            total_slots: 0,
+            seed: 0,
+        });
+        var dos_slots: DosSlot[..] = [..dos_demand.slots];
+        dos_slots.resize(dos_demand.slots, default<DosSlot>());
+        init_dos_worker_tables(driver, dos_tables, dos_slots, (owner_id as u64) + 1);
+        serving_hooks.dos_tables = dos_tables;
+        serving_hooks.dos_slots = dos_slots;
         return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(owner), O, Loop);
     }
 

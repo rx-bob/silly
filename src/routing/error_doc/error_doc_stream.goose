@@ -377,6 +377,7 @@ fn fetch_buffered_error_doc<D, H>(driver: D&, request: const Request&, orig_stat
             informational_active: false,
             skip_acl: true,
             skip_auth: true,
+            skip_dos: true,
         };
         var sub_ctx = BufferedContext {
             request: sub_req,

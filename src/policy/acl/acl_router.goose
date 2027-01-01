@@ -485,7 +485,7 @@ fn dispatch_plan_acl<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A, S> &
                 return true;
             }
             if action == AclAction.BasicAuth || action == AclAction.DosDetector {
-                if acl_dispatch_builtin_policy<A, S, C>(routed, plan.bytes, rule_off, action) {
+                if acl_dispatch_builtin_policy(routed, plan.bytes, rule_off, action, C) {
                     return true;
                 }
                 continue;
