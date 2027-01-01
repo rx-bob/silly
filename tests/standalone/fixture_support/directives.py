@@ -12,6 +12,7 @@ def expected_directives():
         "compress-minimum-size",
         "crash-handler",
         "crash-handler.wait-pipe-close",
+        "dos-detector",
         "duration-stats",
         "error-doc",
         "error-log",

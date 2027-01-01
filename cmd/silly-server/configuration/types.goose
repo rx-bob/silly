@@ -217,6 +217,7 @@ struct HostConfig {
     acl_trusted_mark: ConfigMark = ConfigMark {
     },
     basic_auth_id: i64 = -1,
+    dos_detector_id: i64 = -1,
 }
 
 struct PathConfig {
@@ -256,6 +257,7 @@ struct PathConfig {
     acl_trusted_mark: ConfigMark = ConfigMark {
     },
     basic_auth_id: i64 = -1,
+    dos_detector_id: i64 = -1,
 }
 
 const CONFIG_ERROR_DOCS_MAX: i64 = 2048;

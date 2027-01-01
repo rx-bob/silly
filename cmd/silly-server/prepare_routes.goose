@@ -8,6 +8,7 @@ import access_log.prepare;
 import config;
 import configuration.acl.apply;
 import configuration.basic_auth.apply;
+import configuration.dos_detector.apply;
 import configuration.types;
 import site;
 
@@ -129,7 +130,8 @@ fn path_has_scope_policies(path: PathConfig) -> bool {
     return path.header_count > 0 || path.access_log_count > 0 || path.compression_declared
         || path.min_size_declared || path.expiry_declared || path.env_count > 0
         || path.error_doc_count > 0 || path.reproxy_declared
-        || path.acl_count > 0 || path.acl_trusted_declared || path.basic_auth_id >= 0;
+        || path.acl_count > 0 || path.acl_trusted_declared || path.basic_auth_id >= 0
+        || path.dos_detector_id >= 0;
 }
 
 fn apply_path_scope_policies(
@@ -172,6 +174,9 @@ fn apply_path_scope_policies(
     }
     if path_scope.issue.error == silly::RouteError.None && path.basic_auth_id >= 0 {
         failing = apply_basic_auth_rule(path_scope, config, path.basic_auth_id);
+    }
+    if path_scope.issue.error == silly::RouteError.None && path.dos_detector_id >= 0 {
+        failing = apply_dos_detector_rule(path_scope, config, path.dos_detector_id);
     }
 }
 
@@ -358,10 +363,13 @@ fn configure_global_policies(router: silly::Router<Route>&, config: Config&) -> 
         return failing;
     }
     failing = apply_acl_rules(router, config, config.global_acl_start, config.global_acl_count);
-    if router.issue.error != silly::RouteError.None || config.global_basic_auth_id < 0 {
-        return failing;
+    if router.issue.error == silly::RouteError.None && config.global_basic_auth_id >= 0 {
+        failing = apply_basic_auth_rule(router, config, config.global_basic_auth_id);
     }
-    return apply_basic_auth_rule(router, config, config.global_basic_auth_id);
+    if router.issue.error == silly::RouteError.None && config.global_dos_detector_id >= 0 {
+        failing = apply_dos_detector_rule(router, config, config.global_dos_detector_id);
+    }
+    return failing;
 }
 
 fn configure_host_policies(scope: silly::Router<Route>&, config: Config&, host: HostConfig,
@@ -395,6 +403,9 @@ fn configure_host_policies(scope: silly::Router<Route>&, config: Config&, host: 
         }
         if scope.issue.error == silly::RouteError.None && host.basic_auth_id >= 0 {
             failing = apply_basic_auth_rule(scope, config, host.basic_auth_id);
+        }
+        if scope.issue.error == silly::RouteError.None && host.dos_detector_id >= 0 {
+            failing = apply_dos_detector_rule(scope, config, host.dos_detector_id);
         }
     }
 

@@ -396,7 +396,8 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly
         });
         var dos_slots: DosSlot[..] = [..dos_demand.slots];
         dos_slots.resize(dos_demand.slots, default<DosSlot>());
-        init_dos_worker_tables(driver, dos_tables, dos_slots, (owner_id as u64) + 1);
+        let seed_mix = dos_worker_seed() ^ (options.status_owner as u64);
+        init_dos_worker_tables(driver, dos_tables, dos_slots, seed_mix);
         serving_hooks.dos_tables = dos_tables;
         serving_hooks.dos_slots = dos_slots;
         return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(owner), O, Loop);
