@@ -143,3 +143,95 @@ fn h1_throttle_due(hooks: HookState&, connection: Connection&, now_ms: i64) -> b
     throttle_slot_refill(slot, now_ms);
     return slot.tokens > 0;
 }
+
+fn h1_stream_write_budget(
+    connection: Connection&,
+    hooks: HookState&,
+    cursor: WireCursor,
+    prefix_len: i64,
+    payload_len: i64,
+    base_budget: i64
+) -> i64 {
+    let idx = h1_active_throttle_slot(hooks, connection);
+    if idx < 0 {
+        return base_budget;
+    }
+    if connection.tls_operation == 2 && connection.tls_write_len > 0 {
+        return base_budget;
+    }
+    let slot .= hooks.throttle_h1[idx];
+    throttle_slot_refill(slot, connection.turn_ms);
+    if cursor.prefix_sent < prefix_len {
+        let rem_prefix = prefix_len - cursor.prefix_sent;
+        let allowed = rem_prefix + slot.tokens;
+        return if allowed < base_budget {
+            allowed
+        } else {
+            base_budget
+        };
+    }
+    if cursor.payload_sent < payload_len {
+        if slot.tokens <= 0 {
+            return 0;
+        }
+        return if slot.tokens < base_budget {
+            slot.tokens
+        } else {
+            base_budget
+        };
+    }
+    return base_budget;
+}
+
+fn h1_stream_consume(connection: Connection&, hooks: HookState&, payload_before: i64, payload_after: i64) {
+    let delta = payload_after - payload_before;
+    if delta <= 0 {
+        return;
+    }
+    let idx = h1_active_throttle_slot(hooks, connection);
+    if idx < 0 {
+        return;
+    }
+    throttle_slot_consume(hooks.throttle_h1[idx], delta);
+}
+
+fn h1_stream_throttle_paused(hooks: HookState&, connection: Connection&) -> bool {
+    let idx = h1_active_throttle_slot(hooks, connection);
+    if idx < 0 {
+        return false;
+    }
+    return hooks.throttle_h1[idx].tokens <= 0;
+}
+
+fn h1_stream_producer_paused(hooks: HookState&, connection: Connection&, now_ms: i64) -> bool {
+    let idx = h1_active_throttle_slot(hooks, connection);
+    if idx < 0 {
+        return false;
+    }
+    let slot .= hooks.throttle_h1[idx];
+    throttle_slot_refill(slot, now_ms);
+    return slot.tokens <= 0;
+}
+
+fn h1_stream_wait_ms(hooks: HookState&, connection: Connection&, remaining: i64, now_ms: i64) -> i64 {
+    let idx = h1_active_throttle_slot(hooks, connection);
+    if idx < 0 {
+        return -1;
+    }
+    let slot .= hooks.throttle_h1[idx];
+    throttle_slot_refill(slot, now_ms);
+    if slot.tokens > 0 {
+        return 0;
+    }
+    return throttle_slot_wait_ms(slot, remaining);
+}
+
+fn h1_stream_due(hooks: HookState&, connection: Connection&, now_ms: i64) -> bool {
+    let idx = h1_active_throttle_slot(hooks, connection);
+    if idx < 0 {
+        return false;
+    }
+    let slot .= hooks.throttle_h1[idx];
+    throttle_slot_refill(slot, now_ms);
+    return slot.tokens > 0;
+}
