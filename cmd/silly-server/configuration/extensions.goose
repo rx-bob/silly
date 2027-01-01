@@ -85,6 +85,8 @@ fn inherit_settings(parent: Settings&, out: Settings&) {
     out.fastcgi_document_root.append(parent.fastcgi_document_root);
     out.fastcgi_send_delegated_uri = parent.fastcgi_send_delegated_uri;
     out.fastcgi_send_delegated_uri_set = parent.fastcgi_send_delegated_uri_set;
+    out.connect_attempt_delay_ms = parent.connect_attempt_delay_ms;
+    out.connect_name_resolution_delay_ms = parent.connect_name_resolution_delay_ms;
     out.mime_customized = parent.mime_customized;
     if parent.mime_customized {
         out.mime_map = silly::mime_map_clone(parent.mime_map);

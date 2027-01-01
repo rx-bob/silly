@@ -37,6 +37,7 @@ enum ActionKind {
     Prometheus,
     Redirect,
     FastCgi,
+    Connect,
 }
 
 enum FastCgiConnectKind {
@@ -262,30 +263,6 @@ struct PathConfig {
     throttle_response_id: i64 = -1,
 }
 
-const CONFIG_ERROR_DOCS_MAX: i64 = 2048;
-const CONFIG_ERROR_DOC_BYTES_MAX: i64 = 65536;
-
-struct ErrorDocRuleConfig {
-    status: i32 = 0,
-    url_start: i64 = 0,
-    url_bytes: i64 = 0,
-    mark: ConfigMark = ConfigMark {
-    },
-}
-
-const CONFIG_ENV_RULES_MAX: i64 = 2048;
-const CONFIG_ENV_BYTES_MAX: i64 = 65536;
-
-struct RequestEnvRuleConfig {
-    unset: bool = false,
-    name_start: i64 = 0,
-    name_bytes: i64 = 0,
-    value_start: i64 = 0,
-    value_bytes: i64 = 0,
-    mark: ConfigMark = ConfigMark {
-    },
-}
-
 struct AccessLogRuleConfig {
     path_start: i64 = 0,
     path_bytes: i64 = 0,
@@ -402,6 +379,10 @@ struct ActionConfig {
     fastcgi_doc_root_id: i64 = -1,
     fastcgi_send_delegated_uri: bool = false,
     fastcgi_send_delegated_uri_set: bool = false,
+    connect_rule_start: i64 = 0,
+    connect_rule_count: i64 = 0,
+    connect_attempt_delay_ms: i64 = silly::CONNECT_ATTEMPT_DELAY_DEFAULT_MS,
+    connect_name_resolution_delay_ms: i64 = silly::CONNECT_NAME_RESOLUTION_DELAY_DEFAULT_MS,
 }
 
 root struct Settings {
@@ -450,6 +431,8 @@ root struct Settings {
     fastcgi_document_root: u8[..512] = [],
     fastcgi_send_delegated_uri: bool = false,
     fastcgi_send_delegated_uri_set: bool = false,
+    connect_attempt_delay_ms: i64 = silly::CONNECT_ATTEMPT_DELAY_DEFAULT_MS,
+    connect_name_resolution_delay_ms: i64 = silly::CONNECT_NAME_RESOLUTION_DELAY_DEFAULT_MS,
 }
 
 const CONFIG_ACL_RULES_MAX: i64 = 1024;

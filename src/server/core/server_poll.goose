@@ -12,6 +12,7 @@ import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_loop;
 import src.server.core.server_options;
+import src.tunnel.connect.connect_dialer;
 import src.tunnel.tunnel_io;
 import src.tunnel.tunnel_types;
 
@@ -27,7 +28,7 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
     if storage.connections.len == 0 {
         return;
     }
-    let tunnel_base = 2 + storage.connections.len;
+    let tunnel_base = tunnel_poll_base(storage);
     for slot_index in storage.tunnels.slots.len {
         storage.fds[tunnel_base + slot_index] = -1;
         storage.interests[tunnel_base + slot_index] = 0;
@@ -83,6 +84,7 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
                 storage.interests[index + 2] = connection.tls_want;
         }
     }
+    connect_dialer_prepare_poll(storage.tunnels.connect_dialer, storage.fds, storage.interests);
 }
 
 fn connection_poll_interest(connection: Connection&, staging_capacity: i64) -> i32 {
@@ -145,11 +147,19 @@ fn input_pending(connection: Connection&) -> bool {
         && connection.staged_read < connection.staged_bytes);
 }
 
+fn tunnel_poll_base(storage: ServerStorage&) -> i64 {
+    return if storage.tunnel_poll_base > 0 {
+        storage.tunnel_poll_base
+    } else {
+        2 + storage.connections.len
+    };
+}
+
 fn register_http3_poll_fd(storage: ServerStorage&, http3_fd: i32) {
     if http3_fd < 0 {
         return;
     }
-    let h3_idx = 2 + storage.connections.len + storage.tunnels.slots.len;
+    let h3_idx = tunnel_poll_base(storage) + storage.tunnels.slots.len + storage.tunnels.connect_dialer.poll_cap;
     if h3_idx < storage.fds.len {
         storage.fds[h3_idx] = http3_fd;
         storage.interests[h3_idx] = silly_transport::READ;
@@ -177,6 +187,14 @@ fn server_poll_deadline(storage: ServerStorage&, options: ServerOptions, now: i6
     return server_poll_deadline_with_h3(storage, options, empty_h3, now);
 }
 
+fn clamp_connect_wait(storage: ServerStorage&, now: i64, timeout: i64) -> i64 {
+    let connect_wait = connect_dialer_wait_ms(storage.tunnels.connect_dialer, now);
+    if connect_wait >= 0 && (timeout < 0 || connect_wait < timeout) {
+        return connect_wait;
+    }
+    return timeout;
+}
+
 fn server_poll_deadline_with_h3(storage: ServerStorage&, options: ServerOptions,
     h3_owner: http3::H3OwnerStorage&, now: i64) -> i32 {
         if storage.service_pending {
@@ -196,7 +214,7 @@ fn server_poll_deadline_with_h3(storage: ServerStorage&, options: ServerOptions,
         if options.http3_config != 0 {
             timeout = http3::h3_driver_next_poll_timeout_ms(h3_owner, timeout as i32, now);
         }
-        return status_wait(storage, now, timeout) as i32;
+        return status_wait(storage, now, clamp_connect_wait(storage, now, timeout)) as i32;
     }
 
 fn h2_executor_deadline(owner: H2OwnerStorage&, session: H2ConnectionState&) -> i64 {

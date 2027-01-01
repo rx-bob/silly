@@ -59,7 +59,9 @@ fn handle_mixed_site(ctx: silly::Context<SiteApp, SiteTransfer> & , route: Route
         start_site_remote_reproxy(ctx);
     } else {
         let action = ctx.app.actions[route];
-        if action.fastcgi_endpoint >= 0 {
+        if action.connect {
+            handle_site_connect(ctx, action);
+        } else if action.fastcgi_endpoint >= 0 {
             start_site_fastcgi(ctx, action);
         } else if action.pool >= 0 {
             start_site_proxy(ctx, action);
@@ -172,7 +174,12 @@ fn handle_pool_site(ctx: silly::Context<SiteApp, silly_client::ProxyTransfer> & 
         prepare_remote_reproxy(ctx);
         return;
     }
-    prepare_pool_response(ctx, ctx.app.actions[route]);
+    let action = ctx.app.actions[route];
+    if action.connect {
+        handle_site_connect(ctx, action);
+        return;
+    }
+    prepare_pool_response(ctx, action);
 }
 
 fn build_site_proxy_options(

@@ -20,6 +20,7 @@ import src.server.core.server_loop;
 import src.server.core.server_observer;
 import src.server.core.server_options;
 import src.server.io.server_buffers;
+import src.tunnel.connect.connect_dialer;
 import src.tunnel.tunnel_slots;
 import src.tunnel.tunnel_types;
 
@@ -203,46 +204,42 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
         let access = driver_access_plan(driver);
         let has_telem = owner_has_telemetry(access, driver);
         var access_telemetry: AccessTelemetry[..] = [..owner_telemetry_count(has_telem, options.connections_max)];
-        access_telemetry.resize(access_telemetry.cap, default_access_telemetry());
         var h2_access_telemetry: AccessTelemetry[..] = [..owner_telemetry_count(has_telem, http2.requests.len)];
-        h2_access_telemetry.resize(h2_access_telemetry.cap, default_access_telemetry());
+        init_owner_telemetry(access_telemetry, h2_access_telemetry);
         var access_render_bytes: u8[..] = [..access.formats.len * ACCESS_LOG_RECORD_MAX];
         access_render_bytes.resize(access_render_bytes.cap, 0);
         let header_slots = access_header_slots(options, access.fields);
         var access_headers: HeaderField[..] = [..options.connections_max * header_slots];
-        access_headers.resize(access_headers.cap, default_header_field());
+        access_headers.resize(access_headers.cap, default<HeaderField>());
         let connection_count = options.connections_max;
         var connections: Connection[..] = [..connection_count];
-        connections.resize(connection_count, default_connection());
-        let timing_count = owner_timing_count(options);
-        var timing: TimingFacts[..] = [..timing_count];
-        timing.resize(timing_count, default_timing_facts());
+        connections.resize(connection_count, default<Connection>());
+        var timing: TimingFacts[..] = [..owner_timing_count(options)];
+        timing.resize(timing.cap, default<TimingFacts>());
         bind_owner_timing(connections, timing, options);
         var input: u8[..] = [..connection_count * options.limits.head_bytes_max];
-        input.resize(input.cap, 0);
         var informational: u8[..] = [..connection_count * server_h1_informational_capacity(options)];
-        informational.resize(informational.cap, 0);
         var head: u8[..] = [..connection_count * options.response_head_bytes_max];
-        head.resize(head.cap, 0);
         var body: u8[..] = [..connection_count * options.limits.output_bytes_max];
-        body.resize(body.cap, 0);
+        init_zero_buffers(input, head, body);
         var request: u8[..] = [..connection_count * options.limits.body_bytes_max];
-        request.resize(request.cap, 0);
         var staging: u8[..] = [..connection_count * server_read_bytes(options)];
-        staging.resize(staging.cap, 0);
+        init_zero_buffers(informational, request, staging);
         let tunnel_slots_count = tunnel_poll_slots(options.tunnel);
         var tunnel_slots: TunnelSlot[..] = [..tunnel_slots_count];
-        tunnel_slots.resize(tunnel_slots_count, default_tunnel_slot());
         var tunnel_rings: u8[..] = [..tunnel_slots_count * 2 * TUNNEL_RING_CAP];
-        tunnel_rings.resize(tunnel_rings.cap, 0);
-        var tunnels = default_tunnel_storage();
-        init_owned_tunnels(tunnels, tunnel_slots, tunnel_rings, options.tunnel.io_timeout_ms);
-        var fds: i32[..] = [..connection_count + listeners.len + 1 + tunnel_slots_count];
-        fds.resize(fds.cap, -1);
+        var tunnels = default<TunnelStorage>();
+        init_tunnel_arrays(tunnels, tunnel_slots, tunnel_rings, options.tunnel.io_timeout_ms);
+        var connect_slots: ConnectDialSlot[..] = [..min(tunnel_slots_count, 32)];
+        var connect_resolver: AsyncResolver[..] = [..owner_telemetry_count(tunnel_slots_count > 0, 1)];
+        let tunnel_base = connection_count + listeners.len + 1;
+        let extra_connect_poll = connect_poll_extra_slots(connect_slots.cap, tunnel_base + tunnel_slots_count);
+        var fds: i32[..] = [..min(silly_transport::POLL_MAX, tunnel_base + tunnel_slots_count + extra_connect_poll)];
         var interests: i32[..] = [..fds.cap];
-        interests.resize(fds.cap, 0);
         var events: i32[..] = [..fds.cap];
-        events.resize(fds.cap, 0);
+        init_connect_dialer(tunnels, connect_slots, connect_resolver,
+            tunnel_base + tunnel_slots_count, extra_connect_poll);
+        init_poll_arrays(fds, interests, events);
         var serving_hooks = hooks;
         bind_access_hooks(serving_hooks, input, access_headers, access_render_bytes, access_telemetry,
             h2_access_telemetry);
@@ -262,6 +259,7 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
             hooks: serving_hooks,
             access_headers: access_headers,
             access_header_slots: header_slots,
+            tunnel_poll_base: tunnel_base,
             tunnels: tunnels,
             http2: copy(http2),
             ..
@@ -270,47 +268,43 @@ fn run_owned_http1_storage<D, O, Loop>(options: ServerOptions, listeners: silly_
         return run_owner_loop(storage, options, listeners, wake, driver, O, Loop);
     }
 
+fn init_owner_telemetry(a: AccessTelemetry[..]&, b: AccessTelemetry[..]&) {
+    a.resize(a.cap, default<AccessTelemetry>());
+    b.resize(b.cap, default<AccessTelemetry>());
+}
+
+fn init_zero_buffers(a: u8[..]&, b: u8[..]&, c: u8[..]&) {
+    a.resize(a.cap, 0);
+    b.resize(b.cap, 0);
+    c.resize(c.cap, 0);
+}
+
+fn init_tunnel_arrays(tunnels: TunnelStorage&, tunnel_slots: TunnelSlot[..]&,
+    tunnel_rings: u8[..]&, io_timeout_ms: i64) {
+        tunnel_slots.resize(tunnel_slots.cap, default<TunnelSlot>());
+        tunnel_rings.resize(tunnel_rings.cap, 0);
+        init_owned_tunnels(tunnels, tunnel_slots, tunnel_rings, io_timeout_ms);
+    }
+
+fn init_connect_dialer(tunnels: TunnelStorage&, connect_slots: ConnectDialSlot[..]&,
+    connect_resolver: AsyncResolver[..]&, dialer_poll_base: i64, extra_connect_poll: i64) {
+        connect_slots.resize(connect_slots.cap, default<ConnectDialSlot>());
+        connect_resolver.resize(connect_resolver.cap, default<AsyncResolver>());
+        connect_dialer_bind(tunnels.connect_dialer, connect_slots, connect_resolver,
+            dialer_poll_base, extra_connect_poll);
+    }
+
+fn init_poll_arrays(fds: i32[..]&, interests: i32[..]&, events: i32[..]&) {
+    fds.resize(fds.cap, -1);
+    interests.resize(fds.cap, 0);
+    events.resize(fds.cap, 0);
+}
+
 fn owner_telemetry_count(enabled: bool, count: i64) -> i64 {
     return if enabled {
         count
     } else {
         0
-    };
-}
-
-fn default_access_telemetry() -> AccessTelemetry {
-    return AccessTelemetry {
-        ..
-    };
-}
-
-fn default_header_field() -> HeaderField {
-    return HeaderField {
-        ..
-    };
-}
-
-fn default_connection() -> Connection {
-    return Connection {
-        ..
-    };
-}
-
-fn default_timing_facts() -> TimingFacts {
-    return TimingFacts {
-        ..
-    };
-}
-
-fn default_tunnel_slot() -> TunnelSlot {
-    return TunnelSlot {
-        ..
-    };
-}
-
-fn default_tunnel_storage() -> TunnelStorage {
-    return TunnelStorage {
-        ..
     };
 }
 
@@ -429,6 +423,7 @@ fn run_owner_loop<D, O, Loop>(storage: ServerStorage&, options: ServerOptions,
             finish_transfer(connection, driver, serving_hooks, TransferOutcome.Cancelled, O);
             tunnel_close_connection(storage.tunnels, connection);
         }
+        connect_dialer_shutdown(storage.tunnels.connect_dialer);
         observe_server(driver, serving_hooks, ServerEvent.Stop, O);
         close_server_listener_set(owned_listeners);
         silly_transport::close(owned_wake);

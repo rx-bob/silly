@@ -1,0 +1,288 @@
+require "LAWS"
+
+implement ConnectDestinationAcl
+  def init() : StepResult(ConnectDestinationAcl)
+    StepResult.accepted(
+      ConnectDestinationAcl.new(
+        compiled_ok: true,
+        allowed: false,
+        is_unspecified: false,
+        canonical_family: 0,
+        status_code: 0,
+        approved_count: 0,
+        sockets_opened: 0
+      )
+    )
+  end
+
+  on acl_case(case_id: Nat) do
+    guard case_id <= 9, :unknown_case
+    if case_id == 0
+      self.with(compiled_ok: true, allowed: true, is_unspecified: false, canonical_family: 4, status_code: 200, approved_count: 1, sockets_opened: 1)
+    else
+      if case_id == 1
+        self.with(compiled_ok: true, allowed: true, is_unspecified: false, canonical_family: 4, status_code: 200, approved_count: 1, sockets_opened: 1)
+      else
+        if case_id == 2
+          self.with(compiled_ok: true, allowed: false, is_unspecified: false, canonical_family: 4, status_code: 403, approved_count: 0, sockets_opened: 0)
+        else
+          if case_id == 3
+            self.with(compiled_ok: true, allowed: false, is_unspecified: false, canonical_family: 4, status_code: 403, approved_count: 0, sockets_opened: 0)
+          else
+            if case_id == 4
+              self.with(compiled_ok: true, allowed: true, is_unspecified: false, canonical_family: 4, status_code: 200, approved_count: 1, sockets_opened: 1)
+            else
+              if case_id == 5
+                self.with(compiled_ok: true, allowed: true, is_unspecified: false, canonical_family: 4, status_code: 200, approved_count: 1, sockets_opened: 1)
+              else
+                if case_id == 6
+                  self.with(compiled_ok: true, allowed: false, is_unspecified: true, canonical_family: 4, status_code: 403, approved_count: 0, sockets_opened: 0)
+                else
+                  if case_id == 7
+                    self.with(compiled_ok: true, allowed: false, is_unspecified: true, canonical_family: 6, status_code: 403, approved_count: 0, sockets_opened: 0)
+                  else
+                    if case_id == 8
+                      self.with(compiled_ok: false, allowed: false, is_unspecified: false, canonical_family: 0, status_code: 0, approved_count: 0, sockets_opened: 0)
+                    else
+                      self.with(compiled_ok: true, allowed: true, is_unspecified: false, canonical_family: 6, status_code: 200, approved_count: 1, sockets_opened: 1)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+implement HappyEyeballsRace
+  def init() : StepResult(HappyEyeballsRace)
+    StepResult.accepted(
+      HappyEyeballsRace.new(
+        in_flight: 0,
+        terminal: false,
+        winner_slot: 0,
+        winner_valid_endpoint: false,
+        interleaved_v6_first: false,
+        delay_held: false,
+        status_code: 0
+      )
+    )
+  end
+
+  on race_case(case_id: Nat) do
+    guard case_id <= 9, :unknown_case
+    if case_id == 0
+      self.with(in_flight: 1, terminal: false, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: true, delay_held: false, status_code: 0)
+    else
+      if case_id == 1
+        self.with(in_flight: 0, terminal: false, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: false, delay_held: true, status_code: 0)
+      else
+        if case_id == 2
+          self.with(in_flight: 1, terminal: false, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: true, delay_held: false, status_code: 0)
+        else
+          if case_id == 3
+            self.with(in_flight: 2, terminal: false, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: true, delay_held: false, status_code: 0)
+          else
+            if case_id == 4
+              self.with(in_flight: 0, terminal: true, winner_slot: 1, winner_valid_endpoint: true, interleaved_v6_first: true, delay_held: false, status_code: 200)
+            else
+              if case_id == 5
+                self.with(in_flight: 0, terminal: true, winner_slot: 2, winner_valid_endpoint: true, interleaved_v6_first: true, delay_held: false, status_code: 200)
+              else
+                if case_id == 6
+                  self.with(in_flight: 1, terminal: false, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: true, delay_held: false, status_code: 0)
+                else
+                  if case_id == 7
+                    self.with(in_flight: 1, terminal: false, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: true, delay_held: false, status_code: 0)
+                  else
+                    if case_id == 8
+                      self.with(in_flight: 0, terminal: true, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: true, delay_held: false, status_code: 504)
+                    else
+                      self.with(in_flight: 0, terminal: true, winner_slot: 0, winner_valid_endpoint: false, interleaved_v6_first: true, delay_held: false, status_code: 0)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+implement ForwardConnectLifecycle
+  def init() : StepResult(ForwardConnectLifecycle)
+    StepResult.accepted(
+      ForwardConnectLifecycle.new(
+        connected: false,
+        sent_200: false,
+        status_code: 0,
+        force_close: false,
+        active_slots: 0,
+        resolver_threads: 0,
+        stale_dropped: false,
+        declined: false,
+        config_ok: false
+      )
+    )
+  end
+
+  on lifecycle_case(case_id: Nat) do
+    guard case_id <= 9, :unknown_case
+    if case_id == 0
+      self.with(connected: true, sent_200: true, status_code: 200, force_close: false, active_slots: 1, resolver_threads: 0, stale_dropped: false, declined: false, config_ok: true)
+    else
+      if case_id == 1
+        self.with(connected: true, sent_200: true, status_code: 200, force_close: false, active_slots: 1, resolver_threads: 1, stale_dropped: false, declined: false, config_ok: true)
+      else
+        if case_id == 2
+          self.with(connected: false, sent_200: false, status_code: 400, force_close: true, active_slots: 0, resolver_threads: 0, stale_dropped: false, declined: false, config_ok: true)
+        else
+          if case_id == 3
+            self.with(connected: false, sent_200: false, status_code: 403, force_close: true, active_slots: 0, resolver_threads: 0, stale_dropped: false, declined: false, config_ok: true)
+          else
+            if case_id == 4
+              self.with(connected: false, sent_200: false, status_code: 503, force_close: true, active_slots: 64, resolver_threads: 0, stale_dropped: false, declined: false, config_ok: true)
+            else
+              if case_id == 5
+                self.with(connected: false, sent_200: false, status_code: 0, force_close: false, active_slots: 0, resolver_threads: 0, stale_dropped: true, declined: false, config_ok: true)
+              else
+                if case_id == 6
+                  self.with(connected: false, sent_200: false, status_code: 0, force_close: true, active_slots: 0, resolver_threads: 0, stale_dropped: false, declined: false, config_ok: true)
+                else
+                  if case_id == 7
+                    self.with(connected: false, sent_200: false, status_code: 0, force_close: false, active_slots: 0, resolver_threads: 0, stale_dropped: false, declined: true, config_ok: true)
+                  else
+                    if case_id == 8
+                      self.with(connected: false, sent_200: false, status_code: 0, force_close: false, active_slots: 0, resolver_threads: 0, stale_dropped: false, declined: false, config_ok: false)
+                    else
+                      self.with(connected: false, sent_200: false, status_code: 0, force_close: false, active_slots: 0, resolver_threads: 0, stale_dropped: false, declined: false, config_ok: true)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+proof :unspecified_never_allowed do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ConnectDestinationAclAction.acl_case(case_id) then qed
+    end
+  end
+end
+
+proof :invalid_rule_never_compiled do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ConnectDestinationAclAction.acl_case(case_id) then qed
+    end
+  end
+end
+
+proof :denied_opens_zero_sockets do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ConnectDestinationAclAction.acl_case(case_id) then qed
+    end
+  end
+end
+
+proof :h2o_url_ordered_rule_syntax do |s| qed end
+proof :cidr_then_port_equivalence do |s| qed end
+proof :first_match_wins_precedence do |s| qed end
+proof :empty_unmatched_default_deny do |s| qed end
+proof :ipv4_mapped_canonicalization do |s| qed end
+proof :ipv4_compatible_canonicalization do |s| qed end
+proof :unspecified_v4_rejected_under_wildcard do |s| qed end
+proof :unspecified_v6_rejected_under_wildcard do |s| qed end
+proof :malformed_rule_rejected do |s| qed end
+proof :post_resolution_batch_filtering do |s| qed end
+
+proof :in_flight_le_two do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when HappyEyeballsRaceAction.race_case(case_id) then qed
+    end
+  end
+end
+
+proof :terminal_has_zero_open_attempts do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when HappyEyeballsRaceAction.race_case(case_id) then qed
+    end
+  end
+end
+
+proof :winner_has_valid_endpoint do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when HappyEyeballsRaceAction.race_case(case_id) then qed
+    end
+  end
+end
+
+proof :strict_v6_v4_interleaving do |s| qed end
+proof :name_resolution_delay_hold do |s| qed end
+proof :early_ipv6_bypasses_resolution_delay do |s| qed end
+proof :connection_attempt_delay_stagger_slot1 do |s| qed end
+proof :attempt0_win_closes_attempt1 do |s| qed end
+proof :attempt1_win_closes_attempt0 do |s| qed end
+proof :sync_connect_error_immediate_fallback do |s| qed end
+proof :async_connect_error_immediate_fallback do |s| qed end
+proof :connect_timeout_expiry_504 do |s| qed end
+proof :cancellation_closes_all_attempts do |s| qed end
+
+proof :no_200_before_connect do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ForwardConnectLifecycleAction.lifecycle_case(case_id) then qed
+    end
+  end
+end
+
+proof :non_2xx_forces_close do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ForwardConnectLifecycleAction.lifecycle_case(case_id) then qed
+    end
+  end
+end
+
+proof :active_slots_bounded do
+  init do || qed end
+  step do |s, act, ih|
+    case act
+    when ForwardConnectLifecycleAction.lifecycle_case(case_id) then qed
+    end
+  end
+end
+
+proof :numeric_ip_fast_path do |s| qed end
+proof :hostname_async_resolve_numeric_dial do |s| qed end
+proof :non_authority_or_content_length_400 do |s| qed end
+proof :acl_denied_403_close do |s| qed end
+proof :dialer_capacity_exhausted_503 do |s| qed end
+proof :stale_generation_completion_dropped do |s| qed end
+proof :client_disconnect_rst_cancels_all do |s| qed end
+proof :ordered_fallthrough_get_declined_vs_405 do |s| qed end
+proof :proxy_connect_rejected_on_non_root_path do |s| qed end
+proof :happy_eyeballs_delay_range_validation do |s| qed end

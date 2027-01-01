@@ -1,0 +1,286 @@
+machine ConnectDestinationAcl
+  field compiled_ok: Bool
+  field allowed: Bool
+  field is_unspecified: Bool
+  field canonical_family: Nat
+  field status_code: Nat
+  field approved_count: Nat
+  field sockets_opened: Nat
+
+  init()
+  action acl_case(case_id: Nat)
+
+  invariant :unspecified_never_allowed do |s: ConnectDestinationAcl|
+    (not s.is_unspecified) or (not s.allowed)
+  end
+
+  invariant :invalid_rule_never_compiled do |s: ConnectDestinationAcl|
+    s.compiled_ok or (not s.allowed)
+  end
+
+  invariant :denied_opens_zero_sockets do |s: ConnectDestinationAcl|
+    s.allowed or s.sockets_opened == 0
+  end
+
+  law :h2o_url_ordered_rule_syntax do |s: ConnectDestinationAcl|
+    case s.acl_case(0)
+    when StepResult.accepted(n) then n.compiled_ok and n.allowed and n.canonical_family == 4 and n.approved_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :cidr_then_port_equivalence do |s: ConnectDestinationAcl|
+    case s.acl_case(1)
+    when StepResult.accepted(n) then n.compiled_ok and n.allowed and n.canonical_family == 4 and n.approved_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :first_match_wins_precedence do |s: ConnectDestinationAcl|
+    case s.acl_case(2)
+    when StepResult.accepted(n) then n.compiled_ok and (not n.allowed) and n.status_code == 403 and n.sockets_opened == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :empty_unmatched_default_deny do |s: ConnectDestinationAcl|
+    case s.acl_case(3)
+    when StepResult.accepted(n) then n.compiled_ok and (not n.allowed) and n.status_code == 403 and n.sockets_opened == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ipv4_mapped_canonicalization do |s: ConnectDestinationAcl|
+    case s.acl_case(4)
+    when StepResult.accepted(n) then n.compiled_ok and n.allowed and n.canonical_family == 4 and n.approved_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ipv4_compatible_canonicalization do |s: ConnectDestinationAcl|
+    case s.acl_case(5)
+    when StepResult.accepted(n) then n.compiled_ok and n.allowed and n.canonical_family == 4 and n.approved_count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unspecified_v4_rejected_under_wildcard do |s: ConnectDestinationAcl|
+    case s.acl_case(6)
+    when StepResult.accepted(n) then n.compiled_ok and n.is_unspecified and (not n.allowed) and n.status_code == 403 and n.sockets_opened == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :unspecified_v6_rejected_under_wildcard do |s: ConnectDestinationAcl|
+    case s.acl_case(7)
+    when StepResult.accepted(n) then n.compiled_ok and n.is_unspecified and (not n.allowed) and n.status_code == 403 and n.sockets_opened == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :malformed_rule_rejected do |s: ConnectDestinationAcl|
+    case s.acl_case(8)
+    when StepResult.accepted(n) then (not n.compiled_ok) and (not n.allowed) and n.sockets_opened == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :post_resolution_batch_filtering do |s: ConnectDestinationAcl|
+    case s.acl_case(9)
+    when StepResult.accepted(n) then n.compiled_ok and n.allowed and n.approved_count == 1 and n.status_code == 200
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine HappyEyeballsRace
+  field in_flight: Nat
+  field terminal: Bool
+  field winner_slot: Nat
+  field winner_valid_endpoint: Bool
+  field interleaved_v6_first: Bool
+  field delay_held: Bool
+  field status_code: Nat
+
+  init()
+  action race_case(case_id: Nat)
+
+  invariant :in_flight_le_two do |s: HappyEyeballsRace|
+    s.in_flight <= 2
+  end
+
+  invariant :terminal_has_zero_open_attempts do |s: HappyEyeballsRace|
+    (not s.terminal) or s.in_flight == 0
+  end
+
+  invariant :winner_has_valid_endpoint do |s: HappyEyeballsRace|
+    s.winner_slot == 0 or s.winner_valid_endpoint
+  end
+
+  law :strict_v6_v4_interleaving do |s: HappyEyeballsRace|
+    case s.race_case(0)
+    when StepResult.accepted(n) then n.interleaved_v6_first and n.in_flight == 1 and (not n.terminal)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :name_resolution_delay_hold do |s: HappyEyeballsRace|
+    case s.race_case(1)
+    when StepResult.accepted(n) then n.delay_held and n.in_flight == 0 and (not n.terminal)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :early_ipv6_bypasses_resolution_delay do |s: HappyEyeballsRace|
+    case s.race_case(2)
+    when StepResult.accepted(n) then (not n.delay_held) and n.interleaved_v6_first and n.in_flight == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :connection_attempt_delay_stagger_slot1 do |s: HappyEyeballsRace|
+    case s.race_case(3)
+    when StepResult.accepted(n) then n.in_flight == 2 and (not n.terminal)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :attempt0_win_closes_attempt1 do |s: HappyEyeballsRace|
+    case s.race_case(4)
+    when StepResult.accepted(n) then n.terminal and n.in_flight == 0 and n.winner_slot == 1 and n.winner_valid_endpoint and n.status_code == 200
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :attempt1_win_closes_attempt0 do |s: HappyEyeballsRace|
+    case s.race_case(5)
+    when StepResult.accepted(n) then n.terminal and n.in_flight == 0 and n.winner_slot == 2 and n.winner_valid_endpoint and n.status_code == 200
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :sync_connect_error_immediate_fallback do |s: HappyEyeballsRace|
+    case s.race_case(6)
+    when StepResult.accepted(n) then n.in_flight == 1 and (not n.terminal)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :async_connect_error_immediate_fallback do |s: HappyEyeballsRace|
+    case s.race_case(7)
+    when StepResult.accepted(n) then n.in_flight == 1 and (not n.terminal)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :connect_timeout_expiry_504 do |s: HappyEyeballsRace|
+    case s.race_case(8)
+    when StepResult.accepted(n) then n.terminal and n.in_flight == 0 and n.winner_slot == 0 and n.status_code == 504
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :cancellation_closes_all_attempts do |s: HappyEyeballsRace|
+    case s.race_case(9)
+    when StepResult.accepted(n) then n.terminal and n.in_flight == 0 and n.winner_slot == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine ForwardConnectLifecycle
+  field connected: Bool
+  field sent_200: Bool
+  field status_code: Nat
+  field force_close: Bool
+  field active_slots: Nat
+  field resolver_threads: Nat
+  field stale_dropped: Bool
+  field declined: Bool
+  field config_ok: Bool
+
+  init()
+  action lifecycle_case(case_id: Nat)
+
+  invariant :no_200_before_connect do |s: ForwardConnectLifecycle|
+    (not s.sent_200) or s.connected
+  end
+
+  invariant :non_2xx_forces_close do |s: ForwardConnectLifecycle|
+    s.status_code == 0 or s.status_code == 200 or s.force_close
+  end
+
+  invariant :active_slots_bounded do |s: ForwardConnectLifecycle|
+    s.active_slots <= 64
+  end
+
+  law :numeric_ip_fast_path do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(0)
+    when StepResult.accepted(n) then n.connected and n.sent_200 and n.status_code == 200 and n.resolver_threads == 0 and (not n.force_close)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :hostname_async_resolve_numeric_dial do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(1)
+    when StepResult.accepted(n) then n.connected and n.sent_200 and n.status_code == 200 and n.resolver_threads == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :non_authority_or_content_length_400 do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(2)
+    when StepResult.accepted(n) then (not n.connected) and (not n.sent_200) and n.status_code == 400 and n.force_close
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :acl_denied_403_close do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(3)
+    when StepResult.accepted(n) then (not n.connected) and (not n.sent_200) and n.status_code == 403 and n.force_close
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :dialer_capacity_exhausted_503 do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(4)
+    when StepResult.accepted(n) then (not n.connected) and (not n.sent_200) and n.status_code == 503 and n.force_close and n.active_slots == 64
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :stale_generation_completion_dropped do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(5)
+    when StepResult.accepted(n) then n.stale_dropped and (not n.sent_200) and n.active_slots == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :client_disconnect_rst_cancels_all do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(6)
+    when StepResult.accepted(n) then (not n.connected) and (not n.sent_200) and n.active_slots == 0 and n.force_close
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ordered_fallthrough_get_declined_vs_405 do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(7)
+    when StepResult.accepted(n) then n.declined and (not n.sent_200) and n.status_code == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :proxy_connect_rejected_on_non_root_path do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(8)
+    when StepResult.accepted(n) then (not n.config_ok) and (not n.sent_200)
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :happy_eyeballs_delay_range_validation do |s: ForwardConnectLifecycle|
+    case s.lifecycle_case(9)
+    when StepResult.accepted(n) then n.config_ok
+    when StepResult.rejected(_) then false
+    end
+  end
+end

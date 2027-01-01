@@ -95,6 +95,9 @@ fn begin_managed_stream_drain<R, A, S, O>(storage: ServerStorage&, driver: Strea
             h2_begin_drain(storage.http2, storage.http2.connections[index], now);
         } else if connection.h2_upgrading {
             h2_close_connection(storage.http2, connection, driver, storage.hooks, O);
+        } else if connection.phase == ConnectionPhase.Tunnel {
+            finish_transfer(connection, driver, storage.hooks, TransferOutcome.Cancelled, O);
+            tunnel_close_connection(storage.tunnels, connection);
         } else {
             let slot .= driver.slots[index];
             if !managed_h1_finishes(connection.phase, slot.active, slot.start.prefix_pending) {

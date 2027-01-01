@@ -22,6 +22,7 @@ import src.server.io.server_reply_stage;
 import src.server.io.server_request;
 import src.server.policy.server_request_errors;
 import src.streaming.stream_flow.stream_stage;
+import src.tunnel.connect.connect_handler;
 import src.tunnel.tunnel;
 import src.tunnel.tunnel_types;
 
@@ -285,6 +286,7 @@ fn build_application_informational<D>(driver: D&, connection: Connection&, buffe
             skip_auth: driver_has_active_error_doc(driver),
         };
         bind_dos_offer(offer, buffers.hooks, connection.turn_ms, false);
+        bind_connect_offer_h1(offer, buffers.tunnels, connection);
         return offer;
     }
 
@@ -397,49 +399,6 @@ fn render_reply<E>(connection: Connection&, buffers: ConnectionBuffers, options:
         if error != ResponseError.None {
             build_failure(connection, buffers, options, minor);
         }
-    }
-
-fn build_failure(connection: Connection&, buffers: ConnectionBuffers, options: ServerOptions,
-    http_minor: i32 = 1) {
-        connection.completion.status = 500;
-        connection.close_after_reply = true;
-        connection.head_bytes = 0;
-        connection.terminal_bytes = 0;
-        connection.terminal_sent = 0;
-        connection.timing_pending = false;
-        connection.body_bytes = 0;
-        connection.head_sent = 0;
-        connection.body_sent = 0;
-        var fields: HeaderField[>..] = [];
-        var headers: u8[>..] = [];
-        var output: u8[>..] = [];
-        var response = application_reply_response(options.limits, fields, headers, output);
-        response.phase = ResponsePhase.Prepared;
-        response.status = 500;
-        var wire: u8[>..] = [];
-        let cap = min(options.response_head_bytes_max, buffers.head.len);
-        let wire_options = ResponseWireOptions {
-            http_minor: http_minor,
-            ..
-        };
-        if select_response_identity(response, buffers.identity, buffers.date_cache) == ResponseError.None {
-            let plan = prepare_response_head(wire, response, wire_options, cap);
-            if plan.error == ResponseError.None {
-                copy_server_bytes(buffers.head, wire);
-                connection.head_bytes = wire.len;
-                connection.phase = ConnectionPhase.Writing;
-                return;
-            }
-        }
-        let minimal = str("HTTP/1.", http_minor,
-            " 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        if minimal.len > cap {
-            release_connection(connection);
-            return;
-        }
-        copy_server_bytes(buffers.head, minimal);
-        connection.head_bytes = minimal.len;
-        connection.phase = ConnectionPhase.Writing;
     }
 
 fn empty_reply(ctx: BufferedContext&, status: i32) {

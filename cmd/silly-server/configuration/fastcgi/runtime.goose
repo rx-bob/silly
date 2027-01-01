@@ -191,6 +191,10 @@ fn handle_fastcgi_site(ctx: silly::Context<SiteApp, silly::FastCgiTransfer> & , 
         return;
     }
     let action = ctx.app.actions[route];
+    if action.connect {
+        handle_site_connect(ctx, action);
+        return;
+    }
     if action.fastcgi_endpoint < 0 || action.fastcgi_endpoint >= ctx.app.fastcgi_endpoints.len {
         silly::fail_response(ctx.response, silly::ResponseError.InvalidState);
         return;

@@ -3,6 +3,7 @@ namespace standalone;
 import silly from "../../../..";
 
 import config;
+import configuration.error_doc.types;
 import configuration.members;
 import configuration.types;
 import yaml.nodes;

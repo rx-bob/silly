@@ -9,6 +9,7 @@ import src.policy.header_rewrite.header_rewrite;
 import src.policy.header_rewrite.header_rewrite_fields;
 import src.policy.request_env.request_env_types;
 import src.routing.redirect.redirect_types;
+import src.tunnel.connect.connect_dialer_types;
 
 enum SendInformational {
     ExceptH1,
@@ -85,6 +86,10 @@ struct InformationalOffer {
     auth_user: u8[..128] = [],
     auth_type: u8[..16] = [],
     access_telemetry_ref: AccessTelemetry? = null,
+    connect_dialer: ConnectDialer? = null,
+    connect_now_ms: i64 = -1,
+    connect_owner: ConnectOwnerKey = ConnectOwnerKey {
+    },
 }
 
 fn clone_informational_offer_for_slot(
@@ -113,6 +118,9 @@ fn clone_informational_offer_for_slot(
         auth_user: offer.auth_user,
         auth_type: offer.auth_type,
         access_telemetry_ref: offer.access_telemetry_ref,
+        connect_dialer: offer.connect_dialer,
+        connect_now_ms: offer.connect_now_ms,
+        connect_owner: offer.connect_owner,
     };
 }
 

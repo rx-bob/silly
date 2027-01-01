@@ -36,6 +36,13 @@ fn backend_descriptor_count(backend: Config&) -> i64 {
     return count;
 }
 
+fn connect_descriptor_count(config: Config&, site_opts: silly::ServerOptions) -> i64 {
+    if config.connect_actions == 0 {
+        return 0;
+    }
+    return 2 + site_opts.connections_max * 2;
+}
+
 fn append_proxy_rewrite_range(prepared: PreparedSite&, config: Config&, start: i64, count: i64) {
     for offset in count {
         let rule = config.proxy_header_rewrites[start + offset];
@@ -90,6 +97,12 @@ fn build_site_action(config: Config&, act: ActionConfig, mount: i64) -> SiteActi
         fastcgi_send_delegated_uri_set: act.fastcgi_send_delegated_uri_set,
         mime_map_id: act.mime_map_id,
         proxy_fallback: false,
+        connect: act.kind == ActionKind.Connect,
+        connect_fallback: false,
+        connect_rule_start: act.connect_rule_start,
+        connect_rule_count: act.connect_rule_count,
+        connect_attempt_delay_ms: act.connect_attempt_delay_ms,
+        connect_name_resolution_delay_ms: act.connect_name_resolution_delay_ms,
         keepalive_timeout_ms: act.keepalive_timeout_ms,
         tunnel: act.tunnel,
         tunnel_io_timeout_ms: act.tunnel_io_timeout_ms,
@@ -155,6 +168,9 @@ fn prepare_proxy_path(prepared: PreparedSite&, config: Config&, path: PathConfig
         };
         for index in start..end {
             prepared.site_actions[index].proxy_fallback = index < last_proxy;
+            if config.actions[index].kind == ActionKind.Connect {
+                prepared.site_actions[index].connect_fallback = index < end - 1;
+            }
             if config.actions[index].pool >= 0 && span.count > 0 {
                 spans[index] = span;
             }
@@ -169,7 +185,8 @@ fn init_proxy_site_actions(prepared: PreparedSite&, config: Config&,
             let act = config.actions[index];
             let has_mount = act.kind == ActionKind.FastCgi
                 || (act.pool < 0 && act.kind != ActionKind.Status
-                && act.kind != ActionKind.Prometheus && act.kind != ActionKind.Redirect);
+                && act.kind != ActionKind.Prometheus && act.kind != ActionKind.Redirect
+                && act.kind != ActionKind.Connect);
             var action_mount: i64 = -1;
             if has_mount {
                 action_mount = mount;
@@ -257,6 +274,7 @@ fn finish_proxy_client(app: SiteApp&) -> bool {
 
 fn start_proxy_client(prepared: PreparedSite&) -> bool {
     prepared.app.actions = prepared.site_actions[..];
+    prepared.app.connect_rules = prepared.connect_rules[..];
     if prepared.proxy_actions == 0 {
         return true;
     }

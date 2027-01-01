@@ -433,6 +433,9 @@ fn configure_routes(router: silly::Router<Route>&, config: Config&) -> ConfigMar
     if config.proxy_actions > 0 {
         router.reproxy_remote_enabled(true);
     }
+    if config.connect_actions > 0 {
+        silly::allow_connect(router, true);
+    }
     for action in config.actions {
         if action.pool >= 0 && action.tunnel {
             silly::allow_connect(router, true);

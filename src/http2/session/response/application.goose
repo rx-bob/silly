@@ -25,6 +25,7 @@ import src.routing.reproxy.reproxy_headers;
 import src.runtime.core.runtime_control;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_stage;
+import src.tunnel.connect.connect_handler;
 import src.tunnel.tunnel;
 import src.tunnel.tunnel_h2;
 import src.tunnel.tunnel_types;
@@ -245,6 +246,7 @@ fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionS
             skip_auth: driver_has_active_error_doc(driver),
         };
         bind_dos_offer(offer, turn.hooks, turn.now, driver_has_active_error_doc(driver));
+        bind_connect_offer_h2(offer, owner.tunnels, app.key, turn.now);
         return offer;
     }
 

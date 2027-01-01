@@ -22,8 +22,11 @@ fn plan_response_wire(response: Response&, options: ResponseWireOptions) -> Resp
     let tunnel_handoff = tunnel_handoff_accepted(response);
     if response.status == 101
         || (tunnel_handoff && options.request_method == "CONNECT" && response.status < 300) {
-        plan.close = false;
-        return plan;
+            plan.close = false;
+            return plan;
+    }
+    if options.request_method == "CONNECT" {
+        plan.close = true;
     }
     if response.status == 204 || response.status == 304 {
         if response.status == 304 {
@@ -61,9 +64,9 @@ fn plan_response_wire(response: Response&, options: ResponseWireOptions) -> Resp
     }
     if options.http_minor == 1 && (response.trailer_count > 0 || options.timing_trailer)
         && response_trailer_eligible(response.status, options.request_method) {
-        plan.framing = ResponseFraming.Chunked;
-        plan.content_length = -1;
-        plan.trailers = true;
+            plan.framing = ResponseFraming.Chunked;
+            plan.content_length = -1;
+            plan.trailers = true;
     }
     return plan;
 }
@@ -71,7 +74,7 @@ fn plan_response_wire(response: Response&, options: ResponseWireOptions) -> Resp
 fn validate_response_wire(response: Response&, options: ResponseWireOptions) -> ResponseError {
     if response.phase != ResponsePhase.Prepared || (options.http_minor != 0 && options.http_minor != 1)
         || !valid_header_name(options.request_method) {
-        return ResponseError.InvalidState;
+            return ResponseError.InvalidState;
     }
     if !valid(response.limits) || options.representation_length < - 1 || options.stream_length < - 1 {
         return ResponseError.InvalidLimits;
@@ -97,7 +100,7 @@ fn validate_response_wire(response: Response&, options: ResponseWireOptions) -> 
         || (tunnel_handoff && (response.status == 101
         || (options.request_method == "CONNECT" && response.status < 300))))
         && response.output.len != 0 {
-        return ResponseError.InvalidState;
+            return ResponseError.InvalidState;
     }
     if options.representation_length >= 0 {
         if options.request_method != "HEAD" && response.status != 304 {
@@ -108,7 +111,7 @@ fn validate_response_wire(response: Response&, options: ResponseWireOptions) -> 
         }
         if options.request_method == "HEAD" && response.output.len != 0
             && options.representation_length != response.output.len {
-            return ResponseError.InvalidState;
+                return ResponseError.InvalidState;
         }
     }
     return ResponseError.None;

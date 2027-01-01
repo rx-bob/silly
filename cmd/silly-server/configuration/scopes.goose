@@ -12,6 +12,7 @@ import client.request;
 import config;
 import configuration.acme;
 import configuration.compression.parse;
+import configuration.connect.parse;
 import configuration.custom_handler.compile;
 import configuration.custom_handler.parse;
 import configuration.error_doc.parse;
@@ -138,6 +139,10 @@ fn compile_action(doc: YamlDocument&, id: i64, parent: Settings&, path: PathConf
             || !read_env_rules(doc, id, config, result)
             || !read_error_doc_rules(doc, id, config, result) {
                 return false;
+        }
+        let connect_node = member(doc, id, "proxy.connect");
+        if connect_node >= 0 {
+            return compile_connect_action(doc, id, path, settings, config, result);
         }
         if member(doc, id, "fastcgi.connect") >= 0 || member(doc, id, "fastcgi.spawn") >= 0 {
             return compile_fastcgi_any_action(doc, id, settings, config, result);

@@ -1,5 +1,7 @@
 namespace silly;
 
+import src.tunnel.connect.connect_dialer_types;
+
 let TUNNEL_RING_CAP = 16384;
 let EMPTY_TUNNEL_RING: u8[0] = [];
 let EMPTY_TUNNEL_SLOTS: TunnelSlot[0] = [];
@@ -84,6 +86,8 @@ struct TunnelStorage {
     slots: TunnelSlot[:] = EMPTY_TUNNEL_SLOTS,
     ring_bytes: u8[:] = EMPTY_TUNNEL_RING,
     io_timeout_ms: i64 = 30000,
+    connect_dialer: ConnectDialer = ConnectDialer {
+    },
 }
 
 fn tunnel_ring_cap(ring: TunnelRing) -> i64 {
