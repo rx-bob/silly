@@ -7,6 +7,7 @@ import configuration.acl.parse;
 import configuration.basic_auth.parse;
 import configuration.dos_detector.parse;
 import configuration.reproxy.parse;
+import configuration.throttle_response.parse;
 import configuration.types;
 import directives;
 import yaml.reader;
@@ -119,13 +120,15 @@ fn clear_policy_extras(config: Config&) {
     clear_acl_config(config);
     clear_basic_auth_config(config);
     clear_dos_detector_config(config);
+    clear_throttle_response_config(config);
 }
 
 fn read_global_policy_extras(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {
     return read_global_reproxy(doc, config, result)
         && read_global_acl(doc, config, result)
         && read_global_basic_auth(doc, config, result)
-        && read_global_dos_detector(doc, config, result);
+        && read_global_dos_detector(doc, config, result)
+        && read_global_throttle_response(doc, config, result);
 }
 
 fn read_host_policy_extras(doc: YamlDocument&, id: i64, config: Config&, host: HostConfig&,
@@ -133,7 +136,8 @@ fn read_host_policy_extras(doc: YamlDocument&, id: i64, config: Config&, host: H
         return read_host_reproxy(doc, id, host, result)
             && read_host_acl(doc, id, config, host, result)
             && read_host_basic_auth(doc, id, config, host, result)
-            && read_host_dos_detector(doc, id, config, host, result);
+            && read_host_dos_detector(doc, id, config, host, result)
+            && read_host_throttle_response(doc, id, config, host, result);
     }
 
 fn read_path_policy_extras(doc: YamlDocument&, id: i64, config: Config&, path: PathConfig&,
@@ -141,7 +145,8 @@ fn read_path_policy_extras(doc: YamlDocument&, id: i64, config: Config&, path: P
         return read_path_reproxy(doc, id, path, result)
             && read_path_acl(doc, id, config, path, result)
             && read_path_basic_auth(doc, id, config, path, result)
-            && read_path_dos_detector(doc, id, config, path, result);
+            && read_path_dos_detector(doc, id, config, path, result)
+            && read_path_throttle_response(doc, id, config, path, result);
     }
 
 fn read_privilege_policy(doc: YamlDocument&, config: Config&, result: ConfigResult&) -> bool {

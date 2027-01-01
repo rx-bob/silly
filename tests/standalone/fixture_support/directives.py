@@ -112,6 +112,7 @@ def expected_directives():
         "ssl-session-resumption",
         "stash",
         "status",
+        "throttle-response",
         "unsetenv",
         "user",
     ]
