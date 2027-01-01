@@ -11,6 +11,14 @@ fn tunnel_poll_slots(options: TunnelOptions) -> i64 {
     };
 }
 
+fn connect_poll_extra_slots(tunnel_slots_count: i64, connect_base: i64) -> i64 {
+    if tunnel_slots_count <= 0 {
+        return 0;
+    }
+    let avail = max(0, silly_transport::POLL_MAX - connect_base);
+    return min(1 + 2 * tunnel_slots_count, avail);
+}
+
 fn tunnel_bind_storage(slots: TunnelSlot[:], ring_bytes: u8[:]) {
     let count = slots.len;
     if count <= 0 || ring_bytes.len < count * 2 * TUNNEL_RING_CAP {
