@@ -2,6 +2,7 @@ namespace silly;
 
 import src.policy.dos_detector.dos_types;
 import src.policy.header_rewrite.header_rewrite;
+import src.policy.throttle_response.throttle_router;
 import src.routing.error_doc.error_doc_register;
 import src.routing.error_doc.error_doc_types;
 import src.routing.redirect.redirect_register;
@@ -133,6 +134,55 @@ fn plan_dos_detector_enabled<R>(plan: RoutePlan<R>&) -> bool {
     return (plan.status_modules & ROUTE_DOS_DETECTOR_ENABLED_BIT) != 0;
 }
 
+fn plan_policy_bits(selections: const HeaderRewriteSelection[:], bytes: const u8[:]) -> i64 {
+    let basic_auth_bit = if plan_has_basic_auth(selections, bytes) {
+        ROUTE_BASIC_AUTH_ENABLED_BIT
+    } else {
+        0
+    };
+    return basic_auth_bit | plan_dos_detector_bit(selections, bytes) | plan_throttle_response_bit(selections);
+}
+
+fn plan_throttle_response_enabled<R>(plan: RoutePlan<R>&) -> bool {
+    return (plan.status_modules & ROUTE_THROTTLE_RESPONSE_ENABLED_BIT) != 0;
+}
+
+fn driver_throttle_response_enabled(driver: NoState&) -> bool {
+    return false;
+}
+
+fn driver_throttle_response_enabled<R>(driver: RoutePlan<R>&) -> bool {
+    return plan_throttle_response_enabled(driver);
+}
+
+fn driver_throttle_response_enabled<R, A>(driver: RouteDriver<R, A> & ) -> bool {
+    return plan_throttle_response_enabled(driver.plan);
+}
+
+fn driver_throttle_response_enabled<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
+    return plan_throttle_response_enabled(driver.plan);
+}
+
+fn driver_throttle_response_enabled<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
+    return driver_throttle_response_enabled(driver.lifecycle);
+}
+
+fn throttle_h1_slot_count<D>(driver: D&, connections_max: i64) -> i64 {
+    return if driver_throttle_response_enabled(driver) && connections_max > 0 {
+        connections_max
+    } else {
+        0
+    };
+}
+
+fn throttle_h2_slot_count<D>(driver: D&, h2_count: i64) -> i64 {
+    return if driver_throttle_response_enabled(driver) && h2_count > 0 {
+        h2_count
+    } else {
+        0
+    };
+}
+
 fn driver_dos_detector_enabled(driver: NoState&) -> bool {
     return false;
 }
@@ -248,14 +298,9 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
             break;
         }
     }
-    let basic_auth_bit = if plan_has_basic_auth(router.rewrite_selections, router.bytes) {
-        ROUTE_BASIC_AUTH_ENABLED_BIT
-    } else {
-        0
-    };
-    let plan_status_modules = compute_plan_status_modules(
-        router, compression_enabled, redirects_enabled, error_docs_enabled,
-        reproxy_enabled, acl_enabled) | basic_auth_bit | plan_dos_detector_bit(router.rewrite_selections, router.bytes);
+    let plan_status_modules = compute_plan_status_modules(router, compression_enabled, redirects_enabled,
+        error_docs_enabled, reproxy_enabled, acl_enabled)
+        | plan_policy_bits(router.rewrite_selections, router.bytes);
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
         entries: router.entries,

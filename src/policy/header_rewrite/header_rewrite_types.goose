@@ -19,6 +19,7 @@ enum HeaderRewrite {
     AclTrustedProxy,
     BasicAuth,
     DosDetector,
+    ThrottleResponse,
 }
 
 enum HeaderRewritePolicy {
@@ -69,6 +70,7 @@ struct HeaderRewriteSelection {
     },
     dos_detector: HeaderRewriteSpan = HeaderRewriteSpan {
     },
+    throttle_response: bool = false,
 }
 
 const EMPTY_HEADER_REWRITE_COMMANDS: HeaderRewriteCommand[0] = [];
@@ -77,7 +79,8 @@ const EMPTY_HEADER_REWRITE_SELECTIONS: HeaderRewriteSelection[0] = [];
 fn is_header_rewrite_passthrough_op(op: HeaderRewrite) -> bool {
     return op == HeaderRewrite.EnvSet || op == HeaderRewrite.EnvUnset || op == HeaderRewrite.ErrorDoc
         || op == HeaderRewrite.Reproxy || op == HeaderRewrite.AclRule || op == HeaderRewrite.AclTrustedProxy
-        || op == HeaderRewrite.BasicAuth || op == HeaderRewrite.DosDetector;
+        || op == HeaderRewrite.BasicAuth || op == HeaderRewrite.DosDetector
+        || op == HeaderRewrite.ThrottleResponse;
 }
 
 struct HeaderRewriteProgram {

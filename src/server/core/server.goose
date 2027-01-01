@@ -11,6 +11,8 @@ import src.observability.status.counters;
 import src.observability.status.options;
 import src.observability.status.snapshot;
 import src.observability.status.types;
+import src.policy.throttle_response.throttle_router;
+import src.policy.throttle_response.throttle_types;
 import src.server.connection.connection;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
@@ -345,12 +347,7 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly
         owner.identity = options.response_identity;
         let dos_demand = driver_dos_detector_storage(driver);
         var dos_tables: DosTableMeta[..] = [..dos_demand.bytes];
-        dos_tables.resize(dos_demand.bytes, DosTableMeta {
-            num_sets: 0,
-            ways: 0,
-            total_slots: 0,
-            seed: 0,
-        });
+        dos_tables.resize(dos_demand.bytes, default<DosTableMeta>());
         var dos_slots: DosSlot[..] = [..dos_demand.slots];
         dos_slots.resize(dos_demand.slots, default<DosSlot>());
         let seed_mix = dos_worker_seed() ^ (options.status_owner as u64);
@@ -358,6 +355,14 @@ fn run_owner_status_storage<D, O, Loop>(options: ServerOptions, listeners: silly
         var serving_hooks = hooks;
         serving_hooks.dos_tables = dos_tables;
         serving_hooks.dos_slots = dos_slots;
+        let th1_n = throttle_h1_slot_count(driver, options.connections_max);
+        var th1: ThrottleSlot[..] = [..th1_n];
+        th1.resize(th1_n, default<ThrottleSlot>());
+        let th2_n = throttle_h2_slot_count(driver, owner.requests.len);
+        var th2: ThrottleSlot[..] = [..th2_n];
+        th2.resize(th2_n, default<ThrottleSlot>());
+        serving_hooks.throttle_h1 = th1;
+        serving_hooks.throttle_h2 = th2;
         let demand = status_storage_demand(options, owner.requests.len);
         if demand.sources == 0 {
             return run_owned_http1_storage(options, listeners, wake, driver, serving_hooks, copy(owner), O, Loop);

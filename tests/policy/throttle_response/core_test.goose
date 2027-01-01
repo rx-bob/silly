@@ -130,10 +130,61 @@ fn test_token_bucket_precision_and_safety() {
     assert(slot.tokens == 0);
 }
 
+fn test_router_inheritance_and_storage_demand() {
+    var entries: silly::RouteEntry<i64>[>..] = [];
+    var segments: silly::RouteSegment[>..] = [];
+    var bytes: u8[>..] = [];
+    var router = silly::Router<i64> {
+        entries: entries,
+        segments: segments,
+        bytes: bytes,
+        ..
+    };
+    router.throttle_response();
+    router.get("/root", 1);
+    router.scope("/internal") {
+        internal =>
+            internal.throttle_response_off();
+        internal.get("/metrics", 2);
+        internal.scope("/slow") {
+            slow =>
+                slow.throttle_response();
+            slow.get("/export", 3);
+        };
+    };
+    var plan = router.prepare();
+    assert(silly::plan_throttle_response_enabled(plan));
+    assert(silly::throttle_h1_slot_count(plan, 64) == 64);
+    assert(silly::throttle_h2_slot_count(plan, 128) == 128);
+    let view = silly::header_rewrite_view(plan);
+    let leaf_root = silly::header_rewrite_leaf(plan, 0, 0, "/root");
+    let leaf_metrics = silly::header_rewrite_leaf(plan, 0, 1, "/internal/metrics");
+    let leaf_export = silly::header_rewrite_leaf(plan, 0, 2, "/internal/slow/export");
+    assert(silly::throttle_response_leaf_enabled(view, leaf_root));
+    assert(!silly::throttle_response_leaf_enabled(view, leaf_metrics));
+    assert(silly::throttle_response_leaf_enabled(view, leaf_export));
+
+    var entries2: silly::RouteEntry<i64>[>..] = [];
+    var segments2: silly::RouteSegment[>..] = [];
+    var bytes2: u8[>..] = [];
+    var router2 = silly::Router<i64> {
+        entries: entries2,
+        segments: segments2,
+        bytes: bytes2,
+        ..
+    };
+    router2.get("/plain", 1);
+    var plan2 = router2.prepare();
+    assert(!silly::plan_throttle_response_enabled(plan2));
+    assert(silly::throttle_h1_slot_count(plan2, 64) == 0);
+    assert(silly::throttle_h2_slot_count(plan2, 128) == 0);
+}
+
 fn main() {
     test_parse_x_traffic_valid();
     test_parse_x_traffic_invalid();
     test_extract_and_strip_single_and_trailers();
     test_extract_and_strip_duplicate_and_invalid();
     test_token_bucket_precision_and_safety();
+    test_router_inheritance_and_storage_demand();
 }

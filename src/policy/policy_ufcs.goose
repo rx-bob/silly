@@ -17,6 +17,8 @@ import .header_rewrite.upstream_rules;
 import .request_env.request_env_policy;
 import .response_policy;
 import .response_policy_types;
+import .throttle_response.throttle_router;
+import .throttle_response.throttle_types;
 import src.routing.types.route_types;
 
 fn cors<R>(router: silly::Router<R>&, policy: silly::CorsPolicy) {
@@ -213,4 +215,16 @@ fn unset_cookies_unless(rules: silly::UpstreamHeaderRules&, names: const u8[:][:
 
 fn program(rules: silly::UpstreamHeaderRules&) -> silly::HeaderRewriteProgram {
     return silly::upstream_rules_program(rules);
+}
+
+fn throttle_response<R>(router: silly::Router<R>&, enabled: bool = true) {
+    silly::throttle_response_router(router, enabled);
+}
+
+fn throttle_response<R>(router: silly::Router<R>&, options: silly::ThrottleResponseOptions) {
+    silly::throttle_response_router(router, options.enabled);
+}
+
+fn throttle_response_off<R>(router: silly::Router<R>&) {
+    silly::throttle_response_off_router(router);
 }
