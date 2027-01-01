@@ -1,6 +1,7 @@
 namespace silly;
 
 import src.handlers.context;
+import src.handlers.endpoint;
 import src.http2.session.connection;
 import src.response.informational;
 import src.response.response;
@@ -193,10 +194,25 @@ fn connect_accept_or_fail<A, S>(ctx: Context<A, S> & , outcome: ConnectOutcome,
         return outcome;
     }
 
+fn connect_allow_target(method: const u8[:], target: const u8[:]) -> const u8[:] {
+    if method == "CONNECT" {
+        return "/";
+    }
+    return target;
+}
+
+fn connect_decline_prefix<A, S>(ctx: Context<A, S> & ) {
+    if clean_prefix_attempt(ctx) {
+        ctx.attempt_disposition = AttemptDisposition.Declined;
+    } else if ctx.response.phase != ResponsePhase.Failed && ctx.response.phase != ResponsePhase.Cancelled {
+        fail_response(ctx.response, ResponseError.InvalidState);
+    }
+}
+
 fn forward_connect<A, S>(ctx: Context<A, S> & , policy: ConnectPolicy) -> ConnectOutcome {
     if ctx.request.method != "CONNECT" {
         if policy.decline_non_connect && ctx.prefix_attempt {
-            decline(ctx);
+            connect_decline_prefix(ctx);
             return ConnectOutcome {
                 ok: false,
                 failure: ConnectFailureKind.MethodNotAllowed,

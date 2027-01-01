@@ -397,12 +397,8 @@ fn dispatch_matched_action<R, A, S, H, C>(
 
 fn route_method_reply<R, A, S>(plan: RoutePlan<R>, ctx: Context<A, S> & , selected: RouteMatch) {
     var allow: u8[>..] = [];
-    let allow_target = if ctx.request.method == "CONNECT" {
-        "/"
-    } else {
-        ctx.request.target
-    };
-    let error = route_allow_scoped(allow, plan, selected.scope, allow_target,
+    let error = route_allow_scoped(allow, plan, selected.scope,
+        connect_allow_target(ctx.request.method, ctx.request.target),
         ctx.response.limits.header_bytes_max);
     if error != ResponseError.None {
         fail_response(ctx.response, error);
@@ -451,7 +447,11 @@ fn dispatch_prefix_actions<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S
             pending.prefix_resume = false;
             pending.prefix_pending = false;
             let connect_resume = connect_prefix_resume_active(ctx);
-            if !connect_resume && complete_prefix_file(ctx) == AttemptDisposition.Pending {
+            var disposition = AttemptDisposition.Final;
+            if !connect_resume {
+                disposition = complete_prefix_file(ctx);
+            }
+            if disposition == AttemptDisposition.Pending {
                 pending.prefix_action = first;
                 return;
             }
@@ -466,7 +466,7 @@ fn dispatch_prefix_actions<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S
                     C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
                     return;
                 }
-            } else if ctx.attempt_disposition != AttemptDisposition.Declined {
+            } else if disposition != AttemptDisposition.Declined {
                 C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
                 return;
             }
