@@ -10,6 +10,7 @@ import src.http3.session.driver;
 import src.observability.status.counters;
 import src.observability.status.snapshot;
 import src.policy.header_rewrite.header_rewrite;
+import src.policy.throttle_response.throttle_h1;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_executor;
@@ -167,7 +168,7 @@ fn service_connections<D, H, E, O>(storage: ServerStorage&, options: ServerOptio
             silly_transport::READ | silly_transport::WRITE | silly_transport::ERROR | silly_transport::CLOSED
         };
         if !expired && (storage.events[index + 2] & event_mask) == 0 && !tunnel_ready_event(storage, index)
-            && !owner_input_pending(storage, index) {
+            && !owner_input_pending(storage, index) && !h1_throttle_due(storage.hooks, connection, now) {
                 continue;
         }
         if serviced >= options.dispatches_per_turn {

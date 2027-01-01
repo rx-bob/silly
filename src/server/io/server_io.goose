@@ -6,6 +6,7 @@ import src.http2.session.upgrade.upgrade;
 import src.observability.status.counters;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.response_policy;
+import src.policy.throttle_response.throttle_h1;
 import src.server.access_log.capture;
 import src.server.connection.connection;
 import src.server.core.server_access_log;
@@ -270,10 +271,15 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
             })],
             ..
         };
+        let eff_budget = h1_buffered_write_budget(connection, hooks, budget, connection.turn_ms);
+        if eff_budget <= 0 {
+            return;
+        }
+        let before = cursor;
         let result = if connection.tls_session == 0 {
-            write_wire(connection.socket, cursor, parts, budget)
+            write_wire(connection.socket, cursor, parts, eff_budget)
         } else {
-            write_tls_wire(connection, cursor, parts, budget)
+            write_tls_wire(connection, cursor, parts, eff_budget)
         };
         if result.count > 0 && connection.phase != ConnectionPhase.Continue {
             if !connection.response_started {
@@ -285,13 +291,10 @@ fn write_connection_observed<D, O>(connection: Connection&, head: u8[:], body: u
             connection.response_started = true;
         }
         connection.completion.wire_bytes += result.count;
-        account_access_payload(connection, WireCursor {
-            prefix_sent: connection.head_sent,
-            payload_sent: connection.body_sent,
-            ..
-        }, cursor);
+        account_access_payload(connection, before, cursor);
         connection.head_sent = cursor.prefix_sent;
         connection.body_sent = cursor.payload_sent;
+        h1_buffered_consume(connection, hooks, before.payload_sent);
         connection.terminal_sent = cursor.suffix_sent;
         if freeze_h1_timing(connection, head, result.status) {
             return;
