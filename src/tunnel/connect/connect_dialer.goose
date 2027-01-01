@@ -63,7 +63,7 @@ fn connect_dialer_reset_slot(slot: ConnectDialSlot&) {
     slot.phase = ConnectDialPhase.Free;
     slot.resolver_ticket = ResolverTicket {
     };
-    slot.rules = EMPTY_CONNECT_ACL_RULES;
+    slot.rules.clear();
     slot.eyeballs = ConnectEyeballsState {
     };
     slot.outcome = ConnectOutcome {
@@ -201,7 +201,10 @@ fn connect_dialer_start(
     }
     let slot .= dialer.slots[slot_idx];
     slot.owner = owner;
-    slot.rules = policy.rules;
+    slot.rules.clear();
+    for rule in policy.rules {
+        slot.rules.push(rule);
+    }
     slot.eyeballs.config = connect_make_config(policy);
     eyeballs_init_connect_deadline(slot.eyeballs, now_ms);
     if kind == HostClassify.Numeric {
@@ -291,7 +294,7 @@ fn connect_handle_resolve_event(dialer: ConnectDialer&, ev: ResolverEvent, now_m
     }
     var filtered: silly_transport::Endpoint[..CONNECT_CANDIDATES_MAX] = [];
     var first_denial = ConnectFailureKind.None;
-    filter_connect_endpoints(slot.rules, ev.endpoints[..], filtered, first_denial);
+    filter_connect_endpoints(slot.rules[..], ev.endpoints[..], filtered, first_denial);
     if filtered.len == 0 {
         slot.phase = ConnectDialPhase.ReadyFailed;
         slot.outcome = ConnectOutcome {

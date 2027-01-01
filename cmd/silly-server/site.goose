@@ -24,6 +24,12 @@ struct SiteAction {
     fastcgi_send_delegated_uri_set: bool = false,
     mime_map_id: i64 = -1,
     proxy_fallback: bool = false,
+    connect: bool = false,
+    connect_fallback: bool = false,
+    connect_rule_start: i64 = 0,
+    connect_rule_count: i64 = 0,
+    connect_attempt_delay_ms: i64 = silly::CONNECT_ATTEMPT_DELAY_DEFAULT_MS,
+    connect_name_resolution_delay_ms: i64 = silly::CONNECT_NAME_RESOLUTION_DELAY_DEFAULT_MS,
     keepalive_timeout_ms: i64 = silly_client::PROXY_KEEPALIVE_DEFAULT_MS,
     tunnel: bool = false,
     tunnel_io_timeout_ms: i64 = 30000,
@@ -53,6 +59,7 @@ const EMPTY_SITE_ACTIONS: SiteAction[0] = [];
 const EMPTY_MIME_SPANS: CompiledMimeSpan[0] = [];
 const EMPTY_EXT_SPANS: CompiledExtensionSpan[0] = [];
 const EMPTY_MOUNT_EXT_MAP_IDS: i64[0] = [];
+const EMPTY_CONNECT_RULES: silly::ConnectAclRule[0] = [];
 
 struct SiteApp {
     client: silly_client::Client = silly_client::Client {
@@ -79,6 +86,7 @@ struct SiteApp {
     fastcgi_pool: silly::FastCgiPool = silly::FastCgiPool {
     },
     name_resolution_threads: i64 = silly::RESOLVER_THREADS_DEFAULT,
+    connect_rules: const silly::ConnectAclRule[:] = EMPTY_CONNECT_RULES,
     mounts: silly::FileMount[>..] = [],
 }
 
@@ -86,7 +94,7 @@ fn site_tunnel_summary(actions: const ActionConfig[:], enabled: bool&, io_timeou
     var tunnel_enabled = false;
     var max_timeout_ms: i64 = 0;
     for action in actions {
-        if action.pool >= 0 && action.tunnel {
+        if (action.pool >= 0 && action.tunnel) || action.kind == ActionKind.Connect {
             tunnel_enabled = true;
             if action.tunnel_io_timeout_ms > max_timeout_ms {
                 max_timeout_ms = action.tunnel_io_timeout_ms;
@@ -111,6 +119,24 @@ fn resolver_options_for_site(app: SiteApp&, max_pending: i64 = silly::RESOLVER_P
         };
     }
 
+fn handle_site_connect<A, S>(ctx: silly::Context<A, S> & , action: SiteAction) {
+    let rule_end = action.connect_rule_start + action.connect_rule_count;
+    let rules = if action.connect_rule_start >= 0 && rule_end <= ctx.app.connect_rules.len {
+        ctx.app.connect_rules[action.connect_rule_start..rule_end]
+    } else {
+        EMPTY_CONNECT_RULES
+    };
+    let policy = silly::ConnectPolicy {
+        rules: rules,
+        name_resolution_delay_ms: action.connect_name_resolution_delay_ms,
+        connection_attempt_delay_ms: action.connect_attempt_delay_ms,
+        connect_timeout_ms: action.tunnel_io_timeout_ms,
+        decline_non_connect: action.connect_fallback,
+        resolver_max_threads: ctx.app.name_resolution_threads,
+    };
+    let _ = silly::forward_connect(ctx, policy);
+}
+
 fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route) {
     if ctx.status_view == silly::StatusView.Prometheus {
         let _ = silly::serve_prometheus(ctx);
@@ -118,6 +144,10 @@ fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route
     }
     if ctx.status_view != silly::StatusView.None {
         let _ = silly::serve_status(ctx);
+        return;
+    }
+    if route >= 0 && route < ctx.app.actions.len && ctx.app.actions[route].connect {
+        handle_site_connect(ctx, ctx.app.actions[route]);
         return;
     }
     if ctx.request.method == "OPTIONS" {

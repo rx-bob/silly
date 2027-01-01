@@ -27,7 +27,7 @@ struct ConnectDialSlot {
     phase: ConnectDialPhase = ConnectDialPhase.Free,
     resolver_ticket: ResolverTicket = ResolverTicket {
     },
-    rules: const ConnectAclRule[:] = EMPTY_CONNECT_ACL_RULES,
+    rules: ConnectAclRule[..CONNECT_RULES_MAX] = [],
     eyeballs: ConnectEyeballsState = ConnectEyeballsState {
     },
     outcome: ConnectOutcome = ConnectOutcome {

@@ -32,6 +32,8 @@ root struct PreparedSite {
     backend_members: BackendMemberConfig[>..] = [],
     backend_bytes: u8[>..] = [],
     proxy_actions: i64 = 0,
+    connect_actions: i64 = 0,
+    connect_rules: silly::ConnectAclRule[>..] = [],
     fastcgi_spawns: FastCgiSpawnConfig[>..] = [],
     fastcgi_spawn_endpoint_ids: i64[>..] = [],
     fastcgi_spawn_mgr: FastCgiSpawnManager = default<FastCgiSpawnManager>(),
@@ -176,8 +178,8 @@ fn site_options(prepared: PreparedSite&, quic_port: i64 = 0) -> silly::ServerOpt
         },
         ..
     };
-    configure_site_protocols(options, prepared.proxy_actions > 0, prepared.tls_context.handle != 0,
-        prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
+    configure_site_protocols(options, prepared.proxy_actions > 0 || prepared.connect_actions > 0,
+        prepared.tls_context.handle != 0, prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
     return options;
 }
 
@@ -190,7 +192,7 @@ fn static_site_options(prepared: PreparedSite&, config: Config&) -> silly::Serve
     if config.tls_enabled {
         options.tls_provider = silly_tls::dispatch();
         options.tls_context = 1;
-        configure_site_protocols(options, prepared.proxy_actions > 0, true,
+        configure_site_protocols(options, prepared.proxy_actions > 0 || prepared.connect_actions > 0, true,
             prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
     }
     return options;
@@ -200,11 +202,13 @@ fn prepare_descriptor_budget(prepared: PreparedSite&, config: Config&, live: boo
     inherited: i64 = 0) -> PrepareResult {
         let unix = config.listen_kind == ListenKind.Unix;
         let listeners = listener_budget(unix, config.has_address, config.address);
-        let roots = config.actions.len - config.proxy_actions - config.status_actions - config.redirect_actions;
+        let roots = config.actions.len - config.proxy_actions - config.connect_actions
+            - config.status_actions - config.redirect_actions;
         let site_opts = static_site_options(prepared, config);
         let proc_count = process_descriptor_count(config.pid_path.len > 0)
             + ocsp_descriptor_count(prepared.ocsp_count, prepared.ocsp_updaters)
             + backend_descriptor_count(config)
+            + connect_descriptor_count(config, site_opts)
             + fastcgi_descriptor_count(config.fastcgi_endpoints.len, config.fastcgi_spawns.len)
             + (if site_opts.tunnel.enabled {
                 site_opts.tunnel.max_tunnels
@@ -247,7 +251,7 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
         let action = config.actions[action_idx];
         if action.pool >= 0 || action.kind == ActionKind.Status || action.kind == ActionKind.Prometheus
             || action.kind == ActionKind.Redirect
-            || action.kind == ActionKind.FastCgi {
+            || action.kind == ActionKind.FastCgi || action.kind == ActionKind.Connect {
                 if config.proxy_actions == 0 || action.kind == ActionKind.FastCgi {
                     push_empty_file_mount(prepared, action_idx);
                 }
@@ -288,11 +292,15 @@ fn prepare_file_mounts(prepared: PreparedSite&, config: Config&) -> PrepareResul
 }
 
 fn prepare_resources(prepared: PreparedSite&, config: Config&, inherited: i64) -> PrepareResult {
-    if config.proxy_actions > 0 || config.fastcgi_endpoints.len > 0 {
+    if config.proxy_actions > 0 || config.connect_actions > 0 || config.fastcgi_endpoints.len > 0 {
         prepare_proxy_routes(prepared, config);
         prepared.backend_pools.append(config.backend_pools);
         prepared.backend_members.append(config.backend_members);
         prepared.backend_bytes.append(config.backend_bytes);
+        if config.connect_actions > 0 {
+            prepared.connect_actions = config.connect_actions;
+            prepared.connect_rules.append(config.connect_rules);
+        }
     }
     let mounted = prepare_file_mounts(prepared, config);
     if !mounted.ok {
