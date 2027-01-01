@@ -22,6 +22,8 @@ import .cors;
 import .cors_config;
 import .cors_metadata;
 import .cors_types;
+import .dos_detector.dos_key;
+import .dos_detector.dos_types;
 import .expiry.expiry_headers;
 import .expiry.expiry_policy;
 import .expiry.expiry_types;
