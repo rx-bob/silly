@@ -5,65 +5,24 @@ import src.transport.resolver.resolver_host;
 import src.transport.resolver.resolver_types;
 import src.tunnel.connect.connect_acl;
 import src.tunnel.connect.connect_addr;
+import src.tunnel.connect.connect_dialer_ops;
 import src.tunnel.connect.connect_dialer_types;
 import src.tunnel.connect.connect_eyeballs;
 import src.tunnel.connect.connect_types;
-
-fn connect_dial_fd(ep: silly_transport::Endpoint, status: ConnectDialStatus&) -> silly_transport::Descriptor {
-    var ip_buf: u8[..46] = [];
-    if !format_connect_endpoint_ip(ep, ip_buf) {
-        status = ConnectDialStatus.Failed;
-        return silly_transport::Descriptor {
-        };
-    }
-    let res = silly_transport::connect(ip_buf[..], ep.port);
-    if !res.ok {
-        status = ConnectDialStatus.Failed;
-        return silly_transport::Descriptor {
-        };
-    }
-    status = if res.in_progress {
-        ConnectDialStatus.InProgress
-    } else {
-        ConnectDialStatus.Connected
-    };
-    return res.descriptor;
-}
-
-fn connect_finish_fd(fd: silly_transport::Descriptor, status: ConnectDialStatus&, sys_err: i32&) -> bool {
-    let err = silly_transport::get_socket_error(fd);
-    if err == 0 {
-        status = ConnectDialStatus.Connected;
-        sys_err = 0;
-        return true;
-    }
-    status = ConnectDialStatus.Failed;
-    sys_err = err;
-    return false;
-}
-
-fn connect_close_fd(fd: silly_transport::Descriptor) {
-    silly_transport::close(fd);
-}
 
 fn connect_owner_equal(a: ConnectOwnerKey, b: ConnectOwnerKey) -> bool {
     return a.is_h2 == b.is_h2 && a.owner_slot == b.owner_slot
         && a.conn_gen == b.conn_gen && a.req_gen == b.req_gen;
 }
 
-fn connect_dialer_bind(
-    dialer: ConnectDialer&,
-    slots: ConnectDialSlot[:],
-    resolver_slice: AsyncResolver[:],
-    poll_base: i64,
-    poll_cap: i64,
-) {
-    dialer.slots = slots;
-    dialer.resolver = resolver_slice;
-    dialer.poll_base = poll_base;
-    dialer.poll_cap = poll_cap;
-    dialer.active_count = 0;
-}
+fn connect_dialer_bind(dialer: ConnectDialer&, slots: ConnectDialSlot[:],
+    resolver_slice: AsyncResolver[:], poll_base: i64, poll_cap: i64) {
+        dialer.slots = slots;
+        dialer.resolver = resolver_slice;
+        dialer.poll_base = poll_base;
+        dialer.poll_cap = poll_cap;
+        dialer.active_count = 0;
+    }
 
 fn connect_dialer_ensure_resolver(dialer: ConnectDialer&, max_threads: i64) -> bool {
     if dialer.resolver.len <= 0 {
@@ -88,7 +47,7 @@ fn connect_dialer_ensure_resolver(dialer: ConnectDialer&, max_threads: i64) -> b
     let res = resolver_init(
         dialer.resolver[0],
         ResolverOptions {
-            worker_threads: threads,
+            max_threads: threads,
             max_pending: max_pending,
             ..
         },
@@ -166,7 +125,8 @@ fn connect_start_numeric(
 ) -> ConnectStartResult {
     var raw: silly_transport::Endpoint[..CONNECT_CANDIDATES_MAX] = [ep];
     var filtered: silly_transport::Endpoint[..CONNECT_CANDIDATES_MAX] = [];
-    filter_connect_endpoints(raw[..], policy.rules, filtered);
+    var first_denial = ConnectFailureKind.None;
+    filter_connect_endpoints(policy.rules, raw[..], filtered, first_denial);
     if filtered.len == 0 {
         let kind = if connect_endpoint_unspecified(canonicalize_connect_endpoint(ep)) {
             ConnectFailureKind.UnspecifiedAddress
@@ -179,23 +139,31 @@ fn connect_start_numeric(
     let slot .= dialer.slots[slot_idx];
     slot.phase = ConnectDialPhase.Dialing;
     eyeballs_deliver_candidates(slot.eyeballs, filtered[..], now_ms);
-    eyeballs_step<connect_dial_fd, connect_finish_fd, connect_close_fd>(slot.eyeballs, 0, 0, now_ms);
+    eyeballs_step<silly_connect_ops::ConnectDialOps, silly_connect_ops::ConnectFinishOps,
+    silly_connect_ops::ConnectCloseOps>(slot.eyeballs, 0, 0, now_ms);
     if slot.eyeballs.phase == ConnectEyeballsPhase.Connected {
         let win_fd = slot.eyeballs.winning_fd;
-        slot.eyeballs.winning_fd = silly_transport::Descriptor {
-        };
+        slot.eyeballs.winning_fd = -1;
         connect_dialer_release_slot(dialer, slot_idx);
         return ConnectStartResult {
             outcome: ConnectOutcome {
                 ok: true,
                 ..
             },
-            winning_fd: win_fd,
+            winning_fd: silly_transport::Descriptor {
+                fd: win_fd,
+                ..
+            },
             ..
         };
     }
     if slot.eyeballs.phase == ConnectEyeballsPhase.Failed {
-        let fail_out = slot.eyeballs.outcome;
+        let fail_out = ConnectOutcome {
+            ok: false,
+            failure: slot.eyeballs.failure_kind,
+            system_error: slot.eyeballs.last_system_error,
+            ..
+        };
         connect_dialer_release_slot(dialer, slot_idx);
         return ConnectStartResult {
             outcome: fail_out,
@@ -244,13 +212,14 @@ fn connect_dialer_start(
         return connect_fail_result(ConnectFailureKind.DnsFailed);
     }
     let sub = resolver_submit(dialer.resolver[0], auth.host[..], auth.port, slot_idx);
-    if !sub.ok {
+    if sub.kind == ResolverSubmitKind.Rejected {
         connect_dialer_release_slot(dialer, slot_idx);
         return connect_fail_result(ConnectFailureKind.CapacityExceeded);
     }
     slot.phase = ConnectDialPhase.Resolving;
     slot.resolver_ticket = sub.ticket;
-    eyeballs_begin_resolution_delay(slot.eyeballs, now_ms);
+    var empty_eps: silly_transport::Endpoint[..0] = [];
+    eyeballs_begin_resolution_delay(slot.eyeballs, empty_eps[..], now_ms);
     return ConnectStartResult {
         parked: true,
         slot_index: slot_idx,
@@ -261,7 +230,7 @@ fn connect_dialer_start(
 
 fn connect_dialer_prepare_poll(
     dialer: ConnectDialer&,
-    fds: silly_transport::Descriptor[:],
+    fds: i32[:],
     interests: i32[:],
 ) {
     if dialer.poll_cap <= 0 || dialer.poll_base < 0 {
@@ -269,8 +238,8 @@ fn connect_dialer_prepare_poll(
     }
     if dialer.resolver.len > 0 && dialer.resolver[0].active {
         if dialer.poll_base < fds.len {
-            fds[dialer.poll_base] = dialer.resolver[0].wake_reader;
-            interests[dialer.poll_base] = silly_transport::INTEREST_READ;
+            fds[dialer.poll_base] = dialer.resolver[0].wake_reader.fd;
+            interests[dialer.poll_base] = silly_transport::READ;
         }
     }
     var cursor = dialer.poll_base + 1;
@@ -284,13 +253,13 @@ fn connect_dialer_prepare_poll(
         }
         if slot.eyeballs.attempt_0.active && cursor < limit {
             fds[cursor] = slot.eyeballs.attempt_0.fd;
-            interests[cursor] = silly_transport::INTEREST_WRITE;
+            interests[cursor] = silly_transport::WRITE;
             slot.poll_idx_0 = cursor;
             cursor = cursor + 1;
         }
         if slot.eyeballs.attempt_1.active && cursor < limit {
             fds[cursor] = slot.eyeballs.attempt_1.fd;
-            interests[cursor] = silly_transport::INTEREST_WRITE;
+            interests[cursor] = silly_transport::WRITE;
             slot.poll_idx_1 = cursor;
             cursor = cursor + 1;
         }
@@ -306,7 +275,7 @@ fn connect_handle_resolve_event(dialer: ConnectDialer&, ev: ResolverEvent, now_m
     if !slot.active || slot.phase != ConnectDialPhase.Resolving {
         return;
     }
-    if slot.resolver_ticket.slot != ev.ticket.slot
+    if slot.resolver_ticket.slot_id != ev.ticket.slot_id
         || slot.resolver_ticket.generation != ev.ticket.generation {
             return;
     }
@@ -321,7 +290,8 @@ fn connect_handle_resolve_event(dialer: ConnectDialer&, ev: ResolverEvent, now_m
         return;
     }
     var filtered: silly_transport::Endpoint[..CONNECT_CANDIDATES_MAX] = [];
-    filter_connect_endpoints(ev.endpoints[..], slot.rules, filtered);
+    var first_denial = ConnectFailureKind.None;
+    filter_connect_endpoints(slot.rules, ev.endpoints[..], filtered, first_denial);
     if filtered.len == 0 {
         slot.phase = ConnectDialPhase.ReadyFailed;
         slot.outcome = ConnectOutcome {
@@ -375,7 +345,8 @@ fn connect_dialer_step(dialer: ConnectDialer&, events: const i32[:], now_ms: i64
         } else {
             0
         };
-        eyeballs_step<connect_dial_fd, connect_finish_fd, connect_close_fd>(slot.eyeballs, ev0, ev1, now_ms);
+        eyeballs_step<silly_connect_ops::ConnectDialOps, silly_connect_ops::ConnectFinishOps,
+        silly_connect_ops::ConnectCloseOps>(slot.eyeballs, ev0, ev1, now_ms);
         if slot.eyeballs.phase == ConnectEyeballsPhase.Connected {
             slot.phase = ConnectDialPhase.ReadyConnected;
             slot.outcome = ConnectOutcome {
@@ -385,7 +356,12 @@ fn connect_dialer_step(dialer: ConnectDialer&, events: const i32[:], now_ms: i64
             slot.ready_to_resume = true;
         } else if slot.eyeballs.phase == ConnectEyeballsPhase.Failed {
             slot.phase = ConnectDialPhase.ReadyFailed;
-            slot.outcome = slot.eyeballs.outcome;
+            slot.outcome = ConnectOutcome {
+                ok: false,
+                failure: slot.eyeballs.failure_kind,
+                system_error: slot.eyeballs.last_system_error,
+                ..
+            };
             slot.ready_to_resume = true;
         }
     }
@@ -418,9 +394,11 @@ fn connect_dialer_take_result(
     }
     let slot .= dialer.slots[slot_index];
     outcome = slot.outcome;
-    winning_fd = slot.eyeballs.winning_fd;
-    slot.eyeballs.winning_fd = silly_transport::Descriptor {
+    winning_fd = silly_transport::Descriptor {
+        fd: slot.eyeballs.winning_fd,
+        ..
     };
+    slot.eyeballs.winning_fd = -1;
     connect_dialer_release_slot(dialer, slot_index);
     return true;
 }
@@ -433,7 +411,7 @@ fn connect_dialer_cancel_slot(dialer: ConnectDialer&, idx: i64) {
     if slot.phase == ConnectDialPhase.Resolving && dialer.resolver.len > 0 && dialer.resolver[0].active {
         let _ = resolver_cancel(dialer.resolver[0], slot.resolver_ticket);
     }
-    eyeballs_cancel<connect_close_fd>(slot.eyeballs);
+    eyeballs_cancel<silly_connect_ops::ConnectCloseOps>(slot.eyeballs);
     connect_dialer_release_slot(dialer, idx);
 }
 

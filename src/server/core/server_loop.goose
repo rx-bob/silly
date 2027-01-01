@@ -23,6 +23,7 @@ import src.server.io.server_buffers;
 import src.server.io.server_io;
 import src.server.policy.server_request_errors;
 import src.server.proxy_protocol.handshake;
+import src.tunnel.connect.connect_dialer;
 import src.tunnel.tunnel;
 import src.tunnel.tunnel_io;
 import src.tunnel.tunnel_slots;
@@ -45,6 +46,7 @@ struct ServerStorage {
     service_cursor: i64 = 0,
     listener_cursor: i64 = 0,
     service_pending: bool = false,
+    tunnel_poll_base: i64 = 0,
     tunnels: TunnelStorage = TunnelStorage {
     },
     http2: H2OwnerStorage = H2OwnerStorage {
@@ -86,6 +88,7 @@ fn server_loop<D, H, E, O>(storage: ServerStorage&, options: ServerOptions,
                     system_error: clock.error,
                 };
             }
+            connect_dialer_step(storage.tunnels.connect_dialer, storage.events, clock.count);
             if !draining && storage.events[1] != 0 {
                 draining = true;
                 active_listener.fd = -1;
@@ -120,6 +123,7 @@ fn direct_h2_remaining(connections: Connection[:]) -> bool {
 }
 
 fn begin_direct_drain<D, O>(storage: ServerStorage&, driver: D&, now: i64) {
+    connect_dialer_cancel_all(storage.tunnels.connect_dialer);
     for index in storage.connections.len {
         let connection .= storage.connections[index];
         if connection.phase == ConnectionPhase.Free {
@@ -303,7 +307,7 @@ fn service_protocol_connection<D, H, E, O>(storage: ServerStorage&, options: Ser
                 staging: buffers.staging,
                 events: events,
                 now: now,
-                tunnel_events: storage.events[2 + storage.connections.len..],
+                tunnel_events: storage.events[tunnel_poll_base(storage)..],
             };
             capture_tls_telemetry(storage.hooks, connection, driver_access_plan(driver).fields);
             service_h2_connection(storage.http2, connection, turn, driver, H, E, O);
@@ -471,7 +475,7 @@ fn tunnel_ready_event(storage: ServerStorage&, index: i64) -> bool {
             let stream .= storage.http2.streams.slots[key.slot];
             if stream.mode == H2StreamMode.Tunnel && stream.tunnel_index >= 0
                 && stream.tunnel_index < storage.tunnels.slots.len {
-                    if storage.events[2 + storage.connections.len + stream.tunnel_index] != 0 {
+                    if storage.events[tunnel_poll_base(storage) + stream.tunnel_index] != 0 {
                         return true;
                     }
             }
@@ -485,5 +489,5 @@ fn tunnel_ready_event(storage: ServerStorage&, index: i64) -> bool {
     if slot < 0 || slot >= storage.tunnels.slots.len {
         return false;
     }
-    return storage.events[2 + storage.connections.len + slot] != 0;
+    return storage.events[tunnel_poll_base(storage) + slot] != 0;
 }

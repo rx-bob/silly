@@ -17,6 +17,7 @@ import src.streaming.core.stream_input;
 import src.streaming.stream_flow.admission;
 import src.streaming.stream_flow.stream_transport;
 import src.transport.listen_endpoints;
+import src.tunnel.connect.connect_dialer;
 
 fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) -> i32 {
@@ -86,7 +87,8 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
                     timeout = 0;
             }
         }
-        return status_wait(storage, now, min(timeout, h2_stream_poll(storage, options, driver, now))) as i32;
+        return status_wait(storage, now,
+            min(clamp_connect_wait(storage, now, timeout), h2_stream_poll(storage, options, driver, now))) as i32;
     }
 
 fn stream_server_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
@@ -142,6 +144,7 @@ fn controlled_stream_loop<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
             if clock.status != silly_transport::IoStatus.Ready {
                 return stream_loop_failure(ServerError.Clock, "clock failed");
             }
+            connect_dialer_step(storage.tunnels.connect_dialer, storage.events, clock.count);
             if !draining && storage.events[1] != 0 {
                 if !advance_stream_control(control, storage, options, driver, clock.count, F, O) {
                     return stream_control_failure();
@@ -475,6 +478,7 @@ fn finish_pending_prefix_handler<R, A, S, O>(connection: Connection&, driver: St
     }
 
 fn cancel_h1_streams_for_drain<R, A, S, F, O>(storage: ServerStorage&, driver: StreamDriver<R, A, S> & ) {
+    connect_dialer_cancel_all(storage.tunnels.connect_dialer);
     for index in storage.connections.len {
         if !storage.connections[index].h2_active {
             let connection .= storage.connections[index];

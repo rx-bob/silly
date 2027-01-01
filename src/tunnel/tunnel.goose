@@ -163,7 +163,7 @@ fn service_tunnel_connection<D, O>(storage: ServerStorage&, options: ServerOptio
         let slot_index = connection.tunnel_slot;
         let ds_events = storage.events[index + 2];
         let us_events = if slot_index >= 0 && slot_index < storage.tunnels.slots.len {
-            storage.events[2 + storage.connections.len + slot_index]
+            storage.events[tunnel_poll_base(storage) + slot_index]
         } else {
             0
         };
