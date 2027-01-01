@@ -1,0 +1,247 @@
+machine DosWindowBan
+  field allowed: Bool
+  field banned: Bool
+  field count: Nat
+  field retry_after_ms: Nat
+
+  init()
+  action window_case(case_id: Nat)
+
+  invariant :allowed_and_banned_mutually_exclusive do |s: DosWindowBan|
+    not (s.allowed and s.banned)
+  end
+
+  invariant :count_bounded do |s: DosWindowBan|
+    s.count <= 16
+  end
+
+  invariant :retry_after_bounded do |s: DosWindowBan|
+    s.retry_after_ms <= 60000
+  end
+
+  law :hit1_allowed do |s: DosWindowBan|
+    case s.window_case(0)
+    when StepResult.accepted(n) then n.allowed and not n.banned and n.count == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :hit2_allowed do |s: DosWindowBan|
+    case s.window_case(1)
+    when StepResult.accepted(n) then n.allowed and not n.banned and n.count == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :hit3_allowed do |s: DosWindowBan|
+    case s.window_case(2)
+    when StepResult.accepted(n) then n.allowed and not n.banned and n.count == 3
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :hit4_exceeds_threshold_bans do |s: DosWindowBan|
+    case s.window_case(3)
+    when StepResult.accepted(n) then not n.allowed and n.banned and n.count == 4 and n.retry_after_ms > 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :hit_during_ban_stays_banned do |s: DosWindowBan|
+    case s.window_case(4)
+    when StepResult.accepted(n) then not n.allowed and n.banned and n.retry_after_ms > 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :backward_clock_tick_stays_banned do |s: DosWindowBan|
+    case s.window_case(5)
+    when StepResult.accepted(n) then not n.allowed and n.banned and n.retry_after_ms > 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :hit_after_ban_expiry_recovers do |s: DosWindowBan|
+    case s.window_case(6)
+    when StepResult.accepted(n) then n.allowed and not n.banned and n.count == 1 and n.retry_after_ms == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :window_decay_resets_without_ban do |s: DosWindowBan|
+    case s.window_case(7)
+    when StepResult.accepted(n) then n.allowed and not n.banned and n.count == 1 and n.retry_after_ms == 0
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ban_period_zero_blocks_until_window_expires do |s: DosWindowBan|
+    case s.window_case(8)
+    when StepResult.accepted(n) then not n.allowed and not n.banned and n.retry_after_ms > 0
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine DosCacheEviction
+  field active_ban_preserved: Bool
+  field key_unified: Bool
+  field isolated: Bool
+  field occupied_slots: Nat
+
+  init()
+  action cache_case(case_id: Nat)
+
+  invariant :occupied_slots_bounded do |s: DosCacheEviction|
+    s.occupied_slots <= 4
+  end
+
+  invariant :active_ban_implies_occupied do |s: DosCacheEviction|
+    not s.active_ban_preserved or s.occupied_slots > 0
+  end
+
+  invariant :isolated_implies_occupied do |s: DosCacheEviction|
+    not s.isolated or s.occupied_slots > 0
+  end
+
+  law :active_ban_preserved_under_churn do |s: DosCacheEviction|
+    case s.cache_case(0)
+    when StepResult.accepted(n) then n.active_ban_preserved and n.occupied_slots == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :expired_slot_evicted_before_active_unbanned do |s: DosCacheEviction|
+    case s.cache_case(1)
+    when StepResult.accepted(n) then n.isolated and n.occupied_slots == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :all_banned_evicts_earliest_expiring do |s: DosCacheEviction|
+    case s.cache_case(2)
+    when StepResult.accepted(n) then n.active_ban_preserved and n.occupied_slots == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ipv4_and_v4_mapped_v6_unified do |s: DosCacheEviction|
+    case s.cache_case(3)
+    when StepResult.accepted(n) then n.key_unified and n.occupied_slots == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :ipv6_long_and_compressed_unified do |s: DosCacheEviction|
+    case s.cache_case(4)
+    when StepResult.accepted(n) then n.key_unified and n.occupied_slots == 1
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :distinct_ips_isolated do |s: DosCacheEviction|
+    case s.cache_case(5)
+    when StepResult.accepted(n) then n.isolated and not n.key_unified and n.occupied_slots == 2
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :eviction_respects_cache_size_4 do |s: DosCacheEviction|
+    case s.cache_case(6)
+    when StepResult.accepted(n) then n.occupied_slots == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :reinsert_after_eviction_starts_fresh do |s: DosCacheEviction|
+    case s.cache_case(7)
+    when StepResult.accepted(n) then n.isolated and n.occupied_slots == 4
+    when StepResult.rejected(_) then false
+    end
+  end
+end
+
+machine DosPolicyDispatch
+  field status: Nat
+  field retry_after_sent: Bool
+  field downstream_ran: Bool
+  field counted: Bool
+
+  init()
+  action policy_case(case_id: Nat)
+
+  invariant :status_valid_code do |s: DosPolicyDispatch|
+    s.status == 200 or s.status == 403 or s.status == 429
+  end
+
+  invariant :blocked_never_runs_downstream do |s: DosPolicyDispatch|
+    s.status == 200 or not s.downstream_ran
+  end
+
+  invariant :retry_after_only_when_blocked do |s: DosPolicyDispatch|
+    not s.retry_after_sent or s.status != 200
+  end
+
+  law :default_blocked_403 do |s: DosPolicyDispatch|
+    case s.policy_case(0)
+    when StepResult.accepted(n) then n.status == 403 and not n.retry_after_sent and not n.downstream_ran and n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :custom_429_with_retry_after do |s: DosPolicyDispatch|
+    case s.policy_case(1)
+    when StepResult.accepted(n) then n.status == 429 and n.retry_after_sent and not n.downstream_ran and n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :custom_callback_fallthrough_allows do |s: DosPolicyDispatch|
+    case s.policy_case(2)
+    when StepResult.accepted(n) then n.status == 200 and not n.retry_after_sent and n.downstream_ran and n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :untrusted_peer_xff_spoof_ignored_and_blocked do |s: DosPolicyDispatch|
+    case s.policy_case(3)
+    when StepResult.accepted(n) then n.status == 403 and not n.downstream_ran and n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :trusted_proxy_xff_isolates_clients do |s: DosPolicyDispatch|
+    case s.policy_case(4)
+    when StepResult.accepted(n) then n.status == 200 and n.downstream_ran and n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :forwarded_false_ignores_trusted_xff do |s: DosPolicyDispatch|
+    case s.policy_case(5)
+    when StepResult.accepted(n) then n.status == 403 and not n.downstream_ran and n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :child_dos_detector_off_bypasses do |s: DosPolicyDispatch|
+    case s.policy_case(6)
+    when StepResult.accepted(n) then n.status == 200 and n.downstream_ran and not n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :acl_allow_whitelist_bypasses_acl_dos do |s: DosPolicyDispatch|
+    case s.policy_case(7)
+    when StepResult.accepted(n) then n.status == 200 and n.downstream_ran and not n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+
+  law :error_doc_skip_dos_bypasses_counting do |s: DosPolicyDispatch|
+    case s.policy_case(8)
+    when StepResult.accepted(n) then n.status == 200 and n.downstream_ran and not n.counted
+    when StepResult.rejected(_) then false
+    end
+  end
+end
