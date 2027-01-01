@@ -3,6 +3,7 @@ namespace standalone;
 import silly from "../../../..";
 
 import config;
+import configuration.dos_detector.apply;
 import configuration.types;
 
 fn apply_acl_trusted_proxies(scope: silly::Router<Route>&, config: Config&, start: i64,
@@ -92,6 +93,8 @@ fn apply_acl_rules(scope: silly::Router<Route>&, config: Config&, start: i64, co
                 handler_id: auth_off,
                 predicates: predicates[..],
             });
+        } else if rule.action == silly::AclAction.DosDetector {
+            apply_acl_dos_detector_rule(scope, config, rule.use_action_id, predicates[..]);
         } else {
             var headers: silly::AclHeaderSpec[..] = [..rule.header_count];
             for h_idx in rule.header_count {

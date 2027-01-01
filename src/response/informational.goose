@@ -4,6 +4,7 @@ import std;
 
 import src.http2.hpack.hpack;
 import src.observability.access_log.telemetry;
+import src.policy.dos_detector.dos_types;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.header_rewrite.header_rewrite_fields;
 import src.policy.request_env.request_env_types;
@@ -77,9 +78,42 @@ struct InformationalOffer {
     delegated_host: const u8[:] = "",
     skip_acl: bool = false,
     skip_auth: bool = false,
+    skip_dos: bool = false,
+    dos_now_ms: i64 = -1,
+    dos_tables: DosTableMeta[:] = EMPTY_DOS_TABLES,
+    dos_slots: DosSlot[:] = EMPTY_DOS_SLOTS,
     auth_user: u8[..128] = [],
     auth_type: u8[..16] = [],
     access_telemetry_ref: AccessTelemetry? = null,
+}
+
+fn clone_informational_offer_for_slot(
+    offer: InformationalOffer,
+    slot: InternalRedirectSlot&
+) -> InformationalOffer {
+    return InformationalOffer {
+        state: offer.state,
+        bytes: offer.bytes,
+        configured_fields: offer.configured_fields,
+        configured_bytes: offer.configured_bytes,
+        rewrite_early: offer.rewrite_early,
+        access_env: offer.access_env,
+        informational_active: offer.informational_active,
+        request_env: offer.request_env,
+        redirect_slot: slot,
+        orig_target: offer.orig_target,
+        orig_host: offer.orig_host,
+        delegated_host: offer.delegated_host,
+        skip_acl: offer.skip_acl,
+        skip_auth: offer.skip_auth,
+        skip_dos: offer.skip_dos,
+        dos_now_ms: offer.dos_now_ms,
+        dos_tables: offer.dos_tables,
+        dos_slots: offer.dos_slots,
+        auth_user: offer.auth_user,
+        auth_type: offer.auth_type,
+        access_telemetry_ref: offer.access_telemetry_ref,
+    };
 }
 
 fn informational_eligible(policy: SendInformational, minor: i32, http2: bool, request: Request) -> bool {

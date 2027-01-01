@@ -1,5 +1,6 @@
 namespace silly;
 
+import src.policy.dos_detector.dos_types;
 import src.policy.header_rewrite.header_rewrite;
 import src.routing.error_doc.error_doc_register;
 import src.routing.error_doc.error_doc_types;
@@ -128,6 +129,30 @@ fn driver_basic_auth_enabled<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool 
     return driver_basic_auth_enabled(driver.lifecycle);
 }
 
+fn plan_dos_detector_enabled<R>(plan: RoutePlan<R>&) -> bool {
+    return (plan.status_modules & ROUTE_DOS_DETECTOR_ENABLED_BIT) != 0;
+}
+
+fn driver_dos_detector_enabled(driver: NoState&) -> bool {
+    return false;
+}
+
+fn driver_dos_detector_enabled<R>(driver: RoutePlan<R>&) -> bool {
+    return plan_dos_detector_enabled(driver);
+}
+
+fn driver_dos_detector_enabled<R, A>(driver: RouteDriver<R, A> & ) -> bool {
+    return plan_dos_detector_enabled(driver.plan);
+}
+
+fn driver_dos_detector_enabled<R, A>(driver: LifecycleDriver<R, A> & ) -> bool {
+    return plan_dos_detector_enabled(driver.plan);
+}
+
+fn driver_dos_detector_enabled<R, A, S>(driver: StreamDriver<R, A, S> & ) -> bool {
+    return driver_dos_detector_enabled(driver.lifecycle);
+}
+
 fn compute_plan_status_modules<R>(router: Router<R>&, compression_enabled: bool,
     redirects_enabled: bool, error_docs_enabled: bool, reproxy_enabled: bool,
     acl_enabled: bool) -> i64 {
@@ -166,6 +191,29 @@ fn plan_has_basic_auth(selections: const HeaderRewriteSelection[:], bytes: const
         }
     }
     return false;
+}
+
+fn plan_has_dos_detector(selections: const HeaderRewriteSelection[:], bytes: const u8[:]) -> bool {
+    for sel in selections {
+        if sel.dos_detector.count > 0 {
+            return true;
+        }
+        for i in sel.acl.count {
+            let rule_off = sel.acl.start + i * ACL_RULE_RECORD_BYTES;
+            if acl_u8_to_action(bytes[rule_off + 4]) == AclAction.DosDetector {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn plan_dos_detector_bit(selections: const HeaderRewriteSelection[:], bytes: const u8[:]) -> i64 {
+    return if plan_has_dos_detector(selections, bytes) {
+        ROUTE_DOS_DETECTOR_ENABLED_BIT
+    } else {
+        0
+    };
 }
 
 fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
@@ -207,7 +255,7 @@ fn prepare<R>(router: Router<R>&) -> RoutePlan<R> {
     };
     let plan_status_modules = compute_plan_status_modules(
         router, compression_enabled, redirects_enabled, error_docs_enabled,
-        reproxy_enabled, acl_enabled) | basic_auth_bit;
+        reproxy_enabled, acl_enabled) | basic_auth_bit | plan_dos_detector_bit(router.rewrite_selections, router.bytes);
     let plan = RoutePlan<R> {
         server_timing_enabled: enabled,
         entries: router.entries,

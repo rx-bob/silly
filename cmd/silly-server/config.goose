@@ -5,6 +5,7 @@ import silly from "../..";
 
 import os;
 
+import configuration.dos_detector.types;
 import configuration.scopes;
 import configuration.types;
 import directives;
@@ -182,6 +183,10 @@ root struct Config {
     basic_auth_configs: BasicAuthRuleConfig[>..] = [],
     basic_auth_bytes: u8[>..] = [],
     global_basic_auth_id: i64 = -1,
+    dos_detector_configs: DosDetectorRuleConfig[>..] = [],
+    dos_detector_headers: DosHeaderConfig[>..] = [],
+    dos_detector_bytes: u8[>..] = [],
+    global_dos_detector_id: i64 = -1,
 }
 
 const CONFIG_BASIC_AUTH_RULES_MAX: i64 = 1024;

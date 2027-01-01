@@ -5,6 +5,7 @@ import silly from "../../../..";
 import config;
 import configuration.acl.predicates;
 import configuration.basic_auth.parse;
+import configuration.dos_detector.parse;
 import configuration.members;
 import configuration.types;
 import yaml.nodes;
@@ -272,6 +273,22 @@ fn acl_validate_action_fields(doc: YamlDocument&, node_id: i64, config: Config&,
             }
             rule.action = silly::AclAction.BasicAuth;
             rule.use_action_id = ba_rule_id;
+            rule.use_node_id = -1;
+        }
+        let dd_id = member(doc, use_id, "dos-detector");
+        if dd_id >= 0 {
+            if doc.edges[doc.nodes[use_id].first].next >= 0 {
+                return compile_error(result, doc, use_id, "acl.use dos-detector cannot be combined with other actions");
+            }
+            if !is_mapping(doc, dd_id) {
+                return compile_error(result, doc, dd_id, "acl.use dos-detector must be a mapping");
+            }
+            var dd_rule_id: i64 = -1;
+            if !compile_dos_detector_mapping(config, doc, dd_id, result, dd_rule_id) {
+                return false;
+            }
+            rule.action = silly::AclAction.DosDetector;
+            rule.use_action_id = dd_rule_id;
             rule.use_node_id = -1;
         }
         return true;

@@ -83,6 +83,7 @@ enum AclAction {
     Respond,
     Use,
     BasicAuth,
+    DosDetector,
 }
 
 enum AclOutcome {

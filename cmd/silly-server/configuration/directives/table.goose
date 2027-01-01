@@ -15,7 +15,7 @@ struct DirectiveEntry {
     shapes: YamlKind[..3],
 }
 
-const DIRECTIVES_A: DirectiveEntry[67] = [
+const DIRECTIVES_A: DirectiveEntry[68] = [
     DirectiveEntry {
         name: "access-log",
         scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
@@ -65,6 +65,11 @@ const DIRECTIVES_A: DirectiveEntry[67] = [
         name: "crash-handler.wait-pipe-close",
         scopes: [DirectiveScope.Global],
         shapes: [YamlKind.Scalar]
+    },
+    DirectiveEntry {
+        name: "dos-detector",
+        scopes: [DirectiveScope.Global, DirectiveScope.Host, DirectiveScope.Path],
+        shapes: [YamlKind.Scalar, YamlKind.Mapping]
     },
     DirectiveEntry {
         name: "duration-stats",

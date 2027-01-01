@@ -231,7 +231,7 @@ fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionS
     driver: D&) -> InformationalOffer {
         let request .= owner.requests[app.key.slot];
         h2_application_init_informational(request, session, turn);
-        return InformationalOffer {
+        var offer = InformationalOffer {
             state: request.informational,
             bytes: h2_informational_payload(owner, app.key.slot),
             rewrite_early: response_policy.rewrite_early,
@@ -242,6 +242,8 @@ fn h2_init_informational_offer<D>(owner: H2OwnerStorage&, session: H2ConnectionS
             skip_acl: driver_has_active_error_doc(driver),
             skip_auth: driver_has_active_error_doc(driver),
         };
+        bind_dos_offer(offer, turn.hooks, turn.now, driver_has_active_error_doc(driver));
+        return offer;
     }
 
 fn h2_fail_policy_500<D>(owner: H2OwnerStorage&, session: H2ConnectionState&, turn: H2Turn&,

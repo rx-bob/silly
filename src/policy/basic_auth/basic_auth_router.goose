@@ -6,6 +6,7 @@ import src.policy.basic_auth.basic_auth_codec;
 import src.policy.basic_auth.basic_auth_eval;
 import src.policy.basic_auth.basic_auth_types;
 import src.policy.basic_auth.htpasswd_parse;
+import src.policy.dos_detector.dos_router;
 import src.policy.header_rewrite.header_rewrite_types;
 import src.response.informational;
 import src.routing.router.access_log_declaration;
@@ -131,6 +132,22 @@ fn acl_dispatch_basic_auth<A, S, C>(
     write_basic_auth_response(routed, dec, basic_auth_packed_realm(bytes, auth_off));
     C(routed.app, HandlerOutcome.Prepared);
     return true;
+}
+
+fn acl_dispatch_builtin_policy<A, S, C>(
+    routed: Context<A, S> & ,
+    bytes: const u8[:],
+    rule_off: i64,
+    action: AclAction
+) -> bool {
+    if action == AclAction.BasicAuth {
+        let auth_off = acl_read_i32_le(bytes, rule_off + 9) as i64;
+        return acl_dispatch_basic_auth(routed, bytes, auth_off, C);
+    }
+    if action == AclAction.DosDetector {
+        return acl_dispatch_dos_detector(routed, bytes, rule_off, C);
+    }
+    return false;
 }
 
 fn maybe_dispatch_plan_basic_auth<R, A, S, H, C>(
