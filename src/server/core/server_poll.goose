@@ -7,6 +7,7 @@ import src.http2.session.drain.types;
 import src.http3.session.driver;
 import src.observability.status.snapshot;
 import src.policy.throttle_response.throttle_h1;
+import src.policy.throttle_response.throttle_h2;
 import src.server.connection.connection;
 import src.server.connection.connection_deadlines;
 import src.server.core.server_loop;
@@ -57,7 +58,7 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
             } else {
                 0
             };
-            if h2_output_ready(storage.http2, session) {
+            if h2_output_ready(storage.http2, session, storage.hooks.throttle_h2) {
                 storage.interests[index + 2] |= silly_transport::WRITE;
             }
             for key in session.live_keys {
@@ -290,6 +291,10 @@ fn server_connection_wait_ms_with_work(storage: ServerStorage&, options: ServerO
             return 0;
         }
         var wait: i64 = options.poll_timeout_ms;
+        let h2_tw = h2_throttle_session_wait_ms(storage.http2, session, storage.hooks.throttle_h2, now);
+        if h2_tw >= 0 {
+            wait = min(wait, h2_tw);
+        }
         let delay_wait = h2_delay_wait(session, now);
         if delay_wait >= 0 {
             wait = min(wait, delay_wait);

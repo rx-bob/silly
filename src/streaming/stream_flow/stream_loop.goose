@@ -5,6 +5,7 @@ import std;
 import src.observability.status.snapshot;
 import src.policy.header_rewrite.header_rewrite;
 import src.policy.throttle_response.throttle_h1;
+import src.policy.throttle_response.throttle_h2;
 import src.routing.reproxy.reproxy_buffered;
 import src.routing.reproxy.reproxy_stream;
 import src.server.io.server_buffers;
@@ -313,8 +314,12 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
                 && connection_timeout(connection, options, now) == TimeoutKind.None {
                     continue;
             }
+            let throttle_due = h1_throttle_due(storage.hooks, connection, now)
+                || (connection.h2_active
+                && h2_throttle_session_due(storage.http2, storage.http2.connections[index],
+                storage.hooks.throttle_h2, now));
             if !slot.active && !slot.start.prefix_pending && events == 0 && !tunnel_ready_event(storage, index)
-                && !owner_input_pending(storage, index) && !h1_throttle_due(storage.hooks, connection, now)
+                && !owner_input_pending(storage, index) && !throttle_due
                 && server_connection_timeout_with_work(storage, options, index, now, server_timer)
                 == TimeoutKind.None {
                     continue;

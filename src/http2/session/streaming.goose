@@ -6,6 +6,8 @@ import src.http2.session.response.stream_head;
 import src.http2.session.responses;
 import src.http2.session.streaming.stage;
 import src.policy.header_rewrite.header_rewrite;
+import src.policy.throttle_response.throttle_bucket;
+import src.policy.throttle_response.throttle_h2;
 import src.policy.throttle_response.throttle_router;
 import src.routing.reproxy.reproxy_buffered;
 import src.routing.reproxy.reproxy_stream;
@@ -62,6 +64,17 @@ fn h2_stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions, driv
             }
             if !slot.active {
                 continue;
+            }
+            if !slot.deferred && request.response_sent == request.response_acked
+                && request.response_sent == request.response_count
+                && h2_throttle_producer_paused(storage.hooks.throttle_h2, stream.key, now) {
+                    let rem = if slot.fixed_remaining > 0 {
+                        slot.fixed_remaining
+                    } else {
+                        0
+                    };
+                    timeout = min(timeout, throttle_slot_wait_ms(storage.hooks.throttle_h2[index], rem));
+                    continue;
             }
             if h2_producer_ready(slot, request, stream, now) {
                 return 0;
@@ -212,8 +225,9 @@ fn h2_advance_stream<S, F>(slot: StreamSlot<S>&, owner: H2OwnerStorage&, session
             now: advance.now,
             offer: pending,
         }, F);
-        if !input && !terminal(producer.continuation) && stream_pending_bytes(producer) == 0 {
-            stream_resume(producer, transfer, StreamEvent.Ready, advance.now, pending, F);
+        if !input && !terminal(producer.continuation) && stream_pending_bytes(producer) == 0
+            && (slot.deferred || !h2_throttle_producer_paused(hooks.throttle_h2, key, advance.now)) {
+                stream_resume(producer, transfer, StreamEvent.Ready, advance.now, pending, F);
         }
         if producer.render_error || producer.close_required {
             return false;
