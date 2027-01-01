@@ -18,6 +18,7 @@ import src.streaming.core.stream_driver;
 import src.streaming.metadata.stream_metadata;
 import src.streaming.stream_flow.stream_stage;
 import src.streaming.stream_flow.stream_transport;
+import src.tunnel.connect.connect_handler;
 
 fn h2_producer_ready<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, stream: H2StreamSlot&, now: i64) -> bool {
     let producer .= slot.producer;
@@ -56,7 +57,8 @@ fn h2_stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions, driv
                 if stream.phase == H2StreamPhase.Free || request.cancelled {
                     return 0;
                 }
-                timeout = min(timeout, max(0, slot.prefix_poll_at - now));
+                timeout = min(timeout,
+                    h2_prefix_poll_wait_ms(storage.tunnels.connect_dialer, stream.key, slot, now));
                 continue;
             }
             if slot.active && (stream.phase == H2StreamPhase.Free || request.cancelled) {
@@ -100,8 +102,6 @@ fn h2_stream_server_timer<R, A, S>(storage: ServerStorage&, options: ServerOptio
                 || stream.key.connection_slot != connection_index {
                     continue;
             }
-            // A producer timer does not own the wait if it also needs input or
-            // flow-control credit from the peer.
             if request.response_sent < request.response_count
                 || request.response_sent > request.response_acked
                 || (request.stream_input && stream.phase != H2StreamPhase.HalfClosedRemote

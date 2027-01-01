@@ -8,6 +8,9 @@ import src.routing.redirect.redirect_types;
 import src.routing.reproxy.reproxy_buffered;
 import src.streaming.core.stream_driver;
 import src.streaming.stream_flow.stream_transport;
+import src.tunnel.connect.connect_dialer;
+import src.tunnel.connect.connect_dialer_types;
+import src.tunnel.connect.connect_handler;
 
 fn park_h2_prefix_reply(driver: NoState&, owner: H2OwnerStorage&, key: H2StreamKey, turn: H2Turn&) -> bool {
     return false;
@@ -57,6 +60,25 @@ fn h2_prefix_poll_ready<S>(slot: StreamSlot<S>&, now: i64) -> bool {
     return true;
 }
 
+fn h2_cancel_connect_owner(tunnels: TunnelStorage?, key: H2StreamKey) {
+    if tunnels {
+        connect_dialer_cancel_owner(tunnels.connect_dialer, ConnectOwnerKey {
+            is_h2: true,
+            owner_slot: key.slot,
+            conn_gen: key.connection_generation,
+            req_gen: key.slot_generation,
+        });
+    }
+}
+
+fn h2_cancel_stale_prefix<R, A, S, F>(storage: ServerStorage&, driver: StreamDriver<R, A, S> & ,
+    slot: StreamSlot<S>&, key: H2StreamKey, index: i64, limit: i64) {
+        h2_cancel_connect_owner(storage.tunnels, key);
+        release_driver_reproxy(driver, limit + index, key.stream_id);
+        cancel_stream_slot(slot, F);
+        h2_remove_producer(storage.http2.streams, index);
+    }
+
 fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , index: i64, now: i64) {
         let slot .= driver.slots[options.connections_max + index];
@@ -64,12 +86,11 @@ fn service_h2_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options:
         let request .= storage.http2.requests[index];
         if !h2_stream_current(storage.http2.streams, key)
             || !prefix_lookup_current(slot, key.connection_generation, key.slot_generation) || request.cancelled {
-                release_driver_reproxy(driver, options.connections_max + index, key.stream_id);
-                cancel_stream_slot(slot, F);
-                h2_remove_producer(storage.http2.streams, index);
+                h2_cancel_stale_prefix(storage, driver, slot, key, index, options.connections_max, F);
                 return;
         }
-        if !h2_prefix_poll_ready(slot, now) {
+        let connect_state = h2_connect_prefix_ready(storage.tunnels.connect_dialer, key);
+        if connect_state == 1 || (connect_state == 0 && !h2_prefix_poll_ready(slot, now)) {
             return;
         }
         let session .= storage.http2.connections[key.connection_slot];
@@ -158,6 +179,7 @@ fn cancel_h2_prefix_reply<R, A, O>(owner: H2OwnerStorage&, key: H2StreamKey,
 fn cancel_h2_prefix_reply<R, A, S, O>(owner: H2OwnerStorage&, key: H2StreamKey,
     driver: StreamDriver<R, A, S> & , hooks: HookState&) {
         let slot_index = driver.slots.len - owner.requests.len + key.slot;
+        h2_cancel_connect_owner(owner.tunnels, key);
         release_driver_reproxy(driver, slot_index, key.stream_id);
         let slot .= driver.slots[slot_index];
         if !prefix_lookup_current(slot, key.connection_generation, key.slot_generation) {

@@ -20,6 +20,7 @@ import src.routing.types.route_plan;
 import src.routing.types.route_types;
 import src.server.connection.server_errors;
 import src.server.core.server_access_log;
+import src.tunnel.connect.connect_handler;
 
 fn serve<R, D, H>(options: ServerOptions) -> ServerResult {
     return serve_with_errors<R>(options, D, H, default_response_error);
@@ -449,12 +450,12 @@ fn dispatch_prefix_actions<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S
             }
             pending.prefix_resume = false;
             pending.prefix_pending = false;
-            let disposition = complete_prefix_file(ctx);
-            if disposition == AttemptDisposition.Pending {
+            let connect_resume = connect_prefix_resume_active(ctx);
+            if !connect_resume && complete_prefix_file(ctx) == AttemptDisposition.Pending {
                 pending.prefix_action = first;
                 return;
             }
-            if pending.prefix_index.resolved || pending.prefix_index.script_resolved {
+            if connect_resume || pending.prefix_index.resolved || pending.prefix_index.script_resolved {
                 ctx.attempt_disposition = AttemptDisposition.Final;
                 endpoint(ctx, plan.prefix_actions[first], H);
                 if ctx.attempt_disposition == AttemptDisposition.Pending && pending {
@@ -465,7 +466,7 @@ fn dispatch_prefix_actions<R, A, S, H, C>(plan: RoutePlan<R>&, ctx: Context<A, S
                     C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
                     return;
                 }
-            } else if disposition != AttemptDisposition.Declined {
+            } else if ctx.attempt_disposition != AttemptDisposition.Declined {
                 C(ctx.app, handler_outcome(ctx.response, RouteSelection.Matched));
                 return;
             }

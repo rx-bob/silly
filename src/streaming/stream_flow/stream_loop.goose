@@ -18,6 +18,8 @@ import src.streaming.stream_flow.admission;
 import src.streaming.stream_flow.stream_transport;
 import src.transport.listen_endpoints;
 import src.tunnel.connect.connect_dialer;
+import src.tunnel.connect.connect_dialer_types;
+import src.tunnel.connect.connect_handler;
 
 fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
     driver: StreamDriver<R, A, S> & , now: i64) -> i32 {
@@ -30,7 +32,7 @@ fn stream_poll<R, A, S>(storage: ServerStorage&, options: ServerOptions,
             let slot .= driver.slots[index];
             let connection .= storage.connections[index];
             if slot.start.prefix_pending {
-                timeout = min(timeout, max(0, slot.prefix_poll_at - now));
+                timeout = min(timeout, h1_prefix_poll_wait_ms(storage.tunnels, index, connection, slot, now));
             }
             if !slot.active {
                 let server_timer = h2_stream_server_timer(storage, options, driver, index);
@@ -436,6 +438,7 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
         read_executing(connection, buffers.staging, storage.events[index + 2], options.work_bytes_per_turn,
             error_destination(options));
         if connection.phase == ConnectionPhase.Free {
+            h1_cancel_connect_owner(storage.tunnels, index, connection);
             finish_pending_prefix_handler(connection, driver, storage.hooks, O);
             release_driver_reproxy(driver, index, -1);
             cancel_stream_slot(slot, F);
@@ -444,20 +447,14 @@ fn service_pending_prefix<R, A, S, H, F, O>(storage: ServerStorage&, options: Se
             return;
         }
         if connection_timeout(connection, options, now) != TimeoutKind.None {
+            h1_cancel_connect_owner(storage.tunnels, index, connection);
             finish_pending_prefix_handler(connection, driver, storage.hooks, O);
             connection.phase = ConnectionPhase.Writing;
             finish_stream_connection(driver, connection, storage.hooks, TransferOutcome.Cancelled, F, O);
             return;
         }
-        if now < slot.prefix_poll_at {
+        if !h1_prefix_ready(storage.tunnels.connect_dialer, index, connection, slot, now) {
             return;
-        }
-        if !slot.start.prefix_index.retrying {
-            let result = file_status(slot.start.prefix_file);
-            if result.status == FileStatus.Pending {
-                slot.prefix_poll_at = now + 1;
-                return;
-            }
         }
         slot.start.prefix_resume = true;
         connection.turn_ms = now;

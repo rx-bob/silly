@@ -31,7 +31,7 @@ fn h2_regular_field_valid(name: u8[:], value: u8[:]) -> bool {
     }
     if value.len > 0 && (value[0] == ' ' || value[0] == '\t'
         || value[value.len - 1] == ' ' || value[value.len - 1] == '\t') {
-        return false;
+            return false;
     }
     return name != "te" || header_name_equal(value, "trailers");
 }
@@ -78,8 +78,8 @@ fn h2_add_pseudo(pseudo: H2PseudoFields&, view: HeaderView, enable_connect_proto
         pseudo.parsed.authority = view.value;
     } else if view.name == ":protocol" && !pseudo.protocol && enable_connect_protocol
         && valid_header_name(view.value) {
-        pseudo.protocol = true;
-        pseudo.protocol_value = view.value;
+            pseudo.protocol = true;
+            pseudo.protocol_value = view.value;
     } else {
         return false;
     }
@@ -103,8 +103,8 @@ fn h2_request_head(decoded: const hpack::HpackFields&, enable_connect_protocol: 
             regular = true;
             if !h2_regular_field_valid(view.name, view.value)
                 || framing_field(framing, view) != HeadResult.Complete {
-                return H2RequestHead {
-                };
+                    return H2RequestHead {
+                    };
             }
         }
     }
@@ -113,64 +113,65 @@ fn h2_request_head(decoded: const hpack::HpackFields&, enable_connect_protocol: 
 
 fn h2_finish_pseudo(pseudo: H2PseudoFields, framing: FramingFields, head_bytes: i64,
     enable_connect_protocol: bool = false) -> H2RequestHead {
-    var parsed = pseudo.parsed;
-    if !pseudo.method || !valid_header_name(parsed.method) {
-        return H2RequestHead {
-        };
-    }
-    if pseudo.authority && framing.host_count > 0 && !header_name_equal(parsed.authority, framing.host) {
-        return H2RequestHead {
-        };
-    }
-    parsed.host = if pseudo.authority {
-        parsed.authority
-    } else {
-        framing.host
-    };
-    if parsed.host.len == 0 {
-        return H2RequestHead {
-        };
-    }
-    if parsed.method == "CONNECT" {
-        if pseudo.protocol {
-            if !enable_connect_protocol || !pseudo.scheme || !pseudo.authority || !pseudo.path
-                || parsed.target.len == 0 || (parsed.target[0] != '/' && parsed.target != "*")
-                || !valid_target_bytes(parsed.target) {
-                return H2RequestHead {
-                };
-            }
-            parsed.target_form = TargetForm.Origin;
-            parsed.result = validate_target_path(parsed.target);
+        var parsed = pseudo.parsed;
+        if !pseudo.method || !valid_header_name(parsed.method) {
+            return H2RequestHead {
+            };
+        }
+        if pseudo.authority && framing.host_count > 0 && !header_name_equal(parsed.authority, framing.host) {
+            return H2RequestHead {
+            };
+        }
+        parsed.host = if pseudo.authority {
+            parsed.authority
         } else {
-            if !pseudo.authority || pseudo.scheme || pseudo.path || !target_has_port(parsed.authority) {
+            framing.host
+        };
+        if parsed.host.len == 0 {
+            return H2RequestHead {
+            };
+        }
+        if parsed.method == "CONNECT" {
+            if pseudo.protocol {
+                if !enable_connect_protocol || !pseudo.scheme || !pseudo.authority || !pseudo.path
+                    || parsed.target.len == 0 || (parsed.target[0] != '/' && parsed.target != "*")
+                    || !valid_target_bytes(parsed.target) {
+                        return H2RequestHead {
+                        };
+                }
+                parsed.target_form = TargetForm.Origin;
+                parsed.result = validate_target_path(parsed.target);
+            } else {
+                if !pseudo.authority || pseudo.scheme || pseudo.path || framing.length_seen
+                    || !target_has_port(parsed.authority) {
+                        return H2RequestHead {
+                        };
+                }
+                parsed.target = parsed.authority;
+                parsed.target_form = TargetForm.Authority;
+                parsed.result = validate_target(parsed);
+            }
+        } else if pseudo.protocol || !pseudo.scheme || !pseudo.path || parsed.target.len == 0
+            || (parsed.target[0] != '/' && parsed.target != "*") {
                 return H2RequestHead {
                 };
-            }
-            parsed.target = parsed.authority;
-            parsed.target_form = TargetForm.Authority;
+        } else {
             parsed.result = validate_target(parsed);
         }
-    } else if pseudo.protocol || !pseudo.scheme || !pseudo.path || parsed.target.len == 0
-        || (parsed.target[0] != '/' && parsed.target != "*") {
-        return H2RequestHead {
+        parsed.http_minor = 2;
+        parsed.content_length = framing.length;
+        parsed.framing = if framing.length_seen {
+            BodyFraming.Fixed
+        } else {
+            BodyFraming.None
         };
-    } else {
-        parsed.result = validate_target(parsed);
+        parsed.head_bytes = head_bytes;
+        return H2RequestHead {
+            parsed: parsed,
+            has_length: framing.length_seen,
+            protocol: pseudo.protocol_value,
+        };
     }
-    parsed.http_minor = 2;
-    parsed.content_length = framing.length;
-    parsed.framing = if framing.length_seen {
-        BodyFraming.Fixed
-    } else {
-        BodyFraming.None
-    };
-    parsed.head_bytes = head_bytes;
-    return H2RequestHead {
-        parsed: parsed,
-        has_length: framing.length_seen,
-        protocol: pseudo.protocol_value,
-    };
-}
 
 fn h2_request_trailers(decoded: const hpack::HpackFields&) -> bool {
     for &field in decoded.fields {
@@ -178,7 +179,7 @@ fn h2_request_trailers(decoded: const hpack::HpackFields&) -> bool {
         if !h2_regular_field_valid(view.name, view.value) || view.name == "content-length"
             || view.name == "host" || view.name == "authorization" || view.name == "proxy-authorization"
             || view.name == "te" {
-            return false;
+                return false;
         }
     }
     return true;
@@ -186,49 +187,49 @@ fn h2_request_trailers(decoded: const hpack::HpackFields&) -> bool {
 
 fn h2_request_views(decoded: const hpack::HpackFields&, parsed: ParsedHead,
     cookie: u8[>..]&, fields: HeaderView[>..]&) {
-    var host = false;
-    var cookies = 0;
-    for &field in decoded.fields {
-        let view = h2_field_view(decoded, field);
-        if view.name[0] == ':' {
-            continue;
-        }
-        if view.name == "cookie" {
-            if cookies > 0 {
-                cookie.append("; ");
+        var host = false;
+        var cookies = 0;
+        for &field in decoded.fields {
+            let view = h2_field_view(decoded, field);
+            if view.name[0] == ':' {
+                continue;
             }
-            cookie.append(view.value);
-            cookies += 1;
-            continue;
+            if view.name == "cookie" {
+                if cookies > 0 {
+                    cookie.append("; ");
+                }
+                cookie.append(view.value);
+                cookies += 1;
+                continue;
+            }
+            if view.name == "host" {
+                host = true;
+            }
+            fields.push(view);
         }
-        if view.name == "host" {
-            host = true;
-        }
-        fields.push(view);
-    }
-    if !host {
-        fields.push(HeaderView {
+        if !host {
+            fields.push(HeaderView {
                 name: "host",
                 value: parsed.host
             });
-    }
-    if cookies > 0 {
-        fields.push(HeaderView {
+        }
+        if cookies > 0 {
+            fields.push(HeaderView {
                 name: "cookie",
                 value: cookie
             });
+        }
     }
-}
 
 fn h2_request_index(views: HeaderView[:]) -> HeaderIndexEntry[>..] {
     var index: HeaderIndexEntry[>..] = [];
     for field in views.len {
         index_header(index, views, field, HeaderField {
-                name_start: 0,
-                name_bytes: 0,
-                value_start: 0,
-                value_bytes: 0,
-            });
+            name_start: 0,
+            name_bytes: 0,
+            value_start: 0,
+            value_bytes: 0,
+        });
     }
     return index;
 }

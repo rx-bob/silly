@@ -3,6 +3,7 @@ namespace silly;
 import src.policy.acl.acl_types;
 import src.policy.acl.trie_addr;
 import src.policy.acl.trie_addr_build;
+import src.tunnel.connect.connect_handler;
 
 fn is_acl_op(op: HeaderRewrite) -> bool {
     return op == HeaderRewrite.AclRule || op == HeaderRewrite.AclTrustedProxy;
@@ -278,12 +279,17 @@ fn acl_resume_use<R, A, S, H, C>(plan: RoutePlan<R>&, routed: Context<A, S> & ,
         }
         pending.prefix_resume = false;
         pending.prefix_pending = false;
-        let disposition = complete_prefix_file(routed);
+        let connect_resume = connect_prefix_resume_active(routed);
+        let disposition = if connect_resume {
+            AttemptDisposition.Final
+        } else {
+            complete_prefix_file(routed)
+        };
         if disposition == AttemptDisposition.Pending {
             pending.prefix_action = first;
             return true;
         }
-        if pending.prefix_index.resolved || pending.prefix_index.script_resolved {
+        if connect_resume || pending.prefix_index.resolved || pending.prefix_index.script_resolved {
             routed.attempt_disposition = AttemptDisposition.Final;
             endpoint(routed, plan.prefix_actions[first], H);
             if routed.attempt_disposition == AttemptDisposition.Pending {
