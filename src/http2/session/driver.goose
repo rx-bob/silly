@@ -353,8 +353,6 @@ fn h2_update_server_work_wait(owner: H2OwnerStorage&, session: H2ConnectionState
             && (h2_pending_ready(owner, session) || (h2_delay_active(session) && session.pending_keys.len > 0)
             || h2_executor_waiting(owner, session));
         if session.server_work_blocked && !blocked {
-            // Server-owned work ended. Start a fresh peer-idle interval only
-            // once the connection returns to waiting on its peer.
             connection.active_ms = now;
         }
         session.server_work_blocked = blocked;

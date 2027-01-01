@@ -57,21 +57,29 @@ def cpu_seconds(pid):
     return int(parts[0]) * 3600.0 + int(parts[1]) * 60.0 + float(parts[2])
 
 
-def bench_path(port, path, n=120):
+def bench_interleaved(port, path_off, path_on, n=120):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     for _ in range(20):
-        conn.request("GET", path)
+        conn.request("GET", path_off)
         conn.getresponse().read()
-    times = []
+        conn.request("GET", path_on)
+        conn.getresponse().read()
+    t_off, t_on = [], []
     for _ in range(n):
         t0 = time.perf_counter()
-        conn.request("GET", path)
-        resp = conn.getresponse()
-        resp.read()
-        times.append(time.perf_counter() - t0)
-        assert resp.status == 200
+        conn.request("GET", path_off)
+        r0 = conn.getresponse()
+        r0.read()
+        t_off.append(time.perf_counter() - t0)
+        assert r0.status == 200
+        t1 = time.perf_counter()
+        conn.request("GET", path_on)
+        r1 = conn.getresponse()
+        r1.read()
+        t_on.append(time.perf_counter() - t1)
+        assert r1.status == 200
     conn.close()
-    return statistics.median(times)
+    return statistics.median(t_off), statistics.median(t_on)
 
 
 def main():
@@ -116,8 +124,7 @@ hosts:
         proc = subprocess.Popen([str(server_bin), "-c", str(conf)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             wait_port(port)
-            p50_off = bench_path(port, "/off/tiny.txt")
-            p50_on = bench_path(port, "/on/tiny.txt")
+            p50_off, p50_on = bench_interleaved(port, "/off/tiny.txt", "/on/tiny.txt")
             ratio = p50_on / max(p50_off, 1e-9)
             print(f"keep-alive p50: OFF={p50_off*1e6:.1f}us ON={p50_on*1e6:.1f}us ratio={ratio:.3f}x")
             assert ratio <= 1.05 or abs(p50_on - p50_off) < 5e-5, f"p50 ratio too high: {ratio:.3f}x"
