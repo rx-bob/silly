@@ -316,6 +316,7 @@ fn service_stream_slots<R, A, S, H, F, O>(storage: ServerStorage&, options: Serv
             tls_observe_ready(connection, connection.poll_generation, events);
             let server_timer = h2_stream_server_timer(storage, options, driver, index);
             if slot.start.prefix_pending && now < slot.prefix_poll_at && events == 0
+                && !h1_prefix_ready(storage.tunnels.connect_dialer, index, connection, slot, now)
                 && connection_timeout(connection, options, now) == TimeoutKind.None {
                     continue;
             }

@@ -42,7 +42,11 @@ fn effective_host_context(parsed: ParsedHead, listener_id: i64, is_tls: bool) ->
     if parsed.target_form == TargetForm.Authority {
         return HostContext {
             listener_id: listener_id,
-            authority: parsed.authority,
+            authority: if parsed.host.len > 0 {
+                parsed.host
+            } else {
+                parsed.authority
+            },
             port: default_port,
         };
     }

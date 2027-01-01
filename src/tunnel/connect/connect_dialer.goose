@@ -214,7 +214,7 @@ fn connect_dialer_start(
         connect_dialer_release_slot(dialer, slot_idx);
         return connect_fail_result(ConnectFailureKind.DnsFailed);
     }
-    let sub = resolver_submit(dialer.resolver[0], auth.host[..], auth.port, slot_idx);
+    let sub = resolver_submit(dialer.resolver[0], auth.host[..], auth.port, now_ms, slot_idx);
     if sub.kind == ResolverSubmitKind.Rejected {
         connect_dialer_release_slot(dialer, slot_idx);
         return connect_fail_result(ConnectFailureKind.CapacityExceeded);
@@ -239,6 +239,13 @@ fn connect_dialer_prepare_poll(
     if dialer.poll_cap <= 0 || dialer.poll_base < 0 {
         return;
     }
+    let limit = min(dialer.poll_base + dialer.poll_cap, fds.len);
+    var clear_idx = dialer.poll_base;
+    while clear_idx < limit {
+        fds[clear_idx] = -1;
+        interests[clear_idx] = 0;
+        clear_idx = clear_idx + 1;
+    }
     if dialer.resolver.len > 0 && dialer.resolver[0].active {
         if dialer.poll_base < fds.len {
             fds[dialer.poll_base] = dialer.resolver[0].wake_reader.fd;
@@ -246,7 +253,6 @@ fn connect_dialer_prepare_poll(
         }
     }
     var cursor = dialer.poll_base + 1;
-    let limit = min(dialer.poll_base + dialer.poll_cap, fds.len);
     for i in dialer.slots.len {
         let slot .= dialer.slots[i];
         slot.poll_idx_0 = -1;

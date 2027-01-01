@@ -84,6 +84,7 @@ fn prepare_poll(storage: ServerStorage&, listener: silly_transport::Descriptor, 
                 storage.interests[index + 2] = connection.tls_want;
         }
     }
+    connect_dialer_prepare_poll(storage.tunnels.connect_dialer, storage.fds, storage.interests);
 }
 
 fn connection_poll_interest(connection: Connection&, staging_capacity: i64) -> i32 {
@@ -134,7 +135,6 @@ fn connection_poll_interest(connection: Connection&, staging_capacity: i64) -> i
             0
         },
     };
-    connect_dialer_prepare_poll(storage.tunnels.connect_dialer, storage.fds, storage.interests);
 }
 
 fn input_pending(connection: Connection&) -> bool {

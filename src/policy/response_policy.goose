@@ -187,7 +187,11 @@ fn response_policy_for_match<R>(plan: RoutePlan<R>, selected: RouteMatch,
             state.error = ResponseError.InvalidState;
             return state;
         }
-        let path = route_request_path(target);
+        let path = if method == "CONNECT" && (target.len == 0 || target[0] != '/') {
+            "/"
+        } else {
+            route_request_path(target)
+        };
         if route_request_check(path, plan.limits) != RouteMatchResult.Matched {
             let leaf = header_rewrite_leaf(plan, selected.scope, -1, "");
             state.rewrite_leaf = leaf;
