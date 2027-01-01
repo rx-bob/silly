@@ -8,6 +8,7 @@ import client.backend_pool;
 import client.http2_policy;
 import client.request;
 import client.types;
+import config;
 import configuration.custom_handler.runtime;
 import configuration.types;
 import silly.src.files.static.static_extensions;
@@ -77,8 +78,38 @@ struct SiteApp {
     mount_root_paths: u8[..512][..64] = [],
     fastcgi_pool: silly::FastCgiPool = silly::FastCgiPool {
     },
+    name_resolution_threads: i64 = silly::RESOLVER_THREADS_DEFAULT,
     mounts: silly::FileMount[>..] = [],
 }
+
+fn site_tunnel_summary(actions: const ActionConfig[:], enabled: bool&, io_timeout_ms: i64&) {
+    var tunnel_enabled = false;
+    var max_timeout_ms: i64 = 0;
+    for action in actions {
+        if action.pool >= 0 && action.tunnel {
+            tunnel_enabled = true;
+            if action.tunnel_io_timeout_ms > max_timeout_ms {
+                max_timeout_ms = action.tunnel_io_timeout_ms;
+            }
+        }
+    }
+    enabled = tunnel_enabled;
+    io_timeout_ms = if max_timeout_ms > 0 {
+        max_timeout_ms
+    } else {
+        30000
+    };
+}
+
+fn resolver_options_for_site(app: SiteApp&, max_pending: i64 = silly::RESOLVER_PENDING_DEFAULT,
+    timeout_ms: i64 = silly::RESOLVER_TIMEOUT_DEFAULT_MS) -> silly::ResolverOptions {
+        return silly::ResolverOptions {
+            max_threads: app.name_resolution_threads,
+            max_pending: max_pending,
+            timeout_ms: timeout_ms,
+            ..
+        };
+    }
 
 fn handle_site<A>(ctx: silly::Context<A, silly::StaticTransfer> & , route: Route) {
     if ctx.status_view == silly::StatusView.Prometheus {

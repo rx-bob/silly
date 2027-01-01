@@ -372,22 +372,8 @@ fn prepare_runtime_settings(prepared: PreparedSite&, config: Config&) {
 
 fn prepare_settings(prepared: PreparedSite&, config: Config&) {
     prepared.proxy_actions = config.proxy_actions;
-    var tunnel_enabled = false;
-    var tunnel_io_timeout_ms: i64 = 0;
-    for action in config.actions {
-        if action.pool >= 0 && action.tunnel {
-            tunnel_enabled = true;
-            if action.tunnel_io_timeout_ms > tunnel_io_timeout_ms {
-                tunnel_io_timeout_ms = action.tunnel_io_timeout_ms;
-            }
-        }
-    }
-    prepared.tunnel_enabled = tunnel_enabled;
-    prepared.tunnel_io_timeout_ms = if tunnel_io_timeout_ms > 0 {
-        tunnel_io_timeout_ms
-    } else {
-        30000
-    };
+    site_tunnel_summary(config.actions[..], prepared.tunnel_enabled, prepared.tunnel_io_timeout_ms);
+    prepared.app.name_resolution_threads = config.name_resolution_threads;
     prepared.response_identity = prepared_response_identity(config);
     prepared.tickets = config.tickets;
     if config.tls_enabled && config.tickets.enabled && config.tickets.store_file {
