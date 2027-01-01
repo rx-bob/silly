@@ -50,7 +50,7 @@ fn h2_finalize_stream_head<S>(slot: StreamSlot<S>&, request: H2RequestSlot&, ses
             || apply_header_rewrite(response, head_in.response_policy.rewrite_final) != ResponseError.None {
                 return false;
         }
-        h2_apply_response_throttle(hooks, head_in.throttle_enabled, H2ThrottleArm {
+        h2_apply_stream_throttle(hooks, head_in.throttle_enabled, H2ThrottleArm {
             slot_index: head_in.slot_index,
             conn_gen: head_in.conn_gen,
             stream_gen: head_in.stream_gen,

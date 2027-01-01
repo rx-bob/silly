@@ -31,6 +31,16 @@ fn h2_throttle_body_allowed(method: const u8[:], status: i32) -> bool {
     return status != 204 && status != 205 && status != 304 && status != 101;
 }
 
+fn h2_arm_parsed_throttle(hooks: HookState&, arm: H2ThrottleArm, status: i32, parsed: ThrottleHeaderResult) {
+    if !parsed.valid || parsed.rate_bps <= 0 || !h2_throttle_body_allowed(arm.method, status) {
+        return;
+    }
+    if arm.slot_index < 0 || arm.slot_index >= hooks.throttle_h2.len {
+        return;
+    }
+    throttle_slot_arm(hooks.throttle_h2[arm.slot_index], parsed.rate_bps, arm.now_ms, arm.conn_gen, arm.stream_gen);
+}
+
 fn h2_apply_response_throttle(hooks: HookState&, enabled: bool, arm: H2ThrottleArm, response: Response&) {
     if hooks.throttle_h2.len == 0 {
         return;
@@ -39,14 +49,18 @@ fn h2_apply_response_throttle(hooks: HookState&, enabled: bool, arm: H2ThrottleA
     if !enabled {
         return;
     }
-    let parsed = extract_and_mask_x_traffic(response);
-    if !parsed.valid || parsed.rate_bps <= 0 || !h2_throttle_body_allowed(arm.method, response.status) {
+    h2_arm_parsed_throttle(hooks, arm, response.status, extract_and_mask_x_traffic(response));
+}
+
+fn h2_apply_stream_throttle(hooks: HookState&, enabled: bool, arm: H2ThrottleArm, response: Response&) {
+    if hooks.throttle_h2.len == 0 {
         return;
     }
-    if arm.slot_index < 0 || arm.slot_index >= hooks.throttle_h2.len {
+    h2_release_throttle(hooks, arm.slot_index);
+    if !enabled {
         return;
     }
-    throttle_slot_arm(hooks.throttle_h2[arm.slot_index], parsed.rate_bps, arm.now_ms, arm.conn_gen, arm.stream_gen);
+    h2_arm_parsed_throttle(hooks, arm, response.status, extract_and_strip_x_traffic(response));
 }
 
 fn h2_throttle_active_slot(throttle: ThrottleSlot[:], key: H2StreamKey) -> i64 {
