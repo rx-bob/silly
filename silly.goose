@@ -311,6 +311,7 @@ import src.transport.transport;
 import src.transport.unix_listener;
 import src.tunnel.connect.connect_acl;
 import src.tunnel.connect.connect_addr;
+import src.tunnel.connect.connect_eyeballs;
 import src.tunnel.connect.connect_types;
 import src.tunnel.tunnel;
 import src.tunnel.tunnel_h2;

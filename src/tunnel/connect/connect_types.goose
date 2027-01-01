@@ -19,6 +19,7 @@ enum ConnectFailureKind {
     UpstreamConnectFailed,
     ConnectTimeout,
     CapacityExceeded,
+    Cancelled,
 }
 
 struct ConnectOutcome {
@@ -77,6 +78,7 @@ fn connect_failure_http_status(kind: ConnectFailureKind) -> i32 {
         CapacityExceeded => 503,
         DnsTimeout => 504,
         ConnectTimeout => 504,
+        Cancelled => 502,
     };
 }
 
